@@ -835,7 +835,11 @@ export function PagesModal({
                 <div class="pages-meta">
                   <span>
                     <b>State</b>{" "}
-                    {selectedRecorder.recording ? "Recording" : "Idle"}
+                    {!selectedRecorder.enabled
+                      ? "Disconnected"
+                      : selectedRecorder.recording
+                        ? "Recording"
+                        : "Idle"}
                   </span>
                   <span>
                     <b>Last</b>{" "}
@@ -846,6 +850,14 @@ export function PagesModal({
                   <button
                     type="button"
                     class="primary"
+                    disabled={!selectedRecorder.enabled}
+                    title={
+                      selectedRecorder.enabled
+                        ? selectedRecorder.recording
+                          ? "Stop this recorder"
+                          : "Start this recorder"
+                        : "Reconnect this recorder before starting"
+                    }
                     onClick={() => onToggleRecorder(selectedRecorder.id)}
                   >
                     {selectedRecorder.recording ? "Stop" : "Start"}

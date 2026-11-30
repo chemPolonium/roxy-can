@@ -1596,6 +1596,11 @@ button.mini.on {
   flex: 1;
 }
 
+.trig-save-blocker {
+  color: #ffb454;
+  font-size: 10px;
+}
+
 .trig-editor-summary {
   display: flex;
   align-items: center;

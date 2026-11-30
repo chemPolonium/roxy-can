@@ -315,10 +315,15 @@ function TriggerEditor({
     draft.kind === "fr_signal" ||
     draft.kind === "sysvar" ||
     isDerived;
-  const canSave =
-    (draft.kind !== "sysvar" || draft.key.trim().length > 0) &&
-    (!isDerived || draft.derivedId.length > 0) &&
-    (!needsSignal || draft.signal.trim().length > 0);
+  const saveBlocker =
+    draft.kind === "sysvar" && draft.key.trim().length === 0
+      ? "Choose a system variable"
+      : isDerived && draft.derivedId.length === 0
+        ? "Choose a derived signal"
+        : needsSignal && draft.signal.trim().length === 0
+          ? "Choose the signal this rule watches"
+          : "";
+  const canSave = saveBlocker === "";
 
   const sendKey = `${draft.sendCh}:${draft.sendId}`;
 
@@ -332,9 +337,16 @@ function TriggerEditor({
         <button type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" class="primary" disabled={!canSave} onClick={onSave}>
+        <button
+          type="button"
+          class="primary"
+          disabled={!canSave}
+          title={canSave ? "Apply this rule" : saveBlocker}
+          onClick={onSave}
+        >
           Save rule
         </button>
+        {!canSave && <span class="trig-save-blocker">{saveBlocker}</span>}
       </div>
       <div class="trig-editor-summary">
         <span>

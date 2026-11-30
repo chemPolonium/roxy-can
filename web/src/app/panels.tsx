@@ -559,7 +559,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </button>
             <ArmedClearButton
               disabled={!canControl || traceRows.length === 0}
-              title="Clear the visible trace; measurement keeps running"
+              title={
+                traceRows.length === 0
+                  ? "No frames to clear"
+                  : !canControl
+                    ? "Clearing needs a running measurement"
+                    : "Clear the visible trace; measurement keeps running"
+              }
               confirmTitle="Click again to clear the visible trace"
               label="Clear trace"
               confirmLabel="Confirm clear trace"
@@ -714,7 +720,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               type="button"
               class="mini icon-btn"
               disabled={messages.length === 0}
-              title="Copy the visible messages as tab-separated rows"
+              title={
+                messages.length === 0
+                  ? "No visible messages to copy"
+                  : "Copy the visible messages as tab-separated rows"
+              }
               aria-label="Copy messages"
               onClick={() => {
                 const text = messages
@@ -736,7 +746,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             <ArmedClearButton
               className="message-clear"
               disabled={messages.length === 0}
-              title="Reset message counters; Trace data is kept"
+              title={
+                messages.length === 0
+                  ? "No message counters to reset"
+                  : "Reset message counters; Trace data is kept"
+              }
               confirmTitle="Click again to reset message counters"
               label="Reset message counters"
               confirmLabel="Confirm reset message counters"
@@ -747,9 +761,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               class="mini icon-btn"
               disabled={messages.length === 0}
               title={
-                allMessagesExpanded
-                  ? "Collapse all decoded signal rows"
-                  : "Expand all decoded signal rows"
+                messages.length === 0
+                  ? "No visible messages to expand"
+                  : allMessagesExpanded
+                    ? "Collapse all decoded signal rows"
+                    : "Expand all decoded signal rows"
               }
               aria-label={allMessagesExpanded ? "Collapse all" : "Expand all"}
               onClick={() => {
@@ -931,7 +947,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 type="button"
                 class="mini icon-btn"
                 disabled={charted.length === 0 && readOnly.length === 0}
-                title="Save the current chart view as a PNG image"
+                title={
+                  charted.length === 0 && readOnly.length === 0
+                    ? "Select at least one signal to export an image"
+                    : "Save the current chart view as a PNG image"
+                }
                 aria-label="Export chart image"
                 onClick={() => chartExportRefFor(window).current?.()}
               >
@@ -941,7 +961,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 type="button"
                 class="mini icon-btn"
                 disabled={charted.length === 0 && readOnly.length === 0}
-                title="Add a time cursor at the middle of the visible data"
+                title={
+                  charted.length === 0 && readOnly.length === 0
+                    ? "Select at least one signal to add a cursor"
+                    : "Add a time cursor at the middle of the visible data"
+                }
                 aria-label="Add cursor"
                 onClick={() =>
                   addGraphicCursor(
@@ -1090,7 +1114,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </button>
             <ArmedClearButton
               disabled={valueRowsFor(window).length === 0}
-              title="Clear watched signals"
+              title={
+                valueRowsFor(window).length === 0
+                  ? "No watched signals to clear"
+                  : "Clear watched signals"
+              }
               confirmTitle="Click again to clear all watched signals"
               label="Clear watched signals"
               confirmLabel="Confirm clear watched signals"
@@ -1192,7 +1220,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </button>
             <ArmedClearButton
               disabled={stateRowsFor(window).length === 0}
-              title="Clear state bands"
+              title={
+                stateRowsFor(window).length === 0
+                  ? "No state bands to clear"
+                  : "Clear state bands"
+              }
               confirmTitle="Click again to clear all state bands"
               label="Clear state bands"
               confirmLabel="Confirm clear state bands"
