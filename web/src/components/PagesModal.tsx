@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import {
   PANELS,
@@ -129,6 +129,7 @@ export function PagesModal({
   const [pathDraft, setPathDraft] = useState("");
   const [filterDraft, setFilterDraft] = useState("");
   const [filterTextDraft, setFilterTextDraft] = useState("");
+  const pathInputRef = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState<Set<string>>(
     () =>
       new Set(
@@ -367,6 +368,31 @@ export function PagesModal({
     if (selectedRecorder && pathDraft.trim() !== selectedRecorder.recordPath) {
       onSetRecorderPath(selectedRecorder.id, pathDraft.trim());
     }
+  };
+
+  const insertPathCode = (token: string) => {
+    const input = pathInputRef.current;
+    if (!input) {
+      setPathDraft((old) => `${old}${token}`);
+      return;
+    }
+    // Choosing from the code menu moves focus out of the input, so its old
+    // caret is not where the user is looking; append at the end instead.
+    const focused = document.activeElement === input;
+    const start = focused
+      ? (input.selectionStart ?? input.value.length)
+      : input.value.length;
+    const end = focused ? (input.selectionEnd ?? start) : start;
+    const next = `${input.value.slice(0, start)}${token}${input.value.slice(end)}`;
+    setPathDraft(next);
+    if (selectedRecorder) {
+      onSetRecorderPath(selectedRecorder.id, next.trim());
+    }
+    requestAnimationFrame(() => {
+      input.focus();
+      const at = start + token.length;
+      input.setSelectionRange(at, at);
+    });
   };
 
   const commitFilter = () => {
@@ -625,22 +651,44 @@ export function PagesModal({
                 </label>
                 <label class="pages-field">
                   <span>File</span>
-                  <input
-                    value={pathDraft}
-                    placeholder="Record/name.asc"
-                    spellcheck={false}
-                    onInput={(event) =>
-                      setPathDraft((event.target as HTMLInputElement).value)
-                    }
-                    onBlur={commitPath}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        (event.target as HTMLInputElement).blur();
+                  <div class="pages-file-row">
+                    <input
+                      ref={pathInputRef}
+                      value={pathDraft}
+                      placeholder="Record/run_{date}_{time}.asc"
+                      spellcheck={false}
+                      onInput={(event) =>
+                        setPathDraft((event.target as HTMLInputElement).value)
                       }
-                    }}
-                  />
+                      onBlur={commitPath}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          (event.target as HTMLInputElement).blur();
+                        }
+                      }}
+                    />
+                    <select
+                      class="field-codes"
+                      value=""
+                      title="Insert a field code into the file name"
+                      onChange={(event) => {
+                        const token = event.currentTarget.value;
+                        if (token) insertPathCode(token);
+                      }}
+                    >
+                      <option value="">Field codes…</option>
+                      <option value="{date}">Date</option>
+                      <option value="{time}">Time</option>
+                      <option value="{index}">Index</option>
+                    </select>
+                  </div>
                 </label>
+                <p class="pages-note">
+                  Field codes expand when each file opens: {"{date}"} is the
+                  day, {"{time}"} the clock and {"{index}"} a per-session
+                  counter. Without a code the recorder appends its timestamp.
+                </p>
                 <label class="pages-field">
                   <span>Only ids / FR slots</span>
                   <input

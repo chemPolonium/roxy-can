@@ -281,7 +281,7 @@ string/union 的 length-field 宽度与 alignment 会读取 SOMEIP-TRANSFORMATIO
 - **多 Recorder 模块**：**Layout → Pages… → Measurement Setup** 里的 Recorder 全部独立；每个有自己的名称、文件、CAN/FR 过滤和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。没有主 Recorder，也没有顶栏 Record 按钮；每行可 **Disconnect**，断开后不再写入，但配置保留。
 - **命名 Filter 模块**：Pages 的 **Measurement Setup** 里可建可复用过滤（如 `CAN1:100`、`FR0:13`），Recorder 详情里选 **Input filter** 应用；改 filter 文本会同步到所有已分配 Recorder，**Disconnected** 会停掉所有下游 Recorder。Filter 只作用于文件，Trace/统计/规格仍看全总线；当前 Ethernet 录制还不会按 flow/domain 过滤。
 - Recorder 模块、filter 文本、连接状态与分派关系都随工程/workspace 保存；旧工程没有 Recorder 列表时恢复一个默认 Record 1。所有 Recorder 平等，最后一个不可删除；Filter 可接到 Recorder 或观测窗口。
-- **录制位置**：Recorder 的 **File** 框填**文件名或路径**（默认 `record`，自动加日期后缀），相对路径存到打开工程的 `Record/` 下；填绝对路径则按它保存；没开工程时落到程序工作目录。开录时状态行显示完整路径。
+- **录制位置**：Recorder 的 **File** 框填**文件名或路径**（默认 `record`，自动加日期后缀），相对路径存到打开工程的 `Record/` 下；填绝对路径则按它保存；没开工程时落到程序工作目录。**Field codes…** 可插入 `{date}`、`{time}`、`{index}`，开录时展开为日期、时间和会话内序号；开录时状态行显示完整路径。
 - **录制过滤**同时认两套编号：CAN 写 hex id 列表（`100, 3F4x`，`x` 为扩展帧；`CAN1:100` 只收第 1 路，裸 id 表示任意路），FlexRay 写 `FR<路>:<槽>`（如 `FR0:13`，路号是行末那个 `#n`，改了名也照旧用编号）。这个框列的是"要留什么"，不是"关掉哪条总线"，只写写了槽号不会让 CAN 一侧停止发送。过滤器只管文件，Trace / 统计 / 负载 / 规格仍看全总线。留空 = 全录。错误帧没有 id，过滤开启时不落文件。
 - **BLF→ASC 转存**：`--convert <in> <out.asc>` 纯流式转码，时间戳 / 帧类 / 载荷原样保留。
 

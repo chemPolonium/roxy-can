@@ -3565,6 +3565,21 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   width: 100%;
 }
 
+.pages-file-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pages-file-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pages-file-row select {
+  flex: 0 0 auto;
+}
+
 .pages-meta {
   display: flex;
   flex-wrap: wrap;
