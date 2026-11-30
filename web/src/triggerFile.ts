@@ -36,6 +36,8 @@ export const TRIGGER_ACTIONS = [
 export interface TriggerFileRule {
   kind: string;
   action: string;
+  /// Start/Stop recording target: 0 = all recorders.
+  recorder: number;
   enabled: boolean;
   /// Condition bus, by name. Empty for global rules (sysvar/derived).
   busName: string;
@@ -115,6 +117,7 @@ export function buildTriggerFile(
       return {
         kind: trigger.kind,
         action: trigger.actionKind,
+        recorder: trigger.recorder ?? 0,
         enabled: trigger.enabled,
         busName: GLOBAL_KINDS.has(trigger.kind)
           ? ""
@@ -230,6 +233,7 @@ export function parseTriggerFile(
       return { error: `Rule ${index + 1} has an invalid VLAN` };
     }
     const channel = finiteNumber(entry.channel, 0, 0, 255);
+    const recorder = finiteNumber(entry.recorder, 0, 0, 1_000_000);
     const sendChannel = finiteNumber(entry.sendChannel, 0, 0, 255);
     const id = finiteNumber(entry.id, 0, 0, 0x1fffffff);
     const sendId = finiteNumber(entry.sendId, 0, 0, 0x1fffffff);
@@ -282,6 +286,7 @@ export function parseTriggerFile(
       offset === null ||
       value === null ||
       channel === null ||
+      recorder === null ||
       sendChannel === null ||
       id === null ||
       sendId === null ||
@@ -310,6 +315,7 @@ export function parseTriggerFile(
     triggers.push({
       kind,
       action,
+      recorder,
       enabled: entry.enabled !== false,
       busName,
       sendBusName,
@@ -371,6 +377,7 @@ export function triggerEditOf(
     key: rule.key,
     derivedId: rule.derivedId,
     action: rule.action,
+    recorder: rule.recorder,
     sendCh: rule.sendChannel,
     sendId: rule.sendId,
     cooldownMs: rule.cooldownMs,

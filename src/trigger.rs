@@ -259,6 +259,7 @@ pub enum TriggerCmd {
         index: usize,
         cond: TriggerCond,
         action: TriggerAction,
+        recorder: u32,
         cooldown_us: u64,
         max_fires: u32,
         pre_frames: Option<usize>,
@@ -285,6 +286,8 @@ pub struct Trigger {
     /// Minimum gap between two edges of this rule; 0 disables the gate.
     /// Set per rule so an oscillating signal cannot flood the action.
     pub cooldown_us: u64,
+    /// Start/Stop recording target: 0 = every recorder, otherwise a module id.
+    pub recorder: u32,
     /// Stop after this many fires; 0 means unlimited. The rule stays
     /// enabled (its row shows "done") so raising the number resumes it.
     pub max_fires: u32,
@@ -304,6 +307,7 @@ impl Trigger {
             fired: 0,
             last_fire_t_us: 0,
             cooldown_us: 0,
+            recorder: 0,
             max_fires: 0,
             pre_frames: None,
             post_frames: None,
@@ -541,6 +545,7 @@ impl App {
                     index,
                     cond,
                     action,
+                    recorder,
                     cooldown_us,
                     max_fires,
                     pre_frames,
@@ -550,6 +555,7 @@ impl App {
                         index,
                         cond,
                         action,
+                        recorder,
                         cooldown_us,
                         max_fires,
                         pre_frames,

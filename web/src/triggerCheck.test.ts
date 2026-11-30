@@ -22,6 +22,7 @@ function trigger(overrides: Partial<TriggerEntry> = {}): TriggerEntry {
     varKey: "",
     derivedId: "",
     actionKind: "insert_marker",
+    recorder: 0,
     sendCh: 0,
     sendId: 0,
     cooldownMs: 0,

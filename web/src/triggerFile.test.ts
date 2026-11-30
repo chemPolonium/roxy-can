@@ -40,6 +40,7 @@ function trigger(overrides: Partial<TriggerEntry> = {}): TriggerEntry {
     varKey: "",
     derivedId: "",
     actionKind: "insert_marker",
+    recorder: 0,
     sendCh: 0,
     sendId: 0,
     cooldownMs: 100,
@@ -112,6 +113,20 @@ describe("trigger files", () => {
     expect(resolved.rules[0].sendChannel).toBe(6);
     expect(resolved.rules[0].sendFrame).toBe("FrameA");
   });
+  it("keeps the start/stop recording target", () => {
+    const rule = trigger({
+      actionKind: "start_recording",
+      action: "start recording",
+      recorder: 4,
+    });
+    const file = buildTriggerFile([rule], []);
+    expect(file.triggers[0].recorder).toBe(4);
+    const parsed = parseTriggerFile(JSON.parse(JSON.stringify(file)));
+    if (!("file" in parsed)) return;
+    const resolved = resolveTriggerFile(parsed.file, []);
+    expect(resolved.rules[0].recorder).toBe(4);
+  });
+
   it("round-trips rules and remaps buses by name", () => {
     const file = buildTriggerFile([trigger()], [bus(2, "FR0", "flexray")]);
     expect(file.format).toBe(TRIGGER_FILE_FORMAT);

@@ -590,6 +590,17 @@ impl BusCore {
             .min()
     }
 
+    /// `0` means every module; any other id must exist.
+    fn recorder_targets(&self, target: u32) -> Vec<u32> {
+        if target == 0 {
+            self.recorders().map(|recorder| recorder.id).collect()
+        } else if self.recorders().any(|recorder| recorder.id == target) {
+            vec![target]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn run_actions(
         &mut self,
         fired: Vec<FiredTrigger>,
@@ -613,43 +624,73 @@ impl BusCore {
                 .map(|t| (t.pre_frames, t.post_frames))
                 .unwrap_or((None, None));
             let label = action.label();
+            let target = self
+                .triggers
+                .get(index)
+                .map(|trigger| trigger.recorder)
+                .unwrap_or(0);
             let (ok, result) = match action {
                 TriggerAction::StartRecording => {
-                    if self.recorder.recording {
-                        (true, "already recording".to_string())
+                    let ids = self.recorder_targets(target);
+                    if ids.is_empty() {
+                        *status = "trigger record target not found".to_string();
+                        (false, "recorder not found".to_string())
                     } else {
-                        self.recorder.recording = true;
-                        if self.measuring {
-                            let opened_path = self.recorder.open();
-                            self.recorder.recording = opened_path.is_ok();
-                            match &opened_path {
-                                Ok(path) => {
-                                    *status = if self.recorder.last_eth_record.is_empty()
-                                        || self.recorder.last_eth_record == *path
-                                    {
-                                        format!("trigger started recording to {path}")
-                                    } else {
-                                        format!(
-                                            "trigger started recording to {path} (Ethernet: {})",
-                                            self.recorder.last_eth_record
-                                        )
-                                    };
-                                    // A fresh recording cancels any pending roll.
-                                    self.post_roll = None;
-                                    // Oldest first: the file opens with the
-                                    // frames that came before the trigger.
-                                    let total = self.pre_buffer.len();
-                                    let take = pre_override.unwrap_or(total).min(total);
-                                    for pre in self.pre_buffer.drain(..).skip(total - take) {
-                                        self.recorder.write_event(&BusEvent::Can(&pre));
+                        let measuring = self.measuring;
+                        let mut started: Vec<String> = Vec::new();
+                        for id in &ids {
+                            let Some(recorder) = self.recorder_by_id_mut(*id) else {
+                                continue;
+                            };
+                            if !recorder.enabled || recorder.recording {
+                                continue;
+                            }
+                            recorder.recording = true;
+                            if measuring {
+                                match recorder.open() {
+                                    Ok(path) => started.push(path),
+                                    Err(error) => {
+                                        recorder.recording = false;
+                                        *status =
+                                            format!("{} record failed: {error}", recorder.name);
                                     }
-                                    (true, format!("recording to {path}"))
                                 }
-                                Err(e) => {
-                                    *status = format!("trigger record failed: {e}");
-                                    (false, format!("record failed: {e}"))
+                            } else {
+                                started.push(String::new());
+                            }
+                        }
+                        if started.is_empty() {
+                            (true, "already recording".to_string())
+                        } else if measuring {
+                            // A fresh recording cancels any pending roll.
+                            self.post_roll = None;
+                            let total = self.pre_buffer.len();
+                            let take = pre_override.unwrap_or(total).min(total);
+                            let frames: Vec<CanFrame> =
+                                self.pre_buffer.drain(..).skip(total - take).collect();
+                            for id in &ids {
+                                let Some(recorder) = self.recorder_by_id_mut(*id) else {
+                                    continue;
+                                };
+                                if !recorder.recording {
+                                    continue;
+                                }
+                                for pre in &frames {
+                                    if recorder.admits(pre) {
+                                        recorder.write_event(&BusEvent::Can(pre));
+                                    }
                                 }
                             }
+                            *status = if started.len() == 1 {
+                                format!("trigger started recording to {}", started[0])
+                            } else {
+                                format!("trigger started {} recorders", started.len())
+                            };
+                            let result = started
+                                .first()
+                                .map(|path| format!("recording to {path}"))
+                                .unwrap_or_else(|| "recording".to_string());
+                            (true, result)
                         } else {
                             *status = "trigger enabled recording for the next start".to_string();
                             (true, "armed for next start".to_string())
@@ -657,16 +698,32 @@ impl BusCore {
                     }
                 }
                 TriggerAction::StopRecording => {
-                    if !self.recorder.recording {
+                    let ids = self.recorder_targets(target);
+                    let recording: Vec<u32> = ids
+                        .into_iter()
+                        .filter(|id| {
+                            self.recorders()
+                                .find(|recorder| recorder.id == *id)
+                                .is_some_and(|recorder| recorder.recording)
+                        })
+                        .collect();
+                    if recording.is_empty() {
                         (true, "not recording".to_string())
                     } else if self.measuring {
-                        // Roll on: the file stays open for the post-roll, then
-                        // the step loop closes it once the countdown is spent.
-                        self.post_roll = Some(post_override.unwrap_or(self.post_frames));
+                        // Roll on: the targeted files stay open for the
+                        // post-roll, then the step loop closes them.
+                        self.post_roll = Some(super::PostRoll {
+                            left: post_override.unwrap_or(self.post_frames),
+                            recorders: recording,
+                        });
                         *status = "trigger stopping after post-roll".to_string();
                         (true, "stopping after post-roll".to_string())
                     } else {
-                        self.recorder.recording = false;
+                        for id in &recording {
+                            if let Some(recorder) = self.recorder_by_id_mut(*id) {
+                                recorder.recording = false;
+                            }
+                        }
                         *status = "trigger disabled recording".to_string();
                         (true, "recording off".to_string())
                     }

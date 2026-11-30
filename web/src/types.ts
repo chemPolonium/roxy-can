@@ -323,6 +323,7 @@ export interface TriggerEntry {
   varKey: string;
   derivedId: string;
   actionKind: string;
+  recorder: number;
   sendCh: number;
   sendId: number;
   cooldownMs: number;
@@ -602,6 +603,7 @@ export interface TriggerEdit {
   key: string;
   derivedId: string;
   action: string;
+  recorder: number;
   sendCh: number;
   sendId: number;
   cooldownMs: number;
@@ -1234,6 +1236,7 @@ export type Command =
       key: string;
       derived_id: string;
       action: string;
+      recorder: number;
       send_ch: number;
       send_id: number;
       sys_var_key: string;

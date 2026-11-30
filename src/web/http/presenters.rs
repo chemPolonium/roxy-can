@@ -1718,6 +1718,9 @@ enum WebCommand {
         key: String,
         derived_id: String,
         action: String,
+        /// Start/Stop recording target: 0 = all recorders.
+        #[serde(default)]
+        recorder: u32,
         send_ch: u8,
         send_id: u32,
         #[serde(default)]

@@ -2380,6 +2380,61 @@ fn a_trigger_started_recording_includes_the_pre_buffer() {
     std::fs::remove_file(&app.recorder.last_record).ok();
 }
 
+/// A trigger can target one recorder instead of the first module.
+#[test]
+fn a_trigger_can_start_one_recorder() {
+    let mut app = quiet_app();
+    app.send(crate::bus::BusCommand::AddRecorder {
+        name: "Second".to_string(),
+    });
+    app.settle();
+    let second = app
+        .snap
+        .recorders
+        .iter()
+        .find(|recorder| recorder.id != app.recorder.id)
+        .map(|recorder| recorder.id)
+        .expect("second recorder");
+    let base = std::env::temp_dir().join("roxy_can_target_recorder.asc");
+    app.send(crate::bus::BusCommand::SetRecorderPath {
+        id: second,
+        path: base.to_string_lossy().into_owned(),
+    });
+    let mut trigger = Trigger::new(
+        TriggerCond::IdPresent { ch: 0, id: 0x777 },
+        TriggerAction::StartRecording,
+    );
+    trigger.recorder = second;
+    app.triggers.push(trigger);
+    app.recorder.recording = false;
+
+    receive(
+        &mut app,
+        10_000,
+        vec![rx_frame(10_000, 0x777, 8, FrameFlags::NONE)],
+    );
+    app.settle();
+    assert!(!app.recorder.recording, "the first recorder stayed closed");
+    let started = app
+        .snap
+        .recorders
+        .iter()
+        .find(|recorder| recorder.id == second)
+        .is_some_and(|recorder| recorder.recording);
+    assert!(started, "the targeted recorder opened its file");
+    app.send(crate::bus::BusCommand::ToggleRecorder { id: second });
+    app.settle();
+    if let Some(path) = app
+        .snap
+        .recorders
+        .iter()
+        .find(|recorder| recorder.id == second)
+        .map(|recorder| recorder.last_record.clone())
+    {
+        std::fs::remove_file(path).ok();
+    }
+}
+
 /// A start-recording trigger arms the same flag the toolbar toggles: while
 /// stopped it leaves the recorder enabled for the next Start instead of
 /// silently doing nothing.

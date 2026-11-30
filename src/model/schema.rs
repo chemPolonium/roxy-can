@@ -296,6 +296,9 @@ pub struct TriggerCfgV2 {
     pub someip_port: u16,
     #[serde(default)]
     pub cooldown_ms: u32,
+    /// Start/Stop recording target: 0 = all recorders, otherwise module id.
+    #[serde(default)]
+    pub action_recorder: u32,
     #[serde(default)]
     pub max_fires: u32,
     /// Per-rule recording context; -1 inherits the global limit.

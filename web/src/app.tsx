@@ -2786,6 +2786,7 @@ export function App() {
     key: edit.key,
     derived_id: edit.derivedId,
     action: edit.action,
+    recorder: edit.recorder,
     send_ch: edit.sendCh,
     send_id: edit.sendId,
     sys_var_key: edit.sysVarKey,
@@ -5023,6 +5024,7 @@ export function App() {
           buses={state?.buses ?? []}
           txEntries={state?.tx ?? []}
           frEntries={state?.frTx ?? []}
+          recorders={state?.recorders ?? []}
           catalog={catalog}
           catalogLoading={catalogLoading}
           derived={derivedDefs}

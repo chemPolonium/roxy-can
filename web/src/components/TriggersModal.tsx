@@ -11,6 +11,7 @@ import type {
   Catalog,
   DerivedDef,
   FrTxEntry,
+  Recorder,
   ScriptInfo,
   SysVar,
   TriggerEdit,
@@ -25,6 +26,7 @@ interface Props {
   buses: Bus[];
   txEntries: TxEntry[];
   frEntries: FrTxEntry[];
+  recorders: Recorder[];
   catalog: Catalog | null;
   catalogLoading: boolean;
   derived: DerivedDef[];
@@ -122,6 +124,7 @@ interface Draft {
   key: string;
   derivedId: string;
   action: string;
+  recorder: number;
   sendCh: number;
   sendId: number;
   sysVarKey: string;
@@ -165,6 +168,7 @@ function draftOf(index: number, trigger: TriggerEntry): Draft {
     key: trigger.varKey || trigger.signal,
     derivedId: trigger.derivedId || "",
     action: trigger.actionKind,
+    recorder: trigger.recorder ?? 0,
     sendCh: trigger.sendCh,
     sendId: trigger.sendId,
     sysVarKey: trigger.sysVarKey || "",
@@ -210,6 +214,7 @@ function TriggerEditor({
   buses,
   txEntries,
   frEntries,
+  recorders,
   catalog,
   catalogLoading,
   derived,
@@ -223,6 +228,7 @@ function TriggerEditor({
   buses: Bus[];
   txEntries: TxEntry[];
   frEntries: FrTxEntry[];
+  recorders: Recorder[];
   catalog: Catalog | null;
   catalogLoading: boolean;
   derived: DerivedDef[];
@@ -728,6 +734,26 @@ function TriggerEditor({
           </select>
         </label>
 
+        {(draft.action === "start_recording" ||
+          draft.action === "stop_recording") && (
+          <label class="trig-field trig-wide">
+            Recorder
+            <select
+              value={draft.recorder}
+              onChange={(event) =>
+                set({ recorder: Number((event.target as HTMLSelectElement).value) })
+              }
+            >
+              <option value={0}>All recorders</option>
+              {recorders.map((recorder) => (
+                <option key={recorder.id} value={recorder.id}>
+                  {recorder.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
         {draft.action === "send" && (
           <>
             {txEntries.length > 0 ? (
@@ -1186,6 +1212,7 @@ export function TriggersModal({
   buses,
   txEntries,
   frEntries,
+  recorders,
   catalog,
   catalogLoading,
   derived,
@@ -1283,6 +1310,7 @@ export function TriggersModal({
       key: draft.key.trim(),
       derivedId: draft.derivedId,
       action: draft.action,
+      recorder: draft.recorder,
       sendCh: draft.sendCh,
       sendId: draft.sendId,
       cooldownMs,
@@ -1520,6 +1548,7 @@ export function TriggersModal({
               buses={buses}
               txEntries={txEntries}
               frEntries={frEntries}
+              recorders={recorders}
               catalog={catalog}
               catalogLoading={catalogLoading}
               derived={derived}

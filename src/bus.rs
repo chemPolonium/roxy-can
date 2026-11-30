@@ -711,6 +711,7 @@ pub enum BusCommand {
         index: usize,
         cond: crate::trigger::TriggerCond,
         action: crate::trigger::TriggerAction,
+        recorder: u32,
         cooldown_us: u64,
         max_fires: u32,
         pre_frames: Option<usize>,
@@ -1557,6 +1558,13 @@ pub struct SomeIpSubscriptionView {
     pub ttl: u32,
 }
 
+/// A trigger stop waiting for its post-roll. The countdown is shared, but
+/// only the recorders named here are closed when it reaches zero.
+pub(crate) struct PostRoll {
+    pub left: u32,
+    pub recorders: Vec<u32>,
+}
+
 pub struct BusCore {
     /// Which timeline the bus runs on: Virtual generates against the sim
     /// clock, Replay follows a loaded log's own stamps.
@@ -1778,7 +1786,7 @@ pub struct BusCore {
     pub(crate) pre_buffer: std::collections::VecDeque<CanFrame>,
     /// While `Some(n)`, a trigger-initiated stop is rolling: the recorder
     /// stays open for `n` more frames, then closes.
-    pub(crate) post_roll: Option<u32>,
+    pub(crate) post_roll: Option<PostRoll>,
     /// The sampling stride currently applied to the signal caches, pushed by
     /// the frontend's knob whenever the smallest open Graphics window changes.
     pub(crate) applied_stride_us: u64,

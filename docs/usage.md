@@ -180,12 +180,12 @@ roxy-can -h                               完整帮助
 
 - **条件**：信号越阈（沿触发）、ID 出现、错误帧、周期超时、FlexRay 帧到达（按路 + 槽）、FlexRay 信号越阈、FlexRay 槽超时、系统变量越阈、CAN 载荷字节匹配（未描述帧：字节/掩码/期望值）、CAN 消息 E2E 计数器 gap/jump、以太网 flow 出现（路 + EtherType + 可选 VLAN）、SOME/IP service 消息（路 + service，可选 method 与 message type；留空为任意）。CAN 与 FlexRay 的条件形状一致。
 - **CAN 信号条件**：帧与信号合成一个可搜索列表，按帧名、ID、信号名、单位或注释过滤，组头下只列该帧的信号；方向键选择、Enter 确认，选中后 ID 与信号一起填入。
-- **动作**：开始 / 停止录制、发送整条消息（CAN / FlexRay / Ethernet / SOME/IP；CAN 反应帧可镜像触发帧的同名信号；Ethernet 用矩阵帧名 + hex 载荷，VLAN/EtherType/长度取自矩阵；SOME/IP 填 service/method/client/session/type，并可选 UDP/TCP 与 TCP host/port；session 填 0 表示自动递增；并可按 ARXML 字段名填 `name=value`（留空则用 hex payload））、插入标记、清空 Trace，以及写系统变量、跑脚本动作（`on panel_action`，可带值）。写单个信号不再作为动作：要临时改一个值，用系统变量做中间量，再由脚本/Setpoint 落到信号。
+- **动作**：开始 / 停止录制（**Recorder** 选 All recorders 或某个模块）、发送整条消息（CAN / FlexRay / Ethernet / SOME/IP；CAN 反应帧可镜像触发帧的同名信号；Ethernet 用矩阵帧名 + hex 载荷，VLAN/EtherType/长度取自矩阵；SOME/IP 填 service/method/client/session/type，并可选 UDP/TCP 与 TCP host/port；session 填 0 表示自动递增；并可按 ARXML 字段名填 `name=value`（留空则用 hex payload））、插入标记、清空 Trace，以及写系统变量、跑脚本动作（`on panel_action`，可带值）。写单个信号不再作为动作：要临时改一个值，用系统变量做中间量，再由脚本/Setpoint 落到信号。
 - **添加与工具**：顶部 **Add rule** 按 CAN / FlexRay / Ethernet / Global 分组列出条件类型；**More** 收纳 Check、Re-arm latched、Export、Import。录制默认值折叠在 **Recording limits** 里，规则行只保留开关、Copy、Edit、单条 Re-arm 和删除；**Copy** 把条件/动作/冷却/上限整条克隆成新规则（默认停用、计数清零），做阈值变体只改一个数。
 - **每条规则自己的节流与录制上下文**：**Cooldown ms** 限制两次触发的最小间隔，**Max fires** 到数后不再触发（0 = 不限）；**Pre frames / Post frames** 留空继承全局，填写后只影响这条规则启动/停止的录制；行上的 **Re-arm** 只复位这一条的锁存与计数，表头的 **Re-arm latched** 仍管全部。
 - **触发可见、可跳**：每次执行动作都会在 Write 里留一行（规则、条件、动作、结果），并进入回放条的 **←/→**（Prev / Next trigger，悬停有名称）；**Insert marker** 仍额外在曲线画琥珀色虚线。动作失败（缺发生器条目、未知变量、未测量等）标成 Warning，不会静默。
 - **就地建规则**：Trace 行右键 **Trigger on this frame**、曲线 lane 右键 **Trigger on this signal**，用当前地址/信号预填一条新规则，再在 Triggers 里改阈值与动作。CAN / FlexRay / Ethernet flow 与 SOME/IP 帧都可以就地建；`sig:eth:`、`derived:`、`sysvar:` 信号分别落到 EthFlow / Derived / SysVar 条件。
-- **触发启动的录制**自动带预触发上下文（默认事件前 256 帧）；**触发停止的录制**再滚 32 帧才闭文件。手动录制立即开始/停止。顶部可调预触发 / post / 标记上限，随工程保存。
+- **触发启动的录制**自动带预触发上下文（默认事件前 256 帧）；**触发停止的录制**再滚 32 帧才闭文件，只关闭动作指定的 Recorder。手动录制立即开始/停止。顶部可调预触发 / post / 标记上限，随工程保存。
 - **锁存**：ID 出现 / 错误帧 / FlexRay 帧到达这类"出现"条件每次运行只锁一次。**Re-arm latched** 手动重置；**清空 Trace** 的动作也会顺带重置所有出现类锁存。信号越阈与周期超时的电平不受影响。
 - 触发器随工程保存；运行态电平与计数不写入文件。
 - **导出 / 导入**：Triggers 窗口的 **Export** 把当前全部规则写成 `.rxtriggers`（JSON，带版本）；**Import** 追加到当前工程，按 cluster 名称重新映射总线，逐条校验并在状态行报告跳过原因。引用不存在或重名的总线不会被静默猜一个。

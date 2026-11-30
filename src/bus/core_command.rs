@@ -1280,6 +1280,7 @@ impl BusCore {
                 index,
                 cond,
                 action,
+                recorder,
                 cooldown_us,
                 max_fires,
                 pre_frames,
@@ -1288,6 +1289,7 @@ impl BusCore {
                 if let Some(t) = self.triggers.get_mut(index) {
                     t.cond = cond;
                     t.action = action;
+                    t.recorder = recorder;
                     t.cooldown_us = cooldown_us;
                     t.max_fires = max_fires;
                     t.pre_frames = pre_frames;

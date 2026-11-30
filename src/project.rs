@@ -554,6 +554,7 @@ fn restore_triggers(project: &ProjectV2, app: &mut App) {
                 value: row.value,
                 vlan: row.vlan,
                 cooldown_ms: row.cooldown_ms,
+                action_recorder: row.action_recorder,
                 max_fires: row.max_fires,
                 pre_frames: row.pre_frames,
                 post_frames: row.post_frames,
@@ -669,6 +670,7 @@ fn restore_triggers(project: &ProjectV2, app: &mut App) {
             };
             let mut trigger = crate::trigger::Trigger::new(cond, action);
             trigger.enabled = c.enabled;
+            trigger.recorder = c.action_recorder;
             trigger.cooldown_us = u64::from(c.cooldown_ms) * 1_000;
             trigger.max_fires = c.max_fires;
             trigger.pre_frames = (c.pre_frames >= 0).then_some(c.pre_frames as usize);
@@ -1029,6 +1031,7 @@ fn triggers(app: &App) -> Vec<TriggerCfgV2> {
             value,
             vlan,
             cooldown_ms: (trigger.cooldown_us / 1_000).min(u64::from(u32::MAX)) as u32,
+            action_recorder: trigger.recorder,
             max_fires: trigger.max_fires,
             pre_frames: trigger
                 .pre_frames

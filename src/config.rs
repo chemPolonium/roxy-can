@@ -606,6 +606,9 @@ pub struct TriggerCfg {
     /// Minimum gap between two fires of this rule (0 = no gate).
     #[serde(default)]
     pub cooldown_ms: u32,
+    /// Start/Stop recording target: 0 = all recorders, otherwise module id.
+    #[serde(default)]
+    pub action_recorder: u32,
     /// Stop after this many fires (0 = unlimited).
     #[serde(default)]
     pub max_fires: u32,
@@ -1878,6 +1881,30 @@ mod tests {
         });
         app.settle();
         assert_eq!(app.snap.recorders.len(), 1, "the last recorder stays");
+    }
+
+    /// Trigger recording targets survive a project round-trip.
+    #[test]
+    fn trigger_recorder_target_round_trips() {
+        let mut app = App::headless();
+        let mut trigger = crate::trigger::Trigger::new(
+            crate::trigger::TriggerCond::ErrorFrame { ch: 1 },
+            crate::trigger::TriggerAction::StartRecording,
+        );
+        trigger.recorder = 7;
+        app.send(crate::bus::BusCommand::SetTriggers(vec![trigger]));
+        app.settle();
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        assert!(
+            json.contains("\"actionRecorder\":7"),
+            "file carries the target"
+        );
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        restored.settle();
+        assert_eq!(restored.snap.triggers[0].recorder, 7);
     }
 
     /// A project with no analysis windows gets none back: an empty saved list

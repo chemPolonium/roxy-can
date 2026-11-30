@@ -910,37 +910,39 @@ impl BusCore {
             // so a trigger that starts a recording captures the very
             // frame that fired it.
             self.eval_triggers(&f, status);
-            // The record filter gates only what lands in the file: direct
-            // writes, the pre-trigger context, and post-roll counting.
-            // Trace, aggregates, and the spec always see the whole bus.
-            let record_this = self.recorder.admits(&f);
-            if record_this {
+            // The record filter gates only what lands in the file. Trace,
+            // aggregates, and the spec always see the whole bus.
+            if self.recorder.recording && self.recorder.enabled && self.recorder.admits(&f) {
                 self.recorder.write_event(&BusEvent::Can(&f));
-                // Pre-trigger memory: a trigger that starts a recording drains
-                // this ring into the file first, so the event keeps its past.
-                self.pre_buffer.push_back(f);
-                if self.pre_buffer.len() > self.pre_frames {
-                    self.pre_buffer.pop_front();
-                }
-                // Post-roll: a trigger-initiated stop keeps the file open for
-                // this many frames before the recorder actually closes.
-                if let Some(left) = self.post_roll.as_mut() {
-                    if *left <= 1 {
-                        self.post_roll = None;
-                        self.recorder.close();
-                        self.recorder.recording = false;
-                        *status = "trigger post-roll finished".to_string();
-                    } else {
-                        *left -= 1;
-                    }
-                }
             }
-            // Extra recorders have their own filters and intent; the primary
-            // filter above never gates them.
             for recorder in &mut self.extra_recorders {
-                if recorder.recording && recorder.enabled {
+                if recorder.recording && recorder.enabled && recorder.admits(&f) {
                     recorder.write_event(&BusEvent::Can(&f));
                 }
+            }
+            // Pre-trigger memory: a trigger that starts a recording drains
+            // this ring into the file first, so the event keeps its past.
+            self.pre_buffer.push_back(f);
+            if self.pre_buffer.len() > self.pre_frames {
+                self.pre_buffer.pop_front();
+            }
+            // Post-roll: only the recorders targeted by the stop stay open
+            // for this many frames before they actually close.
+            if self.post_roll.as_ref().is_some_and(|roll| roll.left <= 1) {
+                let targets = self
+                    .post_roll
+                    .take()
+                    .map(|roll| roll.recorders)
+                    .unwrap_or_default();
+                for recorder in self.recorders_mut() {
+                    if targets.contains(&recorder.id) {
+                        recorder.close();
+                        recorder.recording = false;
+                    }
+                }
+                *status = "trigger post-roll finished".to_string();
+            } else if let Some(roll) = self.post_roll.as_mut() {
+                roll.left -= 1;
             }
             // Ingest first, then dispatch to nodes: `sig()` in node
             // handlers reads the freshly-updated aggregates.
