@@ -66,7 +66,6 @@ import {
   panelRefKind,
   parsePanelRef,
   type DockState,
-  type PanelId,
 } from "../dockLayout";
 import { TRACE_FILTER_SPECS } from "../traceFilter";
 import type {
@@ -112,14 +111,16 @@ export interface PanelRenderContext {
   setMaximizedSlot: (value: StateUpdater<number | null>) => void;
   dock: DockState;
   setTheme: (value: StateUpdater<Theme>) => void;
-  bus: string;
-  query: string;
   traceEpoch: number;
-
-  traceFilterKey: string;
-  traceFilter: FilterRule | FilterGroup;
-  traceColumns: TraceColumnPrefs;
-  setTraceColumns: (value: StateUpdater<TraceColumnPrefs>) => void;
+  traceQueryFor: (window: number) => string;
+  traceBusFor: (window: number) => string;
+  traceFilterFor: (window: number) => FilterRule | FilterGroup;
+  traceColumnsFor: (window: number) => TraceColumnPrefs;
+  traceFilterKeyFor: (window: number) => string;
+  setTraceQueryFor: (window: number, value: string) => void;
+  setTraceBusFor: (window: number, value: string) => void;
+  setTraceFilterFor: (window: number, value: FilterNode) => void;
+  setTraceColumnsFor: (window: number, value: TraceColumnPrefs) => void;
   traceJump: TraceJump | null;
   setTraceJump: (value: StateUpdater<TraceJump | null>) => void;
   traceRows: Frame[];
@@ -128,9 +129,8 @@ export interface PanelRenderContext {
   openExport: (kind: string) => void;
   canControl: boolean;
   run: (command: Command) => Promise<boolean>;
-  setBus: (value: StateUpdater<string>) => void;
-  setQuery: (value: StateUpdater<string>) => void;
-  setTraceFilter: (value: StateUpdater<FilterNode>) => void;
+  showMessageInTrace: (message: Message) => void;
+  showInTrace: (query: string, bus?: string) => void;
   filterLibrary: SavedFilter[];
   setFilterLibrary: (value: StateUpdater<SavedFilter[]>) => void;
   traceAtTop: boolean;
@@ -152,15 +152,17 @@ export interface PanelRenderContext {
   addExplorerValues: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
   setExplorerOpen: (value: StateUpdater<boolean>) => void;
 
-  messageQuery: string;
-  setMessageQuery: (value: StateUpdater<string>) => void;
-  messageFilter: FilterRule | FilterGroup;
-  setMessageFilter: (value: StateUpdater<FilterNode>) => void;
+  messageQueryFor: (window: number) => string;
+  messageBusFor: (window: number) => string;
+  messageFilterFor: (window: number) => FilterRule | FilterGroup;
+  messageColumnsFor: (window: number) => unknown;
+  setMessageQueryFor: (window: number, value: string) => void;
+  setMessageBusFor: (window: number, value: string) => void;
+  setMessageFilterFor: (window: number, value: FilterNode) => void;
+  setMessageColumnsFor: (window: number, value: unknown) => void;
   showToast: (message: string) => void;
   allMessagesExpanded: boolean;
   setAllMessagesExpanded: (value: StateUpdater<boolean>) => void;
-  messageColumns: unknown;
-  setMessageColumns: (value: unknown) => void;
   chartPalette: Palette;
   latest: SeriesPoint | undefined;
   signalsQuery: string;
@@ -258,7 +260,6 @@ export interface PanelRenderContext {
   setWriteKind: (value: StateUpdater<string>) => void;
   writeQuery: string;
   setWriteQuery: (value: StateUpdater<string>) => void;
-  revealPanel: (panel: PanelId, preferredSlot?: number) => void;
   panelInstances: PanelInstanceInfo[];
   setFocusedSlot: (value: StateUpdater<number>) => void;
   dropCatalogSignal: (event: DragEvent, target: string) => void;
@@ -290,13 +291,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setMaximizedSlot,
     dock,
     setTheme,
-    bus,
-    query,
     traceEpoch,
-    traceFilterKey,
-    traceFilter,
-    traceColumns,
-    setTraceColumns,
+    traceQueryFor,
+    traceBusFor,
+    traceFilterFor,
+    traceColumnsFor,
+    traceFilterKeyFor,
+    setTraceQueryFor,
+    setTraceBusFor,
+    setTraceFilterFor,
+    setTraceColumnsFor,
     traceJump,
     setTraceJump,
     traceRows,
@@ -305,9 +309,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     openExport,
     canControl,
     run,
-    setBus,
-    setQuery,
-    setTraceFilter,
+    showMessageInTrace,
+    showInTrace,
     filterLibrary,
     setFilterLibrary,
     traceAtTop,
@@ -328,15 +331,17 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     addExplorerChart,
     addExplorerValues,
     setExplorerOpen,
-    messageQuery,
-    setMessageQuery,
-    messageFilter,
-    setMessageFilter,
+    messageQueryFor,
+    messageBusFor,
+    messageFilterFor,
+    messageColumnsFor,
+    setMessageQueryFor,
+    setMessageBusFor,
+    setMessageFilterFor,
+    setMessageColumnsFor,
     showToast,
     allMessagesExpanded,
     setAllMessagesExpanded,
-    messageColumns,
-    setMessageColumns,
     chartPalette,
     latest,
     signalsQuery,
@@ -421,7 +426,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setWriteKind,
     writeQuery,
     setWriteQuery,
-    revealPanel,
     panelInstances,
     setFocusedSlot,
     dropCatalogSignal,
@@ -511,6 +515,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
 
   const renderTracePanel = (slot: number, window: number) => {
     const rows = visibleRowsFor(window);
+    const query = traceQueryFor(window);
+    const bus = traceBusFor(window);
+    const traceFilter = traceFilterFor(window);
+    const traceColumns = traceColumnsFor(window);
+    const traceFilterKey = traceFilterKeyFor(window);
     return (
     <>
       <TraceTable
@@ -523,7 +532,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             filterActive(traceFilter),
         )}
         columns={traceColumns}
-        onColumnsChange={setTraceColumns}
+        onColumnsChange={(next) => setTraceColumnsFor(window, next)}
         jump={traceJump}
         onJumpDone={() => setTraceJump(null)}
         leading={slotMenu(slot, "trace")}
@@ -558,12 +567,12 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             />
             <ColumnsMenu
               columns={traceColumns}
-              onChange={setTraceColumns}
+              onChange={(next) => setTraceColumnsFor(window, next)}
             />
             <select
               value={bus}
               onChange={(e) => {
-                setBus((e.target as HTMLSelectElement).value);
+                setTraceBusFor(window, (e.target as HTMLSelectElement).value);
               }}
             >
               <option value="all">All buses</option>
@@ -575,9 +584,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </select>
             <FilterBar
               query={query}
-              onQuery={setQuery}
+              onQuery={(value) => setTraceQueryFor(window, value)}
               filter={traceFilter}
-              onFilter={setTraceFilter}
+              onFilter={(value) => setTraceFilterFor(window, value)}
               fields={TRACE_FILTER_SPECS}
               label="Filter trace"
               placeholder="Filter id, name, data…"
@@ -607,7 +616,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           </>
         }
         trailing={slotMax(slot)}
-        onQuery={setQuery}
+        onQuery={(value) => setTraceQueryFor(window, value)}
         empty={
           !traceEnabledFor(window) ? (
             <div class="pages-empty">
@@ -662,6 +671,10 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
 
   const renderMessagesPanel = (slot: number, window: number) => {
     const messages = mainMessagesFor(window);
+    const messageQuery = messageQueryFor(window);
+    const messageBus = messageBusFor(window);
+    const messageFilter = messageFilterFor(window);
+    const messageColumns = messageColumnsFor(window);
     return (
     <>
       {slotHeader(slot, "messages", {
@@ -669,10 +682,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         actions: (
           <>
             <select
-              value={bus}
-              title="Bus filter; shared with Trace"
+              value={messageBus}
+              title="Bus filter for this Messages instance"
               onChange={(event) =>
-                setBus((event.target as HTMLSelectElement).value)
+                setMessageBusFor(
+                  window,
+                  (event.target as HTMLSelectElement).value,
+                )
               }
             >
               <option value="all">All buses</option>
@@ -684,9 +700,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </select>
             <FilterBar
               query={messageQuery}
-              onQuery={setMessageQuery}
+              onQuery={(value) => setMessageQueryFor(window, value)}
               filter={messageFilter}
-              onFilter={setMessageFilter}
+              onFilter={(value) => setMessageFilterFor(window, value)}
               fields={MESSAGE_FILTER_SPECS}
               label="Filter messages"
               placeholder="Filter messages…"
@@ -763,7 +779,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         rows={messagesEnabledFor(window) ? messages : []}
         filtered={messageQuery.trim() !== "" || filterActive(messageFilter)}
         columnWidths={messageColumns}
-        onColumnWidthsChange={setMessageColumns}
+        onColumnWidthsChange={(next) => setMessageColumnsFor(window, next)}
         empty={
           !messagesEnabledFor(window) ? (
             <div class="pages-empty">
@@ -777,11 +793,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onExpand={(key, on) =>
           void run({ type: "set_message_expanded", key, on })
         }
-        onShowInTrace={(message) => {
-          setQuery(`id:${message.addr || `0x${message.id.toString(16).toUpperCase()}`}`);
-          setBus(message.busName);
-          revealPanel("trace");
-        }}
+        onShowInTrace={showMessageInTrace}
         onAddSignals={(message, target) =>
           void addFrameSignals(messageAsFrame(message), target)
         }
@@ -1349,10 +1361,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           rows={writeRows}
           clock={clock}
           filtered={writeKind !== "all" || writeQuery.trim() !== ""}
-          onFind={(query) => {
-            setQuery(query);
-            revealPanel("trace");
-          }}
+          onFind={(query) => showInTrace(query)}
         />
         </div>
       )}

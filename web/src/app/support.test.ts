@@ -107,6 +107,40 @@ describe("per-Graphic signal selection", () => {
   });
 });
 
+describe("extra Trace and Messages views", () => {
+  it("keeps each instance's query, bus and filter", () => {
+    const view = normalizeView({
+      extraTraceViews: {
+        "2": {
+          query: "id:100",
+          bus: "CAN1",
+          filter: { kind: "group", op: "and", children: [] },
+          columns: undefined,
+        },
+        "0": {
+          query: "ignored",
+          bus: "all",
+          filter: { kind: "group", op: "and", children: [] },
+          columns: undefined,
+        },
+      },
+      extraMessageViews: {
+        "3": {
+          query: "engine",
+          bus: "CAN2",
+          filter: { kind: "group", op: "or", children: [] },
+          columns: undefined,
+        },
+      },
+    });
+    expect(view.extraTraceViews?.[2].query).toBe("id:100");
+    expect(view.extraTraceViews?.[2].bus).toBe("CAN1");
+    expect(view.extraTraceViews?.[0]).toBeUndefined();
+    expect(view.extraMessageViews?.[3].query).toBe("engine");
+    expect(view.extraMessageViews?.[3].bus).toBe("CAN2");
+  });
+});
+
 describe("panel header counts", () => {
   it("uses one noun form for zero, one and many", () => {
     expect(panelMeta("message", 0)).toBe("0 messages");

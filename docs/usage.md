@@ -14,8 +14,8 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
 - **每个页一个面板**：页眉左侧的图标是面板菜单（悬停显示页名），只列 **Stream** 和 **Analysis** 两组：Stream 列出 Trace / Messages / Graphic / Values / State 的每个实例，Analysis 列出 Rate / Messages stats / Bus load / Spec / SOME/IP / Write 等单例页面；选中即放到这一页。如果它已经在别的槽位，两个槽位交换；菜单右侧标出它
   当前在哪个槽位。**Values / State / Trace / Messages / Graphic** 可以有多实例，Stream 区
   逐项列出每个实例；新建、改名与删除统一在 **Layout → Pages…** 里完成，
-  选中实例后在 **Slot** 下拉里直接分配到某个槽位。Trace/Messages 实例共用全局
-  行数据、搜索、高级 filter 和列宽，但各自的 Input filter 与 Disconnect 独立；Graphic 实例
+  选中实例后在 **Slot** 下拉里直接分配到某个槽位。Trace/Messages 实例共用全局行数据，
+  但各自保存搜索、总线范围、高级 filter、列宽、Input filter 与 Disconnect 状态；Graphic 实例
   各自保存信号选择、时间窗口、游标、Input filter 与 Disconnect 状态。Input filter 只决定哪些
   数据能进入该实例，Plot / Read 的信号表由 Graphic 自己维护。
 - **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开。左侧先按 **Measurement Setup** 列出

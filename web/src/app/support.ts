@@ -4,7 +4,11 @@
 import { useEffect, useState } from "preact/hooks";
 import type { MeasurementFilter, SignalSeries } from "../types";
 import { normalizeFilter } from "../filterTree";
-import type { FilterGroup } from "../filterTree";
+import type {
+  FilterFieldSpec,
+  FilterGroup,
+  FilterNode,
+} from "../filterTree";
 import {
   normalizeFilterLibrary,
   type SavedFilter,
@@ -64,6 +68,20 @@ interface ViewFilters {
   stats: FilterGroup;
 }
 
+export interface TraceViewState {
+  query: string;
+  bus: string;
+  filter: FilterNode;
+  columns: unknown;
+}
+
+export interface MessageViewState {
+  query: string;
+  bus: string;
+  filter: FilterNode;
+  columns: unknown;
+}
+
 export interface GraphicSeriesSelection {
   /// Signal keys drawn as lanes, in lane order.
   chart: string[];
@@ -90,6 +108,10 @@ export interface SavedView {
   traceInstances?: { id: number; name: string }[];
   messageInstances?: { id: number; name: string }[];
   graphicInstances?: { id: number; name: string }[];
+  /// Extra Trace/Messages instances own their search, bus, filter and columns;
+  /// the first instance keeps using the top-level fields.
+  extraTraceViews?: Record<number, TraceViewState>;
+  extraMessageViews?: Record<number, MessageViewState>;
   /// Extra Graphic instances own their window and cursors; the first instance
   /// keeps using the top-level `signalView` / `cursors`.
   graphicViews?: Record<number, SignalView>;
@@ -242,6 +264,39 @@ export function normalizeView(
   };
   const traceInstances = parseInstances(raw.traceInstances);
   const messageInstances = parseInstances(raw.messageInstances);
+  const parseWindowViews = (
+    value: unknown,
+    fields: FilterFieldSpec[],
+  ): Record<number, TraceViewState> => {
+    const views: Record<number, TraceViewState> = {};
+    if (!value || typeof value !== "object") return views;
+    for (const [key, raw] of Object.entries(
+      value as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const source =
+        raw && typeof raw === "object"
+          ? (raw as Record<string, unknown>)
+          : {};
+      views[id] = {
+        query:
+          typeof source.query === "string" ? source.query.slice(0, 200) : "",
+        bus: typeof source.bus === "string" ? source.bus : "all",
+        filter: normalizeFilter(source.filter, fields),
+        columns: source.columns,
+      };
+    }
+    return views;
+  };
+  const extraTraceViews = parseWindowViews(
+    raw.extraTraceViews,
+    TRACE_FILTER_SPECS,
+  );
+  const extraMessageViews = parseWindowViews(
+    raw.extraMessageViews,
+    MESSAGE_FILTER_SPECS,
+  );
   const graphicInstances = parseInstances(raw.graphicInstances);
   const graphicViews: Record<number, SignalView> = {};
   if (raw.graphicViews && typeof raw.graphicViews === "object") {
@@ -341,6 +396,10 @@ export function normalizeView(
     ...(Object.keys(windowEnabled).length > 0 ? { windowEnabled } : {}),
     ...(traceInstances.length > 0 ? { traceInstances } : {}),
     ...(messageInstances.length > 0 ? { messageInstances } : {}),
+    ...(Object.keys(extraTraceViews).length > 0 ? { extraTraceViews } : {}),
+    ...(Object.keys(extraMessageViews).length > 0
+      ? { extraMessageViews }
+      : {}),
     ...(graphicInstances.length > 0 ? { graphicInstances } : {}),
     ...(Object.keys(graphicViews).length > 0 ? { graphicViews } : {}),
     ...(Object.keys(graphicCursors).length > 0 ? { graphicCursors } : {}),

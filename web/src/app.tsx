@@ -8,6 +8,7 @@ import type {
   Command,
   Frame,
   Hardware,
+  Message,
   SignalSeries,
   State,
   TriggerEdit,
@@ -129,6 +130,7 @@ import {
   loadTraceColumns,
   parseTraceColumns,
   saveTraceColumns,
+  type TraceColumnPrefs,
 } from "./traceLayout";
 import {
   activePanelPage,
@@ -171,9 +173,11 @@ import {
   useUiFps,
   type DockDrag,
   type GraphicSeriesSelection,
+  type MessageViewState,
   type ReferenceRun,
   type SavedWorkspace,
   type ShellMode,
+  type TraceViewState,
 } from "./app/support";
 import { createPanelRenderers } from "./app/panels";
 import { ReplayBar, StatsBar } from "./app/StatsBar";
@@ -200,7 +204,8 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [savedView] = useState(loadView);
   const [query, setQuery] = useState("");
-  const [bus, setBus] = useState<string>("all");
+  const [traceBus, setTraceBus] = useState<string>("all");
+  const [messageBus, setMessageBus] = useState<string>("all");
   const [traceFilter, setTraceFilter] = useState<FilterNode>(
     () => savedView.filters?.trace ?? emptyFilterGroup(),
   );
@@ -254,6 +259,12 @@ export function App() {
   );
   const firstTraceId = traceInstances[0]?.id ?? 0;
   const firstMessageId = messageInstances[0]?.id ?? 0;
+  const [extraTraceViews, setExtraTraceViews] = useState<
+    Record<number, TraceViewState>
+  >(() => savedView.extraTraceViews ?? {});
+  const [extraMessageViews, setExtraMessageViews] = useState<
+    Record<number, MessageViewState>
+  >(() => savedView.extraMessageViews ?? {});
   const [graphicInstances, setGraphicInstances] = useState<
     { id: number; name: string }[]
   >(() =>
@@ -383,6 +394,68 @@ export function App() {
   const [traceColumns, setTraceColumns] = useState(loadTraceColumns);
   const [messageColumns, setMessageColumns] = useState<unknown>(undefined);
   const [statsColumns, setStatsColumns] = useState<unknown>(undefined);
+
+  const defaultTraceView = (): TraceViewState => ({
+    query: "",
+    bus: "all",
+    filter: emptyFilterGroup(),
+    columns: DEFAULT_TRACE_COLUMNS,
+  });
+  const defaultMessageView = (): MessageViewState => ({
+    query: "",
+    bus: "all",
+    filter: emptyFilterGroup(),
+    columns: undefined,
+  });
+  const traceViewFor = (window: number): TraceViewState =>
+    window === firstTraceId
+      ? {
+          query,
+          bus: traceBus,
+          filter: traceFilter,
+          columns: traceColumns,
+        }
+      : (extraTraceViews[window] ?? defaultTraceView());
+  const messageViewFor = (window: number): MessageViewState =>
+    window === firstMessageId
+      ? {
+          query: messageQuery,
+          bus: messageBus,
+          filter: messageFilter,
+          columns: messageColumns,
+        }
+      : (extraMessageViews[window] ?? defaultMessageView());
+  const updateTraceView = (window: number, patch: Partial<TraceViewState>) => {
+    if (window === firstTraceId) {
+      if (patch.query !== undefined) setQuery(patch.query);
+      if (patch.bus !== undefined) setTraceBus(patch.bus);
+      if (patch.filter !== undefined) setTraceFilter(patch.filter);
+      if (patch.columns !== undefined) {
+        setTraceColumns(patch.columns as TraceColumnPrefs);
+      }
+      return;
+    }
+    setExtraTraceViews((old) => ({
+      ...old,
+      [window]: { ...(old[window] ?? defaultTraceView()), ...patch },
+    }));
+  };
+  const updateMessageView = (
+    window: number,
+    patch: Partial<MessageViewState>,
+  ) => {
+    if (window === firstMessageId) {
+      if (patch.query !== undefined) setMessageQuery(patch.query);
+      if (patch.bus !== undefined) setMessageBus(patch.bus);
+      if (patch.filter !== undefined) setMessageFilter(patch.filter);
+      if (patch.columns !== undefined) setMessageColumns(patch.columns);
+      return;
+    }
+    setExtraMessageViews((old) => ({
+      ...old,
+      [window]: { ...(old[window] ?? defaultMessageView()), ...patch },
+    }));
+  };
   const [traceAtTop, setTraceAtTop] = useState(true);
   const [traceNewCount, setTraceNewCount] = useState(0);
   const traceTopRef = useRef<(() => void) | null>(null);
@@ -477,6 +550,8 @@ export function App() {
       setWindowEnabled({});
       setTraceInstances([{ id: 1, name: "Trace 1" }]);
       setMessageInstances([{ id: 1, name: "Messages 1" }]);
+      setExtraTraceViews({});
+      setExtraMessageViews({});
       setGraphicInstances([{ id: 1, name: "Graphic 1" }]);
       setGraphicViews({});
       setGraphicCursors({});
@@ -530,6 +605,8 @@ export function App() {
         ? view.messageInstances
         : [{ id: 1, name: "Messages 1" }],
     );
+    setExtraTraceViews(view.extraTraceViews ?? {});
+    setExtraMessageViews(view.extraMessageViews ?? {});
     const loadedGraphics = view.graphicInstances?.length
       ? view.graphicInstances
       : [{ id: 1, name: "Graphic 1" }];
@@ -699,6 +776,8 @@ export function App() {
       windowEnabled,
       traceInstances,
       messageInstances,
+      extraTraceViews,
+      extraMessageViews,
       graphicInstances,
       graphicViews,
       graphicCursors,
@@ -727,6 +806,8 @@ export function App() {
       windowEnabled,
       traceInstances,
       messageInstances,
+      extraTraceViews,
+      extraMessageViews,
       graphicInstances,
       graphicViews,
       graphicCursors,
@@ -936,6 +1017,8 @@ export function App() {
           windowEnabled,
           traceInstances,
           messageInstances,
+          extraTraceViews,
+          extraMessageViews,
           graphicInstances,
           graphicViews,
           graphicCursors,
@@ -966,6 +1049,8 @@ export function App() {
     windowEnabled,
     traceInstances,
     messageInstances,
+    extraTraceViews,
+    extraMessageViews,
     graphicInstances,
     graphicViews,
     graphicCursors,
@@ -1866,12 +1951,20 @@ export function App() {
     if (kind === "trace") {
       const id = Math.max(0, ...traceInstances.map((entry) => entry.id)) + 1;
       setTraceInstances((old) => [...old, { id, name: `Trace ${id}` }]);
+      setExtraTraceViews((old) => ({
+        ...old,
+        [id]: { ...traceViewFor(firstTraceId) },
+      }));
       revealPanel(panelRef("trace", id));
       return;
     }
     if (kind === "messages") {
       const id = Math.max(0, ...messageInstances.map((entry) => entry.id)) + 1;
       setMessageInstances((old) => [...old, { id, name: `Messages ${id}` }]);
+      setExtraMessageViews((old) => ({
+        ...old,
+        [id]: { ...messageViewFor(firstMessageId) },
+      }));
       revealPanel(panelRef("messages", id));
       return;
     }
@@ -2228,6 +2321,32 @@ export function App() {
     }
     return firstGraphicId;
   };
+
+  const activeTraceWindow = () => {
+    const slots = dock.panels[dock.layout];
+    const focused = parsePanelRef(slots[focusedSlot]);
+    if (focused?.kind === "trace") return focused.window || firstTraceId;
+    for (const slot of slots) {
+      const ref = parsePanelRef(slot);
+      if (ref?.kind === "trace") return ref.window || firstTraceId;
+    }
+    return firstTraceId;
+  };
+
+  const showInTrace = (query: string, bus?: string) => {
+    const window = activeTraceWindow();
+    updateTraceView(window, {
+      query,
+      ...(bus !== undefined ? { bus } : {}),
+    });
+    revealPanel(panelRef("trace", window));
+  };
+
+  const showMessageInTrace = (message: Message) =>
+    showInTrace(
+      `id:${message.addr || `0x${message.id.toString(16).toUpperCase()}`}`,
+      message.busName,
+    );
 
   const allGraphicKeys = () => {
     const keys = new Set<string>();
@@ -2702,12 +2821,12 @@ export function App() {
     if (!windowConnected("messages", window)) return [];
     const filter = filterForWindow("messages", window);
     const rows = state?.messages ?? [];
-    const selected = bus;
+    const view = messageViewFor(window);
     const visible =
-      selected === "all"
+      view.bus === "all"
         ? rows
-        : rows.filter((row) => row.busName === selected);
-    const needle = messageQuery.trim().toLowerCase();
+        : rows.filter((row) => row.busName === view.bus);
+    const needle = view.query.trim().toLowerCase();
     return visible.filter(
       (row) =>
         (!filter ||
@@ -2718,14 +2837,13 @@ export function App() {
             id: row.id,
             ext: row.extended,
           })) &&
-        matchesMessageFilter(messageFilter, row) &&
+        matchesMessageFilter(view.filter, row) &&
         (!needle ||
           row.name.toLowerCase().includes(needle) ||
           row.addr.toLowerCase().includes(needle) ||
           row.busName.toLowerCase().includes(needle)),
     );
   };
-  const mainMessages = mainMessagesFor(firstMessageId);
 
   const writeRows = useMemo(() => {
     const rows = state?.write ?? [];
@@ -2748,13 +2866,14 @@ export function App() {
     );
   }, [state?.stats, panelQuery, statsFilter]);
 
-  const tracePredicate = useMemo(() => traceQueryPredicate(query), [query]);
   const visibleRowsFor = (window: number) => {
     if (!windowConnected("trace", window)) return [];
     const filter = filterForWindow("trace", window);
+    const view = traceViewFor(window);
+    const predicate = traceQueryPredicate(view.query);
     return traceRows.filter(
       (frame) =>
-        (bus === "all" || frame.busName === bus) &&
+        (view.bus === "all" || frame.busName === view.bus) &&
         (!filter ||
           !filter.text.trim() ||
           measurementFilterMatches(filter.text, {
@@ -2763,30 +2882,20 @@ export function App() {
             id: frame.id,
             ext: frame.extended,
           })) &&
-        matchesTraceFilter(traceFilter, frame) &&
-        tracePredicate(frame),
+        matchesTraceFilter(view.filter, frame) &&
+        predicate(frame),
     );
   };
-  const visibleRows = visibleRowsFor(firstTraceId);
-  const traceFilterKey = useMemo(
-    () =>
-      JSON.stringify([
-        query,
-        bus,
-        traceFilter,
-        filterForWindow("trace", firstTraceId)?.text ?? "",
-        windowConnected("trace", firstTraceId),
-      ]),
-    [
-      query,
-      bus,
-      traceFilter,
-      firstTraceId,
-      windowFilters,
-      windowEnabled,
-      measurementFilters,
-    ],
-  );
+  const traceFilterKeyFor = (window: number) => {
+    const view = traceViewFor(window);
+    return JSON.stringify([
+      view.query,
+      view.bus,
+      view.filter,
+      filterForWindow("trace", window)?.text ?? "",
+      windowConnected("trace", window),
+    ]);
+  };
 
   const canControl = Boolean(state) && online && !busy;
   const measuring = state?.measuring ?? false;
@@ -3560,14 +3669,21 @@ export function App() {
     setMaximizedSlot,
     dock,
     setTheme,
-    bus,
-    query,
     traceEpoch,
-    visibleRows,
-    traceFilterKey,
-    traceFilter,
-    traceColumns,
-    setTraceColumns,
+    traceQueryFor: (window: number) => traceViewFor(window).query,
+    traceBusFor: (window: number) => traceViewFor(window).bus,
+    traceFilterFor: (window: number) => traceViewFor(window).filter,
+    traceColumnsFor: (window: number) =>
+      traceViewFor(window).columns as TraceColumnPrefs,
+    traceFilterKeyFor,
+    setTraceQueryFor: (window: number, value: string) =>
+      updateTraceView(window, { query: value }),
+    setTraceBusFor: (window: number, value: string) =>
+      updateTraceView(window, { bus: value }),
+    setTraceFilterFor: (window: number, value: FilterNode) =>
+      updateTraceView(window, { filter: value }),
+    setTraceColumnsFor: (window: number, value: TraceColumnPrefs) =>
+      updateTraceView(window, { columns: value }),
     traceJump,
     setTraceJump,
     traceRows,
@@ -3576,9 +3692,8 @@ export function App() {
     openExport,
     canControl,
     run,
-    setBus,
-    setQuery,
-    setTraceFilter,
+    showMessageInTrace,
+    showInTrace,
     filterLibrary,
     setFilterLibrary,
     traceAtTop,
@@ -3599,16 +3714,21 @@ export function App() {
     addExplorerChart,
     addExplorerValues,
     setExplorerOpen,
-    mainMessages,
-    messageQuery,
-    setMessageQuery,
-    messageFilter,
-    setMessageFilter,
+    messageQueryFor: (window: number) => messageViewFor(window).query,
+    messageBusFor: (window: number) => messageViewFor(window).bus,
+    messageFilterFor: (window: number) => messageViewFor(window).filter,
+    messageColumnsFor: (window: number) => messageViewFor(window).columns,
+    setMessageQueryFor: (window: number, value: string) =>
+      updateMessageView(window, { query: value }),
+    setMessageBusFor: (window: number, value: string) =>
+      updateMessageView(window, { bus: value }),
+    setMessageFilterFor: (window: number, value: FilterNode) =>
+      updateMessageView(window, { filter: value }),
+    setMessageColumnsFor: (window: number, value: unknown) =>
+      updateMessageView(window, { columns: value }),
     showToast,
     allMessagesExpanded,
     setAllMessagesExpanded,
-    messageColumns,
-    setMessageColumns,
     chartPalette,
     latest,
     signalsQuery,
@@ -3693,7 +3813,6 @@ export function App() {
     setWriteKind,
     writeQuery,
     setWriteQuery,
-    revealPanel,
     panelInstances,
     setFocusedSlot,
     dropCatalogSignal,
@@ -5409,13 +5528,47 @@ export function App() {
                 return next;
               });
             } else if (kind === "trace") {
-              setTraceInstances((old) =>
-                old.filter((entry) => entry.id !== id),
+              const remaining = traceInstances.filter(
+                (entry) => entry.id !== id,
               );
+              if (id === firstTraceId && remaining.length > 0) {
+                const heir = remaining[0].id;
+                const view = extraTraceViews[heir] ?? traceViewFor(id);
+                setQuery(view.query);
+                setTraceBus(view.bus);
+                setTraceFilter(view.filter);
+                setTraceColumns(view.columns as TraceColumnPrefs);
+              }
+              setTraceInstances(remaining);
+              setExtraTraceViews((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (id === firstTraceId && remaining.length > 0) {
+                  delete next[remaining[0].id];
+                }
+                return next;
+              });
             } else if (kind === "messages") {
-              setMessageInstances((old) =>
-                old.filter((entry) => entry.id !== id),
+              const remaining = messageInstances.filter(
+                (entry) => entry.id !== id,
               );
+              if (id === firstMessageId && remaining.length > 0) {
+                const heir = remaining[0].id;
+                const view = extraMessageViews[heir] ?? messageViewFor(id);
+                setMessageQuery(view.query);
+                setMessageBus(view.bus);
+                setMessageFilter(view.filter);
+                setMessageColumns(view.columns);
+              }
+              setMessageInstances(remaining);
+              setExtraMessageViews((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (id === firstMessageId && remaining.length > 0) {
+                  delete next[remaining[0].id];
+                }
+                return next;
+              });
             } else {
               void run({
                 type:
