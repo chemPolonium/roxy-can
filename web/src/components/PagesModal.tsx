@@ -210,47 +210,53 @@ export function PagesModal({
       out.push({ group: "Measurement Setup", rows: setupRows });
     }
 
-    for (const group of ["Live", "Stream", "Analysis"] as const) {
-      const groupRows: Row[] = [];
-      for (const panel of PANELS.filter((entry) => entry.group === group)) {
-        if (
-          panel.id === "values" ||
-          panel.id === "state" ||
-          panel.id === "trace" ||
-          panel.id === "messages" ||
-          panel.id === "signals"
-        ) {
-          const managed = instances.filter((entry) => entry.kind === panel.id);
-          for (const entry of managed) {
-            groupRows.push({
-              key: panelRef(panel.id, entry.id),
-              kind: panel.id,
-              id: entry.id,
-              name: entry.name,
-              count: entry.count,
-              managed: true,
-            });
-          }
-          continue;
+    const streamRows: Row[] = [];
+    const analysisRows: Row[] = [];
+    for (const panel of PANELS) {
+      if (
+        panel.id === "values" ||
+        panel.id === "state" ||
+        panel.id === "trace" ||
+        panel.id === "messages" ||
+        panel.id === "signals"
+      ) {
+        for (const entry of instances.filter(
+          (candidate) => candidate.kind === panel.id,
+        )) {
+          streamRows.push({
+            key: panelRef(panel.id, entry.id),
+            kind: panel.id,
+            id: entry.id,
+            name: entry.name,
+            count: entry.count,
+            managed: true,
+          });
         }
-        groupRows.push({
-          key: panel.id,
-          kind: panel.id,
-          id: 0,
-          name: panel.label,
-          managed: false,
-        });
+        continue;
       }
-      const filtered = needle
-        ? groupRows.filter(
+      analysisRows.push({
+        key: panel.id,
+        kind: panel.id,
+        id: 0,
+        name: panel.label,
+        managed: false,
+      });
+    }
+    const filterRows = (rows: Row[]) =>
+      needle
+        ? rows.filter(
             (row) =>
               row.name.toLowerCase().includes(needle) ||
-              panelLabel(panelRefKind(row.key))
-                .toLowerCase()
-                .includes(needle),
+              panelLabel(panelRefKind(row.key)).toLowerCase().includes(needle),
           )
-        : groupRows;
-      if (filtered.length > 0) out.push({ group, rows: filtered });
+        : rows;
+    const filteredStream = filterRows(streamRows);
+    const filteredAnalysis = filterRows(analysisRows);
+    if (filteredStream.length > 0) {
+      out.push({ group: "Stream", rows: filteredStream });
+    }
+    if (filteredAnalysis.length > 0) {
+      out.push({ group: "Analysis", rows: filteredAnalysis });
     }
     return out;
   }, [
@@ -462,9 +468,6 @@ export function PagesModal({
               <section key={group.group} class="pages-group">
                 <div class="pages-group-head">{group.group}</div>
                 {group.rows.map((row) => renderRow(row, 0))}
-                {(group.group === "Live" && group.rows.length === 0) && (
-                  <div class="pages-empty">No instances.</div>
-                )}
               </section>
             ))}
           </div>

@@ -471,6 +471,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       dock={dock}
       slot={slot}
       panel={panel}
+      instances={panelInstances}
       onPick={(next) => slotPick(slot, next)}
       onMove={(to) => slotMove(slot, to)}
     />

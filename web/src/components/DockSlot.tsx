@@ -8,6 +8,7 @@ import {
   panelRef,
   panelRefKind,
   type DockState,
+  type PanelId,
 } from "../dockLayout";
 import type { Theme } from "../theme";
 
@@ -211,6 +212,55 @@ export function SlotMenu({
   const slots = dock.panels[dock.layout];
   const activeKind = panelRefKind(panel);
   const activeRef = slots[slot];
+  const streamEntries = (["trace", "messages", "signals", "values", "state"] as PanelId[]).flatMap(
+    (kind) =>
+      instances
+        .filter((entry) => entry.kind === kind)
+        .map((entry) => ({
+          key: panelRef(kind, entry.id),
+          kind,
+          name: entry.name,
+        })),
+  );
+  const analysisEntries = PANELS.filter(
+    (entry) => !instances.some((instance) => instance.kind === entry.id),
+  ).map((entry) => ({ key: entry.id, kind: entry.id, name: entry.label }));
+  const renderEntry = (
+    entry: { key: string; kind: PanelId; name: string },
+    close: () => void,
+  ) => {
+    const firstId = instances.find(
+      (candidate) => candidate.kind === entry.kind,
+    )?.id;
+    const active =
+      entry.key === activeRef ||
+      (activeRef === entry.kind &&
+        firstId !== undefined &&
+        entry.key === panelRef(entry.kind, firstId));
+    const usedAt = slots.findIndex(
+      (slotRef) => panelRefKind(slotRef) === entry.kind,
+    );
+    return (
+      <button
+        type="button"
+        key={entry.key}
+        class={active ? "on" : ""}
+        aria-pressed={active}
+        title={`Show ${entry.name}`}
+        onClick={() => {
+          onPick(entry.key);
+          close();
+        }}
+      >
+        <span class="slot-menu-check">{active ? <CheckIcon /> : null}</span>
+        <span class="slot-menu-icon" aria-hidden="true">
+          <PanelIcon panel={entry.key} />
+        </span>
+        <span class="slot-menu-label">{entry.name}</span>
+        {usedAt >= 0 && !active && <em>{info.slotLabels[usedAt]}</em>}
+      </button>
+    );
+  };
   return (
     <MenuButton
       className="slot-menu-wrap"
@@ -233,76 +283,14 @@ export function SlotMenu({
     >
       {(close) => (
         <>
-          {instances.length > 0 && (
-            <div>
-              <div class="app-menu-group">Instances</div>
-              {instances.map((entry) => {
-                const key = panelRef(entry.kind, entry.id);
-                const firstId = instances.find(
-                  (candidate) => candidate.kind === entry.kind,
-                )?.id;
-                const active =
-                  key === activeRef ||
-                  (activeRef === entry.kind && entry.id === firstId);
-                return (
-                  <button
-                    type="button"
-                    key={key}
-                    class={active ? "on" : ""}
-                    aria-pressed={active}
-                    title={`Show ${entry.name}`}
-                    onClick={() => {
-                      onPick(key);
-                      close();
-                    }}
-                  >
-                    <span class="slot-menu-check">
-                      {active ? <CheckIcon /> : null}
-                    </span>
-                    <span class="slot-menu-icon" aria-hidden="true">
-                      <PanelIcon panel={key} />
-                    </span>
-                    <span class="slot-menu-label">{entry.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {(["Stream", "Live", "Analysis"] as const).map((group) => (
-            <div key={group}>
-              <div class="app-menu-group">{group}</div>
-              {PANELS.filter((entry) => entry.group === group).map((entry) => {
-                const usedAt = slots.findIndex(
-                  (slotRef) => panelRefKind(slotRef) === entry.id,
-                );
-                const active = entry.id === activeKind;
-                return (
-                  <button
-                    type="button"
-                    key={entry.id}
-                    class={active ? "on" : ""}
-                    aria-pressed={active}
-                    title={entry.hint}
-                    onClick={() => {
-                      onPick(entry.id);
-                      close();
-                    }}
-                  >
-                    <span class="slot-menu-check">
-                      {active ? <CheckIcon /> : null}
-                    </span>
-                    <span class="slot-menu-icon" aria-hidden="true">
-                      <PanelIcon panel={entry.id} />
-                    </span>
-                    <span class="slot-menu-label">{entry.label}</span>
-                    {usedAt >= 0 && !active && (
-                      <em>{info.slotLabels[usedAt]}</em>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          <div>
+            <div class="app-menu-group">Stream</div>
+            {streamEntries.map((entry) => renderEntry(entry, close))}
+          </div>
+          <div>
+            <div class="app-menu-group">Analysis</div>
+            {analysisEntries.map((entry) => renderEntry(entry, close))}
+          </div>
           {slots.length > 1 && (
             <>
               <div class="app-menu-sep" />
