@@ -206,6 +206,9 @@ export interface PanelRenderContext {
   visibleValueRowsFor: (window: number) => ValueRow[];
   valuesColumnsFor: (window: number) => number;
   valuesEnabledFor: (window: number) => boolean;
+  signalsEnabledFor: () => boolean;
+  traceEnabledFor: () => boolean;
+  messagesEnabledFor: () => boolean;
   setValuesQuery: (value: StateUpdater<string>) => void;
   setValuesFilter: (value: StateUpdater<FilterNode>) => void;
   openValuesPicker: (window?: number) => void;
@@ -364,6 +367,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     visibleValueRowsFor,
     valuesColumnsFor,
     valuesEnabledFor,
+    signalsEnabledFor,
+    traceEnabledFor,
+    messagesEnabledFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -580,7 +586,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         }
         trailing={slotMax(slot)}
         onQuery={setQuery}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          !traceEnabledFor() ? (
+            <div class="pages-empty">
+              Disconnected. Reconnect Trace in Layout → Pages → Filters, or
+              choose another input filter.
+            </div>
+          ) : state && state.buses.length === 0 ? (
+            emptyWorkspace
+          ) : undefined
+        }
         onChartCursor={placeChartCursor}
         onSetChartCursor={setChartCursorAt}
         onAddToChart={(frame) => void addFrameSignals(frame, "chart")}
@@ -720,11 +735,20 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       })}
       <MessageTable
         key={state?.log ?? state?.projectPath ?? "untitled"}
-        rows={mainMessages}
+        rows={messagesEnabledFor() ? mainMessages : []}
         filtered={messageQuery.trim() !== "" || filterActive(messageFilter)}
         columnWidths={messageColumns}
         onColumnWidthsChange={setMessageColumns}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          !messagesEnabledFor() ? (
+            <div class="pages-empty">
+              Disconnected. Reconnect Messages in Layout → Pages → Filters, or
+              choose another input filter.
+            </div>
+          ) : state && state.buses.length === 0 ? (
+            emptyWorkspace
+          ) : undefined
+        }
         onExpand={(key, on) =>
           void run({ type: "set_message_expanded", key, on })
         }
@@ -886,7 +910,14 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           ),
         })}
         <div class="signal-stack">
-          {state && state.buses.length === 0 ? (
+          {!signalsEnabledFor() ? (
+            <div class="values-host">
+              <div class="pages-empty">
+                Disconnected. Reconnect this page in Layout → Pages → Filters,
+                or choose another input filter.
+              </div>
+            </div>
+          ) : state && state.buses.length === 0 ? (
             emptyWorkspace
           ) : (
             <SignalChart

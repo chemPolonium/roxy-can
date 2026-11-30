@@ -36,16 +36,22 @@ interface Props {
   onDeleteFilter: (id: string) => void;
   onAssignFilter: (recorder: number, filterId: string | null) => void;
   onAssignWindowFilter: (
-    kind: "values" | "state",
+    kind: FilterableKind,
     id: number,
     filterId: string | null,
   ) => void;
   onSetWindowEnabled: (
-    kind: "values" | "state",
+    kind: FilterableKind,
     id: number,
     enabled: boolean,
   ) => void;
   onClose: () => void;
+}
+
+type FilterableKind = "values" | "state" | "signals" | "trace" | "messages";
+
+function isFilterableKind(kind: string): kind is FilterableKind {
+  return ["values", "state", "signals", "trace", "messages"].includes(kind);
 }
 
 interface Row {
@@ -225,6 +231,13 @@ export function PagesModal({
     : 0;
   const managed =
     selectedRef?.kind === "values" || selectedRef?.kind === "state";
+  const filterKind =
+    selectedRow && isFilterableKind(selectedRow.kind)
+      ? selectedRow.kind
+      : null;
+  const filterable =
+    !!filterKind && !selectedRecorder && !selectedFilter;
+  const filterKey = selectedRow ? `${selectedRow.kind}:${selectedRow.id}` : "";
   const sameKind = instances.filter((entry) => entry.kind === selectedRef?.kind);
 
   useEffect(() => {
@@ -456,7 +469,7 @@ export function PagesModal({
                           (entry) =>
                             entry.kind === kind && entry.id === Number(id),
                         );
-                        return instance?.name ?? key;
+                        return instance?.name ?? panelLabel(panelRefKind(kind));
                       }),
                     ].join(", ")}
                   </p>
@@ -635,19 +648,15 @@ export function PagesModal({
                     />
                   </label>
                 )}
-                {managed && selectedInstance && (
+                {filterable && filterKind && (
                   <label class="pages-field">
                     <span>Input filter</span>
                     <select
-                      value={
-                        windowFilters[
-                          `${selectedInstance.kind}:${selectedInstance.id}`
-                        ] ?? ""
-                      }
+                      value={windowFilters[filterKey] ?? ""}
                       onChange={(event) =>
                         onAssignWindowFilter(
-                          selectedInstance.kind,
-                          selectedInstance.id,
+                          filterKind,
+                          selectedRow.id,
                           (event.target as HTMLSelectElement).value || null,
                         )
                       }
@@ -680,29 +689,19 @@ export function PagesModal({
                   >
                     Show in focused slot
                   </button>
-                  {managed && selectedInstance && (
+                  {filterable && filterKind && (
                     <button
                       type="button"
-                      class={
-                        windowEnabled[
-                          `${selectedInstance.kind}:${selectedInstance.id}`
-                        ] === false
-                          ? "danger"
-                          : ""
-                      }
+                      class={windowEnabled[filterKey] === false ? "danger" : ""}
                       onClick={() =>
                         onSetWindowEnabled(
-                          selectedInstance.kind,
-                          selectedInstance.id,
-                          windowEnabled[
-                            `${selectedInstance.kind}:${selectedInstance.id}`
-                          ] === false,
+                          filterKind,
+                          selectedRow.id,
+                          windowEnabled[filterKey] === false,
                         )
                       }
                     >
-                      {windowEnabled[
-                        `${selectedInstance.kind}:${selectedInstance.id}`
-                      ] === false
+                      {windowEnabled[filterKey] === false
                         ? "Connect"
                         : "Disconnect"}
                     </button>

@@ -24,6 +24,8 @@ import {
 import { triggerDownload } from "./download";
 import { filterSignalRows } from "./signalRows";
 import { measurementFilterMatches } from "./measurementFilter";
+
+type FilterableKind = "values" | "state" | "signals" | "trace" | "messages";
 import {
   emptySignalFilter,
   matchesSignalFilter,
@@ -1687,20 +1689,20 @@ export function App() {
       .filter(([, assigned]) => assigned === filterId)
       .map(([id]) => Number(id));
 
-  const windowFilterKey = (kind: "values" | "state", id: number) =>
+  const windowFilterKey = (kind: FilterableKind, id: number) =>
     `${kind}:${id}`;
-  const filterForWindow = (kind: "values" | "state", id: number) => {
+  const filterForWindow = (kind: FilterableKind, id: number) => {
     const filterId = windowFilters[windowFilterKey(kind, id)];
     return filterId
       ? measurementFilters.find((filter) => filter.id === filterId)
       : undefined;
   };
-  const windowConnected = (kind: "values" | "state", id: number) => {
+  const windowConnected = (kind: FilterableKind, id: number) => {
     if (windowEnabled[windowFilterKey(kind, id)] === false) return false;
     return filterForWindow(kind, id)?.enabled !== false;
   };
   const assignWindowFilter = (
-    kind: "values" | "state",
+    kind: FilterableKind,
     id: number,
     filterId: string | null,
   ) => {
@@ -1713,7 +1715,7 @@ export function App() {
     });
   };
   const setWindowConnected = (
-    kind: "values" | "state",
+    kind: FilterableKind,
     id: number,
     enabled: boolean,
   ) => {
@@ -2414,6 +2416,8 @@ export function App() {
     });
 
   const mainMessages = useMemo(() => {
+    if (!windowConnected("messages", 0)) return [];
+    const filter = filterForWindow("messages", 0);
     const rows = state?.messages ?? [];
     const selected = bus;
     const visible =
@@ -2423,13 +2427,29 @@ export function App() {
     const needle = messageQuery.trim().toLowerCase();
     return visible.filter(
       (row) =>
+        (!filter ||
+          !filter.text.trim() ||
+          measurementFilterMatches(filter.text, {
+            kind: row.kind,
+            ch: row.bus,
+            id: row.id,
+            ext: row.extended,
+          })) &&
         matchesMessageFilter(messageFilter, row) &&
         (!needle ||
           row.name.toLowerCase().includes(needle) ||
           row.addr.toLowerCase().includes(needle) ||
           row.busName.toLowerCase().includes(needle)),
     );
-  }, [state?.messages, messageQuery, messageFilter, bus]);
+  }, [
+    state?.messages,
+    messageQuery,
+    messageFilter,
+    bus,
+    windowFilters,
+    windowEnabled,
+    measurementFilters,
+  ]);
 
   const writeRows = useMemo(() => {
     const rows = state?.write ?? [];
@@ -2453,19 +2473,49 @@ export function App() {
   }, [state?.stats, panelQuery, statsFilter]);
 
   const tracePredicate = useMemo(() => traceQueryPredicate(query), [query]);
-  const visibleRows = useMemo(
-    () =>
-      traceRows.filter(
-        (frame) =>
-          (bus === "all" || frame.busName === bus) &&
-          matchesTraceFilter(traceFilter, frame) &&
-          tracePredicate(frame),
-      ),
-    [traceRows, tracePredicate, bus, traceFilter],
-  );
+  const visibleRows = useMemo(() => {
+    if (!windowConnected("trace", 0)) return [];
+    const filter = filterForWindow("trace", 0);
+    return traceRows.filter(
+      (frame) =>
+        (bus === "all" || frame.busName === bus) &&
+        (!filter ||
+          !filter.text.trim() ||
+          measurementFilterMatches(filter.text, {
+            kind: frame.kind,
+            ch: frame.bus,
+            id: frame.id,
+            ext: frame.extended,
+          })) &&
+        matchesTraceFilter(traceFilter, frame) &&
+        tracePredicate(frame),
+    );
+  }, [
+    traceRows,
+    tracePredicate,
+    bus,
+    traceFilter,
+    windowFilters,
+    windowEnabled,
+    measurementFilters,
+  ]);
   const traceFilterKey = useMemo(
-    () => JSON.stringify([query, bus, traceFilter]),
-    [query, bus, traceFilter],
+    () =>
+      JSON.stringify([
+        query,
+        bus,
+        traceFilter,
+        filterForWindow("trace", 0)?.text ?? "",
+        windowConnected("trace", 0),
+      ]),
+    [
+      query,
+      bus,
+      traceFilter,
+      windowFilters,
+      windowEnabled,
+      measurementFilters,
+    ],
   );
 
   const canControl = Boolean(state) && online && !busy;
@@ -2656,7 +2706,23 @@ export function App() {
   );
   const signalRows = (series: SignalSeries[]) => {
     const needle = signalsQuery.trim().toLowerCase();
+    const filter = filterForWindow("signals", 0);
+    if (!windowConnected("signals", 0)) return [];
     return series.filter((signal) => {
+      if (filter && filter.text.trim()) {
+        const hit = findCatalogSignal(catalog, signal.key);
+        if (
+          !hit ||
+          !measurementFilterMatches(filter.text, {
+            kind: hit.channel.kind,
+            ch: hit.channel.index,
+            id: hit.message.id,
+            ext: hit.message.extended,
+          })
+        ) {
+          return false;
+        }
+      }
       const meta = signalMeta.get(signal.key);
       const row = {
         name: signal.name,
@@ -2678,11 +2744,29 @@ export function App() {
   };
   const visibleChartSeries = useMemo(
     () => signalRows(chartSeries),
-    [chartSeries, signalsFilter, signalsQuery, signalMeta],
+    [
+      chartSeries,
+      signalsFilter,
+      signalsQuery,
+      signalMeta,
+      catalog,
+      windowFilters,
+      windowEnabled,
+      measurementFilters,
+    ],
   );
   const visibleReadSeries = useMemo(
     () => signalRows(readSeries),
-    [readSeries, signalsFilter, signalsQuery, signalMeta],
+    [
+      readSeries,
+      signalsFilter,
+      signalsQuery,
+      signalMeta,
+      catalog,
+      windowFilters,
+      windowEnabled,
+      measurementFilters,
+    ],
   );
   const cursorSeries = useMemo(
     () => [...visibleChartSeries, ...visibleReadSeries],
@@ -2759,6 +2843,9 @@ export function App() {
   };
   const valuesEnabledFor = (window: number) =>
     windowConnected("values", window);
+  const signalsEnabledFor = () => windowConnected("signals", 0);
+  const traceEnabledFor = () => windowConnected("trace", 0);
+  const messagesEnabledFor = () => windowConnected("messages", 0);
   const valuesColumnsFor = (window: number) =>
     (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
       ?.columns ?? 1;
@@ -3343,6 +3430,9 @@ export function App() {
     visibleValueRowsFor,
     valuesColumnsFor,
     valuesEnabledFor,
+    signalsEnabledFor,
+    traceEnabledFor,
+    messagesEnabledFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
