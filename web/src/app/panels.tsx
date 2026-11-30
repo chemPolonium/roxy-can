@@ -864,25 +864,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 savedFilters={filterLibrary}
                 onSavedFilters={setFilterLibrary}
               />
-              <button
-                type="button"
-                class="mini icon-btn"
-                disabled={charted.length === 0 && readOnly.length === 0}
-                title="Add a time cursor at the middle of the visible data"
-                aria-label="Add cursor"
-                onClick={() =>
-                  addGraphicCursor(
-                    window,
-                    Math.max(
-                      0,
-                      (view.endS ?? (state?.simTimeUs ?? 0) / 1e6) -
-                        view.windowS / 2,
-                    ),
-                  )
-                }
-              >
-                <UiIcon name="cursor" />
-              </button>
               {cursors.length > 0 && (
                 <ArmedClearButton
                   title="Remove all time cursors"
@@ -891,6 +872,14 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                   confirmLabel="Confirm clear cursors"
                   onClear={() => clearGraphicCursors(window)}
                 />
+              )}
+              {cursorA && cursorB && (
+                <span
+                  class="meta cursor-delta"
+                  title="Time between cursors A and B"
+                >
+                  Δt {Math.abs(cursorB.t - cursorA.t).toFixed(3)}s
+                </span>
               )}
               <button
                 type="button"
@@ -905,14 +894,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               >
                 <UiIcon name="layers" />
               </button>
-              {cursorA && cursorB && (
-                <span
-                  class="meta cursor-delta"
-                  title="Time between cursors A and B"
-                >
-                  Δt {Math.abs(cursorB.t - cursorA.t).toFixed(3)}s
-                </span>
-              )}
               <button
                 type="button"
                 class="mini icon-btn"
@@ -940,6 +921,25 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 onClick={() => chartExportRefFor(window).current?.()}
               >
                 <UiIcon name="camera" />
+              </button>
+              <button
+                type="button"
+                class="mini icon-btn"
+                disabled={charted.length === 0 && readOnly.length === 0}
+                title="Add a time cursor at the middle of the visible data"
+                aria-label="Add cursor"
+                onClick={() =>
+                  addGraphicCursor(
+                    window,
+                    Math.max(
+                      0,
+                      (view.endS ?? (state?.simTimeUs ?? 0) / 1e6) -
+                        view.windowS / 2,
+                    ),
+                  )
+                }
+              >
+                <UiIcon name="cursor" />
               </button>
               <button
                 type="button"
