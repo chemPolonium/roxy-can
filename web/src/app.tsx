@@ -3799,7 +3799,6 @@ export function App() {
     setWriteQuery,
     revealPanel,
     panelInstances,
-    onNewPanel,
     setFocusedSlot,
     dropCatalogSignal,
     setDockDrag,

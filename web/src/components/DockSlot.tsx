@@ -197,7 +197,6 @@ interface SlotMenuProps {
   instances?: PanelInstanceInfo[];
   onPick: (panel: string) => void;
   onMove: (to: number) => void;
-  onNew?: (kind: "values" | "state" | "trace" | "messages" | "signals") => void;
 }
 
 export function SlotMenu({
@@ -207,7 +206,6 @@ export function SlotMenu({
   instances = [],
   onPick,
   onMove,
-  onNew,
 }: SlotMenuProps) {
   const info = layoutInfo(dock.layout);
   const slots = dock.panels[dock.layout];
@@ -305,62 +303,6 @@ export function SlotMenu({
               })}
             </div>
           ))}
-          {onNew && (
-            <>
-              <div class="app-menu-sep" />
-              <div class="app-menu-group">New instance</div>
-              <button
-                type="button"
-                onClick={() => {
-                  onNew("values");
-                  close();
-                }}
-              >
-                <span class="slot-menu-check" />
-                <span>New Values</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onNew("state");
-                  close();
-                }}
-              >
-                <span class="slot-menu-check" />
-                <span>New State</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onNew("signals");
-                  close();
-                }}
-              >
-                <span class="slot-menu-check" />
-                <span>New Graphic</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onNew("trace");
-                  close();
-                }}
-              >
-                <span class="slot-menu-check" />
-                <span>New Trace</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onNew("messages");
-                  close();
-                }}
-              >
-                <span class="slot-menu-check" />
-                <span>New Messages</span>
-              </button>
-            </>
-          )}
           {slots.length > 1 && (
             <>
               <div class="app-menu-sep" />
@@ -435,7 +377,6 @@ interface SlotHeaderProps {
   slot: number;
   panel: string;
   instances?: PanelInstanceInfo[];
-  onNew?: (kind: "values" | "state" | "trace" | "messages" | "signals") => void;
   onPick: (panel: string) => void;
   onMove: (to: number) => void;
   onMaximize: () => void;
@@ -455,7 +396,6 @@ export function SlotHeader({
   slot,
   panel,
   instances = [],
-  onNew,
   onPick,
   onMove,
   onMaximize,
@@ -473,7 +413,6 @@ export function SlotHeader({
         slot={slot}
         panel={panel}
         instances={instances}
-        onNew={onNew}
         onPick={onPick}
         onMove={onMove}
       />

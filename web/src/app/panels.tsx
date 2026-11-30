@@ -261,9 +261,6 @@ export interface PanelRenderContext {
   setWriteQuery: (value: StateUpdater<string>) => void;
   revealPanel: (panel: PanelId, preferredSlot?: number) => void;
   panelInstances: PanelInstanceInfo[];
-  onNewPanel: (
-    kind: "values" | "state" | "trace" | "messages" | "signals",
-  ) => void;
   setFocusedSlot: (value: StateUpdater<number>) => void;
   dropCatalogSignal: (event: DragEvent, target: string) => void;
   setDockDrag: (value: StateUpdater<DockDrag>) => void;
@@ -427,7 +424,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setWriteQuery,
     revealPanel,
     panelInstances,
-    onNewPanel,
     setFocusedSlot,
     dropCatalogSignal,
     setDockDrag,
@@ -503,7 +499,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       slot={slot}
       panel={panel}
       instances={panelInstances}
-      onNew={onNewPanel}
       onPick={(next) => slotPick(slot, next)}
       onMove={(to) => slotMove(slot, to)}
       onMaximize={() => toggleSlotMaximize(slot)}
