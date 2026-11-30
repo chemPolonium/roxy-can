@@ -15,7 +15,7 @@
 按优先级推进，先修流程缺陷，再补能力：
 
 1. **剩下的错误提示审计**：观测页与 Triggers/Recorder 的禁用原因已补；Panel 动作、剪贴板、导入解析等仍只靠 toast 的失败还要就近展示。
-2. **空状态统一**：每个空面板都给下一步（打开工程 / 导入 ARXML / 先 Start / 先选信号）。
+2. **剩余空状态统一**：Trace/Messages/Values/State 已带 Start / Browse recordings / Add signals 动作；Rate、Bus load、Spec、SOME/IP 等仍只有提示文案。
 3. **术语与死代码清理**：界面和文档统一 Values 行布局，删除旧 Monitor/Data、Tile/Row 说法和不再使用的样式。
 
 ## 硬件与台架

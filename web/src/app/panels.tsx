@@ -33,6 +33,7 @@ import { BusStatsPanel } from "../components/BusStatsPanel";
 import { CursorAnalysis } from "../components/CursorAnalysis";
 import { ColumnsMenu } from "../components/ColumnsMenu";
 import { DbcExplorer } from "../components/DbcExplorer";
+import { EmptyState } from "../components/EmptyState";
 import { ValuesPanel } from "../components/ValuesPanel";
 import { MessageTable } from "../components/MessageTable";
 import { PanelFilterInput } from "../components/PanelFilterInput";
@@ -127,6 +128,7 @@ export interface PanelRenderContext {
   explorerOpen: boolean;
   openExplorer: () => void;
   openExport: (kind: string) => void;
+  openReplay: () => void;
   canControl: boolean;
   run: (command: Command) => Promise<boolean>;
   showMessageInTrace: (message: Message) => void;
@@ -307,6 +309,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     explorerOpen,
     openExplorer,
     openExport,
+    openReplay,
     canControl,
     run,
     showMessageInTrace,
@@ -513,6 +516,45 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     />
   );
 
+  const trafficEmpty = (title: string) => (
+    <EmptyState
+      title={title}
+      hint={
+        measuring
+          ? "Measurement is running; traffic will appear here."
+          : "Start a measurement or choose a recording to inspect."
+      }
+      actions={
+        <>
+          {!measuring && canControl && (
+            <button
+              type="button"
+              class="mini primary"
+              onClick={() => void run({ type: "start" })}
+            >
+              Start measurement
+            </button>
+          )}
+          <button type="button" class="mini" onClick={openReplay}>
+            Browse recordings…
+          </button>
+        </>
+      }
+    />
+  );
+
+  const addSignalsEmpty = (title: string, onAdd: () => void) => (
+    <EmptyState
+      title={title}
+      hint="Pick a signal to follow its live value."
+      actions={
+        <button type="button" class="mini primary" onClick={onAdd}>
+          Add signals
+        </button>
+      }
+    />
+  );
+
   const renderTracePanel = (slot: number, window: number) => {
     const rows = visibleRowsFor(window);
     const query = traceQueryFor(window);
@@ -631,6 +673,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </div>
           ) : state && state.buses.length === 0 ? (
             emptyWorkspace
+          ) : rows.length === 0 &&
+            !(
+              traceQueryFor(window).trim() ||
+              traceBusFor(window) !== "all" ||
+              filterActive(traceFilterFor(window))
+            ) ? (
+            trafficEmpty("No frames yet")
           ) : undefined
         }
         onChartCursor={placeChartCursor}
@@ -804,6 +853,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </div>
           ) : state && state.buses.length === 0 ? (
             emptyWorkspace
+          ) : messages.length === 0 &&
+            !(
+              messageQueryFor(window).trim() ||
+              messageBusFor(window) !== "all" ||
+              filterActive(messageFilterFor(window))
+            ) ? (
+            trafficEmpty("No messages yet")
           ) : undefined
         }
         onExpand={(key, on) =>
@@ -1138,7 +1194,17 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       {valuesEnabledFor(window) && <ValuesPanel
         rows={visibleValueRowsFor(window)}
         filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          state && state.buses.length === 0
+            ? emptyWorkspace
+            : visibleValueRowsFor(window).length === 0 &&
+                valuesQuery.trim() === "" &&
+                !filterActive(valuesFilter)
+              ? addSignalsEmpty("No signals yet", () =>
+                  openValuesPicker(window),
+                )
+              : undefined
+        }
         columns={valuesColumnsFor(window)}
         theme={theme}
         onMoveRow={(key, to) =>
@@ -1244,7 +1310,17 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       {stateEnabledFor(window) && <StatePanel
         rows={visibleStateRowsFor(window)}
         filtered={stateQuery.trim() !== "" || filterActive(stateFilter)}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          state && state.buses.length === 0
+            ? emptyWorkspace
+            : visibleStateRowsFor(window).length === 0 &&
+                stateQuery.trim() === "" &&
+                !filterActive(stateFilter)
+              ? addSignalsEmpty("No signals yet", () =>
+                  openStatePicker(window),
+                )
+              : undefined
+        }
         windowS={stateWindowSFor(window)}
         theme={theme}
         onWindow={(seconds) =>
