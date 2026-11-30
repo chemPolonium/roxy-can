@@ -1391,7 +1391,10 @@ enum WebCommand {
     DeleteBandSet {
         id: String,
     },
-    AddMonitor {
+    AddValue {
+        /// Values window index; omitted means the first window.
+        #[serde(default)]
+        window: usize,
         kind: String,
         ch: u8,
         id: u32,
@@ -1399,7 +1402,9 @@ enum WebCommand {
         frame: Option<String>,
         name: String,
     },
-    RemoveMonitor {
+    RemoveValue {
+        #[serde(default)]
+        window: usize,
         kind: String,
         ch: u8,
         id: u32,
@@ -1407,50 +1412,47 @@ enum WebCommand {
         frame: Option<String>,
         name: String,
     },
-    ClearMonitor,
-    /// Edit one Monitor row: decimals and optional value bands. `key` is the
+    ClearValues {
+        #[serde(default)]
+        window: usize,
+    },
+    /// Edit one Values row: decimals, bands, layout and bar. `key` is the
     /// canonical `sig:` key; omitted fields keep their current value.
-    ConfigureMonitor {
+    ConfigureValue {
+        #[serde(default)]
+        window: usize,
         key: String,
         digits: Option<usize>,
         bands: Option<Vec<crate::band::Band>>,
         #[serde(default)]
         band_set_id: Option<String>,
+        /// `tile` or `row`.
+        layout: Option<String>,
+        /// `none`, `range` or `bands`.
+        bar: Option<String>,
     },
-    /// One or two Monitor rows per line.
-    SetMonitorColumns {
+    /// One or two tile columns per Values window.
+    SetValuesColumns {
+        #[serde(default)]
+        window: usize,
         columns: u8,
     },
-    /// Reorder Monitor rows: the `sig:` key moves to slot `to` (index in the
-    /// post-removal list, clamped by the core).
-    MoveMonitorRow {
+    /// Switch every row in a Values window to `tile` or `row`.
+    SetValuesLayout {
+        #[serde(default)]
+        window: usize,
+        layout: String,
+    },
+    /// Reorder Values rows: the `sig:` key moves to slot `to`.
+    MoveValueRow {
+        #[serde(default)]
+        window: usize,
         key: String,
         to: usize,
     },
-    AddData {
-        kind: String,
-        ch: u8,
-        id: u32,
-        ext: bool,
-        frame: Option<String>,
-        name: String,
-    },
-    RemoveData {
-        kind: String,
-        ch: u8,
-        id: u32,
-        ext: bool,
-        frame: Option<String>,
-        name: String,
-    },
-    ClearData,
-    /// Reorder the first Data window's rows, same semantics as the Monitor
-    /// move.
-    MoveDataRow {
-        key: String,
-        to: usize,
-    },
-    SetDataVisible {
+    SetValueVisible {
+        #[serde(default)]
+        window: usize,
         kind: String,
         ch: u8,
         id: u32,

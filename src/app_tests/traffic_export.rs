@@ -11,10 +11,14 @@ fn csv_exports_match_window_state() {
         visible: true,
         y_mode: YMode::Auto,
     });
-    app.data_windows[0].signals.push(GfxSignal {
+    if app.values_windows.is_empty() {
+        app.new_values_window();
+    }
+    app.values_windows[0].rows.push(crate::app::ValueRow {
         key: key.clone(),
         visible: true,
-        y_mode: YMode::Auto,
+        label: key.name().to_string(),
+        ..Default::default()
     });
     for tx in &mut app.tx_list {
         tx.active = true;
@@ -43,7 +47,7 @@ fn csv_exports_match_window_state() {
     assert!(g.contains(key.name()), "graphics history names the signal");
 
     let data = dir.join("roxy_data_test.csv");
-    app.export_data_csv(0, &data.to_string_lossy());
+    app.export_values_csv(0, &data.to_string_lossy());
     let d = std::fs::read_to_string(&data).unwrap();
     assert!(d.contains(key.name()), "data snapshot names the signal");
 
@@ -1137,7 +1141,7 @@ fn new_project_starts_completely_empty() {
     assert!(app.msg_windows.is_empty());
     assert!(app.stats_windows.is_empty());
     assert!(app.graphics.is_empty());
-    assert!(app.data_windows.is_empty());
+    assert!(app.values_windows.is_empty());
     assert!(app.tx_list.is_empty());
     assert!(app.project_path.is_none());
     assert!(!app.is_dirty(), "a fresh project has nothing to save");

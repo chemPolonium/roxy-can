@@ -34,7 +34,7 @@ export function DbcExplorer({
   charted,
   watched,
   onAddChart,
-  onAddMonitor,
+  onAddValues,
   onClose,
 }: {
   catalog: Catalog | null;
@@ -47,7 +47,7 @@ export function DbcExplorer({
     message: CatalogMessage,
     signal: CatalogSignal,
   ) => void;
-  onAddMonitor: (
+  onAddValues: (
     channel: CatalogChannel,
     message: CatalogMessage,
     signal: CatalogSignal,
@@ -147,7 +147,7 @@ export function DbcExplorer({
             type="button"
             class={`mini ${usedOnly ? "on" : ""}`}
             aria-pressed={usedOnly}
-            title="Show only signals already on the chart or in Monitor"
+            title="Show only signals already on the chart or in Values"
             onClick={() => setUsedOnly((old) => !old)}
           >
             In use only
@@ -176,7 +176,7 @@ export function DbcExplorer({
               </strong>
               <span>
                 {usedOnly
-                  ? "Add a signal to the chart or Monitor first."
+                  ? "Add a signal to the chart or Values first."
                   : query
                     ? "Try a different bus, message or signal name."
                     : "Load a description file into the project first."}
@@ -225,13 +225,13 @@ export function DbcExplorer({
                       {open &&
                         signals.map((signal) => {
                       const onChart = charted.has(signal.key);
-                      const onMonitor = watched.has(signal.key);
+                      const inValues = watched.has(signal.key);
                       return (
                         <div
                           class="dbc-signal"
                           key={signal.key}
                           draggable
-                          title="Drag to the chart, Monitor or Data tab"
+                          title="Drag to the chart or Values tab"
                           onDragStart={(event) => {
                             event.dataTransfer?.setData(
                               "application/x-roxy-signal",
@@ -271,17 +271,17 @@ export function DbcExplorer({
                           <button
                             type="button"
                             class="mini"
-                            disabled={onMonitor}
+                            disabled={inValues}
                             title={
-                              onMonitor
-                                ? "Already in Monitor"
-                                : "Add to Monitor"
+                              inValues
+                                ? "Already in Values"
+                                : "Add to Values"
                             }
                             onClick={() =>
-                              onAddMonitor(channel, message, signal)
+                              onAddValues(channel, message, signal)
                             }
                           >
-                            {onMonitor ? "Watched" : "+ Mon"}
+                            {inValues ? "In Values" : "+ Values"}
                           </button>
                         </div>
                       );

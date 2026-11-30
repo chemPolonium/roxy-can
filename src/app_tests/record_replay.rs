@@ -2412,19 +2412,20 @@ fn fast_generator_does_not_swallow_button_samples() {
 #[test]
 fn clearing_an_observer_keeps_a_chart_owned_subscription() {
     let mut app = App::headless();
+    app.new_values_window();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
     app.subscribe_signal(key.clone());
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), true);
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
     app.set_session_chart_keep([key.clone()]);
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), false);
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
     assert!(
         app.subs.contains_key(&key),
         "the chart still owns the subscription"
     );
 
     app.set_session_chart_keep(Vec::<SigKey>::new());
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), true);
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), false);
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
     assert!(
         !app.subs.contains_key(&key),
         "no chart lane and no observer left: prune unsubscribes"
@@ -2443,9 +2444,10 @@ fn removing_a_derived_observer_row_keeps_its_lane_subscribed() {
         ..Default::default()
     }]);
     let key = SigKey::derived("d", "Sum");
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), true);
+    app.new_values_window();
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
     app.set_session_chart_keep(Vec::<SigKey>::new());
-    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), false);
+    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
     assert!(
         app.subs.contains_key(&key),
         "the definition keeps the lane subscribed"
@@ -2525,26 +2527,20 @@ fn renaming_a_derived_channel_remaps_observer_keys() {
     app.set_derived_defs(vec![def("Old")]);
     let old = SigKey::derived("d", "Old");
     let new = SigKey::derived("d", "New");
+    app.new_values_window();
     for target in [
-        crate::workspace::PopupTarget::Monitor,
-        crate::workspace::PopupTarget::Data(0),
+        crate::workspace::PopupTarget::Values(0),
         crate::workspace::PopupTarget::State(0),
     ] {
         app.set_win_signal(target, old.clone(), true);
     }
     app.set_derived_defs(vec![def("New")]);
     assert!(
-        app.monitor_view
+        app.values_windows[0]
             .rows
             .iter()
             .any(|row| row.key == new && row.label == "New"),
-        "Monitor row and label follow the definition"
-    );
-    assert!(
-        app.data_windows[0]
-            .signals
-            .iter()
-            .any(|signal| signal.key == new)
+        "Values row and label follow the definition"
     );
     assert!(
         app.state_trackers[0]

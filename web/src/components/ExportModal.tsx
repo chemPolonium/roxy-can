@@ -23,7 +23,7 @@ const KINDS: [string, string, string][] = [
   ["trace", "Trace (ASC / PCAP)", ".asc"],
   ["messages", "Messages (CSV)", ".csv"],
   ["stats", "Statistics (CSV)", ".csv"],
-  ["data", "Data (CSV)", ".csv"],
+  ["values", "Values (CSV)", ".csv"],
   ["state", "State (CSV)", ".csv"],
   ["graphics", "Signals chart (long CSV)", ".csv"],
   ["signals", "Signals (aligned CSV)", ".csv"],

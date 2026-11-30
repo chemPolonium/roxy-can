@@ -716,128 +716,144 @@ mod tests {
         );
     }
 
-    /// Monitor rows carry their canonical key so the web can address them
+    /// Values rows carry their canonical key so the web can address them
     /// for row reordering.
     #[test]
-    fn the_state_lists_monitor_rows_with_their_keys() {
+    fn the_state_lists_values_rows_with_their_keys() {
         let mut app = App::headless();
+        app.new_values_window();
         let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key.clone(), true);
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
         app.settle();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert_eq!(state.monitor.len(), 1);
+        let rows = &state.values[0].rows;
+        assert_eq!(rows.len(), 1);
         assert_eq!(
-            state.monitor[0].key,
+            rows[0].key,
             series_key(&key),
             "the row exposes the key text the move command resolves"
         );
     }
 
-    /// Monitor rows carry their identity, live value and coloring rule to
-    /// the web; edits stay in row state and removal unsubscribes the signal.
+    /// Values rows carry identity, live value, layout and colour bands to the
+    /// web; edits stay in row state and removal unsubscribes the signal.
     #[test]
-    fn the_state_lists_monitor_rows_and_edits_them() {
+    fn the_state_lists_values_rows_and_edits_them() {
         let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
         let mut app = App::headless();
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key.clone(), true);
+        app.new_values_window();
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
         app.settle();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert_eq!(state.monitor.len(), 1);
-        assert_eq!(state.monitor[0].name, "EngineSpeed");
-        assert_eq!(state.monitor[0].label, "EngineSpeed");
+        let rows = &state.values[0].rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "EngineSpeed");
+        assert_eq!(rows[0].label, "EngineSpeed");
         assert_eq!(
-            state.monitor[0].path, "EngineStatus / EngineSpeed",
-            "monitor rows carry the frame path"
+            rows[0].path, "EngineStatus / EngineSpeed",
+            "values rows carry the frame path"
         );
-        assert_eq!(state.monitor[0].digits, 1, "core default");
-        app.set_monitor_columns(2);
+        assert_eq!(rows[0].digits, 1, "core default");
+        assert_eq!(rows[0].layout, "tile", "new rows start as tiles");
+        app.set_values_columns(0, 2);
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert_eq!(state.monitor_columns, 2);
+        assert_eq!(state.values[0].columns, 2);
 
-        edit_monitor_row(
+        edit_value_row(
             &mut app,
+            0,
             &series_key(&key),
-            Some(2),
-            Some(vec![
-                crate::band::Band {
-                    upper: Some(87.5),
-                    inclusive: false,
-                    text: String::new(),
-                    color: Some(3),
-                },
-                crate::band::Band::final_band(Some(5)),
-            ]),
+            ValueEdit {
+                digits: Some(2),
+                bands: Some(vec![
+                    crate::band::Band {
+                        upper: Some(87.5),
+                        inclusive: false,
+                        text: String::new(),
+                        color: Some(3),
+                    },
+                    crate::band::Band::final_band(Some(5)),
+                ]),
+                band_set_id: Some("speed".to_string()),
+                layout: Some(crate::observe::ValueLayout::Row),
+                bar: Some(crate::observe::ValueBar::Bands),
+            },
         )
         .unwrap();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        let row = &state.monitor[0];
+        let row = &state.values[0].rows[0];
         assert_eq!(row.digits, 2);
+        assert_eq!(row.layout, "row");
+        assert_eq!(row.bar, "bands");
+        assert_eq!(row.band_set_id.as_deref(), Some("speed"));
         assert_eq!(row.bands[0].upper, Some(87.5));
         assert_eq!(row.bands[0].color, Some(3));
         assert_eq!(row.bands[1].color, Some(5));
 
         assert!(
-            edit_monitor_row(
+            edit_value_row(
                 &mut app,
+                0,
                 &series_key(&key),
-                None,
-                Some(vec![
-                    crate::band::Band {
-                        upper: Some(10.0),
-                        inclusive: false,
-                        text: String::new(),
-                        color: Some(1),
-                    },
-                    crate::band::Band {
-                        upper: Some(5.0),
-                        inclusive: false,
-                        text: String::new(),
-                        color: Some(2),
-                    },
-                    crate::band::Band::final_band(Some(0)),
-                ]),
+                ValueEdit {
+                    bands: Some(vec![
+                        crate::band::Band {
+                            upper: Some(10.0),
+                            inclusive: false,
+                            text: String::new(),
+                            color: Some(1),
+                        },
+                        crate::band::Band {
+                            upper: Some(5.0),
+                            inclusive: false,
+                            text: String::new(),
+                            color: Some(2),
+                        },
+                        crate::band::Band::final_band(Some(0)),
+                    ]),
+                    ..Default::default()
+                },
             )
             .is_err(),
             "descending bands are rejected"
         );
         let state = build_state(&app, &VecDeque::new(), 0.0);
         assert_eq!(
-            state.monitor[0].bands[0].upper,
+            state.values[0].rows[0].bands[0].upper,
             Some(87.5),
             "a failed edit is atomic"
         );
 
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, false);
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, false);
         app.settle();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert!(state.monitor.is_empty());
+        assert!(state.values[0].rows.is_empty());
     }
 
-    /// The value table mirrors the first Data window: selected rows, their
-    /// live strings and the visibility toggle all reach the web state.
+    /// Values rows carry their live strings and the visibility toggle.
     #[test]
-    fn the_state_lists_data_rows_and_visibility() {
+    fn the_state_lists_values_rows_and_visibility() {
         let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
         let mut app = App::headless();
-        app.new_data_window();
-        app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), true);
+        app.new_values_window();
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
         app.settle();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert_eq!(state.data.len(), 1);
-        let row = &state.data[0];
-        assert_eq!(row.name, "EngineSpeed");
-        assert_eq!(row.path, "EngineStatus / EngineSpeed");
-        assert!(row.visible);
-        assert!((0.0..=1.0).contains(&row.frac));
+        let rows = &state.values[0].rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "EngineSpeed");
+        assert_eq!(rows[0].path, "EngineStatus / EngineSpeed");
+        assert!(rows[0].visible);
+        assert!((0.0..=1.0).contains(&rows[0].frac));
 
-        app.data_windows[0].signals[0].visible = false;
+        app.values_windows[0].rows[0].visible = false;
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert!(!state.data[0].visible);
+        assert!(!state.values[0].rows[0].visible);
 
-        app.set_win_signal(crate::workspace::PopupTarget::Data(0), key, false);
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, false);
         app.settle();
         let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert!(state.data.is_empty());
+        assert!(state.values[0].rows.is_empty());
     }
 
     /// The seeded session's generator sources reach the web with their shape and
@@ -1158,15 +1174,10 @@ mod tests {
         chart_select_key(&mut app, key.clone());
         store.select_key(&app, key.clone());
 
-        for action in ["monitor", "data", "state"] {
+        for action in ["values", "state"] {
             assert!(chart_signal_action(&mut app, &mut store, &key, action));
         }
-        assert!(app.monitor_view.rows.iter().any(|row| row.key == key));
-        assert!(
-            app.data_windows
-                .first()
-                .is_some_and(|window| window.signals.iter().any(|row| row.key == key))
-        );
+        assert!(app.values_windows[0].rows.iter().any(|row| row.key == key));
         assert!(
             app.state_trackers
                 .first()
@@ -1181,32 +1192,50 @@ mod tests {
                 .is_none_or(|window| window.signals.iter().all(|row| row.key != key))
         );
         assert!(
-            app.monitor_view.rows.iter().any(|row| row.key == key),
+            app.values_windows[0].rows.iter().any(|row| row.key == key),
             "removing a chart lane keeps observer rows"
         );
         assert!(!chart_signal_action(&mut app, &mut store, &key, "nope"));
     }
 
     #[test]
-    fn monitor_band_set_binding_can_be_set_and_cleared() {
+    fn values_band_set_binding_can_be_set_and_cleared() {
         let mut app = App::headless();
+        app.new_values_window();
         let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
-        app.monitor_view.rows.push(crate::app::MonitorRow {
+        app.values_windows[0].rows.push(crate::app::ValueRow {
             key: key.clone(),
             label: key.name().to_string(),
             ..Default::default()
         });
         let id = key.text();
 
-        super::bind_monitor_band_set(&mut app, &id, Some("speed".to_string()));
-        assert_eq!(app.monitor_view.rows[0].band_set_id.as_deref(), Some("speed"));
+        edit_value_row(
+            &mut app,
+            0,
+            &id,
+            ValueEdit {
+                band_set_id: Some("speed".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            app.values_windows[0].rows[0].band_set_id.as_deref(),
+            Some("speed")
+        );
 
-        super::bind_monitor_band_set(&mut app, &id, None);
-        assert_eq!(app.monitor_view.rows[0].band_set_id, None);
-
-        super::bind_monitor_band_set(&mut app, &id, Some("speed".to_string()));
-        super::bind_monitor_band_set(&mut app, &id, Some(String::new()));
-        assert_eq!(app.monitor_view.rows[0].band_set_id, None);
+        edit_value_row(
+            &mut app,
+            0,
+            &id,
+            ValueEdit {
+                band_set_id: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(app.values_windows[0].rows[0].band_set_id, None);
     }
 
     /// The Bus Statistics tab reads the same BusLoad numbers as the core
@@ -1471,20 +1500,18 @@ mod tests {
         );
 
         let key = app.eth_key(bus, "EthFrame".to_string(), "Sig".to_string());
-        app.set_win_signal(PopupTarget::Monitor, key.clone(), true);
-        app.new_data_window();
-        app.set_win_signal(PopupTarget::Data(0), key.clone(), true);
+        app.new_values_window();
+        app.set_win_signal(PopupTarget::Values(0), key.clone(), true);
         app.new_state_window();
         app.set_win_signal(PopupTarget::State(0), key.clone(), true);
         let state = build_state(&app, &std::collections::VecDeque::new(), 60.0);
-        let monitor = state.monitor.first().expect("monitor row");
-        assert_eq!(monitor.kind, "eth");
-        assert_eq!(monitor.frame.as_deref(), Some("EthFrame"));
-        assert_eq!(monitor.bus, "ETH0");
-        assert!(!monitor.has_value, "no sample has arrived yet");
-        assert_eq!(state.data[0].kind, "eth");
-        assert_eq!(state.data[0].value, "-", "no samples yet, so dashes");
-        assert_eq!(state.data[0].min, "-");
+        let row = state.values[0].rows.first().expect("values row");
+        assert_eq!(row.kind, "eth");
+        assert_eq!(row.frame.as_deref(), Some("EthFrame"));
+        assert_eq!(row.bus, "ETH0");
+        assert!(!row.has_value, "no sample has arrived yet");
+        assert_eq!(row.value_text, "-", "no samples yet, so dashes");
+        assert_eq!(row.min, "-");
         assert_eq!(state.state_rows[0].kind, "eth");
 
         let mut store = SignalStore::default();
@@ -1508,21 +1535,17 @@ mod tests {
             .load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0))
             .expect("cluster loads");
         let key = app.fr_key(bus, 13, "CarSpeed".to_string());
-        app.set_win_signal(PopupTarget::Monitor, key.clone(), true);
-        app.new_data_window();
-        app.set_win_signal(PopupTarget::Data(0), key.clone(), true);
+        app.new_values_window();
+        app.set_win_signal(PopupTarget::Values(0), key.clone(), true);
         app.new_state_window();
         app.set_win_signal(PopupTarget::State(0), key.clone(), true);
 
         let state = build_state(&app, &std::collections::VecDeque::new(), 60.0);
-        let monitor = state.monitor.first().expect("monitor row");
-        assert_eq!(monitor.kind, "fr");
-        assert_eq!((monitor.ch, monitor.id, monitor.ext), (bus, 13, false));
-        assert_eq!(monitor.name, "CarSpeed");
-        assert_eq!(monitor.bus, "FR0");
-        let data = state.data.first().expect("data row");
-        assert_eq!(data.kind, "fr");
-        assert_eq!((data.ch, data.id), (bus, 13));
+        let row = state.values[0].rows.first().expect("values row");
+        assert_eq!(row.kind, "fr");
+        assert_eq!((row.ch, row.id, row.ext), (bus, 13, false));
+        assert_eq!(row.name, "CarSpeed");
+        assert_eq!(row.bus, "FR0");
         let state_row = state.state_rows.first().expect("state row");
         assert_eq!(state_row.kind, "fr");
         assert_eq!((state_row.ch, state_row.id), (bus, 13));
@@ -2061,7 +2084,8 @@ mod tests {
         }
         let key = SigKey::derived("d1", "Double");
         app.set_win_signal(crate::workspace::PopupTarget::State(0), key.clone(), true);
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key.clone(), true);
+        app.new_values_window();
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
 
         let mut signals = SignalStore::default();
         for spec in &SAMPLE_SIGNALS {
@@ -2095,12 +2119,12 @@ mod tests {
         assert_eq!(row.name, "Double");
         assert!(row.rule.is_some(), "the definition's bands reached the row");
         assert!(!row.bands.is_empty());
-        let monitor = state
-            .monitor
+        let row = state.values[0]
+            .rows
             .iter()
             .find(|row| row.kind == "derived")
-            .expect("the Monitor observer lists the lane");
-        assert_eq!(monitor.name, "Double");
+            .expect("the Values observer lists the lane");
+        assert_eq!(row.name, "Double");
         app.stop();
     }
 

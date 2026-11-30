@@ -60,7 +60,7 @@ import { fileBrowserOpen, useFileBrowser } from "./components/FileBrowser";
 import { GeneratorModal } from "./components/GeneratorModal";
 import { HelpModal } from "./components/HelpModal";
 import { TriggersModal } from "./components/TriggersModal";
-import { MonitorRowModal } from "./components/MonitorRowModal";
+import { ValueRowModal } from "./components/ValueRowModal";
 import { PagePanel } from "./components/PagePanel";
 import {
   ReferenceModal,
@@ -100,7 +100,7 @@ import {
   type PanelId,
 } from "./dockLayout";
 import { traceQueryPredicate, matchesTraceFilter } from "./traceFilter";
-import type { MonitorRow, StateRow } from "./types";
+import type { StateRow, ValueRow } from "./types";
 import {
   catalogSignalCommand,
   catalogSignalSpec,
@@ -198,15 +198,11 @@ export function App() {
   );
   const [panelQuery, setPanelQuery] = useState("");
   const [messageQuery, setMessageQuery] = useState("");
-  const [monitorQuery, setMonitorQuery] = useState("");
-  const [dataQuery, setDataQuery] = useState("");
+  const [valuesQuery, setValuesQuery] = useState("");
   const [signalsQuery, setSignalsQuery] = useState("");
   const [stateQuery, setStateQuery] = useState("");
-  const [monitorFilter, setMonitorFilter] = useState<FilterNode>(
-    () => savedView.filters?.monitor ?? emptySignalFilter(),
-  );
-  const [dataFilter, setDataFilter] = useState<FilterNode>(
-    () => savedView.filters?.data ?? emptySignalFilter(),
+  const [valuesFilter, setValuesFilter] = useState<FilterNode>(
+    () => savedView.filters?.values ?? emptySignalFilter(),
   );
   const [signalsFilter, setSignalsFilter] = useState<FilterNode>(
     () => savedView.filters?.signals ?? emptySignalFilter(),
@@ -278,14 +274,13 @@ export function App() {
   const [recordFilter, setRecordFilter] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [monitorPickerOpen, setMonitorPickerOpen] = useState(false);
-  const [dataPickerOpen, setDataPickerOpen] = useState(false);
+  const [valuesPickerOpen, setValuesPickerOpen] = useState(false);
   const [statePickerOpen, setStatePickerOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportKind, setExportKind] = useState("trace");
   const [stateRule, setStateRule] = useState<StateRow | null>(null);
-  const [monitorStyle, setMonitorStyle] = useState<MonitorRow | null>(null);
+  const [valueStyle, setValueStyle] = useState<ValueRow | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
@@ -391,8 +386,7 @@ export function App() {
       setPanelBook(defaultPanelBook());
       setPanelDirty(false);
       setTraceFilter(emptyFilterGroup());
-      setMonitorFilter(emptySignalFilter());
-      setDataFilter(emptySignalFilter());
+      setValuesFilter(emptySignalFilter());
       setSignalsFilter(emptySignalFilter());
       setStateFilter(emptySignalFilter());
       setMessageFilter(emptyFilterGroup());
@@ -416,8 +410,7 @@ export function App() {
     }
     if (view.filters) {
       setTraceFilter(view.filters.trace);
-      setMonitorFilter(view.filters.monitor);
-      setDataFilter(view.filters.data);
+      setValuesFilter(view.filters.values);
       setSignalsFilter(view.filters.signals);
       setStateFilter(view.filters.state);
       setMessageFilter(view.filters.message);
@@ -576,8 +569,7 @@ export function App() {
       statsColumns,
       readSignals,
       filters: {
-        monitor: monitorFilter,
-        data: dataFilter,
+        values: valuesFilter,
         message: messageFilter,
         trace: traceFilter,
         signals: signalsFilter,
@@ -596,8 +588,7 @@ export function App() {
       messageColumns,
       statsColumns,
       readSignals,
-      monitorFilter,
-      dataFilter,
+      valuesFilter,
       messageFilter,
       traceFilter,
       signalsFilter,
@@ -795,8 +786,7 @@ export function App() {
           derivedReads,
           cursors: chartCursors,
           filters: {
-            monitor: monitorFilter,
-            data: dataFilter,
+            values: valuesFilter,
             message: messageFilter,
             trace: traceFilter,
             signals: signalsFilter,
@@ -817,8 +807,7 @@ export function App() {
     chartYModes,
     derivedReads,
     chartCursors,
-    monitorFilter,
-    dataFilter,
+    valuesFilter,
     messageFilter,
     traceFilter,
     signalsFilter,
@@ -1058,9 +1047,7 @@ export function App() {
     }
   };
 
-  const copyChartSelection = async (
-    target: "monitor" | "data" | "state",
-  ) => {
+  const copyChartSelection = async (target: "values" | "state") => {
     setPickerOpen(false);
     const keys = chartSeries.map((signal) => signal.key);
     if (keys.length === 0) {
@@ -1076,7 +1063,9 @@ export function App() {
       );
       setError("");
       announceHidden(target);
-      showToast(`Copied ${keys.length} signal(s) to ${target}`);
+      showToast(
+        `Copied ${keys.length} signal(s) to ${target === "values" ? "Values" : "State"}`,
+      );
     } catch (e) {
       const message = describeError(e);
       setError(message);
@@ -1105,11 +1094,11 @@ export function App() {
     frame: Frame,
     message: CatalogMessage,
     name: string,
-    target: "chart" | "monitor",
+    target: "chart" | "values",
   ): Command => {
-    if (target === "monitor") {
+    if (target === "values") {
       return {
-        type: "add_monitor",
+        type: "add_value",
         kind: frame.kind,
         ch: frame.bus,
         id: frame.id,
@@ -1147,7 +1136,7 @@ export function App() {
   /// the user reopen the catalog and hunt for each signal.
   const addFrameSignals = async (
     frame: Frame,
-    target: "chart" | "monitor",
+    target: "chart" | "values",
   ) => {
     setBusy(true);
     try {
@@ -1167,7 +1156,7 @@ export function App() {
       const existing = new Set(
         target === "chart"
           ? chartSeries.map((signal) => signal.key)
-          : (state?.monitor ?? []).map((row) => row.key),
+          : (state?.values?.[0]?.rows ?? []).map((row) => row.key),
       );
       const pending = message.signals.filter(
         (signal) => !existing.has(signal.key),
@@ -1176,7 +1165,7 @@ export function App() {
         showToast(
           target === "chart"
             ? "This message is already on the chart"
-            : "This message is already watched",
+            : "This message is already in Values",
         );
         return;
       }
@@ -1186,9 +1175,9 @@ export function App() {
         ),
       );
       setError("");
-      announceHidden(target === "chart" ? "signals" : "monitor");
+      announceHidden(target === "chart" ? "signals" : "values");
       showToast(
-        `${pending.length} signal(s) added to ${target === "chart" ? "the chart" : "Monitor"}`,
+        `${pending.length} signal(s) added to ${target === "chart" ? "the chart" : "Values"}`,
       );
     } catch (e) {
       const text = describeError(e);
@@ -1566,8 +1555,7 @@ export function App() {
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setStatePickerOpen(false);
     setPickerOpen(true);
     void loadCatalog();
@@ -1578,8 +1566,7 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setStatePickerOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
@@ -1592,8 +1579,7 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setStatePickerOpen(false);
     setGeneratorOpen(false);
     setSysvarsOpen(false);
@@ -1606,8 +1592,7 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setStatePickerOpen(false);
     setGeneratorOpen(false);
     setTriggersOpen(false);
@@ -1615,17 +1600,16 @@ export function App() {
     setSysvarsOpen(true);
   };
 
-  const openMonitorPicker = () => {
+  const openValuesPicker = () => {
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setDataPickerOpen(false);
     setStatePickerOpen(false);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
-    setMonitorPickerOpen(true);
+    setValuesPickerOpen(true);
     void loadCatalog();
   };
 
@@ -1754,26 +1738,12 @@ export function App() {
     focusedSlot,
   ]);
 
-  const openDataPicker = () => {    setSessionOpen(false);
-    setScriptsOpen(false);
-    setBusesOpen(false);
-    setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setStatePickerOpen(false);
-    setGeneratorOpen(false);
-    setTriggersOpen(false);
-    setSysvarsOpen(false);
-    setDataPickerOpen(true);
-    void loadCatalog();
-  };
-
   const openStatePicker = () => {
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
@@ -1786,8 +1756,7 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setMonitorPickerOpen(false);
-    setDataPickerOpen(false);
+    setValuesPickerOpen(false);
     setStatePickerOpen(false);
     setGeneratorOpen(false);
     setTriggersOpen(false);
@@ -1795,7 +1764,7 @@ export function App() {
     setExportOpen(false);
     setHelpOpen(false);
     setStateRule(null);
-    setMonitorStyle(null);
+    setValueStyle(null);
   };
 
   const openBuses = () => {
@@ -1886,7 +1855,7 @@ export function App() {
     void run(catalogSignalCommand(channel, message, signal, null));
   };
 
-  type ObserverTarget = "monitor" | "data" | "state";
+  type ObserverTarget = "values" | "state";
 
   const observerSignalCommand = (
     channel: CatalogChannel,
@@ -1895,13 +1864,13 @@ export function App() {
     target: ObserverTarget,
     on: boolean,
   ): Command => ({
-    type: `${on ? "add" : "remove"}_${target}` as
-      | "add_monitor"
-      | "remove_monitor"
-      | "add_data"
-      | "remove_data"
-      | "add_state"
-      | "remove_state",
+    type: (target === "values"
+      ? on
+        ? "add_value"
+        : "remove_value"
+      : on
+        ? "add_state"
+        : "remove_state") as "add_value" | "remove_value" | "add_state" | "remove_state",
     kind: channel.kind,
     ch: channel.index,
     id: message.id,
@@ -1978,7 +1947,7 @@ export function App() {
   };
 
   const toggleDerivedObserver = (
-    target: "monitor" | "data" | "state",
+    target: "values" | "state",
     definition: DerivedDef,
     on: boolean,
   ) => {
@@ -1990,17 +1959,11 @@ export function App() {
       frame: definition.id,
       name: definition.name,
     };
-    if (target === "monitor") {
+    if (target === "values") {
       void run(
         on
-          ? { type: "add_monitor", ...common }
-          : { type: "remove_monitor", ...common },
-      );
-    } else if (target === "data") {
-      void run(
-        on
-          ? { type: "add_data", ...common }
-          : { type: "remove_data", ...common },
+          ? { type: "add_value", ...common }
+          : { type: "remove_value", ...common },
       );
     } else {
       void run(
@@ -2534,7 +2497,9 @@ export function App() {
   const readKeys = new Set(readSeries.map((signal) => signal.key));
   // Observer rows already carry the canonical `sig:` key (the same spelling
   // the catalog and commands use), so the pickers check the right box.
-  const monitorKeys = new Set((state?.monitor ?? []).map((row) => row.key));
+  const valuesWindow = state?.values?.[0];
+  const valueRows = valuesWindow?.rows ?? [];
+  const valueKeys = new Set(valueRows.map((row) => row.key));
   const exportRange = useMemo(() => {
     const labels = cursorLabels(chartCursors);
     const a = chartCursors[labels.indexOf("A")];
@@ -2546,7 +2511,6 @@ export function App() {
       ? { fromUs, toUs }
       : null;
   }, [chartCursors]);
-  const dataKeys = new Set((state?.data ?? []).map((row) => row.key));
   const stateKeys = new Set((state?.stateRows ?? []).map((row) => row.key));
   // Derived channels are ordinary core subscriptions now, so the chart
   // series and every observer row include them without synthesis here.
@@ -2558,15 +2522,9 @@ export function App() {
       }, 0),
     [signals],
   );
-  const monitorRows = state?.monitor ?? [];
-  const dataRows = state?.data ?? [];
-  const visibleMonitorRows = useMemo(
-    () => filterSignalRows(monitorRows, monitorQuery, monitorFilter),
-    [monitorRows, monitorQuery, monitorFilter],
-  );
-  const visibleDataRows = useMemo(
-    () => filterSignalRows(dataRows, dataQuery, dataFilter),
-    [dataRows, dataQuery, dataFilter],
+  const visibleValueRows = useMemo(
+    () => filterSignalRows(valueRows, valuesQuery, valuesFilter),
+    [valueRows, valuesQuery, valuesFilter],
   );
   const stateRows = state?.stateRows ?? [];
   const visibleStateRows = useMemo(() => {
@@ -2626,14 +2584,14 @@ export function App() {
     announceHidden("signals");
   };
 
-  const addExplorerMonitor = (
+  const addExplorerValues = (
     channel: CatalogChannel,
     message: CatalogMessage,
     signal: CatalogSignal,
   ) => {
-    if (!monitorKeys.has(signal.key)) {
+    if (!valueKeys.has(signal.key)) {
       void run({
-        type: "add_monitor",
+        type: "add_value",
         kind: channel.kind,
         ch: channel.index,
         id: message.id,
@@ -2642,31 +2600,12 @@ export function App() {
         name: signal.name,
       });
     }
-    announceHidden("monitor");
-  };
-
-  const addExplorerData = (
-    channel: CatalogChannel,
-    message: CatalogMessage,
-    signal: CatalogSignal,
-  ) => {
-    if (!dataKeys.has(signal.key)) {
-      void run({
-        type: "add_data",
-        kind: channel.kind,
-        ch: channel.index,
-        id: message.id,
-        ext: message.extended,
-        frame: message.frame,
-        name: signal.name,
-      });
-    }
-    announceHidden("data");
+    announceHidden("values");
   };
 
   const dropCatalogSignal = (event: DragEvent, target: PanelId) => {
     event.preventDefault();
-    if (target !== "signals" && target !== "monitor" && target !== "data") {
+    if (target !== "signals" && target !== "values") {
       return;
     }
     const key =
@@ -2675,10 +2614,8 @@ export function App() {
       "";
     const hit = findCatalogSignal(catalog, key);
     if (!hit) return;
-    if (target === "monitor") {
-      addExplorerMonitor(hit.channel, hit.message, hit.signal);
-    } else if (target === "data") {
-      addExplorerData(hit.channel, hit.message, hit.signal);
+    if (target === "values") {
+      addExplorerValues(hit.channel, hit.message, hit.signal);
     } else {
       addExplorerChart(hit.channel, hit.message, hit.signal);
     }
@@ -2829,16 +2766,10 @@ export function App() {
       run: clearChartCursors,
     },
     {
-      id: "copy-monitor",
-      label: "Copy chart signals to Monitor",
+      id: "copy-values",
+      label: "Copy chart signals to Values",
       group: "Signals",
-      run: () => void copyChartSelection("monitor"),
-    },
-    {
-      id: "copy-data",
-      label: "Copy chart signals to Data",
-      group: "Signals",
-      run: () => void copyChartSelection("data"),
+      run: () => void copyChartSelection("values"),
     },
     {
       id: "copy-state",
@@ -2861,18 +2792,11 @@ export function App() {
       run: () => revealPanel("signals"),
     },
     {
-      id: "show-monitor",
-      label: "Show Monitor",
+      id: "show-values",
+      label: "Show Values",
       group: "Pages",
       hint: "Focused slot",
-      run: () => revealPanel("monitor"),
-    },
-    {
-      id: "show-data",
-      label: "Show Data",
-      group: "Pages",
-      hint: "Focused slot",
-      run: () => revealPanel("data"),
+      run: () => revealPanel("values"),
     },
     {
       id: "show-state",
@@ -3089,9 +3013,9 @@ export function App() {
     catalogLoading,
     catalogError,
     selectedKeys,
-    monitorKeys,
+    valueKeys,
     addExplorerChart,
-    addExplorerMonitor,
+    addExplorerValues,
     setExplorerOpen,
     mainMessages,
     messageQuery,
@@ -3139,22 +3063,16 @@ export function App() {
     exportRange,
     setExportKind,
     setExportOpen,
-    monitorQuery,
-    monitorFilter,
-    monitorRows,
-    visibleMonitorRows,
-    setMonitorQuery,
-    setMonitorFilter,
-    openMonitorPicker,
-    setMonitorStyle,
+    valuesQuery,
+    valuesFilter,
+    valueRows,
+    visibleValueRows,
+    valuesColumns: valuesWindow?.columns ?? 1,
+    setValuesQuery,
+    setValuesFilter,
+    openValuesPicker,
+    setValueStyle,
     removeDerived,
-    dataQuery,
-    dataFilter,
-    dataRows,
-    visibleDataRows,
-    setDataQuery,
-    setDataFilter,
-    openDataPicker,
     stateQuery,
     stateFilter,
     stateRows,
@@ -4561,7 +4479,6 @@ export function App() {
           loading={catalogLoading}
           error={catalogError}
           selected={selectedKeys}
-          watched={monitorKeys}
           read={readKeys}
           kinds={["can", "fr", "eth"]}
           onToggle={toggleSignal}
@@ -4591,26 +4508,25 @@ export function App() {
         />
       )}
 
-      {monitorPickerOpen && (
+      {valuesPickerOpen && (
         <SignalPicker
           catalog={catalog}
           loading={catalogLoading}
           error={catalogError}
-          selected={monitorKeys}
-          watched={monitorKeys}
-          title="Monitor signals"
+          selected={valueKeys}
+          title="Values signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
           sysvars={state?.sysvars ?? []}
-          derivedToggleLabel="Watch"
+          derivedToggleLabel="Show"
           onDerivedToggle={(definition, on) =>
-            toggleDerivedObserver("monitor", definition, on)
+            toggleDerivedObserver("values", definition, on)
           }
           onToggle={(channel, message, signal, on) =>
             void run(
               on
                 ? {
-                    type: "add_monitor",
+                    type: "add_value",
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4619,7 +4535,7 @@ export function App() {
                     name: signal.name,
                   }
                 : {
-                    type: "remove_monitor",
+                    type: "remove_value",
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4631,56 +4547,10 @@ export function App() {
           }
           onToggleMany={async (channel, message, signals, on) => {
             await applySignalBatch(signals, (signal) =>
-              observerSignalCommand(channel, message, signal, "monitor", on),
+              observerSignalCommand(channel, message, signal, "values", on),
             );
           }}
-          onClose={() => setMonitorPickerOpen(false)}
-        />
-      )}
-
-      {dataPickerOpen && (
-        <SignalPicker
-          catalog={catalog}
-          loading={catalogLoading}
-          error={catalogError}
-          selected={dataKeys}
-          watched={monitorKeys}
-          title="Data signals"
-          kinds={["can", "fr", "eth"]}
-          derived={derivedDefs}
-          sysvars={state?.sysvars ?? []}
-          onDerivedToggle={(definition, on) =>
-            toggleDerivedObserver("data", definition, on)
-          }
-          onToggle={(channel, message, signal, on) =>
-            void run(
-              on
-                ? {
-                    type: "add_data",
-                    kind: channel.kind,
-                    ch: channel.index,
-                    id: message.id,
-                    ext: message.extended,
-                    frame: message.frame,
-                    name: signal.name,
-                  }
-                : {
-                    type: "remove_data",
-                    kind: channel.kind,
-                    ch: channel.index,
-                    id: message.id,
-                    ext: message.extended,
-                    frame: message.frame,
-                    name: signal.name,
-                  },
-            )
-          }
-          onToggleMany={async (channel, message, signals, on) => {
-            await applySignalBatch(signals, (signal) =>
-              observerSignalCommand(channel, message, signal, "data", on),
-            );
-          }}
-          onClose={() => setDataPickerOpen(false)}
+          onClose={() => setValuesPickerOpen(false)}
         />
       )}
 
@@ -4690,7 +4560,7 @@ export function App() {
           loading={catalogLoading}
           error={catalogError}
           selected={stateKeys}
-          watched={monitorKeys}
+          watched={valueKeys}
           title="State signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
@@ -4749,23 +4619,26 @@ export function App() {
         />
       )}
 
-      {monitorStyle && (
-        <MonitorRowModal
-          row={monitorStyle}
+      {valueStyle && (
+        <ValueRowModal
+          row={valueStyle}
           bandSets={state?.bandSets ?? []}
-          onApply={(digits, bands, bandSetId) => {
+          onApply={(digits, bands, bandSetId, layout, bar) => {
             void run({
-              type: "configure_monitor",
-              key: monitorStyle.key,
+              type: "configure_value",
+              key: valueStyle.key,
               digits,
               bands,
-              band_set_id: bandSetId,
+              // An empty string clears the binding; null means "keep it".
+              band_set_id: bandSetId ?? "",
+              layout,
+              bar,
             });
             const name = state?.bandSets.find((set) => set.id === bandSetId)?.name;
             showToast(name ? `Applied band set ${name}` : "Band set removed from row");
-            setMonitorStyle(null);
+            setValueStyle(null);
           }}
-          onClose={() => setMonitorStyle(null)}
+          onClose={() => setValueStyle(null)}
         />
       )}
 

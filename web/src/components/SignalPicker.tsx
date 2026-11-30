@@ -40,15 +40,15 @@ interface Props {
     signal: CatalogSignal,
     on: boolean,
   ) => void;
-  onCopyTo?: (target: "monitor" | "data" | "state") => void;
+  onCopyTo?: (target: "values" | "state") => void;
   derived?: DerivedDef[];
   /// System variables published as synthetic streams under their namespace.
   sysvars?: SysVar[];
   onManageDerived?: () => void;
   onDerivedToggle?: (definition: DerivedDef, on: boolean) => void;
   onDerivedReadToggle?: (definition: DerivedDef, on: boolean) => void;
-  /// Label for pickers that only add/remove a computed channel (Monitor /
-  /// Data / State) instead of Plot/Read.
+  /// Label for pickers that only add/remove a computed channel (Values /
+  /// State) instead of Plot/Read.
   derivedToggleLabel?: string;
   onClose: () => void;
 }
@@ -829,16 +829,9 @@ export function SignalPicker({
             <button
               type="button"
               disabled={selected.size === 0}
-              onClick={() => onCopyTo("monitor")}
+              onClick={() => onCopyTo("values")}
             >
-              Monitor
-            </button>
-            <button
-              type="button"
-              disabled={selected.size === 0}
-              onClick={() => onCopyTo("data")}
-            >
-              Data
+              Values
             </button>
             <button
               type="button"

@@ -190,20 +190,21 @@ fn data_values_hold_still_until_the_text_gate_fires() {
     let mut app = quiet_app();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
     app.subscribe(key.clone());
-    if app.data_windows.is_empty() {
-        app.new_data_window();
+    if app.values_windows.is_empty() {
+        app.new_values_window();
     }
-    app.data_windows[0].signals.push(GfxSignal {
+    app.values_windows[0].rows.push(crate::app::ValueRow {
         key: key.clone(),
         visible: true,
-        y_mode: YMode::Auto,
+        label: key.name().to_string(),
+        ..Default::default()
     });
 
     feed_rpm(&mut app, &[(10_000, 100.0)]);
     app.text_fresh = true;
-    app.sync_data_text(0);
+    app.sync_values_text(0);
     assert_eq!(
-        app.data_windows[0].text_cache[0][0], "100",
+        app.values_windows[0].text_cache[0][0], "100",
         "first snapshot"
     );
 
@@ -211,17 +212,17 @@ fn data_values_hold_still_until_the_text_gate_fires() {
     // hold at the last snapshot instead of flickering with every frame.
     feed_rpm(&mut app, &[(200_000, 300.0)]);
     app.text_fresh = false;
-    app.sync_data_text(0);
+    app.sync_values_text(0);
     assert_eq!(
-        app.data_windows[0].text_cache[0][0], "100",
+        app.values_windows[0].text_cache[0][0], "100",
         "stale by design between text frames"
     );
 
     // The gate fires and the snapshot catches up -- while the bar, fed
     // straight from `latest`, never waited.
     app.text_fresh = true;
-    app.sync_data_text(0);
-    assert_eq!(app.data_windows[0].text_cache[0][0], "300");
+    app.sync_values_text(0);
+    assert_eq!(app.values_windows[0].text_cache[0][0], "300");
     assert_eq!(app.subs[&key].latest, 300.0);
 }
 
@@ -2870,7 +2871,7 @@ fn a_started_session_boots_with_trace_and_messages_only() {
             1 => app.msg_windows.clear(),
             2 => app.stats_windows.clear(),
             3 => app.graphics.clear(),
-            4 => app.data_windows.clear(),
+            4 => app.values_windows.clear(),
             _ => app.state_trackers.clear(),
         }
     }
@@ -2881,7 +2882,7 @@ fn a_started_session_boots_with_trace_and_messages_only() {
             app.msg_windows.len(),
             app.stats_windows.len(),
             app.graphics.len(),
-            app.data_windows.len(),
+            app.values_windows.len(),
             app.state_trackers.len()
         ),
         (1, 1, 0, 0, 0, 0),
@@ -2895,7 +2896,7 @@ fn a_started_session_boots_with_trace_and_messages_only() {
             app.trace_windows.len(),
             app.stats_windows.len(),
             app.graphics.len(),
-            app.data_windows.len(),
+            app.values_windows.len(),
             app.state_trackers.len()
         ),
         (2, 1, 1, 1, 1),

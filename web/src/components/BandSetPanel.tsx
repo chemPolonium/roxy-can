@@ -82,7 +82,7 @@ export function BandSetPanel({ sets, theme, onSave, onDelete }: Props) {
           }
         />
         <span class="sv-hint">
-          Reusable by SysVars, Monitor, State, Derived and Panel controls.
+          Reusable by SysVars, Values, State, Derived and Panel controls.
         </span>
       </div>
       {draft && (

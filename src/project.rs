@@ -1207,7 +1207,7 @@ impl App {
         self.msg_windows.clear();
         self.stats_windows.clear();
         self.graphics.clear();
-        self.data_windows.clear();
+        self.values_windows.clear();
         // The sixth kind the bootstrap opens. Missing it left a State Tracker
         // window standing in every "new project".
         self.state_trackers.clear();

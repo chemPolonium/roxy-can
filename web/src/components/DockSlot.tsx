@@ -73,18 +73,12 @@ function PanelIcon({ panel }: { panel: PanelId }) {
           <path d="M2 8c1.5-5 4.5-5 6 0s4.5 5 6 0" />
         </svg>
       );
-    case "monitor":
-      return (
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M2.5 12a5.5 5.5 0 1 1 11 0" />
-          <path d="M8 12l3-4" />
-        </svg>
-      );
-    case "data":
+    case "values":
       return (
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <rect x="2.5" y="3.5" width="11" height="9" />
           <path d="M2.5 6.5h11M6.5 6.5v6" />
+          <path d="M3.5 13h5" />
         </svg>
       );
     case "state":

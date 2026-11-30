@@ -673,19 +673,19 @@ impl App {
         self.write_export(path, s);
     }
 
-    /// Snapshot of the latest signal values shown in a Data window. Each row
+    /// Snapshot of the latest signal values shown in a Values window. Each row
     /// carries the raw number and, where the database names this value, its
     /// enum label -- both, so a spreadsheet can sort on the number while a
     /// report keeps the text.
-    pub fn export_data_csv(&mut self, i: usize, path: &str) {
-        let Some(d) = self.data_windows.get(i) else {
+    pub fn export_values_csv(&mut self, i: usize, path: &str) {
+        let Some(d) = self.values_windows.get(i) else {
             return;
         };
         let keys: Vec<crate::observe::SigKey> = d
-            .signals
+            .rows
             .iter()
-            .filter(|s| s.visible)
-            .map(|s| s.key.clone())
+            .filter(|r| r.visible)
+            .map(|r| r.key.clone())
             .collect();
         let mut s = String::from("bus,signal,value,unit,type,label\n");
         for key in &keys {

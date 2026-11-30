@@ -251,7 +251,7 @@ fn export_file(app: &mut App, kind: &str, path: &str, range: Option<(u64, u64)>)
         "messages" => app.export_messages_csv(0, path),
         "stats" => app.export_stats_csv(0, path),
         "write" => app.export_write_txt(path),
-        "data" => app.export_data_csv(0, path),
+        "values" | "data" => app.export_values_csv(0, path),
         "state" => app.export_state_csv(0, path),
         "graphics" => app.export_graphics_csv(0, path),
         "spec" => app.export_spec_csv(path),
@@ -371,7 +371,7 @@ fn chart_unselect(app: &mut App, key: &SigKey) {
         false,
     );
     // Session-only web lanes may not live in a Graphics window; prune still
-    // drops the subscription unless another observer (Monitor/Data/State) uses
+    // drops the subscription unless another observer (Values/State) uses
     // it.
     app.prune_signal(key);
 }
@@ -409,12 +409,13 @@ fn set_signal_mode(app: &mut App, store: &mut SignalStore, key: SigKey, read: bo
 /// removing a chart lane leaves any observer that already watches it alone.
 fn chart_signal_action(app: &mut App, store: &mut SignalStore, key: &SigKey, action: &str) -> bool {
     match action {
-        "monitor" => app.set_win_signal(crate::workspace::PopupTarget::Monitor, key.clone(), true),
-        "data" => {
-            if app.data_windows.is_empty() {
-                app.new_data_window();
+        // `monitor` and `data` stay accepted for older clients; both now mean
+        // the single Values list.
+        "values" | "monitor" | "data" => {
+            if app.values_windows.is_empty() {
+                app.new_values_window();
             }
-            app.set_win_signal(crate::workspace::PopupTarget::Data(0), key.clone(), true);
+            app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
         }
         "state" => {
             if app.state_trackers.is_empty() {

@@ -47,7 +47,9 @@ pub use crate::channel::NodeRole;
 pub use crate::generator::cycle_from_ms_text;
 #[cfg(test)]
 pub use crate::observe::SampleCache;
-pub use crate::observe::{DataWindow, GfxSignal, GraphicsWindow, StateWin, YMode};
+pub use crate::observe::{
+    GfxSignal, GraphicsWindow, StateWin, ValueBar, ValueLayout, ValueRow, ValuesWindow, YMode,
+};
 #[cfg(test)]
 pub use crate::workspace::PopupTarget;
 pub use crate::workspace::{MsgWin, SigScope, StatsWin, TraceWin};
@@ -148,48 +150,6 @@ fn direct_folder(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// One row of the Monitor window: a watched signal, its display name, the
-/// decimals shown, and optional value bands.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MonitorRow {
-    pub key: crate::observe::SigKey,
-    pub label: String,
-    pub digits: usize,
-    pub bands: Vec<crate::band::Band>,
-    pub band_set_id: Option<String>,
-}
-/// Rows watched by the Monitor panel plus its single/two-column preference.
-pub struct MonitorView {
-    pub rows: Vec<MonitorRow>,
-    pub columns: u8,
-}
-
-impl Default for MonitorView {
-    fn default() -> Self {
-        Self {
-            rows: Vec::new(),
-            columns: 1,
-        }
-    }
-}
-
-impl Default for MonitorRow {
-    fn default() -> Self {
-        Self {
-            key: crate::observe::SigKey::can_in(
-                crate::model::ClusterId(0),
-                0,
-                false,
-                String::new(),
-            ),
-            label: String::new(),
-            digits: 1,
-            bands: vec![crate::band::Band::final_band(Some(0))],
-            band_set_id: None,
-        }
-    }
-}
-
 /// Which generator row a test helper is addressing.
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,7 +219,7 @@ pub struct App {
     /// Chart lanes the web shell keeps subscribed even though they are not in
     /// the first Graphics window (session-only Signals picks). Refreshed
     /// from the session selection just before an observer drops a row, so a
-    /// Data/Monitor/State clear never unmounts a live chart lane. Session
+    /// Values/State clear never unmounts a live chart lane. Session
     /// state: the project's Graphics rows are what persist real picks.
     pub(crate) session_chart_keep: std::collections::HashSet<crate::observe::SigKey>,
     /// Message rows whose signal children the web Messages table has open.
@@ -275,8 +235,6 @@ pub struct App {
     /// compared against the live config to decide if anything changed.
     pub(crate) baseline: String,
     pub replay_speed: f64,
-    /// The Monitor rows shared by the web observers.
-    pub(crate) monitor_view: MonitorView,
     /// Which Write categories the text export carries.
     pub write_filter: [bool; 4],
     /// How far an observed period may stray from the declared one, in percent.
@@ -363,13 +321,13 @@ pub struct App {
     /// Sampling stride the web plot asks for itself, ignoring the observer
     /// windows' zoom so fine curves need no config mutation.
     pub(crate) plot_stride_us: Option<u64>,
-    pub data_windows: Vec<DataWindow>,
+    pub values_windows: Vec<ValuesWindow>,
     pub state_trackers: Vec<StateWin>,
     pub(crate) trace_counter: usize,
     pub(crate) msg_counter: usize,
     pub(crate) stats_counter: usize,
     pub(crate) graphics_counter: usize,
-    pub(crate) data_counter: usize,
+    pub(crate) values_counter: usize,
     pub(crate) state_counter: usize,
 }
 
@@ -491,7 +449,6 @@ impl App {
             last_pnp_poll: Instant::now(),
             baseline: String::new(),
             replay_speed: 1.0,
-            monitor_view: Default::default(),
             write_filter: [true; 4],
             spec_tol_pct: TOLERANCE_PERCENT,
             spec_grace: GRACE_CYCLES,
@@ -531,13 +488,13 @@ impl App {
             stats_windows: Vec::new(),
             graphics: Vec::new(),
             plot_stride_us: None,
-            data_windows: Vec::new(),
+            values_windows: Vec::new(),
             state_trackers: Vec::new(),
             trace_counter: 0,
             msg_counter: 0,
             stats_counter: 0,
             graphics_counter: 0,
-            data_counter: 0,
+            values_counter: 0,
             state_counter: 0,
         };
         // The bootstrap published its first frame into the mailbox before
@@ -550,8 +507,8 @@ impl App {
     }
 
     /// The observer windows a session boots with: **Trace and Messages**, the two
-    /// an operator looks at first. Statistics / Graphics / Data / State Tracker
-    /// are one `+` in Measurement Setup away; every window the workspace holds
+    /// an operator looks at first. Statistics / Graphics / Values / State
+    /// Tracker are one `+` in Measurement Setup away; every window the workspace holds
     /// is a window the project file has to carry.
     ///
     /// `every_kind` is what the manual drive (tests, the headless CLI) passes to
@@ -563,7 +520,7 @@ impl App {
         if every_kind {
             self.new_stats_window();
             self.new_graphics_window();
-            self.new_data_window();
+            self.new_values_window();
             self.new_state_window();
         }
     }
@@ -759,22 +716,17 @@ impl App {
                 })
                 .collect();
         if !renames.is_empty() {
-            for row in &mut self.monitor_view.rows {
-                if let Some(new) = renames.get(&row.key) {
-                    if row.label == row.key.name() {
-                        row.label = new.name().to_string();
+            for window in &mut self.values_windows {
+                for row in &mut window.rows {
+                    if let Some(new) = renames.get(&row.key) {
+                        if row.label == row.key.name() {
+                            row.label = new.name().to_string();
+                        }
+                        row.key = new.clone();
                     }
-                    row.key = new.clone();
                 }
             }
             for window in &mut self.graphics {
-                for signal in &mut window.signals {
-                    if let Some(new) = renames.get(&signal.key) {
-                        signal.key = new.clone();
-                    }
-                }
-            }
-            for window in &mut self.data_windows {
                 for signal in &mut window.signals {
                     if let Some(new) = renames.get(&signal.key) {
                         signal.key = new.clone();
@@ -803,9 +755,8 @@ impl App {
             }
         }
         let keep = |key: &crate::observe::SigKey| !matches!(key, crate::observe::SigKey::Derived { id, .. } if !ids.contains(id));
-        self.monitor_view.rows.retain(|row| keep(&row.key));
-        for window in &mut self.data_windows {
-            window.signals.retain(|signal| keep(&signal.key));
+        for window in &mut self.values_windows {
+            window.rows.retain(|row| keep(&row.key));
         }
         for window in &mut self.state_trackers {
             let dropped: Vec<crate::observe::SigKey> = window

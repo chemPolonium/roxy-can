@@ -117,10 +117,8 @@ pub(crate) fn locate_row(ends: &[usize], n: usize) -> (usize, usize) {
 #[derive(Clone, Copy, PartialEq)]
 pub enum PopupTarget {
     Graphics(usize),
-    Data(usize),
+    Values(usize),
     State(usize),
-    /// The Monitor window: one global panel, hence no index.
-    Monitor,
 }
 
 /// A trace window's filter lens, cloned out of the window so the per-gate
@@ -514,7 +512,7 @@ pub struct StatsWin {
 
 use crate::app::App;
 use crate::can::frame::{CanFrame, Direction, FrameFlags};
-use crate::observe::{DataWindow, GfxSignal, GraphicsWindow};
+use crate::observe::{GfxSignal, GraphicsWindow, ValueRow, ValuesWindow};
 
 /// Row identity for the move commands. Derived keys lose their display name
 /// on the `derived:{id}` wire form, so those match by definition id alone.
@@ -529,33 +527,35 @@ fn same_row_key(a: &crate::observe::SigKey, b: &crate::observe::SigKey) -> bool 
 }
 
 impl App {
-    /// Adds or removes a signal in a Graphics/Data window's signal list
+    /// Adds or removes a signal in a Graphics/Values/State window's list
     /// (used by the Signal Selection popup).
     pub fn set_win_signal(&mut self, target: PopupTarget, key: crate::observe::SigKey, on: bool) {
-        // The Monitor panel keeps its own row type (label + coloring rule),
-        // so its bookkeeping runs before the shared GfxSignal lists.
-        if let PopupTarget::Monitor = target {
+        // Values rows carry a label and display settings; they are the old
+        // Data and Monitor rows merged into one list.
+        if let PopupTarget::Values(i) = target {
+            let Some(window) = self.values_windows.get_mut(i) else {
+                return;
+            };
             if on {
-                if self.monitor_view.rows.iter().any(|r| r.key == key) {
+                if window.rows.iter().any(|row| row.key == key) {
                     return;
                 }
-                self.monitor_view.rows.push(crate::app::MonitorRow {
+                window.rows.push(ValueRow {
                     key: key.clone(),
                     label: key.name().to_string(),
                     ..Default::default()
                 });
                 self.subscribe(key);
             } else {
-                self.monitor_view.rows.retain(|r| r.key != key);
+                window.rows.retain(|row| row.key != key);
                 self.prune_signal(&key);
             }
             return;
         }
         let signals: Option<&mut Vec<GfxSignal>> = match target {
             PopupTarget::Graphics(i) => self.graphics.get_mut(i).map(|w| &mut w.signals),
-            PopupTarget::Data(i) => self.data_windows.get_mut(i).map(|w| &mut w.signals),
             PopupTarget::State(i) => self.state_trackers.get_mut(i).map(|w| &mut w.signals),
-            _ => None,
+            PopupTarget::Values(_) => None,
         };
         let Some(signals) = signals else {
             return;
@@ -590,45 +590,31 @@ impl App {
         }
     }
 
-    /// Moves a Monitor row to slot `to` -- the index it should occupy after
+    /// Moves a Values row to slot `to` -- the index it should occupy after
     /// its own removal, clamped to the list. The drag-and-drop in the web
     /// sends one of these; the project snapshot picks the new order up.
-    pub fn move_monitor_row(&mut self, key: &crate::observe::SigKey, to: usize) {
-        let Some(from) = self
-            .monitor_view
+    pub fn move_values_row(&mut self, window: usize, key: &crate::observe::SigKey, to: usize) {
+        let Some(window) = self.values_windows.get_mut(window) else {
+            return;
+        };
+        let Some(from) = window
             .rows
             .iter()
             .position(|row| same_row_key(&row.key, key))
         else {
             return;
         };
-        let row = self.monitor_view.rows.remove(from);
-        let to = to.min(self.monitor_view.rows.len());
-        self.monitor_view.rows.insert(to, row);
+        let row = window.rows.remove(from);
+        let to = to.min(window.rows.len());
+        window.rows.insert(to, row);
     }
 
-    /// One or two rows per line; the web command validates the value but
-    /// the core keeps the clamp so project loads stay safe too.
-    pub fn set_monitor_columns(&mut self, columns: u8) {
-        self.monitor_view.columns = columns.clamp(1, 2);
-    }
-
-    /// Moves a Data window row the same way. The web Data page mirrors the
-    /// first window, so that is the only list this touches.
-    pub fn move_data_row(&mut self, key: &crate::observe::SigKey, to: usize) {
-        let Some(window) = self.data_windows.first_mut() else {
-            return;
-        };
-        let Some(from) = window
-            .signals
-            .iter()
-            .position(|signal| same_row_key(&signal.key, key))
-        else {
-            return;
-        };
-        let signal = window.signals.remove(from);
-        let to = to.min(window.signals.len());
-        window.signals.insert(to, signal);
+    /// One or two tile columns per Values window; the web command validates
+    /// the value but the core keeps the clamp so project loads stay safe too.
+    pub fn set_values_columns(&mut self, window: usize, columns: u8) {
+        if let Some(window) = self.values_windows.get_mut(window) {
+            window.columns = columns.clamp(1, 2);
+        }
     }
 
     pub fn new_trace_window(&mut self) {
@@ -716,11 +702,12 @@ impl App {
         });
     }
 
-    pub fn new_data_window(&mut self) {
-        self.data_counter += 1;
-        self.data_windows.push(DataWindow {
-            name: format!("Data {}", self.data_counter),
-            signals: Vec::new(),
+    pub fn new_values_window(&mut self) {
+        self.values_counter += 1;
+        self.values_windows.push(ValuesWindow {
+            name: format!("Values {}", self.values_counter),
+            rows: Vec::new(),
+            columns: 1,
             opened: true,
             #[cfg(test)]
             text_keys: Vec::new(),
@@ -1127,7 +1114,9 @@ impl App {
             msg: self.msg_counter,
             stats: self.stats_counter,
             graphics: self.graphics_counter,
-            data: self.data_counter,
+            values: self.values_counter,
+            // Keep the legacy field populated for older readers.
+            data: self.values_counter,
             state: self.state_counter,
         }
     }
@@ -1137,7 +1126,7 @@ impl App {
         self.msg_counter = c.msg.max(self.msg_windows.len());
         self.stats_counter = c.stats.max(self.stats_windows.len());
         self.graphics_counter = c.graphics.max(self.graphics.len());
-        self.data_counter = c.data.max(self.data_windows.len());
+        self.values_counter = c.values.max(c.data).max(self.values_windows.len());
         self.state_counter = c.state.max(self.state_trackers.len());
     }
 }

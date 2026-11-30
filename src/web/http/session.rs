@@ -292,47 +292,55 @@ fn checked_label_sets(
     Ok(result)
 }
 
-/// Applies the editable parts of a Monitor row (not its signal). The row is
-/// UI/project state, so the web edit lands in place; only adding/removing a
-/// signal touches the bus.
-fn edit_monitor_row(
-    app: &mut App,
-    key: &str,
+#[derive(Default)]
+struct ValueEdit {
     digits: Option<usize>,
     bands: Option<Vec<crate::band::Band>>,
+    band_set_id: Option<String>,
+    layout: Option<crate::observe::ValueLayout>,
+    bar: Option<crate::observe::ValueBar>,
+}
+
+/// Applies the editable parts of a Values row (not its signal). The row is
+/// UI/project state, so the web edit lands in place; only adding/removing a
+/// signal touches the bus.
+fn edit_value_row(
+    app: &mut App,
+    window: usize,
+    key: &str,
+    edit: ValueEdit,
 ) -> Result<(), String> {
     let Some(row) = app
-        .monitor_view
-        .rows
-        .iter_mut()
-        .find(|row| row.key.text() == key)
+        .values_windows
+        .get_mut(window)
+        .and_then(|window| window.rows.iter_mut().find(|row| row.key.text() == key))
     else {
-        return Err("monitor row not found".to_string());
+        return Err("values row not found".to_string());
     };
-    if let Some(bands) = bands {
+    if let Some(bands) = edit.bands {
         if bands.is_empty() {
-            return Err("monitor needs at least one band".to_string());
+            return Err("values need at least one band".to_string());
         }
         for band in &bands {
             if band.upper.is_some_and(|upper| !upper.is_finite()) {
-                return Err("monitor bands must be finite".to_string());
+                return Err("values bands must be finite".to_string());
             }
             if band.color.is_some_and(|color| color > 63) {
-                return Err("monitor color slot must be 0–63".to_string());
+                return Err("values color slot must be 0–63".to_string());
             }
         }
         if bands.last().is_some_and(|band| band.upper.is_some()) {
-            return Err("monitor needs an open-ended final band".to_string());
+            return Err("values need an open-ended final band".to_string());
         }
         for pair in bands.windows(2) {
             match (pair[0].upper, pair[1].upper) {
                 (Some(left), Some(right)) if right < left => {
-                    return Err("monitor bands must be ordered".to_string());
+                    return Err("values bands must be ordered".to_string());
                 }
                 (Some(left), Some(right))
                     if left == right && pair[0].inclusive == pair[1].inclusive =>
                 {
-                    return Err("monitor bands need unique bounds".to_string());
+                    return Err("values bands need unique bounds".to_string());
                 }
                 (Some(left), Some(right)) if left == right && pair[0].inclusive => {
                     return Err("at one bound, < must come before ≤".to_string());
@@ -342,8 +350,17 @@ fn edit_monitor_row(
         }
         row.bands = bands;
     }
-    if let Some(digits) = digits {
+    if let Some(digits) = edit.digits {
         row.digits = digits.min(3);
+    }
+    if let Some(id) = edit.band_set_id {
+        row.band_set_id = (!id.is_empty()).then_some(id);
+    }
+    if let Some(layout) = edit.layout {
+        row.layout = layout;
+    }
+    if let Some(bar) = edit.bar {
+        row.bar = bar;
     }
     Ok(())
 }

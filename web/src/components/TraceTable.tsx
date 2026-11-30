@@ -184,7 +184,7 @@ export function TraceTable({
   onChartCursor,
   onSetChartCursor,
   onAddToChart,
-  onWatch,
+  onAddToValues,
   onShowTime,
   onTrigger,
   scrollToTopRef,
@@ -215,7 +215,7 @@ export function TraceTable({
   onChartCursor?: (tUs: number) => void;
   onSetChartCursor?: (slot: "A" | "B", tUs: number) => void;
   onAddToChart?: (frame: Frame) => void;
-  onWatch?: (frame: Frame) => void;
+  onAddToValues?: (frame: Frame) => void;
   onShowTime?: (tUs: number) => void;
   /// Arms a trigger for this row's bus/ID (CAN) or cluster/slot (FlexRay).
   onTrigger?: (frame: Frame) => void;
@@ -833,9 +833,9 @@ export function TraceTable({
               onSelect: () => onAddToChart?.(menu.frame),
             },
             {
-              label: "Watch in Monitor",
-              disabled: !onWatch,
-              onSelect: () => onWatch?.(menu.frame),
+              label: "Add frame to Values",
+              disabled: !onAddToValues,
+              onSelect: () => onAddToValues?.(menu.frame),
             },
             {
               label: "Trigger on this frame",

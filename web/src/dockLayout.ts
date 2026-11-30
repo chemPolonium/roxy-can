@@ -7,8 +7,7 @@ export type PanelId =
   | "messages"
   | "rate"
   | "signals"
-  | "monitor"
-  | "data"
+  | "values"
   | "state"
   | "statistics"
   | "bus"
@@ -49,8 +48,7 @@ export const PANELS: PanelInfo[] = [
   { id: "messages", label: "Messages", group: "Stream", hint: "Per-ID counts, cycle and payload" },
   { id: "rate", label: "Rate", group: "Live", hint: "Frame rate and bus load, last 12 s" },
   { id: "signals", label: "Graphic", group: "Live", hint: "Signal curves and cursor readout" },
-  { id: "monitor", label: "Monitor", group: "Live", hint: "Glanceable values with thresholds" },
-  { id: "data", label: "Data", group: "Live", hint: "Raw, scaled, min/avg/max per signal" },
+  { id: "values", label: "Values", group: "Live", hint: "Tiles or rows with raw, min/avg/max and bars" },
   { id: "state", label: "State", group: "Live", hint: "Signal history as state bands" },
   { id: "statistics", label: "Messages stats", group: "Analysis", hint: "Cycle, jitter and share per message" },
   { id: "bus", label: "Bus load", group: "Analysis", hint: "Cumulative bus counters and burst data" },

@@ -2,7 +2,7 @@
 
 基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用本地 Web UI（axum + Preact，见 [web/README.md](web/README.md)）。多总线、每条总线各加载一份 DBC，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
-![Main + side: Signals, Monitor and Data](screenshot.png)
+![Main + side: Graphic, Values and Rate](screenshot.png)
 
 ![Quad layout: Rate, Bus load, State and Write](screenshot-layouts.png)
 
@@ -10,7 +10,7 @@
 
 ![Panel workspace in edit mode](screenshot-panel.png)
 
-截图使用浅色主题：首图是 Main + side（Signals / Monitor / Data）；随后是 Quad（Rate / Bus load / State / Write）、Focus（曲线与 A/B 游标），最后是 Panel 操作页。
+截图使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是 Quad（Rate / Bus load / State / Write）、Focus（曲线与 A/B 游标），最后是 Panel 操作页。
 
 完整操作语义见 [docs/usage.md](docs/usage.md)，产品定位与体验准则见 [docs/product.md](docs/product.md)，脚本语言见 [docs/script_language.md](docs/script_language.md)。
 
@@ -18,14 +18,14 @@
 
 界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**
 四种布局，每个槽位用页眉菜单选面板或移动；顶栏 **Standard / 页名** 切换工作区与 Panel 页。
-Trace / Messages / Rate / Signals / Monitor / Data / State / Messages stats / Bus load /
+Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load /
 Spec / SOME/IP / Write 都是单实例页面，可放进任意槽位。入口与操作见
 [docs/usage.md](docs/usage.md)。下文的“窗口”指 core 的观测模型，Web 用对应页面呈现。
 
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC；删除总线时观测器、过滤器与生成器条目自动跟着重映射。
 - **DBC 解码**：复用报文只解当前那一组；值表显示枚举文本；浮点信号按位模式解码并带类型标记。
 - **帧模型**：经典 CAN、CAN FD（变长载荷至 64 字节、BRS / ESI）、错误帧、远程帧。Trace 的 Flags 列统一给帧类型，错误行与远程行有底色。
-- **观测面板与布局**：Trace、Messages、Messages stats、Rate、Graphic、Monitor、Data、State、Bus load、Spec、SOME/IP、Write 都是单实例页面，用页眉菜单放进 Focus / Split / Main + side / Quad 的任意槽位；选一个已在别处的面板会交换两个槽位，Move to 直接移动当前页。Trace 保留快速查询和总线范围，搜索框旁的漏斗使用共享 AND/OR/NOT 高级 filter（Direction/Name/ID/Data/Kind/Decoded/Time）并支持时间段比较；Messages 搜索框旁的漏斗使用同一套共享 filter（Name/ID/Kind/Data）；Messages stats 使用 Label/Bus/Count/Avg cycle/Jitter/Length；Monitor/Data/Graphic/State 页眉可按信号、帧、PDU 或总线过滤，漏斗里也有共享的 AND/OR/NOT 高级 filter，行可拖动排序（行序随工程保存）；**高级 filter 条件与命名 filter 库随工程保存**；Data/Graphic 可跨总线勾选信号，Graphic 还支持 **Read**（只订阅、不画 lane，游标处读数），信号列表按帧收起，帧头 **All / None** 可批量增删可见信号，曲线一次加入超过 8 条会先确认，页眉相机图标把当前图表导出为带游标注的 PNG；Messages 行可展开查看解码信号（按需解码），长帧可先过滤并只渲染前 50 条；行右键可跳到 Trace、把整帧信号加入 Graphic/Monitor、就地建触发器或复制行。
+- **观测面板与布局**：Trace、Messages、Messages stats、Rate、Graphic、Values、State、Bus load、Spec、SOME/IP、Write 都是单实例页面，用页眉菜单放进 Focus / Split / Main + side / Quad 的任意槽位；选一个已在别处的面板会交换两个槽位，Move to 直接移动当前页。Trace 保留快速查询和总线范围，搜索框旁的漏斗使用共享 AND/OR/NOT 高级 filter（Direction/Name/ID/Data/Kind/Decoded/Time）并支持时间段比较；Messages 搜索框旁的漏斗使用同一套共享 filter（Name/ID/Kind/Data）；Messages stats 使用 Label/Bus/Count/Avg cycle/Jitter/Length；Values/Graphic/State 页眉可按信号、帧、PDU 或总线过滤，漏斗里也有共享的 AND/OR/NOT 高级 filter，行可拖动排序（行序随工程保存）；**高级 filter 条件与命名 filter 库随工程保存**；Values/Graphic 可跨总线勾选信号，Graphic 还支持 **Read**（只订阅、不画 lane，游标处读数），信号列表按帧收起，帧头 **All / None** 可批量增删可见信号，曲线一次加入超过 8 条会先确认，页眉相机图标把当前图表导出为带游标注的 PNG；Messages 行可展开查看解码信号（按需解码），长帧可先过滤并只渲染前 50 条；行右键可跳到 Trace、把整帧信号加入 Graphic/Values、就地建触发器或复制行。
 - **Panel 操作页**：顶栏 **Standard / 页名** 同时做模式和页面切换（Standard 后每个 Panel 页一项，两页就是三个标签），页名后的 **+** 新建页并进入编辑，右键页名复制/重命名/**Move To**/导入/导出/删除页面，页签过多时出现左右滚动箭头；每页独立画幅与控件；固定画布默认 1280×720、始终显示 8px 网格，**Edit / Done 在 Panel 模式下占用 Standard 里 Layout 的位置**，用 **+ Add** 菜单添加 Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint 控件，拖动/缩放吸附网格；Button 的 **On click** 二选一——**Send message**（发一条 CAN / FlexRay / Ethernet / SOME/IP 报文；已知帧可按物理值编码；SOME/IP 按 service/method 字段列表填值）或 **Script action**（`on panel_action("…")`，可带数值参数），Value 只读显示信号/派生/SysVar，并按 **Bands**（`<` / `≤` 上限区段）给数字分段染色和显示文字，Bar / Gauge 按 min/max 填充并复用同一套区段，Lamp 在源值达到阈值时点亮（颜色从同一调色板选），Toggle 写 SysVar 0/1，Setpoint 写 SysVar 或 DBC 信号并按所属后端的量程夹取；页面以 `.rxpanel` 文档存进工程文件，打开工程时恢复该工程的页面；也可单独 **Export** / **Import**（严格校验类型/画幅/最小尺寸，重叠只警告不拒绝）。**Fullscreen** 覆盖应用外壳但保持浏览器窗口、画布居中不缩放。
 - **Trace**：虚拟滚动（几十万行的过滤结果照样流畅），快速查询（`id:` / `name:` / `data:` / `dir:` / `bus:` / `addr:` / `kind:`，`-` 排除）和共享漏斗（Direction / Name / ID / Data / Kind / Decoded / Time，时间段支持 ≥ ≤ > <）、列头排序、右键"Filter this ID"、行游标 A/B 与 Δt 读数、点一行选中后用 ↑/↓ 走行、Ctrl+C 复制；窄槽位自动隐藏低优先列。
 - **总线负载与规格监视**：按总线给线上一帧占时加权的负载与帧率（1 s 滚动窗）、60 s 负载曲线、错误帧计数；Specification 把实测流量与数据库声明逐条对账——Unknown / Dlc / Cycle / Missing 四类判定，容差与宽限可调，可导出 CSV。
@@ -39,9 +39,9 @@ Spec / SOME/IP / Write 都是单实例页面，可放进任意槽位。入口与
 - **统一 ARXML 导入**：Buses 的 `Import ARXML...` 一次读取文件里的全部 CAN / FlexRay / Ethernet cluster，各自建一路；CAN ARXML 读标识符/帧类、帧→PDU、I-Signal、compu/单位、PDU 周期与 ECU 端口发送方，和 DBC 共用同一套分析路径。
 - **回放块**：依附于 DBC 节点——把该节点录制过的日志按 id 过滤后重新发到仿真总线上，按录制间距发送，仿真 restbus 的落地方案；行上 **Copy** 一键克隆出停用副本，改 id 过滤做变体。
 - **仿真节点**：类 CAPL 的小语言编译执行，`on start` / `on message` / `on fr slot` / `on timer` / `on errorFrame` / `on signal` / `on sysvar` 事件驱动，读写 DBC 信号、收发帧、随机与波形内建，并带迟滞/防抖/边沿等状态内建和 `expect_*` 断言；`send` 超过 8 字节自动 FD，`send_fd(id, buffer[, brs])` 可强制 8 字节 FD 并可选 BRS。每个回调有指令预算，有缺陷的脚本不会卡住总线，出错节点自动停止运行。可绑定到 DBC 节点，绑定后能否发送由该节点的角色决定。编辑器三栏：处理器大纲、静态收发事实表、函数与报文速插；源码区基于 CodeMirror 6，带行号、语法高亮、搜索/替换、括号匹配、代码折叠和撤销/重做；编辑器可用页眉 **Expand** 展开为应用内全屏（Esc 先退出全屏）；Ctrl+S 保存到链接的 `.rxcan` 文件，未链接时先走 Save As。语言参考见 [docs/script_language.md](docs/script_language.md)，可运行示例见 `examples/`。
-- **派生信号**：脚本 `emit_value("名", 表达式)` 一行发布，像数据库信号一样进 Graphic / Data / State。
+- **派生信号**：脚本 `emit_value("名", 表达式)` 一行发布，像数据库信号一样进 Graphic / Values / State。
 - **系统变量**：CANoe 式的命名空间变量（初值 / 界限 / 工程级 BandSet 引用 / 单位 / 备注），专用窗口管理，脚本读写，同时发布为可观测流；每次测量开始复位为初值。每套 Bands 由 `<` / `≤` 上限段组成，每段可选文字和颜色，Panel 控件按 Source 选择使用哪一套，底层仍是数值。BandSet 管理页和所有选择下拉都可按名称/id 输入过滤。
-- **Monitor 监控面板**：轻量纯文本行，一行一个信号；**右键行**弹出 **Settings… / Remove** 菜单，Settings 里改小数位并选择工程 BandSet，值落在段内时用该段颜色；页眉搜索按信号/帧/PDU/总线过滤，行下副行显示 `Frame / PDU` 路径（信号名已在标题，DBC 的 PDU 与帧同名时省略 PDU）；页眉 `1 col / 2 col` 切换单列或双列；整行拖动排序（拖到目标行上半/下半插到前面/后面），行序与列数随工程保存，Data 页同样支持拖动排序。
+- **Values（Tiles + Rows）**：Data 与 Monitor 合并成一个值面板，同一份订阅列表按行设置显示方式。`Tile` 是轻量状态卡（标签、值/单位、可选细 Bar、BandSet 颜色），`Row` 显示物理值/单位、raw、min/avg/max 与可选 Bar。页眉 **Layout** 可一键全部切 Tile / Row，`1 col / 2 col` 只影响 Tile 段；右键行切换 Tile/Row、Bar: none/range/bands、打开 Settings（小数位、BandSet）或移除。Tiles 在上、Rows 在下，行序与每行设置随工程保存；旧工程的 Monitor 行迁移为 Tile，Data 行迁移为 Row。
 - **State Tracker**：对订阅信号的历史做状态分段——枚举标签、二进制方波、会话稳定配色，支持 Bands 区间（`<` / `≤`）与固定颜色，短区段按最短显示时长合并，区段表可导出 CSV。
 - **Write 窗口**：整系统一条滚动输出——节点 `print`、装配层检查与告警、节点停止的错误、命令事件分色带时间戳；命令执行失败同样以红色整句留痕，状态栏刷掉后仍可回查；可按类别过滤、导出文本。
 - **录制与回放**：读写 Vector ASC 与 BLF（经典 / FD / 错误 / 远程帧、FlexRay 收帧与 Ethernet 对象），有以太网帧时另写同名 `.eth.pcap`（ASC/BLF 自身都已含 Ethernet，sidecar 是给 Wireshark/回放用的），也可选 PCAP 格式只录 Ethernet；自家录的文件放回去是同一批帧；`--convert` 纯流式转码。播放器式控制——倍速增减、**Fast**（一次读到末尾）、按步长单步、播放指定时长或到指定时间后自动暂停（都只向前）；按时间戳顺序调度，不做进度条随机跳转。别人的日志只带通道编号，**Setup → Replay…** 里的 **Channel map** 把那些编号指到本工程的各路（CAN、FlexRay、以太网各一组，随工程保存）。录制支持按 id 过滤（CAN 写 hex、FlexRay 写 `FR0:13`）。

@@ -1384,30 +1384,21 @@ fn a_sysvar_condition_fires_when_the_operator_raises_it() {
     app.stop();
 }
 
-/// A Monitor row holds the signal's subscription on its own: removing
-/// the same signal from a Data window must not cut the Monitor's feed
-/// (and with every watcher gone, the feed is pruned).
+/// A Values row holds the signal's subscription on its own; removing the
+/// row prunes the feed when no other observer uses it.
 #[test]
-fn monitor_rows_hold_the_subscription_against_data_removal() {
+fn values_rows_hold_the_subscription_until_removed() {
     let mut app = App::headless();
-    app.new_data_window();
+    app.new_values_window();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineStatus");
-    app.set_win_signal(PopupTarget::Data(0), key.clone(), true);
-    app.set_win_signal(PopupTarget::Monitor, key.clone(), true);
-    assert_eq!(app.monitor_view.rows.len(), 1, "the Monitor row was added");
+    app.set_win_signal(PopupTarget::Values(0), key.clone(), true);
+    assert_eq!(app.values_windows[0].rows.len(), 1, "the Values row was added");
 
-    app.set_win_signal(PopupTarget::Data(0), key.clone(), false);
-    app.settle();
-    assert!(
-        app.sub_view(&key).is_some(),
-        "the Monitor row keeps the feed alive"
-    );
-
-    app.set_win_signal(PopupTarget::Monitor, key.clone(), false);
+    app.set_win_signal(PopupTarget::Values(0), key.clone(), false);
     app.settle();
     assert!(
         app.sub_view(&key).is_none(),
-        "with every watcher gone the feed is pruned"
+        "with the only watcher gone the feed is pruned"
     );
 }
 
@@ -1416,40 +1407,32 @@ fn monitor_rows_hold_the_subscription_against_data_removal() {
 /// The project snapshot serialises the Vec order, so no extra bookkeeping
 /// is needed for the reorder to persist.
 #[test]
-fn monitor_and_data_rows_reorder_by_key() {
+fn values_rows_reorder_by_key() {
     let mut app = App::headless();
-    app.new_data_window();
+    app.new_values_window();
     let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
     let b = SigKey::can_in(crate::model::ClusterId(1), 0x200, false, "VehicleSpeed");
-    app.set_win_signal(PopupTarget::Monitor, a.clone(), true);
-    app.set_win_signal(PopupTarget::Monitor, b.clone(), true);
-    app.set_win_signal(PopupTarget::Data(0), a.clone(), true);
-    app.set_win_signal(PopupTarget::Data(0), b.clone(), true);
+    app.set_win_signal(PopupTarget::Values(0), a.clone(), true);
+    app.set_win_signal(PopupTarget::Values(0), b.clone(), true);
 
     // Move b to slot 0: "to" is the post-removal index, so it lands first.
-    app.move_monitor_row(&b, 0);
-    assert_eq!(app.monitor_view.rows[0].key, b);
-    assert_eq!(app.monitor_view.rows[1].key, a);
+    app.move_values_row(0, &b, 0);
+    assert_eq!(app.values_windows[0].rows[0].key, b);
+    assert_eq!(app.values_windows[0].rows[1].key, a);
 
     // An unknown key is a no-op; an oversized index clamps to the end.
     let missing = SigKey::can_in(crate::model::ClusterId(1), 0x777, false, "Nope");
-    app.move_monitor_row(&missing, 0);
-    app.move_monitor_row(&b, 99);
-    assert_eq!(app.monitor_view.rows[0].key, a);
-    assert_eq!(app.monitor_view.rows[1].key, b);
-
-    // The Data window reorders through the same rule.
-    app.move_data_row(&b, 0);
-    let window = app.data_windows.first().expect("data window");
-    assert_eq!(window.signals[0].key, b);
-    assert_eq!(window.signals[1].key, a);
+    app.move_values_row(0, &missing, 0);
+    app.move_values_row(0, &b, 99);
+    assert_eq!(app.values_windows[0].rows[0].key, a);
+    assert_eq!(app.values_windows[0].rows[1].key, b);
 
     // Derived keys match by definition id: the wire form drops the name.
     let d1 = SigKey::derived("d1", "Load");
-    app.set_win_signal(PopupTarget::Monitor, d1.clone(), true);
+    app.set_win_signal(PopupTarget::Values(0), d1.clone(), true);
     let wire = crate::observe::SigKey::from_text("derived:d1").expect("parses");
-    app.move_monitor_row(&wire, 0);
-    assert_eq!(app.monitor_view.rows[0].key, d1);
+    app.move_values_row(0, &wire, 0);
+    assert_eq!(app.values_windows[0].rows[0].key, d1);
 }
 
 #[test]

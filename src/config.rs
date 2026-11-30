@@ -7,7 +7,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::app::{
-    App, DataWindow, GfxSignal, GraphicsWindow, MsgWin, SigScope, StatsWin, TraceWin, YMode,
+    App, GfxSignal, GraphicsWindow, MsgWin, SigScope, StatsWin, TraceWin, ValueBar, ValueLayout,
+    ValueRow, ValuesWindow, YMode,
 };
 use crate::observe::SigKey;
 use crate::sim::{SrcKind, ValueSrc};
@@ -292,12 +293,56 @@ pub struct GfxCfg {
     pub show_markers: bool,
 }
 
+/// Legacy Data window, read only when a project predates Values.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataCfg {
     pub name: String,
     pub opened: bool,
     #[serde(default)]
     pub signals: Vec<SignalCfg>,
+}
+
+/// One Values row: signal identity, display settings and the old Data
+/// `visible` flag. `layout`: 0 = tile, 1 = row. `bar`: 0 = none, 1 = range,
+/// 2 = banded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ValueRowCfg {
+    pub ch: u8,
+    pub id: u32,
+    #[serde(default)]
+    pub ext: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fr_slot: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eth_frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derived: Option<String>,
+    pub signal: String,
+    #[serde(default = "true_default")]
+    pub visible: bool,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "digits_default")]
+    pub digits: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bands: Vec<crate::band::Band>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_set_id: Option<String>,
+    #[serde(default)]
+    pub layout: u8,
+    #[serde(default)]
+    pub bar: u8,
+}
+
+/// A Values window: one list of rows plus its tile-column preference.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ValuesCfg {
+    pub name: String,
+    pub opened: bool,
+    #[serde(default = "one_u8_default")]
+    pub columns: u8,
+    #[serde(default)]
+    pub rows: Vec<ValueRowCfg>,
 }
 
 /// One Monitor window row: the watched signal plus its display settings.
@@ -453,6 +498,10 @@ pub struct Counters {
     pub stats: usize,
     #[serde(default)]
     pub graphics: usize,
+    /// Values window counter. `data` remains for projects written before the
+    /// Data/Monitor merge.
+    #[serde(default)]
+    pub values: usize,
     #[serde(default)]
     pub data: usize,
     #[serde(default)]
@@ -642,13 +691,17 @@ pub struct ProjectSettings {
     pub stats_windows: Vec<StatsCfg>,
     #[serde(default)]
     pub graphics: Vec<GfxCfg>,
-    #[serde(default)]
+    /// Values windows (Data + Monitor merged). Empty in projects written
+    /// before the merge, which fall back to the legacy fields below.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values_windows: Vec<ValuesCfg>,
+    /// Legacy Data windows, read only for projects that predate Values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_windows: Vec<DataCfg>,
-    /// The Monitor window's rows (single global panel; the window's
-    /// open/close stays session state).
-    #[serde(default)]
+    /// Legacy Monitor rows, read only for projects that predate Values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub monitor_rows: Vec<MonitorRowCfg>,
-    /// One or two rows per line on the Monitor page.
+    /// Legacy Monitor column count, read only for old projects.
     #[serde(default = "one_u8_default")]
     pub monitor_columns: u8,
     #[serde(default)]
@@ -842,6 +895,7 @@ impl Default for ProjectSettings {
             msg_windows: Vec::new(),
             stats_windows: Vec::new(),
             graphics: Vec::new(),
+            values_windows: Vec::new(),
             data_windows: Vec::new(),
             monitor_rows: Vec::new(),
             monitor_columns: 1,
@@ -947,47 +1001,46 @@ impl ProjectSettings {
                     show_markers: g.show_markers,
                 })
                 .collect(),
-            data_windows: app
-                .data_windows
+            values_windows: app
+                .values_windows
                 .iter()
-                .map(|d| DataCfg {
-                    name: d.name.clone(),
-                    opened: d.opened,
-                    signals: sig_cfgs(app, &d.signals),
+                .map(|w| ValuesCfg {
+                    name: w.name.clone(),
+                    opened: w.opened,
+                    columns: w.columns.clamp(1, 2),
+                    rows: w
+                        .rows
+                        .iter()
+                        .map(|r| {
+                            let (ch, id, ext, fr_slot, eth_frame, derived) =
+                                sig_cfg_of(app, &r.key);
+                            ValueRowCfg {
+                                ch,
+                                id,
+                                ext,
+                                fr_slot,
+                                eth_frame,
+                                derived,
+                                signal: r.key.name().to_string(),
+                                visible: r.visible,
+                                label: r.label.clone(),
+                                digits: r.digits,
+                                bands: if r.band_set_id.is_some() {
+                                    Vec::new()
+                                } else {
+                                    r.bands.clone()
+                                },
+                                band_set_id: r.band_set_id.clone(),
+                                layout: r.layout.to_u8(),
+                                bar: r.bar.to_u8(),
+                            }
+                        })
+                        .collect(),
                 })
                 .collect(),
-            monitor_rows: app
-                .monitor_view
-                .rows
-                .iter()
-                .map(|r| {
-                    let (ch, id, ext, fr_slot, eth_frame, derived) = sig_cfg_of(app, &r.key);
-                    MonitorRowCfg {
-                        ch,
-                        id,
-                        ext,
-                        fr_slot,
-                        eth_frame,
-                        derived,
-                        signal: r.key.name().to_string(),
-                        label: r.label.clone(),
-                        digits: r.digits,
-                        bands: if r.band_set_id.is_some() {
-                            Vec::new()
-                        } else {
-                            r.bands.clone()
-                        },
-                        band_set_id: r.band_set_id.clone(),
-                        cuts: Vec::new(),
-                        colors: Vec::new(),
-                        rule_on: false,
-                        rising: false,
-                        threshold: 0.0,
-                        color: 0,
-                    }
-                })
-                .collect(),
-            monitor_columns: app.monitor_view.columns.clamp(1, 2),
+            data_windows: Vec::new(),
+            monitor_rows: Vec::new(),
+            monitor_columns: 1,
             state_trackers: app
                 .state_trackers
                 .iter()
@@ -1199,25 +1252,54 @@ impl ProjectSettings {
                 legend: Vec::new(),
             })
             .collect();
-        app.data_windows = self
-            .data_windows
-            .into_iter()
-            .map(|d| DataWindow {
-                name: d.name,
-                signals: sig_keys(&maps, &d.signals),
-                opened: d.opened,
-                #[cfg(test)]
-                text_keys: Vec::new(),
-                #[cfg(test)]
-                text_cache: Vec::new(),
-            })
-            .collect();
-        app.monitor_view.columns = self.monitor_columns.clamp(1, 2);
-        if !self.monitor_rows.is_empty() {
-            app.monitor_view.rows = self
-                .monitor_rows
+        app.values_windows = if self.values_windows.is_empty() {
+            // Pre-Values projects: turn the first Data window into the Values
+            // window and merge the old Monitor rows into it. Additional Data
+            // windows become extra (hidden on the web) Values windows.
+            let mut windows: Vec<ValuesWindow> = self
+                .data_windows
                 .into_iter()
-                .map(|m| {
+                .enumerate()
+                .map(|(i, d)| ValuesWindow {
+                    name: format!("Values {}", i + 1),
+                    rows: d
+                        .signals
+                        .iter()
+                        .map(|s| ValueRow {
+                            key: sig_key(&maps, s),
+                            visible: s.visible,
+                            label: s.signal.clone(),
+                            digits: 1,
+                            bands: vec![crate::band::Band::final_band(Some(0))],
+                            band_set_id: None,
+                            layout: ValueLayout::Row,
+                            bar: ValueBar::Range,
+                        })
+                        .collect(),
+                    columns: 1,
+                    opened: d.opened,
+                    #[cfg(test)]
+                    text_keys: Vec::new(),
+                    #[cfg(test)]
+                    text_cache: Vec::new(),
+                })
+                .collect();
+            if !self.monitor_rows.is_empty() {
+                if windows.is_empty() {
+                    windows.push(ValuesWindow {
+                        name: "Values 1".to_string(),
+                        rows: Vec::new(),
+                        columns: self.monitor_columns.clamp(1, 2),
+                        opened: true,
+                        #[cfg(test)]
+                        text_keys: Vec::new(),
+                        #[cfg(test)]
+                        text_cache: Vec::new(),
+                    });
+                }
+                let first = &mut windows[0];
+                first.columns = self.monitor_columns.clamp(1, 2);
+                for m in self.monitor_rows {
                     let key = SignalSlot {
                         fr_slot: m.fr_slot,
                         eth_frame: m.eth_frame.as_deref(),
@@ -1236,16 +1318,80 @@ impl ProjectSettings {
                     } else {
                         vec![crate::band::Band::final_band(Some(m.color as u8))]
                     };
-                    crate::app::MonitorRow {
-                        key,
-                        label: m.label,
-                        digits: m.digits,
-                        bands,
-                        band_set_id: m.band_set_id,
+                    if let Some(row) = first.rows.iter_mut().find(|row| row.key == key) {
+                        // It was a Data row and a Monitor row: keep the richer
+                        // row shape, but take the Monitor's display settings.
+                        row.label = m.label;
+                        row.digits = m.digits;
+                        row.bands = bands;
+                        row.band_set_id = m.band_set_id;
+                        row.layout = ValueLayout::Row;
+                        row.bar = ValueBar::Range;
+                    } else {
+                        first.rows.push(ValueRow {
+                            key,
+                            visible: true,
+                            label: m.label,
+                            digits: m.digits,
+                            bands,
+                            band_set_id: m.band_set_id,
+                            layout: ValueLayout::Tile,
+                            bar: ValueBar::None,
+                        });
                     }
+                }
+            }
+            windows
+        } else {
+            self.values_windows
+                .into_iter()
+                .enumerate()
+                .map(|(i, w)| ValuesWindow {
+                    name: if w.name.is_empty() {
+                        format!("Values {}", i + 1)
+                    } else {
+                        w.name
+                    },
+                    rows: w
+                        .rows
+                        .into_iter()
+                        .map(|r| {
+                            let key = SignalSlot {
+                                fr_slot: r.fr_slot,
+                                eth_frame: r.eth_frame.as_deref(),
+                                derived: r.derived.as_deref(),
+                                signal: &r.signal,
+                            }
+                            .key(&maps, r.ch, r.id, r.ext);
+                            ValueRow {
+                                key,
+                                visible: r.visible,
+                                label: if r.label.is_empty() {
+                                    r.signal.clone()
+                                } else {
+                                    r.label
+                                },
+                                digits: r.digits.min(3),
+                                bands: if r.bands.is_empty() {
+                                    vec![crate::band::Band::final_band(Some(0))]
+                                } else {
+                                    r.bands
+                                },
+                                band_set_id: r.band_set_id,
+                                layout: ValueLayout::from_u8(r.layout),
+                                bar: ValueBar::from_u8(r.bar),
+                            }
+                        })
+                        .collect(),
+                    columns: w.columns.clamp(1, 2),
+                    opened: w.opened,
+                    #[cfg(test)]
+                    text_keys: Vec::new(),
+                    #[cfg(test)]
+                    text_cache: Vec::new(),
                 })
-                .collect();
-        }
+                .collect()
+        };
         app.state_trackers = self
             .state_trackers
             .into_iter()
@@ -1336,15 +1482,16 @@ impl ProjectSettings {
             .filter(|set| !set.id.starts_with("legacy:"))
             .cloned()
             .collect();
-        for row in &mut app.monitor_view.rows {
-            if row
-                .band_set_id
-                .as_deref()
-                .is_some_and(|id| id.starts_with("legacy:"))
-            {
-                row.band_set_id = None;
+        for window in &mut app.values_windows {
+            for row in &mut window.rows {
+                if row
+                    .band_set_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("legacy:"))
+                {
+                    row.band_set_id = None;
+                }
             }
-            row.bands.clear();
         }
         for window in &mut app.state_trackers {
             for rule in window.rules.values_mut() {
@@ -1403,16 +1550,15 @@ impl ProjectSettings {
             .iter()
             .flat_map(|g| g.signals.iter().map(|s| s.key.clone()))
             .chain(
-                app.data_windows
+                app.values_windows
                     .iter()
-                    .flat_map(|d| d.signals.iter().map(|s| s.key.clone())),
+                    .flat_map(|w| w.rows.iter().map(|r| r.key.clone())),
             )
             .chain(
                 app.state_trackers
                     .iter()
                     .flat_map(|w| w.signals.iter().map(|s| s.key.clone())),
             )
-            .chain(app.monitor_view.rows.iter().map(|r| r.key.clone()))
             .collect();
         for key in keys {
             app.subscribe(key);
@@ -1488,7 +1634,7 @@ mod tests {
                 && app.msg_windows.is_empty()
                 && app.stats_windows.is_empty()
                 && app.graphics.is_empty()
-                && app.data_windows.is_empty()
+                && app.values_windows.is_empty()
                 && app.state_trackers.is_empty(),
             "the new-project path empties every kind"
         );
@@ -1503,7 +1649,7 @@ mod tests {
         assert!(restored.msg_windows.is_empty(), "no Messages came back");
         assert!(restored.stats_windows.is_empty(), "no Statistics came back");
         assert!(restored.graphics.is_empty(), "no Graphics came back");
-        assert!(restored.data_windows.is_empty(), "no Data came back");
+        assert!(restored.values_windows.is_empty(), "no Values came back");
         assert!(
             restored.state_trackers.is_empty(),
             "no State Tracker came back"
@@ -1762,16 +1908,19 @@ mod tests {
         assert_eq!(restored.tx_list[0].srcs, app.tx_list[0].srcs);
     }
 
-    /// The Monitor window's rows persist with the project: bindings and
+    /// The Values window's rows persist with the project: bindings, layout and
     /// digits round-trip; bands live in the project library.
     #[test]
-    fn monitor_rows_round_trip_with_the_project() {
+    fn values_rows_round_trip_with_the_project() {
         let mut app = App::headless();
+        app.new_values_window();
         let key = app.can_key(0, 0x100, false, "EngineStatus".to_string());
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, true);
-        assert_eq!(app.monitor_view.rows.len(), 1, "the row was added");
-        app.monitor_view.rows[0].digits = 2;
-        app.monitor_view.rows[0].band_set_id = Some("speed".to_string());
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
+        assert_eq!(app.values_windows[0].rows.len(), 1, "the row was added");
+        app.values_windows[0].rows[0].digits = 2;
+        app.values_windows[0].rows[0].band_set_id = Some("speed".to_string());
+        app.values_windows[0].rows[0].layout = crate::observe::ValueLayout::Row;
+        app.values_windows[0].rows[0].bar = crate::observe::ValueBar::Bands;
         app.band_sets.push(crate::band::BandSet {
             id: "speed".to_string(),
             name: "Speed".to_string(),
@@ -1785,18 +1934,21 @@ mod tests {
                 crate::band::Band::final_band(Some(5)),
             ],
         });
-        app.monitor_view.columns = 2;
+        app.values_windows[0].columns = 2;
 
         let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
         let mut restored = App::headless();
         serde_json::from_str::<ProjectV2>(&json)
             .unwrap()
             .apply(&mut restored);
-        assert_eq!(restored.monitor_view.rows.len(), 1);
-        let r = &restored.monitor_view.rows[0];
+        assert_eq!(restored.values_windows[0].rows.len(), 1);
+        let r = &restored.values_windows[0].rows[0];
         assert_eq!(r.key.name(), "EngineStatus");
         assert_eq!(r.band_set_id.as_deref(), Some("speed"));
-        assert!(r.bands.is_empty());
+        assert_eq!(r.bands.len(), 1, "the row keeps a fallback band");
+        assert!(r.bands[0].upper.is_none());
+        assert_eq!(r.layout, crate::observe::ValueLayout::Row);
+        assert_eq!(r.bar, crate::observe::ValueBar::Bands);
         let set = restored
             .band_sets
             .iter()
@@ -1804,31 +1956,49 @@ mod tests {
             .expect("band set restored");
         assert_eq!(set.bands[0].upper, Some(87.5));
         assert_eq!(set.bands[1].color, Some(5));
-        assert_eq!(restored.monitor_view.columns, 2);
+        assert_eq!(restored.values_windows[0].columns, 2);
     }
 
-    /// Legacy monitor cuts are ignored now that band sets are explicit.
+    /// Old Data/Monitor projects migrate into one Values window: Monitor
+    /// cuts become tile bands, Data rows become rows with a range bar.
     #[test]
-    fn a_legacy_monitor_rule_is_ignored() {
+    fn legacy_data_and_monitor_rows_migrate_into_values() {
         let mut app = App::headless();
+        app.new_values_window();
         let key = app.can_key(0, 0x100, false, "EngineStatus".to_string());
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, true);
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
         let mut project = ProjectV2::from_app(&app, None);
-        let row = &mut project.settings.monitor_rows[0];
-        row.bands.clear();
-        row.cuts.clear();
-        row.colors.clear();
-        row.rule_on = true;
-        row.rising = true;
-        row.threshold = 87.5;
-        row.color = 3;
+        let row = project.settings.values_windows[0].rows.remove(0);
+        project.settings.values_windows.clear();
+        project.settings.monitor_rows.push(MonitorRowCfg {
+            ch: row.ch,
+            id: row.id,
+            ext: row.ext,
+            fr_slot: row.fr_slot,
+            eth_frame: row.eth_frame,
+            derived: row.derived,
+            signal: row.signal,
+            label: row.label,
+            digits: 2,
+            bands: Vec::new(),
+            band_set_id: None,
+            cuts: vec![87.5],
+            colors: vec![3, 3],
+            rule_on: false,
+            rising: false,
+            threshold: 0.0,
+            color: 0,
+        });
         let json = serde_json::to_string(&project).unwrap();
         let mut restored = App::headless();
         serde_json::from_str::<ProjectV2>(&json)
             .unwrap()
             .apply(&mut restored);
-        let row = &restored.monitor_view.rows[0];
-        assert!(row.bands.is_empty());
+        let row = &restored.values_windows[0].rows[0];
+        assert_eq!(row.layout, crate::observe::ValueLayout::Tile);
+        assert_eq!(row.bar, crate::observe::ValueBar::None);
+        assert_eq!(row.digits, 2);
+        assert_eq!(row.bands[0].upper, Some(87.5));
         assert!(row.band_set_id.is_none());
     }
 
@@ -1849,8 +2019,9 @@ mod tests {
             sources: Vec::new(),
         }];
         app.set_derived_defs(defs.clone());
+        app.new_values_window();
         let key = crate::observe::SigKey::derived("d1", "Sum");
-        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key.clone(), true);
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
         let cond = crate::trigger::TriggerCond::DerivedSignal {
             id: "d1".into(),
             threshold: 3.0,
@@ -1867,7 +2038,7 @@ mod tests {
             "the file carries the definitions"
         );
         assert_eq!(
-            config.settings.monitor_rows[0].derived.as_deref(),
+            config.settings.values_windows[0].rows[0].derived.as_deref(),
             Some("d1"),
             "the row stores the definition id, not a fake CAN address"
         );
@@ -1879,7 +2050,7 @@ mod tests {
             .unwrap()
             .apply(&mut restored);
         assert_eq!(restored.derived_defs, defs);
-        assert_eq!(restored.monitor_view.rows[0].key, key);
+        assert_eq!(restored.values_windows[0].rows[0].key, key);
         assert_eq!(
             restored.snap.triggers[0].cond, cond,
             "the rule reads the same definition after reload"

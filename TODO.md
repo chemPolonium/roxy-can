@@ -9,6 +9,7 @@
 - **真实语料回归**：仍缺真实 CANoe 的以太网 BLF/PCAP 与 SOME/IP ARXML 语料；现有 BLF Ethernet 布局按 `vector_blf` 参考实现并用合成对象验证。
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
+- **多实例观测窗口**：Phase 1 已把 Data/Monitor 合成 Values；Graphic / Values / State / Trace / Messages 的稳定 id、四槽任意指派、隐藏/关闭与每实例 filter/cursor 仍待做。
 
 ## 硬件与台架
 

@@ -53,8 +53,10 @@ interface LegacyView {
 }
 
 interface ViewFilters {
-  monitor: FilterGroup;
-  data: FilterGroup;
+  values: FilterGroup;
+  /// Legacy Data/Monitor filters, read only for old workspaces.
+  monitor?: FilterGroup;
+  data?: FilterGroup;
   message: FilterGroup;
   trace: FilterGroup;
   signals: FilterGroup;
@@ -143,8 +145,12 @@ export function normalizeView(
     ? (raw.filters as unknown as Record<string, unknown>)
     : {};
   const filters: ViewFilters = {
-    monitor: normalizeFilter(rawFilters.monitor, SIGNAL_FILTER_SPECS),
-    data: normalizeFilter(rawFilters.data, SIGNAL_FILTER_SPECS),
+    // Old workspaces had separate Monitor and Data filters; Values takes the
+    // Data filter when present, otherwise the Monitor filter.
+    values: normalizeFilter(
+      rawFilters.values ?? rawFilters.data ?? rawFilters.monitor,
+      SIGNAL_FILTER_SPECS,
+    ),
     message: normalizeFilter(rawFilters.message, MESSAGE_FILTER_SPECS),
     trace: normalizeFilter(rawFilters.trace, TRACE_FILTER_SPECS),
     signals: normalizeFilter(rawFilters.signals, SIGNAL_FILTER_SPECS),

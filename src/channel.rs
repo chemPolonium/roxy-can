@@ -293,8 +293,8 @@ impl App {
         for g in &mut self.graphics {
             remap_keys(&mut g.signals);
         }
-        for d in &mut self.data_windows {
-            remap_keys(&mut d.signals);
+        for w in &mut self.values_windows {
+            w.rows.retain(|row| !gone(&row.key));
         }
         // State Tracker rows carry signal keys too -- plus per-key state
         // maps (color memory, rules, overrides) that drop with the cluster.
@@ -310,8 +310,7 @@ impl App {
             w.rules = drop_key_map(std::mem::take(&mut w.rules), &gone);
             w.overrides = drop_key_map(std::mem::take(&mut w.overrides), &gone);
         }
-        // Monitor rows carry signal keys too.
-        self.monitor_view.rows.retain(|r| !gone(&r.key));
+
         let fix_scope = |s: &mut SigScope| {
             if let SigScope::Bus(b) = *s {
                 *s = match (b as usize).cmp(&ch) {
@@ -1070,8 +1069,8 @@ impl App {
         for g in &mut self.graphics {
             g.signals.retain(|s| !on_bus(&s.key));
         }
-        for d in &mut self.data_windows {
-            d.signals.retain(|s| !on_bus(&s.key));
+        for w in &mut self.values_windows {
+            w.rows.retain(|row| !on_bus(&row.key));
         }
         // State Tracker rows carry the key plus per-key memory that means
         // nothing once the signal it describes is gone.
@@ -1081,7 +1080,6 @@ impl App {
             w.rules.retain(|k, _| !on_bus(k));
             w.overrides.retain(|k, _| !on_bus(k));
         }
-        self.monitor_view.rows.retain(|r| !on_bus(&r.key));
         self.send(crate::bus::BusCommand::RemoveFrBus { bus, label });
     }
 

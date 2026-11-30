@@ -48,7 +48,7 @@ export interface ChartCursor {
   label?: "A" | "B";
 }
 
-export type ChartSignalAction = "monitor" | "data" | "state" | "remove";
+export type ChartSignalAction = "values" | "state" | "remove";
 
 export interface ReferenceOverlay {
   name: string;
@@ -1723,15 +1723,11 @@ export function SignalChart({
           label="Signal lane actions"
           items={[
             {
-              label: "Watch in Monitor",
-              onSelect: () => onSignalAction(menuSignal.key, "monitor"),
+              label: "Add to Values",
+              onSelect: () => onSignalAction(menuSignal.key, "values"),
             },
             {
-              label: "Watch in Data",
-              onSelect: () => onSignalAction(menuSignal.key, "data"),
-            },
-            {
-              label: "Watch in State",
+              label: "Add to State",
               onSelect: () => onSignalAction(menuSignal.key, "state"),
             },
             {

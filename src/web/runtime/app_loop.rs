@@ -5,17 +5,22 @@ fn parse_someip_frame(frame: &str) -> Option<(u16, u16)> {
     Some((service, method))
 }
 
-/// Bind or clear a Monitor row's BandSet. `None` and an empty id both mean
-/// "no bands", so Apply from the Settings dialog can actually unbind.
-fn bind_monitor_band_set(app: &mut App, key: &str, band_set_id: Option<String>) {
-    let binding = band_set_id.filter(|id| !id.is_empty());
-    if let Some(row) = app
-        .monitor_view
-        .rows
-        .iter_mut()
-        .find(|row| row.key.text() == key)
-    {
-        row.band_set_id = binding;
+/// Parse a Values row's layout from the web's string form.
+fn value_layout(text: &str) -> Option<crate::observe::ValueLayout> {
+    match text {
+        "tile" => Some(crate::observe::ValueLayout::Tile),
+        "row" => Some(crate::observe::ValueLayout::Row),
+        _ => None,
+    }
+}
+
+/// Parse a Values row's bar mode from the web's string form.
+fn value_bar(text: &str) -> Option<crate::observe::ValueBar> {
+    match text {
+        "none" => Some(crate::observe::ValueBar::None),
+        "range" => Some(crate::observe::ValueBar::Range),
+        "bands" => Some(crate::observe::ValueBar::Bands),
+        _ => None,
     }
 }
 
@@ -875,10 +880,12 @@ fn app_loop(
                         });
                     }
                     app.band_sets.retain(|set| set.id != id);
-                    for row in &mut app.monitor_view.rows {
-                        if row.band_set_id.as_deref() == Some(id.as_str()) {
-                            row.band_set_id = None;
-                            row.bands.clear();
+                    for window in &mut app.values_windows {
+                        for row in &mut window.rows {
+                            if row.band_set_id.as_deref() == Some(id.as_str()) {
+                                row.band_set_id = None;
+                                row.bands.clear();
+                            }
                         }
                     }
                     for window in &mut app.state_trackers {
@@ -896,7 +903,8 @@ fn app_loop(
                         }
                     }
                 }
-                WebCommand::AddMonitor {
+                WebCommand::AddValue {
+                    window,
                     kind,
                     ch,
                     id,
@@ -908,9 +916,14 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, true);
+                    if app.values_windows.get(window).is_none() {
+                        app.new_values_window();
+                    }
+                    let window = window.min(app.values_windows.len().saturating_sub(1));
+                    app.set_win_signal(crate::workspace::PopupTarget::Values(window), key, true);
                 }
-                WebCommand::RemoveMonitor {
+                WebCommand::RemoveValue {
+                    window,
                     kind,
                     ch,
                     id,
@@ -922,100 +935,96 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
+                    if app.values_windows.get(window).is_none() {
+                        continue;
+                    }
                     sync_chart_keep(&mut app, &signals);
-                    app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, false);
+                    app.set_win_signal(crate::workspace::PopupTarget::Values(window), key, false);
                 }
-                WebCommand::ClearMonitor => {
+                WebCommand::ClearValues { window } => {
                     let keys: Vec<SigKey> = app
-                        .monitor_view
-                        .rows
-                        .iter()
-                        .map(|row| row.key.clone())
-                        .collect();
+                        .values_windows
+                        .get(window)
+                        .map(|window| window.rows.iter().map(|row| row.key.clone()).collect())
+                        .unwrap_or_default();
                     sync_chart_keep(&mut app, &signals);
                     for key in keys {
-                        app.set_win_signal(crate::workspace::PopupTarget::Monitor, key, false);
+                        app.set_win_signal(
+                            crate::workspace::PopupTarget::Values(window),
+                            key,
+                            false,
+                        );
                     }
                 }
-                WebCommand::ConfigureMonitor {
+                WebCommand::ConfigureValue {
+                    window,
                     key,
                     digits,
                     bands,
                     band_set_id,
+                    layout,
+                    bar,
                 } => {
-                    if let Err(error) = edit_monitor_row(&mut app, &key, digits, bands) {
+                    let layout = match layout.as_deref() {
+                        Some(text) => match value_layout(text) {
+                            Some(layout) => Some(layout),
+                            None => {
+                                app.fail(format!("unknown values layout: {text}"));
+                                continue;
+                            }
+                        },
+                        None => None,
+                    };
+                    let bar = match bar.as_deref() {
+                        Some(text) => match value_bar(text) {
+                            Some(bar) => Some(bar),
+                            None => {
+                                app.fail(format!("unknown values bar: {text}"));
+                                continue;
+                            }
+                        },
+                        None => None,
+                    };
+                    if let Err(error) = edit_value_row(
+                        &mut app,
+                        window,
+                        &key,
+                        ValueEdit {
+                            digits,
+                            bands,
+                            band_set_id,
+                            layout,
+                            bar,
+                        },
+                    ) {
                         app.fail(error);
-                    } else {
-                        bind_monitor_band_set(&mut app, &key, band_set_id);
                     }
                 }
-                WebCommand::SetMonitorColumns { columns } => {
+                WebCommand::SetValuesColumns { window, columns } => {
                     if !(1..=2).contains(&columns) {
-                        app.fail("monitor columns must be 1 or 2");
+                        app.fail("values columns must be 1 or 2");
                     } else {
-                        app.set_monitor_columns(columns);
+                        app.set_values_columns(window, columns);
                     }
                 }
-                WebCommand::MoveMonitorRow { key, to } => {
-                    if let Some(key) = SigKey::from_text(&key) {
-                        app.move_monitor_row(&key, to);
-                    }
-                }
-                WebCommand::AddData {
-                    kind,
-                    ch,
-                    id,
-                    ext,
-                    frame,
-                    name,
-                } => {
-                    let Some(key) = command_key(&app, &kind, ch, id, ext, frame, name) else {
-                        app.fail(format!("unknown signal kind: {kind}"));
+                WebCommand::SetValuesLayout { window, layout } => {
+                    let Some(layout) = value_layout(&layout) else {
+                        app.fail(format!("unknown values layout: {layout}"));
                         continue;
                     };
-                    if app.data_windows.is_empty() {
-                        app.new_data_window();
-                    }
-                    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key, true);
-                }
-                WebCommand::RemoveData {
-                    kind,
-                    ch,
-                    id,
-                    ext,
-                    frame,
-                    name,
-                } => {
-                    let Some(key) = command_key(&app, &kind, ch, id, ext, frame, name) else {
-                        app.fail(format!("unknown signal kind: {kind}"));
-                        continue;
-                    };
-                    sync_chart_keep(&mut app, &signals);
-                    app.set_win_signal(crate::workspace::PopupTarget::Data(0), key, false);
-                }
-                WebCommand::ClearData => {
-                    let keys: Vec<SigKey> = app
-                        .data_windows
-                        .first()
-                        .map(|window| {
-                            window
-                                .signals
-                                .iter()
-                                .map(|signal| signal.key.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    sync_chart_keep(&mut app, &signals);
-                    for key in keys {
-                        app.set_win_signal(crate::workspace::PopupTarget::Data(0), key, false);
+                    if let Some(window) = app.values_windows.get_mut(window) {
+                        for row in &mut window.rows {
+                            row.layout = layout;
+                        }
                     }
                 }
-                WebCommand::MoveDataRow { key, to } => {
+                WebCommand::MoveValueRow { window, key, to } => {
                     if let Some(key) = SigKey::from_text(&key) {
-                        app.move_data_row(&key, to);
+                        app.move_values_row(window, &key, to);
                     }
                 }
-                WebCommand::SetDataVisible {
+                WebCommand::SetValueVisible {
+                    window,
                     kind,
                     ch,
                     id,
@@ -1028,12 +1037,12 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    if let Some(signal) = app
-                        .data_windows
-                        .first_mut()
-                        .and_then(|window| window.signals.iter_mut().find(|row| row.key == key))
+                    if let Some(row) = app
+                        .values_windows
+                        .get_mut(window)
+                        .and_then(|window| window.rows.iter_mut().find(|row| row.key == key))
                     {
-                        signal.visible = visible;
+                        row.visible = visible;
                     }
                 }
                 WebCommand::AddState {

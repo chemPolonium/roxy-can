@@ -661,9 +661,89 @@ pub struct GraphicsWindow {
     pub(crate) legend: Vec<String>,
 }
 
-pub struct DataWindow {
+/// How a Values row is laid out inside its window. Tiles are the old Monitor
+/// cards; rows are the old Data cards.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ValueLayout {
+    #[default]
+    Tile,
+    Row,
+}
+
+impl ValueLayout {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Tile => 0,
+            Self::Row => 1,
+        }
+    }
+
+    pub fn from_u8(value: u8) -> Self {
+        if value == 1 { Self::Row } else { Self::Tile }
+    }
+}
+
+/// Optional bar under a Values row. `Bands` needs a BandSet; `Range` uses the
+/// signal's declared min..max and falls back to the observed extremes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ValueBar {
+    #[default]
+    None,
+    Range,
+    Bands,
+}
+
+impl ValueBar {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::None => 0,
+            Self::Range => 1,
+            Self::Bands => 2,
+        }
+    }
+
+    pub fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::Range,
+            2 => Self::Bands,
+            _ => Self::None,
+        }
+    }
+}
+
+/// One watched value row. The old Data row contributed the raw/min/avg/max
+/// fields (rendered from the subscription), the old Monitor row contributed
+/// the label/digits/bands. Both now share one row and one subscription.
+pub struct ValueRow {
+    pub key: SigKey,
+    pub visible: bool,
+    pub label: String,
+    pub digits: usize,
+    pub bands: Vec<crate::band::Band>,
+    pub band_set_id: Option<String>,
+    pub layout: ValueLayout,
+    pub bar: ValueBar,
+}
+
+impl Default for ValueRow {
+    fn default() -> Self {
+        Self {
+            key: SigKey::can_in(crate::model::ClusterId(0), 0, false, String::new()),
+            visible: true,
+            label: String::new(),
+            digits: 1,
+            bands: vec![crate::band::Band::final_band(Some(0))],
+            band_set_id: None,
+            layout: ValueLayout::Tile,
+            bar: ValueBar::None,
+        }
+    }
+}
+
+pub struct ValuesWindow {
     pub name: String,
-    pub signals: Vec<GfxSignal>,
+    pub rows: Vec<ValueRow>,
+    pub columns: u8,
     pub opened: bool,
     /// Value/unit/raw strings as of the last throttled text refresh; the
     /// table draws these so digits hold still long enough to read, while
@@ -811,17 +891,17 @@ impl App {
         (max > min).then_some((min, max))
     }
 
-    /// Refreshes Data window `i`'s throttled text fixture used by the text
+    /// Refreshes Values window `i`'s throttled text fixture used by the text
     /// sync tests.
     #[cfg(test)]
-    pub(crate) fn sync_data_text(&mut self, i: usize) {
-        let keys: Vec<SigKey> = self.data_windows[i]
-            .signals
+    pub(crate) fn sync_values_text(&mut self, i: usize) {
+        let keys: Vec<SigKey> = self.values_windows[i]
+            .rows
             .iter()
             .filter(|s| s.visible)
             .map(|s| s.key.clone())
             .collect();
-        if self.data_windows[i].text_keys == keys && !self.text_fresh {
+        if self.values_windows[i].text_keys == keys && !self.text_fresh {
             return;
         }
         let mut rows = Vec::with_capacity(keys.len());
@@ -840,7 +920,7 @@ impl App {
                 crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
             ]);
         }
-        let win = &mut self.data_windows[i];
+        let win = &mut self.values_windows[i];
         win.text_keys = keys;
         win.text_cache = rows;
     }
@@ -895,7 +975,7 @@ impl App {
         self.snap.subs.iter().find(|s| &s.key == key)
     }
 
-    /// Drops the subscription if no Data/Graphics window or State Tracker
+    /// Drops the subscription if no Graphics/Values window or State Tracker
     /// row references the signal anymore. The "still referenced" judgement
     /// is frontend policy; the removal itself goes through the command so
     /// the bus owns its own map.
@@ -911,14 +991,13 @@ impl App {
                 .iter()
                 .any(|g| g.signals.iter().any(|s| &s.key == key))
             || self
-                .data_windows
+                .values_windows
                 .iter()
-                .any(|d| d.signals.iter().any(|s| &s.key == key))
+                .any(|w| w.rows.iter().any(|r| &r.key == key))
             || self
                 .state_trackers
                 .iter()
-                .any(|w| w.signals.iter().any(|s| &s.key == key))
-            || self.monitor_view.rows.iter().any(|r| &r.key == key);
+                .any(|w| w.signals.iter().any(|s| &s.key == key));
         if !in_use {
             self.send(crate::bus::BusCommand::Unsubscribe { key: key.clone() });
         }

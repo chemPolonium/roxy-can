@@ -186,10 +186,8 @@ struct WebState {
     trigger_limits: WebTriggerLimits,
     sysvars: Vec<WebSysVar>,
     band_sets: Vec<crate::band::BandSet>,
-    monitor: Vec<WebMonitorRow>,
-    /// One or two rows per line on the Monitor page.
-    monitor_columns: u8,
-    data: Vec<WebDataRow>,
+    /// Values windows (Data + Monitor merged), one list each.
+    values: Vec<WebValuesWindow>,
     state_rows: Vec<WebStateRow>,
     state_window_s: f64,
     scripts: Vec<WebScriptInfo>,
@@ -611,7 +609,17 @@ struct WebStatsRow {
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct WebMonitorRow {
+struct WebValuesWindow {
+    id: u32,
+    name: String,
+    /// One or two tile columns; rows always take the full width.
+    columns: u8,
+    rows: Vec<WebValueRow>,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebValueRow {
     kind: String,
     ch: u8,
     id: u32,
@@ -626,40 +634,25 @@ struct WebMonitorRow {
     /// `Frame / PDU / Signal` from the loaded model; empty for derived rows.
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
+    /// Latest numeric value, for band colouring and the bar.
     value: f64,
     has_value: bool,
+    /// Enum label or formatted number, ready for both tiles and rows.
+    value_text: String,
     unit: String,
     digits: usize,
-    bands: Vec<crate::band::Band>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    band_set_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    enum_label: Option<String>,
-}
-
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct WebDataRow {
-    kind: String,
-    ch: u8,
-    id: u32,
-    ext: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame: Option<String>,
-    name: String,
-    /// Canonical `sig:` key; the move command resolves it to reorder rows.
-    key: String,
-    bus: String,
-    /// `Frame / PDU / Signal` from the loaded model; empty for derived rows.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    path: String,
-    value: String,
-    unit: String,
     raw: String,
     min: String,
     avg: String,
     max: String,
     frac: f64,
+    bands: Vec<crate::band::Band>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    band_set_id: Option<String>,
+    /// `tile` or `row`.
+    layout: String,
+    /// `none`, `range` or `bands`.
+    bar: String,
     visible: bool,
 }
 
@@ -1672,88 +1665,134 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         })
         .collect();
 
-    // The value table mirrors the first Data window model. Missing values
-    // keep the row but print dashes, so a freshly added signal does not
-    // flicker in and out before its first frame.
-    let data: Vec<WebDataRow> = app
-        .data_windows
-        .first()
-        .map(|window| {
-            window
-                .signals
+    // Values windows carry both old Data rows and old Monitor rows. Missing
+    // values keep the row but print dashes, so a freshly added signal does
+    // not flicker in and out before its first frame.
+    let values: Vec<WebValuesWindow> = app
+        .values_windows
+        .iter()
+        .enumerate()
+        .map(|(index, window)| {
+            let rows = window
+                .rows
                 .iter()
-                .map(|signal| {
+                .map(|row| {
                     let RowAddress {
                         kind,
                         ch,
                         id,
                         ext,
                         frame,
-                    } = row_address(app, &signal.key);
-                    let name = signal.key.name().to_string();
-                    let sub = signal_sub(app, &signal.key);
-                    let (value, unit, raw, min, avg, max, frac) = match sub {
-                        // An empty subscription has min = inf / max = -inf;
-                        // a fresh row shows dashes until its first frame.
-                        Some(sub) if sub.min <= sub.max => {
-                            let frac = match app.declared_range(&signal.key) {
-                                Some((lo, hi)) if hi > lo => {
-                                    ((sub.latest - lo) / (hi - lo)).clamp(0.0, 1.0)
-                                }
-                                _ if sub.max > sub.min => {
-                                    ((sub.latest - sub.min) / (sub.max - sub.min)).clamp(0.0, 1.0)
-                                }
-                                _ => 0.0,
-                            };
-                            (
-                                sub.label.clone().unwrap_or_else(|| {
-                                    crate::dbc::fmt_decoded(&sub.type_tag, sub.latest)
-                                }),
-                                sub.unit.clone(),
-                                if kind == "derived" {
-                                    "-".to_string()
-                                } else {
-                                    sub.last_raw.to_string()
-                                },
-                                crate::dbc::fmt_decoded(&sub.type_tag, sub.min),
-                                crate::dbc::fmt_decoded(&sub.type_tag, sub.avg),
-                                crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
-                                frac,
-                            )
-                        }
-                        _ => (
-                            "-".to_string(),
-                            String::new(),
-                            "-".to_string(),
-                            "-".to_string(),
-                            "-".to_string(),
-                            "-".to_string(),
-                            0.0,
-                        ),
-                    };
-                    WebDataRow {
+                    } = row_address(app, &row.key);
+                    let name = row.key.name().to_string();
+                    let sub = signal_sub(app, &row.key);
+                    let (value, has_value, value_text, unit, raw, min, avg, max, frac) =
+                        match sub {
+                            // An empty subscription has min = inf / max = -inf;
+                            // a fresh row shows dashes until its first frame.
+                            Some(sub) if sub.min <= sub.max => {
+                                let frac = match app.declared_range(&row.key) {
+                                    Some((lo, hi)) if hi > lo => {
+                                        ((sub.latest - lo) / (hi - lo)).clamp(0.0, 1.0)
+                                    }
+                                    _ if sub.max > sub.min => {
+                                        ((sub.latest - sub.min) / (sub.max - sub.min))
+                                            .clamp(0.0, 1.0)
+                                    }
+                                    _ => 0.0,
+                                };
+                                (
+                                    sub.latest,
+                                    true,
+                                    sub.label.clone().unwrap_or_else(|| {
+                                        // Integers keep their natural form; the
+                                        // row's decimals control fractional values.
+                                        if (sub.latest - sub.latest.trunc()).abs() < 1e-9
+                                            && sub.latest.abs() < 1e15
+                                        {
+                                            format!("{}", sub.latest as i64)
+                                        } else {
+                                            format!("{:.*}", row.digits, sub.latest)
+                                        }
+                                    }),
+                                    sub.unit.clone(),
+                                    if kind == "derived" {
+                                        "-".to_string()
+                                    } else {
+                                        sub.last_raw.to_string()
+                                    },
+                                    crate::dbc::fmt_decoded(&sub.type_tag, sub.min),
+                                    crate::dbc::fmt_decoded(&sub.type_tag, sub.avg),
+                                    crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
+                                    frac,
+                                )
+                            }
+                            _ => (
+                                0.0,
+                                false,
+                                "-".to_string(),
+                                String::new(),
+                                "-".to_string(),
+                                "-".to_string(),
+                                "-".to_string(),
+                                "-".to_string(),
+                                0.0,
+                            ),
+                        };
+                    let bands = row
+                        .band_set_id
+                        .as_ref()
+                        .and_then(|id| app.band_sets.iter().find(|set| &set.id == id))
+                        .map(|set| set.bands.clone())
+                        .unwrap_or_else(|| row.bands.clone());
+                    WebValueRow {
                         kind: kind.to_string(),
                         ch,
                         id,
                         ext,
                         frame,
                         name,
-                        key: series_key(&signal.key),
-                        bus: signal_bus(app, &signal.key),
-                        path: signal_path(app, &signal.key).unwrap_or_default(),
+                        key: series_key(&row.key),
+                        label: if row.label.is_empty() {
+                            row.key.name().to_string()
+                        } else {
+                            row.label.clone()
+                        },
+                        bus: signal_bus(app, &row.key),
+                        path: signal_path(app, &row.key).unwrap_or_default(),
                         value,
+                        has_value,
+                        value_text,
                         unit,
+                        digits: row.digits,
                         raw,
                         min,
                         avg,
                         max,
                         frac,
-                        visible: signal.visible,
+                        bands,
+                        band_set_id: row.band_set_id.clone(),
+                        layout: match row.layout {
+                            crate::observe::ValueLayout::Row => "row".to_string(),
+                            crate::observe::ValueLayout::Tile => "tile".to_string(),
+                        },
+                        bar: match row.bar {
+                            crate::observe::ValueBar::Range => "range".to_string(),
+                            crate::observe::ValueBar::Bands => "bands".to_string(),
+                            crate::observe::ValueBar::None => "none".to_string(),
+                        },
+                        visible: row.visible,
                     }
                 })
-                .collect()
+                .collect();
+            WebValuesWindow {
+                id: index as u32 + 1,
+                name: window.name.clone(),
+                columns: window.columns.clamp(1, 2),
+                rows,
+            }
         })
-        .unwrap_or_default();
+        .collect();
 
     let state_window_s = app
         .state_trackers
@@ -1858,48 +1897,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             .unwrap_or_else(|| format!("CAN{}", bus + 1))
     };
     let db = |bus: u8| snap.channels.get(bus as usize).and_then(|c| c.dbc.as_ref());
-
-    let monitor: Vec<WebMonitorRow> = app
-        .monitor_view
-        .rows
-        .iter()
-        .map(|row| {
-            let RowAddress {
-                kind,
-                ch,
-                id,
-                ext,
-                frame,
-            } = row_address(app, &row.key);
-            let (value, has_value, unit) = signal_sub(app, &row.key)
-                .map(|sub| (sub.latest, sub.min <= sub.max, sub.unit.clone()))
-                .unwrap_or((0.0, false, String::new()));
-            WebMonitorRow {
-                kind: kind.to_string(),
-                ch,
-                id,
-                ext,
-                frame,
-                name: row.key.name().to_string(),
-                key: series_key(&row.key),
-                label: row.label.clone(),
-                bus: signal_bus(app, &row.key),
-                path: signal_path(app, &row.key).unwrap_or_default(),
-                value,
-                has_value,
-                unit,
-                digits: row.digits,
-                bands: row
-                    .band_set_id
-                    .as_ref()
-                    .and_then(|id| app.band_sets.iter().find(|set| &set.id == id))
-                    .map(|set| set.bands.clone())
-                    .unwrap_or_else(|| row.bands.clone()),
-                band_set_id: row.band_set_id.clone(),
-                enum_label: signal_sub(app, &row.key).and_then(|sub| sub.label.clone()),
-            }
-        })
-        .collect();
 
     let mut messages: Vec<WebMessage> = snap
         .aggs
@@ -2395,9 +2392,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         },
         sysvars,
         band_sets: app.band_sets.clone(),
-        monitor,
-        monitor_columns: app.monitor_view.columns,
-        data,
+        values,
         state_rows,
         state_window_s,
         scripts,

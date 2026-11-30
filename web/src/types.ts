@@ -91,10 +91,7 @@ export interface State {
   triggerLimits: TriggerLimits;
   sysvars: SysVar[];
   bandSets: BandSet[];
-  monitor: MonitorRow[];
-  /// One or two rows per line on the Monitor page.
-  monitorColumns: number;
-  data: DataRow[];
+  values: ValuesWindow[];
   stateRows: StateRow[];
   stateWindowS: number;
   scripts: ScriptInfo[];
@@ -387,7 +384,7 @@ export interface SysVar {
   bandSetId?: string | null;
 }
 
-export interface MonitorRow {
+export interface ValueRow {
   kind: string;
   ch: number;
   id: number;
@@ -402,34 +399,29 @@ export interface MonitorRow {
   path?: string;
   value: number;
   hasValue: boolean;
+  /// Enum label or formatted number; tiles and rows both render this.
+  valueText: string;
   unit: string;
   digits: number;
-  /// Ordered display bands; last band is open-ended.
-  bands: Band[];
-  bandSetId?: string | null;
-  enumLabel?: string | null;
-}
-
-export interface DataRow {
-  kind: string;
-  ch: number;
-  id: number;
-  ext: boolean;
-  frame?: string;
-  name: string;
-  /// Canonical `sig:` key; row drag sends it back with a target slot.
-  key: string;
-  bus: string;
-  /// `Frame / PDU / Signal` from the loaded model; absent for derived rows.
-  path?: string;
-  value: string;
-  unit: string;
   raw: string;
   min: string;
   avg: string;
   max: string;
   frac: number;
+  /// Ordered display bands; last band is open-ended.
+  bands: Band[];
+  bandSetId?: string | null;
+  layout: "tile" | "row";
+  bar: "none" | "range" | "bands";
   visible: boolean;
+}
+
+export interface ValuesWindow {
+  id: number;
+  name: string;
+  /// One or two tile columns; rows always take the full width.
+  columns: number;
+  rows: ValueRow[];
 }
 
 export interface StateBand {
@@ -947,7 +939,8 @@ export type Command =
     }
   | { type: "delete_band_set"; id: string }
   | {
-      type: "add_monitor";
+      type: "add_value";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -956,7 +949,8 @@ export type Command =
       name: string;
     }
   | {
-      type: "remove_monitor";
+      type: "remove_value";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -964,52 +958,38 @@ export type Command =
       frame?: string;
       name: string;
     }
-  | { type: "clear_monitor" }
+  | { type: "clear_values"; window?: number }
   | {
-      /// Reorder Monitor rows: the `sig:` key lands before slot `to`.
-      type: "move_monitor_row";
+      /// Reorder Values rows: the `sig:` key lands before slot `to`.
+      type: "move_value_row";
+      window?: number;
       key: string;
       to: number;
     }
   | {
-      /// Edit one Monitor row by canonical key: decimals and optional bands.
-      type: "configure_monitor";
+      /// Edit one Values row by canonical key.
+      type: "configure_value";
+      window?: number;
       key: string;
       digits?: number;
       bands?: Band[];
       band_set_id?: string | null;
+      layout?: "tile" | "row";
+      bar?: "none" | "range" | "bands";
     }
   | {
-      type: "set_monitor_columns";
+      type: "set_values_columns";
+      window?: number;
       columns: number;
     }
   | {
-      type: "add_data";
-      kind: string;
-      ch: number;
-      id: number;
-      ext: boolean;
-      frame?: string;
-      name: string;
+      type: "set_values_layout";
+      window?: number;
+      layout: "tile" | "row";
     }
   | {
-      type: "remove_data";
-      kind: string;
-      ch: number;
-      id: number;
-      ext: boolean;
-      frame?: string;
-      name: string;
-    }
-  | { type: "clear_data" }
-  | {
-      /// Reorder the first Data window's rows, same semantics as Monitor.
-      type: "move_data_row";
-      key: string;
-      to: number;
-    }
-  | {
-      type: "set_data_visible";
+      type: "set_value_visible";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -1094,7 +1074,7 @@ export type Command =
   | {
       type: "chart_signal";
       key: string;
-      action: "monitor" | "data" | "state" | "remove";
+      action: "values" | "state" | "remove";
     }
   | { type: "attach_hardware"; bus: number; driver: string; index: number }
   | { type: "detach_hardware"; bus: number }

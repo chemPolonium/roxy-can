@@ -1,20 +1,28 @@
 import { useEffect, useState } from "preact/hooks";
 import { finalBand } from "../bands";
-import type { BandSet, MonitorRow } from "../types";
+import type { BandSet, ValueRow } from "../types";
 import { BandSetPicker } from "./BandSetPicker";
 import { ModalHeader } from "./ModalHeader";
 
 interface Props {
-  row: MonitorRow;
+  row: ValueRow;
   bandSets: BandSet[];
-  onApply: (digits: number, bands: MonitorRow["bands"], bandSetId: string | null) => void;
+  onApply: (
+    digits: number,
+    bands: ValueRow["bands"],
+    bandSetId: string | null,
+    layout: ValueRow["layout"],
+    bar: ValueRow["bar"],
+  ) => void;
   onClose: () => void;
 }
 
-/** Right-click a Monitor row: decimals and colour bands. */
-export function MonitorRowModal({ row, bandSets, onApply, onClose }: Props) {
+/** Right-click a Values row: tile/row, bar, decimals and colour bands. */
+export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
   const [digits, setDigits] = useState(row.digits);
   const [bandSetId, setBandSetId] = useState(row.bandSetId ?? "");
+  const [layout, setLayout] = useState(row.layout);
+  const [bar, setBar] = useState(row.bar);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
@@ -32,19 +40,52 @@ export function MonitorRowModal({ row, bandSets, onApply, onClose }: Props) {
         class="state-rule-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Monitor row"
+        aria-label="Values row"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <ModalHeader
-          title={`Monitor row — ${row.label} · ${row.bus}${
+          title={`Values row — ${row.label} · ${row.bus}${
             row.unit ? ` · ${row.unit}` : ""
           }`}
           onClose={onClose}
         />
         <div class="state-rule-body">
+          <div class="monitor-style-row">
+            <span>Layout</span>
+            <button
+              type="button"
+              class={`mini monitor-style-button ${layout === "tile" ? "on" : ""}`}
+              aria-pressed={layout === "tile"}
+              onClick={() => setLayout("tile")}
+            >
+              Tile
+            </button>
+            <button
+              type="button"
+              class={`mini monitor-style-button ${layout === "row" ? "on" : ""}`}
+              aria-pressed={layout === "row"}
+              onClick={() => setLayout("row")}
+            >
+              Row
+            </button>
+          </div>
+          <div class="monitor-style-row">
+            <span>Bar</span>
+            {(["none", "range", "bands"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                class={`mini monitor-style-button ${bar === value ? "on" : ""}`}
+                aria-pressed={bar === value}
+                onClick={() => setBar(value)}
+              >
+                {value === "none" ? "None" : value === "range" ? "Range" : "Bands"}
+              </button>
+            ))}
+          </div>
           <p class="hint">
-            Pick a project BandSet for this row, or keep the numeric value.
-            Edit sets in Variables → Band sets.
+            Pick a project BandSet for this row's colour, or keep the numeric
+            value. Edit sets in Variables → Band sets.
           </p>
           <div class="monitor-style-row">
             <span>Bands</span>
@@ -90,7 +131,13 @@ export function MonitorRowModal({ row, bandSets, onApply, onClose }: Props) {
               disabled={!!error}
               onClick={() => {
                 const chosen = bandSets.find((set) => set.id === bandSetId);
-                onApply(digits, chosen?.bands ?? [finalBand()], bandSetId || null);
+                onApply(
+                  digits,
+                  chosen?.bands ?? [finalBand()],
+                  bandSetId || null,
+                  layout,
+                  bar,
+                );
               }}
             >
               Apply

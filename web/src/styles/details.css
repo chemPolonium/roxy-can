@@ -3307,3 +3307,79 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
 .band-set-row .sv-actions {
   grid-column: 5;
 }
+
+/* Values: the old Monitor tiles and Data rows in one scrolling column. */
+.values-host {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 10px;
+}
+
+.values-section > header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.values-section > header em {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.values-tiles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.values-tiles.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+}
+
+.values-tiles.two-col .values-tile {
+  min-width: 0;
+}
+
+.values-rows.data-list {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 0;
+}
+
+.values-tile.hidden,
+.values-row.hidden {
+  opacity: 0.5;
+}
+
+.values-row .values-bar {
+  grid-area: bar;
+  margin-left: 0;
+}
+
+.values-bar {
+  height: 5px;
+  margin-left: 2px;
+  overflow: hidden;
+  background: #202a36;
+}
+
+.values-bar.thin {
+  height: 3px;
+  margin-top: 4px;
+}
+
+.values-bar i {
+  display: block;
+  height: 100%;
+}

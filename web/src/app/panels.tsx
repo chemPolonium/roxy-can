@@ -1,7 +1,7 @@
 import type { TraceColumnPrefs } from "../traceLayout";
 import type { FilterRule, FilterGroup } from "../filterTree";
 import type { Palette } from "../theme";
-import type { Message, DataRow, SeriesPoint, StatsRow, WriteLine } from "../types";
+import type { Message, SeriesPoint, StatsRow, WriteLine } from "../types";
 import type { PanelPage } from "../panelPage";
 import type { MutableRef, StateUpdater } from "preact/hooks";
 import type { ComponentChildren, JSX } from "preact";
@@ -32,10 +32,10 @@ import { ArmedClearButton } from "../components/ArmedClearButton";
 import { BusStatsPanel } from "../components/BusStatsPanel";
 import { CursorAnalysis } from "../components/CursorAnalysis";
 import { ColumnsMenu } from "../components/ColumnsMenu";
-import { DataPanel } from "../components/DataPanel";
 import { DbcExplorer } from "../components/DbcExplorer";
+import { ValuesPanel } from "../components/ValuesPanel";
+import { MenuButton } from "../components/MenuButton";
 import { MessageTable } from "../components/MessageTable";
-import { MonitorPanel } from "../components/MonitorPanel";
 import { PanelFilterInput } from "../components/PanelFilterInput";
 import { RateChart } from "../components/RateChart";
 import {
@@ -67,7 +67,7 @@ import {
   type PanelId,
 } from "../dockLayout";
 import { TRACE_FILTER_SPECS } from "../traceFilter";
-import type { MonitorRow, StateRow } from "../types";
+import type { StateRow, ValueRow } from "../types";
 import {
   type Theme,
 } from "../theme";
@@ -131,7 +131,7 @@ export interface PanelRenderContext {
   traceTopRef: MutableRef<(() => void) | null>;
   placeChartCursor: (tUs: number) => void;
   setChartCursorAt: (slot: "A" | "B", tUs: number) => void;
-  addFrameSignals: (frame: Frame, target: "chart" | "monitor") => Promise<void>;
+  addFrameSignals: (frame: Frame, target: "chart" | "values") => Promise<void>;
   goToTimeUs: (tUs: number, explainBehind?: boolean) => void;
   triggerFromTrace: (frame: Frame) => void;
   setTraceAtTop: (value: StateUpdater<boolean>) => void;
@@ -140,9 +140,9 @@ export interface PanelRenderContext {
   catalogLoading: boolean;
   catalogError: string;
   selectedKeys: Set<string>;
-  monitorKeys: Set<string>;
+  valueKeys: Set<string>;
   addExplorerChart: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
-  addExplorerMonitor: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
+  addExplorerValues: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
   setExplorerOpen: (value: StateUpdater<boolean>) => void;
   mainMessages: Message[];
   messageQuery: string;
@@ -190,22 +190,16 @@ export interface PanelRenderContext {
   exportRange: { fromUs: number; toUs: number; } | null;
   setExportKind: (value: StateUpdater<string>) => void;
   setExportOpen: (value: StateUpdater<boolean>) => void;
-  monitorQuery: string;
-  monitorFilter: FilterRule | FilterGroup;
-  monitorRows: MonitorRow[];
-  visibleMonitorRows: MonitorRow[];
-  setMonitorQuery: (value: StateUpdater<string>) => void;
-  setMonitorFilter: (value: StateUpdater<FilterNode>) => void;
-  openMonitorPicker: () => void;
-  setMonitorStyle: (value: StateUpdater<MonitorRow | null>) => void;
+  valuesQuery: string;
+  valuesFilter: FilterRule | FilterGroup;
+  valueRows: ValueRow[];
+  visibleValueRows: ValueRow[];
+  valuesColumns: number;
+  setValuesQuery: (value: StateUpdater<string>) => void;
+  setValuesFilter: (value: StateUpdater<FilterNode>) => void;
+  openValuesPicker: () => void;
+  setValueStyle: (value: StateUpdater<ValueRow | null>) => void;
   removeDerived: (key?: string | undefined) => void;
-  dataQuery: string;
-  dataFilter: FilterRule | FilterGroup;
-  dataRows: DataRow[];
-  visibleDataRows: DataRow[];
-  setDataQuery: (value: StateUpdater<string>) => void;
-  setDataFilter: (value: StateUpdater<FilterNode>) => void;
-  openDataPicker: () => void;
   stateQuery: string;
   stateFilter: FilterRule | FilterGroup;
   stateRows: StateRow[];
@@ -293,9 +287,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     catalogLoading,
     catalogError,
     selectedKeys,
-    monitorKeys,
+    valueKeys,
     addExplorerChart,
-    addExplorerMonitor,
+    addExplorerValues,
     setExplorerOpen,
     mainMessages,
     messageQuery,
@@ -343,22 +337,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     exportRange,
     setExportKind,
     setExportOpen,
-    monitorQuery,
-    monitorFilter,
-    monitorRows,
-    visibleMonitorRows,
-    setMonitorQuery,
-    setMonitorFilter,
-    openMonitorPicker,
-    setMonitorStyle,
+    valuesQuery,
+    valuesFilter,
+    valueRows,
+    visibleValueRows,
+    valuesColumns,
+    setValuesQuery,
+    setValuesFilter,
+    openValuesPicker,
+    setValueStyle,
     removeDerived,
-    dataQuery,
-    dataFilter,
-    dataRows,
-    visibleDataRows,
-    setDataQuery,
-    setDataFilter,
-    openDataPicker,
     stateQuery,
     stateFilter,
     stateRows,
@@ -487,7 +475,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             <button
               type="button"
               class={`mini icon-btn ${explorerOpen ? "on" : ""}`}
-              title="Browse DBC signals and add them to the chart or Monitor"
+              title="Browse DBC signals and add them to the chart or Values"
               aria-label="DBC signals"
               onClick={openExplorer}
             >
@@ -566,7 +554,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onChartCursor={placeChartCursor}
         onSetChartCursor={setChartCursorAt}
         onAddToChart={(frame) => void addFrameSignals(frame, "chart")}
-        onWatch={(frame) => void addFrameSignals(frame, "monitor")}
+        onAddToValues={(frame) => void addFrameSignals(frame, "values")}
         onShowTime={(tUs) => goToTimeUs(tUs, false)}
         onTrigger={triggerFromTrace}
         scrollToTopRef={traceTopRef}
@@ -579,9 +567,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           loading={catalogLoading}
           error={catalogError}
           charted={selectedKeys}
-          watched={monitorKeys}
+          watched={valueKeys}
           onAddChart={addExplorerChart}
-          onAddMonitor={addExplorerMonitor}
+          onAddValues={addExplorerValues}
           onClose={() => setExplorerOpen(false)}
         />
       )}
@@ -921,157 +909,149 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       </>
     );
   };
-  const renderMonitorPanel = (slot: number) => (
+  const renderValuesPanel = (slot: number) => (
     <>
-      {slotHeader(slot, "monitor", {
+      {slotHeader(slot, "values", {
         meta:
-          monitorQuery.trim() || filterActive(monitorFilter)
-            ? panelMeta("row", visibleMonitorRows.length, monitorRows.length)
+          valuesQuery.trim() || filterActive(valuesFilter)
+            ? panelMeta("row", visibleValueRows.length, valueRows.length)
             : undefined,
         actions: (
           <>
             <FilterBar
-              query={monitorQuery}
-              onQuery={setMonitorQuery}
-              filter={monitorFilter}
-              onFilter={setMonitorFilter}
+              query={valuesQuery}
+              onQuery={setValuesQuery}
+              filter={valuesFilter}
+              onFilter={setValuesFilter}
               fields={SIGNAL_FILTER_SPECS}
-              label="Filter monitor signals"
+              label="Filter values signals"
               placeholder="Filter signals…"
               scope="signal"
               savedFilters={filterLibrary}
               onSavedFilters={setFilterLibrary}
             />
+            <MenuButton
+              label="Layout"
+              buttonClass="mini"
+              fixed
+              ariaLabel="Values layout"
+              title="Set every row to tiles or rows"
+            >
+              {(close) => (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void run({
+                        type: "set_values_layout",
+                        window: 0,
+                        layout: "tile",
+                      });
+                      close();
+                    }}
+                  >
+                    All tiles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void run({
+                        type: "set_values_layout",
+                        window: 0,
+                        layout: "row",
+                      });
+                      close();
+                    }}
+                  >
+                    All rows
+                  </button>
+                </>
+              )}
+            </MenuButton>
             <button
               type="button"
               class="mini"
               title={
-                (state?.monitorColumns ?? 1) >= 2
-                  ? "Switch Monitor to one column"
-                  : "Switch Monitor to two columns"
+                valuesColumns >= 2
+                  ? "Switch tiles to one column"
+                  : "Switch tiles to two columns"
               }
-              aria-label="Monitor columns"
+              aria-label="Tile columns"
               onClick={() =>
                 void run({
-                  type: "set_monitor_columns",
-                  columns: (state?.monitorColumns ?? 1) >= 2 ? 1 : 2,
+                  type: "set_values_columns",
+                  window: 0,
+                  columns: valuesColumns >= 2 ? 1 : 2,
                 })
               }
             >
-              {(state?.monitorColumns ?? 1) >= 2 ? "2 col" : "1 col"}
+              {valuesColumns >= 2 ? "2 col" : "1 col"}
             </button>
             <button
               type="button"
               class="mini icon-btn"
               title="Choose the signals to watch"
               aria-label="Add signals"
-              onClick={() => void openMonitorPicker()}
+              onClick={() => void openValuesPicker()}
             >
               <UiIcon name="plus-signal" />
             </button>
             <ArmedClearButton
-              disabled={!(state?.monitor.length ?? 0)}
+              disabled={valueRows.length === 0}
               title="Clear watched signals"
               confirmTitle="Click again to clear all watched signals"
               label="Clear watched signals"
               confirmLabel="Confirm clear watched signals"
-              onClear={() => void run({ type: "clear_monitor" })}
+              onClear={() => void run({ type: "clear_values", window: 0 })}
             />
           </>
         ),
       })}
-      <MonitorPanel
-        rows={visibleMonitorRows}
-        filtered={monitorQuery.trim() !== "" || filterActive(monitorFilter)}
+      <ValuesPanel
+        rows={visibleValueRows}
+        filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
-        columns={state?.monitorColumns ?? 1}
+        columns={valuesColumns}
         theme={theme}
         onMoveRow={(key, to) =>
-          void run({ type: "move_monitor_row", key, to })
+          void run({ type: "move_value_row", window: 0, key, to })
         }
-        onConfigure={setMonitorStyle}
-        onRemove={(row) =>
-          row.kind === "derived"
-            ? removeDerived(row.frame)
-            : void run({
-                type: "remove_monitor",
-                kind: row.kind,
-                ch: row.ch,
-                id: row.id,
-                ext: row.ext,
-                frame: row.frame,
-                name: row.name,
-              })
-        }
-      />
-    </>
-  );
-
-  const renderDataPanel = (slot: number) => (
-    <>
-      {slotHeader(slot, "data", {
-        meta:
-          dataQuery.trim() || filterActive(dataFilter)
-            ? panelMeta("row", visibleDataRows.length, dataRows.length)
-            : undefined,
-        actions: (
-          <>
-            <FilterBar
-              query={dataQuery}
-              onQuery={setDataQuery}
-              filter={dataFilter}
-              onFilter={setDataFilter}
-              fields={SIGNAL_FILTER_SPECS}
-              label="Filter data signals"
-              placeholder="Filter signals…"
-              scope="signal"
-              savedFilters={filterLibrary}
-              onSavedFilters={setFilterLibrary}
-            />
-            <button
-              type="button"
-              class="mini icon-btn"
-              title="Choose the signals to track"
-              aria-label="Add signals"
-              onClick={() => void openDataPicker()}
-            >
-              <UiIcon name="plus-signal" />
-            </button>
-            <ArmedClearButton
-              disabled={!(state?.data.length ?? 0)}
-              title="Clear tracked signals"
-              confirmTitle="Click again to clear all tracked signals"
-              label="Clear tracked signals"
-              confirmLabel="Confirm clear tracked signals"
-              onClear={() => void run({ type: "clear_data" })}
-            />
-          </>
-        ),
-      })}
-      <DataPanel
-        rows={visibleDataRows}
-        filtered={dataQuery.trim() !== "" || filterActive(dataFilter)}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
-        onMoveRow={(key, to) => void run({ type: "move_data_row", key, to })}
         onVisible={(row, visible) =>
-          row.kind === "derived"
-            ? showToast("Derived rows are always visible")
-            : void run({
-                type: "set_data_visible",
-                kind: row.kind,
-                ch: row.ch,
-                id: row.id,
-                ext: row.ext,
-                frame: row.frame,
-                name: row.name,
-                visible,
-              })
+          void run({
+            type: "set_value_visible",
+            window: 0,
+            kind: row.kind,
+            ch: row.ch,
+            id: row.id,
+            ext: row.ext,
+            frame: row.frame,
+            name: row.name,
+            visible,
+          })
+        }
+        onConfigure={setValueStyle}
+        onLayout={(row, layout) =>
+          void run({
+            type: "configure_value",
+            window: 0,
+            key: row.key,
+            layout,
+          })
+        }
+        onBar={(row, bar) =>
+          void run({
+            type: "configure_value",
+            window: 0,
+            key: row.key,
+            bar,
+          })
         }
         onRemove={(row) =>
           row.kind === "derived"
             ? removeDerived(row.frame)
             : void run({
-                type: "remove_data",
+                type: "remove_value",
+                window: 0,
                 kind: row.kind,
                 ch: row.ch,
                 id: row.id,
@@ -1299,10 +1279,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         return renderRatePanel(slot);
       case "signals":
         return renderSignalsPanel(slot);
-      case "monitor":
-        return renderMonitorPanel(slot);
-      case "data":
-        return renderDataPanel(slot);
+      case "values":
+        return renderValuesPanel(slot);
       case "state":
         return renderStatePanel(slot);
       case "statistics":
@@ -1322,8 +1300,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
 
   const renderSlot = (slot: number, style?: JSX.CSSProperties) => {
     const panel = panelsFor(dock)[slot] ?? "messages";
-    const acceptsDrop =
-      panel === "signals" || panel === "monitor" || panel === "data";
+    const acceptsDrop = panel === "signals" || panel === "values";
     return (
       <DockSlotSurface
         panel={panel}
@@ -1631,8 +1608,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     renderMessagesPanel,
     renderRatePanel,
     renderSignalsPanel,
-    renderMonitorPanel,
-    renderDataPanel,
+    renderValuesPanel,
     renderStatePanel,
     renderStatisticsPanel,
     renderBusPanel,
