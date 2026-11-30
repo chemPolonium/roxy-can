@@ -5222,7 +5222,7 @@ export function App() {
         <ValueRowModal
           row={valueStyle.row}
           bandSets={state?.bandSets ?? []}
-          onApply={(digits, bands, bandSetId, bar) => {
+          onApply={(digits, bands, bandSetId) => {
             void run({
               type: "configure_value",
               window: valueStyle.window,
@@ -5232,7 +5232,6 @@ export function App() {
               // An empty string clears the binding; null means "keep it".
               band_set_id: bandSetId ?? "",
               layout: "row",
-              bar,
             });
             const name = state?.bandSets.find((set) => set.id === bandSetId)?.name;
             showToast(name ? `Applied band set ${name}` : "Band set removed from row");

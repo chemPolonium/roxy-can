@@ -11,16 +11,14 @@ interface Props {
     digits: number,
     bands: ValueRow["bands"],
     bandSetId: string | null,
-    bar: ValueRow["bar"],
   ) => void;
   onClose: () => void;
 }
 
-/** Right-click a Values row: bar, decimals and colour bands. */
+/** Right-click a Values row: decimals and colour bands. */
 export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
   const [digits, setDigits] = useState(row.digits);
   const [bandSetId, setBandSetId] = useState(row.bandSetId ?? "");
-  const [bar, setBar] = useState(row.bar);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
@@ -48,20 +46,6 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
           onClose={onClose}
         />
         <div class="state-rule-body">
-          <div class="monitor-style-row">
-            <span>Bar</span>
-            {(["none", "range", "bands"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                class={`mini monitor-style-button ${bar === value ? "on" : ""}`}
-                aria-pressed={bar === value}
-                onClick={() => setBar(value)}
-              >
-                {value === "none" ? "None" : value === "range" ? "Range" : "Bands"}
-              </button>
-            ))}
-          </div>
           <p class="hint">
             Pick a project BandSet for this row's colour, or keep the numeric
             value. Edit sets in Variables → Band sets.
@@ -114,7 +98,6 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
                   digits,
                   chosen?.bands ?? [finalBand()],
                   bandSetId || null,
-                  bar,
                 );
               }}
             >

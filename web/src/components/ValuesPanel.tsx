@@ -28,20 +28,13 @@ function bandColor(row: ValueRow, theme: Theme): string | undefined {
   return palette(theme).monitors[Math.abs(band.color ?? 0) % palette(theme).monitors.length];
 }
 
-function ValueBarView({
-  row,
-  theme,
-  thin = false,
-}: {
-  row: ValueRow;
-  theme: Theme;
-  thin?: boolean;
-}) {
+function ValueBarView({ row, theme }: { row: ValueRow; theme: Theme }) {
+  // Bar visibility is its own switch. When a BandSet is applied the bar takes
+  // its colours from it; otherwise it is a plain range fill.
   if (row.bar === "none" || !row.hasValue) return null;
-  const color =
-    row.bar === "bands" ? bandColor(row, theme) : "var(--accent)";
+  const color = row.bandSetId ? bandColor(row, theme) : "var(--accent)";
   return (
-    <div class={`values-bar ${thin ? "thin" : ""}`} title="latest value in range">
+    <div class="values-bar" title="latest value in range">
       <i
         style={{
           width: `${Math.round(Math.max(0, Math.min(1, row.frac)) * 1000) / 10}%`,
@@ -233,19 +226,20 @@ export function ValuesPanel({
           y={menu.y}
           label="Values row actions"
           items={[
-            { label: "bar", separator: true },
             {
-              label: `${menu.row.bar === "none" ? "✓ " : "   "}Bar: none`,
-              onSelect: () => onBar(menu.row, "none"),
-            },
-            {
-              label: `${menu.row.bar === "range" ? "✓ " : "   "}Bar: range`,
-              onSelect: () => onBar(menu.row, "range"),
-            },
-            {
-              label: `${menu.row.bar === "bands" ? "✓ " : "   "}Bar: bands`,
-              onSelect: () => onBar(menu.row, "bands"),
-              title: "Uses this row's BandSet colours",
+              label: `${menu.row.bar === "none" ? "   " : "✓ "}Show bar`,
+              title: menu.row.bandSetId
+                ? "Uses this row's BandSet colours"
+                : "Plain range fill until a BandSet is applied",
+              onSelect: () =>
+                onBar(
+                  menu.row,
+                  menu.row.bar === "none"
+                    ? menu.row.bandSetId
+                      ? "bands"
+                      : "range"
+                    : "none",
+                ),
             },
             { label: "settings", separator: true },
             {
