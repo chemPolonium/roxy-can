@@ -465,11 +465,11 @@ pub enum BusCommand {
     SetRecordFilter {
         filter: crate::recorder::RecordFilter,
     },
-    /// Add a manual recorder module; the primary toolbar recorder keeps id 1.
+    /// Add a recorder module. Every module is independent.
     AddRecorder {
         name: String,
     },
-    /// Remove one extra recorder (id 1 is the primary and stays).
+    /// Remove one recorder; the last module cannot be removed.
     RemoveRecorder {
         id: u32,
     },
@@ -494,8 +494,7 @@ pub enum BusCommand {
         filter: crate::recorder::RecordFilter,
         text: String,
     },
-    /// Replace the recorder module list when a project loads. The first entry
-    /// with id 1 becomes the primary toolbar recorder.
+    /// Replace the recorder module list when a project loads.
     RestoreRecorders {
         recorders: Vec<crate::recorder::RecorderSpec>,
     },
@@ -1166,7 +1165,7 @@ pub struct Snapshot {
     pub measuring: bool,
     pub trace_paused: bool,
     pub recording: bool,
-    /// Primary recorder plus manual extra recorder modules.
+    /// Independent recorder modules.
     pub recorders: Vec<RecorderView>,
     /// One-shot text from the commands drained since the last publish;
     /// `None` on routine frame publishes. Status is news, not state: the
@@ -1794,9 +1793,8 @@ pub struct BusCore {
     pub(crate) buf: Vec<CanFrame>,
     /// ASC recording state: the checkbox intent plus the open file.
     pub(crate) recorder: crate::recorder::Recorder,
-    /// Extra record modules. The primary recorder above stays the one the
-    /// toolbar and trigger actions drive, so existing trigger semantics do not
-    /// change while manual recorders can run in parallel.
+    /// Extra record modules. The first recorder slot is just storage; no
+    /// module is primary, so every module can run independently.
     pub(crate) extra_recorders: Vec<crate::recorder::Recorder>,
     pub(crate) recorder_counter: u32,
     /// User rules judged per frame (edges) and per step (aggregate sweeps).

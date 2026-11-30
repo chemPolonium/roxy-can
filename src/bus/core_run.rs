@@ -40,7 +40,7 @@ impl BusCore {
                 block_notes.join("; ")
             )
         };
-        if self.recorder.recording {
+        if self.recorder.recording && self.recorder.enabled {
             match self.recorder.open() {
                 Ok(path) => *status = format!("recording to {path}"),
                 Err(e) => *status = format!("record failed: {e}"),
@@ -257,10 +257,6 @@ impl BusCore {
     }
 
     pub(super) fn toggle_recorder(&mut self, id: u32, status: &mut String) {
-        if id == 1 {
-            self.toggle_record(status);
-            return;
-        }
         let measuring = self.measuring;
         let Some(recorder) = self.recorder_by_id_mut(id) else {
             *status = format!("recorder {id} not found");

@@ -741,7 +741,7 @@ pub struct ProjectSettings {
     pub replay_files: Vec<String>,
     #[serde(default)]
     pub spec: SpecCfg,
-    /// Recorder modules (primary id 1 plus extras), including their paths,
+    /// Recorder modules (all independent), including their paths,
     /// filters and connected state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorders: Vec<crate::recorder::RecorderSpec>,
@@ -1233,11 +1233,7 @@ impl ProjectSettings {
                     enabled: recorder.enabled,
                     record_path: recorder.record_path.clone(),
                     filter: recorder.filter.clone(),
-                    filter_text: if recorder.id == 1 {
-                        app.record_filter_text.clone()
-                    } else {
-                        recorder.filter_text.clone()
-                    },
+                    filter_text: recorder.filter_text.clone(),
                 })
                 .collect(),
             derived: app.derived_defs.clone(),
@@ -1259,9 +1255,6 @@ impl ProjectSettings {
         app.web_workspace = self.workspace;
         app.panel_pages = self.panel_pages;
         if !self.recorders.is_empty() {
-            if let Some(primary) = self.recorders.iter().find(|spec| spec.id == 1) {
-                app.record_filter_text = primary.filter_text.clone();
-            }
             app.send(crate::bus::BusCommand::RestoreRecorders {
                 recorders: self.recorders.clone(),
             });
@@ -1823,6 +1816,68 @@ mod tests {
         assert!(!recorders[1].enabled);
         assert_eq!(recorders[1].filter_text, "CAN2:200");
         assert_eq!(recorders[1].filter.can[0], (Some(1), 0x200, false));
+    }
+
+    /// Recorders are independent: a project with no id-1 module still restores
+    /// every saved recorder instead of falling back to a primary module.
+    #[test]
+    fn recorder_modules_restore_without_a_primary_id() {
+        let mut app = App::headless();
+        app.send(crate::bus::BusCommand::RestoreRecorders {
+            recorders: vec![
+                crate::recorder::RecorderSpec {
+                    id: 4,
+                    name: "CAN1".to_string(),
+                    enabled: true,
+                    record_path: "can1.asc".to_string(),
+                    filter: crate::recorder::RecordFilter::default(),
+                    filter_text: String::new(),
+                },
+                crate::recorder::RecorderSpec {
+                    id: 7,
+                    name: "CAN2".to_string(),
+                    enabled: true,
+                    record_path: "can2.asc".to_string(),
+                    filter: crate::recorder::RecordFilter::default(),
+                    filter_text: String::new(),
+                },
+            ],
+        });
+        app.settle();
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        restored.settle();
+        let ids: Vec<u32> = restored
+            .snap
+            .recorders
+            .iter()
+            .map(|recorder| recorder.id)
+            .collect();
+        assert_eq!(ids, vec![4, 7]);
+    }
+
+    /// The first module is not privileged: adding a second recorder lets the
+    /// user delete either one.
+    #[test]
+    fn any_recorder_can_be_deleted_when_another_remains() {
+        let mut app = App::headless();
+        app.send(crate::bus::BusCommand::AddRecorder {
+            name: "Second".to_string(),
+        });
+        app.settle();
+        let first = app.snap.recorders[0].id;
+        app.send(crate::bus::BusCommand::RemoveRecorder { id: first });
+        app.settle();
+        assert_eq!(app.snap.recorders.len(), 1);
+        assert_ne!(app.snap.recorders[0].id, first);
+        app.send(crate::bus::BusCommand::RemoveRecorder {
+            id: app.snap.recorders[0].id,
+        });
+        app.settle();
+        assert_eq!(app.snap.recorders.len(), 1, "the last recorder stays");
     }
 
     /// A project with no analysis windows gets none back: an empty saved list

@@ -188,9 +188,6 @@ fn app_loop(
                     app.send(BusCommand::SetRecorderEnabled { id, enabled });
                 }
                 WebCommand::SetRecorderFilter { id, text } => {
-                    if id == 1 {
-                        app.record_filter_text = text.clone();
-                    }
                     app.send(BusCommand::SetRecorderFilter {
                         id,
                         filter: parse_record_filter(&text),

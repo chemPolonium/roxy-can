@@ -584,10 +584,7 @@ export function PagesModal({
                   </span>
                   <div>
                     <strong>{selectedRecorder.name}</strong>
-                    <small>
-                      Recorder module
-                      {selectedRecorder.id === 1 ? " · primary" : ""}
-                    </small>
+                    <small>Recorder module</small>
                   </div>
                 </div>
                 <label class="pages-field">
@@ -692,20 +689,24 @@ export function PagesModal({
                   >
                     {selectedRecorder.enabled ? "Disconnect" : "Connect"}
                   </button>
-                  {selectedRecorder.id > 1 && (
-                    <button
-                      type="button"
-                      class="danger"
-                      onClick={() => onRemoveRecorder(selectedRecorder.id)}
-                    >
-                      Delete
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    class="danger"
+                    disabled={recorders.length <= 1}
+                    title={
+                      recorders.length <= 1
+                        ? "Keep at least one recorder"
+                        : `Delete ${selectedRecorder.name}`
+                    }
+                    onClick={() => onRemoveRecorder(selectedRecorder.id)}
+                  >
+                    Delete
+                  </button>
                 </div>
                 <p class="pages-note">
-                  Each recorder has its own filter and file and can run in
-                  parallel. The toolbar Record button drives the primary
-                  recorder; extra modules are controlled here.
+                  Each recorder has its own filter and file and runs
+                  independently; Start/Stop and Connect/Disconnect apply only
+                  to this module.
                 </p>
               </>
             )}

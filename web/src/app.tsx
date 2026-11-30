@@ -160,7 +160,6 @@ import {
   VIEW_KEY,
   baseName,
   clamp,
-  fileNameOf,
   globalShortcutsBlocked,
   loadLocalRecentProjects,
   loadView,
@@ -323,9 +322,6 @@ export function App() {
     savedView.overlay ?? false,
   );
   const [sessionOpen, setSessionOpen] = useState(false);
-  const [sessionView, setSessionView] = useState<"record" | "replay">(
-    "record",
-  );
   const [localRecentProjects, setLocalRecentProjects] = useState<string[]>(
     loadLocalRecentProjects,
   );
@@ -333,11 +329,6 @@ export function App() {
   const [replayStepMs, setReplayStepMs] = useState(100);
   const [replayForS, setReplayForS] = useState(5);
   const [replayTo, setReplayTo] = useState("");
-  const [recordName, setRecordName] = useState("record");
-  const recordNameRef = useRef<HTMLInputElement>(null);
-  const [recordDir, setRecordDir] = useState("");
-  const [recordFormat, setRecordFormat] = useState(0);
-  const [recordFilter, setRecordFilter] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -589,20 +580,6 @@ export function App() {
     if (rev > 0) applyWorkspace(state.workspace);
     setWorkspaceHydrated(true);
   }, [state?.workspaceRev]);
-
-  // The recording dialog edits a backend draft. Adopt the host copy whenever
-  // it opens or a project load bumps the revision; ordinary state polling does
-  // not overwrite what the user is typing.
-  useEffect(() => {
-    if (!state || !sessionOpen) return;
-    const draft = state.recordDraft?.trim() || "record";
-    const cut = Math.max(draft.lastIndexOf("\\"), draft.lastIndexOf("/"));
-    setRecordDir(cut > 0 ? draft.slice(0, cut) : "");
-    setRecordName(cut > 0 ? draft.slice(cut + 1) : draft);
-    setRecordFormat(state.recordFormat ?? 0);
-    setRecordFilter(state.recordFilter ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionOpen, state?.workspaceRev]);
 
   const panelPagesSignature = useMemo(
     () => JSON.stringify(state?.panelPages ?? []),
@@ -1717,21 +1694,6 @@ export function App() {
     if (folder) void run({ type: "create_sample_project", parent: folder });
   };
 
-  const chooseRecordFolder = async () => {
-    const folder = await pickHost({
-      mode: "folder",
-      title: "Choose recording folder",
-      initialPath: recordDir || projectFolder,
-    });
-    if (!folder) return;
-    setRecordDir(folder);
-    void run({
-      type: "set_record_settings",
-      name: composeRecordPath(folder, recordName),
-      format: recordFormat,
-    });
-  };
-
   const addReplayFile = async () => {
     const path = await pickHost({
       mode: "file",
@@ -2215,14 +2177,8 @@ export function App() {
     setScriptsOpen(true);
   };
 
-  const openRecord = () => {
-    closeDialogs();
-    setSessionView("record");
-    setSessionOpen(true);
-  };
   const openReplay = () => {
     closeDialogs();
-    setSessionView("replay");
     setSessionOpen(true);
   };
   const openReplayChannels = () => {
@@ -2854,59 +2810,6 @@ export function App() {
     const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
     return cut > 0 ? path.slice(0, cut) : null;
   })();
-  const composeRecordPath = (dir: string, name: string) => {
-    const file = name.trim() || "record";
-    if (/^(?:[A-Za-z]:[\\/]|[\\/])/.test(file)) return file;
-    const folder = dir.trim();
-    return folder ? `${folder.replace(/[\\/]+$/, "")}/${file}` : file;
-  };
-  const recordDraftPath = () => composeRecordPath(recordDir, recordName);
-  const insertRecordField = (token: string) => {
-    const input = recordNameRef.current;
-    if (!input) {
-      setRecordName((name) => `${name}${token}`);
-      return;
-    }
-    // Choosing from the code menu moves focus out of the input, so its old
-    // caret is not where the user is looking; append at the end instead.
-    const focused = document.activeElement === input;
-    const start = focused
-      ? (input.selectionStart ?? input.value.length)
-      : input.value.length;
-    const end = focused ? (input.selectionEnd ?? start) : start;
-    setRecordName(`${input.value.slice(0, start)}${token}${input.value.slice(end)}`);
-    requestAnimationFrame(() => {
-      input.focus();
-      const at = start + token.length;
-      input.setSelectionRange(at, at);
-    });
-  };
-  const recordPreview = () => {
-    const now = new Date();
-    const pad = (value: number) => String(value).padStart(2, "0");
-    const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
-    const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    const name = recordName.trim() || "record";
-    const hasCodes = /\{(?:date|time|index)\}/.test(name);
-    const expanded = name
-      .replace(/\{date\}/g, date)
-      .replace(/\{time\}/g, time)
-      .replace(/\{index\}/g, "001");
-    const stem = hasCodes ? expanded : `${expanded}_${date}_${time}`;
-    return `${stem}.${recordFormat === 2 ? "pcap" : recordFormat === 1 ? "blf" : "asc"}`;
-  };
-  const pushRecordSettings = () =>
-    void run({
-      type: "set_record_settings",
-      name: recordDraftPath(),
-      format: recordFormat,
-    });
-  const toggleRecord = () =>
-    void run({
-      type: "record_toggle",
-      name: recordDraftPath(),
-      format: recordFormat,
-    });
   const busLive = !replaying && Boolean(state?.realBus) && attachedBuses > 0;
   const chooseRunMode = (offline: boolean) => {
     const target = offline ? "replay" : "simulation";
@@ -3354,13 +3257,6 @@ export function App() {
   };
 
   const paletteCommands: PaletteCommand[] = [
-    {
-      id: "open-session",
-      label: "Open recording settings…",
-      group: "Open",
-      hint: "Save location, file name, field codes and format",
-      run: openRecord,
-    },
     {
       id: "open-replay",
       label: "Open replay list…",
@@ -4541,27 +4437,6 @@ export function App() {
               </>
             )}
           </MenuButton>
-          <button
-            type="button"
-            class={`record-button ${
-              recordActive ? "active" : recordArmed ? "armed" : ""
-            }`}
-            disabled={!online}
-            aria-pressed={Boolean(state?.recording)}
-            title={
-              recordActive
-                ? `Recording to ${state?.recordFile ? baseName(state.recordFile) : "a new file"} · click to stop`
-                : recordArmed
-                  ? "Record armed; Start opens a new file"
-                  : measuring
-                    ? "Start a new recording"
-                    : "Arm recording for the next Start"
-            }
-            onClick={toggleRecord}
-          >
-            <span class="record-dot" aria-hidden="true" />
-            Record
-          </button>
           <MenuButton
             className="top-menu"
             menuClass="app-menu-top"
@@ -4618,16 +4493,7 @@ export function App() {
                 >
                   Scripts
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    close();
-                    openRecord();
-                  }}
-                >
-                  Recording setup
-                </button>
+
                 <button
                   type="button"
                   role="menuitem"
@@ -5596,191 +5462,16 @@ export function App() {
             class="session-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={sessionView === "record" ? "Recording" : "Replay"}
+            aria-label="Replay"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <ModalHeader
-              title={sessionView === "record" ? "Recording" : "Replay"}
+              title="Replay"
               onClose={() => setSessionOpen(false)}
             />
             <div class="session-body">
-              {sessionView === "record" && (
-                <section class="session-task">
-                <h3>Capture</h3>
-                <p class="session-current">
-                  {recordActive
-                    ? state?.recordFile
-                      ? `Recording: ${fileNameOf(state.recordFile)}`
-                      : "Recording to a new file"
-                    : recordArmed
-                      ? "Armed — Start opens a new file"
-                      : state?.recordFile
-                        ? `Last: ${fileNameOf(state.recordFile)}`
-                        : "Not recording"}
-                </p>
-                <div class="record-settings">
-                  <div class="record-field">
-                    <span>Save to</span>
-                    <input
-                      value={recordDir}
-                      placeholder="Record/ beside the project"
-                      title="Folder for new recordings; type a path or use Browse"
-                      onInput={(event) =>
-                        setRecordDir((event.target as HTMLInputElement).value)
-                      }
-                      onBlur={pushRecordSettings}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") event.currentTarget.blur();
-                      }}
-                    />
-                    <div class="record-browse-row">
-                      <button
-                        type="button"
-                        class="mini"
-                        onClick={chooseRecordFolder}
-                      >
-                        Browse
-                      </button>
-                    </div>
-                  </div>
-                  <div class="record-field">
-                    <span>File name</span>
-                    <div class="record-name-row">
-                      <input
-                        ref={recordNameRef}
-                        value={recordName}
-                        placeholder="record"
-                        title="Base name; use field codes and a timestamp is added automatically"
-                        onInput={(event) =>
-                          setRecordName(
-                            (event.target as HTMLInputElement).value,
-                          )
-                        }
-                        onBlur={pushRecordSettings}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.currentTarget.blur();
-                          }
-                        }}
-                      />
-                      <select
-                        class="field-codes"
-                        value=""
-                        title="Insert a field code into the file name"
-                        onChange={(event) => {
-                          const token = event.currentTarget.value;
-                          if (token) insertRecordField(token);
-                        }}
-                      >
-                        <option value="">Field codes…</option>
-                        <option value="{date}">Date</option>
-                        <option value="{time}">Time</option>
-                        <option value="{index}">Index</option>
-                      </select>
-                    </div>
-                  </div>
-                  <label class="record-field record-format">
-                    Format
-                    <select
-                      value={recordFormat}
-                      title="Recording format"
-                      onChange={(event) => {
-                        const next = Number(
-                          (event.target as HTMLSelectElement).value,
-                        );
-                        setRecordFormat(next);
-                        void run({
-                          type: "set_record_settings",
-                          name: recordDraftPath(),
-                          format: next,
-                        });
-                      }}
-                    >
-                      <option value={0}>ASC</option>
-                      <option value={1}>BLF</option>
-                      <option value={2}>PCAP (Ethernet)</option>
-                    </select>
-                  </label>
-                </div>
-                <p class="record-preview">
-                  Example: <strong>{recordPreview()}</strong>
-                </p>
-                <div class="task-actions">
-                  <button
-                    type="button"
-                    disabled={recordActive || !state?.recordFile}
-                    title={
-                      recordActive
-                        ? "Stop recording before downloading"
-                        : "Save the last recording through the browser"
-                    }
-                    onClick={() => {
-                      if (!state?.recordFile) return;
-                      triggerDownload(
-                        "/api/recording",
-                        fileNameOf(state.recordFile),
-                      );
-                    }}
-                  >
-                    Download last recording
-                  </button>
-                  {state?.recordEthFile &&
-                    state.recordEthFile !== state.recordFile && (
-                      <button
-                        type="button"
-                        disabled={recordActive}
-                        title="Save the Ethernet PCAP sidecar"
-                        onClick={() =>
-                          triggerDownload(
-                            "/api/recording?eth=1",
-                            fileNameOf(state.recordEthFile),
-                          )
-                        }
-                      >
-                        Download Ethernet PCAP
-                      </button>
-                    )}
-                </div>
-                <p class="hint">
-                  Field codes expand when each file opens: {"{date}"} is the
-                  day, {"{time}"} the clock and {"{index}"} a per-session
-                  counter. Without a code the recorder appends its timestamp;
-                  a numeric suffix keeps duplicate names apart. The toolbar
-                  Record button arms capture (blue); Start turns it green and
-                  opens the file. Relative paths land in Record/ beside the
-                  project.
-                </p>
-                <label class="record-filter">
-                  Only ids / FR slots
-                  <input
-                    value={recordFilter}
-                    placeholder="100, CAN1:3F4x, FR0:13"
-                    spellcheck={false}
-                    onInput={(event) =>
-                      setRecordFilter(
-                        (event.target as HTMLInputElement).value,
-                      )
-                    }
-                    onBlur={() =>
-                      void run({
-                        type: "set_record_filter",
-                        text: recordFilter,
-                      })
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        (event.target as HTMLInputElement).blur();
-                      }
-                    }}
-                  />
-                </label>
-                </section>
-              )}
-
-              {sessionView === "replay" && (
-                <>
-                  <section class="session-task">
-                    <h3>Sources</h3>
+              <section class="session-task">
+                <h3>Sources</h3>
                     <div class="replay-toolbar">
                       <button
                         type="button"
@@ -5952,8 +5643,6 @@ export function App() {
                       void run({ type: "set_replay_channel", kind, raw, target })
                     }
                   />
-                </>
-              )}
             </div>
           </div>
         </div>

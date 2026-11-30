@@ -81,7 +81,7 @@ fn true_default() -> bool {
 }
 
 pub struct Recorder {
-    /// Stable module id; the original recorder is 1.
+    /// Stable module id; ids are not ordered by importance.
     pub id: u32,
     /// User-facing module name.
     pub name: String,

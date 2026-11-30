@@ -954,11 +954,17 @@ impl BusCore {
                 }
             }
             BusCommand::RemoveRecorder { id } => {
-                if id > 1
-                    && let Some(index) = self
-                        .extra_recorders
-                        .iter()
-                        .position(|recorder| recorder.id == id)
+                if self.recorder.id == id {
+                    if self.extra_recorders.is_empty() {
+                        *status = "keep at least one recorder".to_string();
+                    } else {
+                        self.recorder.close();
+                        self.recorder = self.extra_recorders.pop().unwrap();
+                    }
+                } else if let Some(index) = self
+                    .extra_recorders
+                    .iter()
+                    .position(|recorder| recorder.id == id)
                 {
                     let mut recorder = self.extra_recorders.remove(index);
                     recorder.close();
@@ -1019,11 +1025,7 @@ impl BusCore {
                 if restored.is_empty() {
                     restored.push(crate::recorder::Recorder::new());
                 }
-                let primary = restored
-                    .iter()
-                    .position(|recorder| recorder.id == 1)
-                    .unwrap_or(0);
-                self.recorder = restored.remove(primary);
+                self.recorder = restored.remove(0);
                 self.extra_recorders = restored;
                 self.recorder_counter = self
                     .recorders()
