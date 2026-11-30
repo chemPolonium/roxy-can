@@ -348,6 +348,7 @@ impl BusCore {
                     record_path: recorder.record_path.clone(),
                     last_record: recorder.last_record.clone(),
                     last_eth_record: recorder.last_eth_record.clone(),
+                    filter: recorder.filter.clone(),
                     filter_text: recorder.filter_text.clone(),
                 })
                 .collect(),

@@ -741,6 +741,10 @@ pub struct ProjectSettings {
     pub replay_files: Vec<String>,
     #[serde(default)]
     pub spec: SpecCfg,
+    /// Recorder modules (primary id 1 plus extras), including their paths,
+    /// filters and connected state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recorders: Vec<crate::recorder::RecorderSpec>,
     /// Frontend workspace (tabs, cursors, column widths, splitters). Opaque
     /// to the core so the web shell can evolve without a schema bump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -990,6 +994,7 @@ impl Default for ProjectSettings {
             spec: SpecCfg::default(),
             workspace: None,
             panel_pages: Vec::new(),
+            recorders: Vec::new(),
             limits: LimitsCfg::default(),
             derived: Vec::new(),
         }
@@ -1218,6 +1223,23 @@ impl ProjectSettings {
             },
             workspace: app.web_workspace.clone(),
             panel_pages: app.panel_pages.clone(),
+            recorders: app
+                .snap
+                .recorders
+                .iter()
+                .map(|recorder| crate::recorder::RecorderSpec {
+                    id: recorder.id,
+                    name: recorder.name.clone(),
+                    enabled: recorder.enabled,
+                    record_path: recorder.record_path.clone(),
+                    filter: recorder.filter.clone(),
+                    filter_text: if recorder.id == 1 {
+                        app.record_filter_text.clone()
+                    } else {
+                        recorder.filter_text.clone()
+                    },
+                })
+                .collect(),
             derived: app.derived_defs.clone(),
         }
     }
@@ -1236,6 +1258,14 @@ impl ProjectSettings {
         let mut problems = Vec::new();
         app.web_workspace = self.workspace;
         app.panel_pages = self.panel_pages;
+        if !self.recorders.is_empty() {
+            if let Some(primary) = self.recorders.iter().find(|spec| spec.id == 1) {
+                app.record_filter_text = primary.filter_text.clone();
+            }
+            app.send(crate::bus::BusCommand::RestoreRecorders {
+                recorders: self.recorders.clone(),
+            });
+        }
         app.set_derived_defs(self.derived);
         // Every window kind is restored as the file states it -- an empty list
         // means the project has none of that kind; letting the default windows
@@ -1749,6 +1779,50 @@ mod tests {
             ),
             ids
         );
+    }
+
+    /// Recorder modules, their paths, filters and connected state survive a
+    /// project round-trip.
+    #[test]
+    fn recorder_modules_round_trip_with_the_project() {
+        let mut app = App::headless();
+        app.send(crate::bus::BusCommand::RestoreRecorders {
+            recorders: vec![
+                crate::recorder::RecorderSpec {
+                    id: 1,
+                    name: "Primary".to_string(),
+                    enabled: true,
+                    record_path: "primary.asc".to_string(),
+                    filter: crate::recorder::RecordFilter::default(),
+                    filter_text: String::new(),
+                },
+                crate::recorder::RecorderSpec {
+                    id: 3,
+                    name: "CAN2".to_string(),
+                    enabled: false,
+                    record_path: "can2.asc".to_string(),
+                    filter: crate::recorder::RecordFilter {
+                        can: vec![(Some(1), 0x200, false)],
+                        fr: Vec::new(),
+                    },
+                    filter_text: "CAN2:200".to_string(),
+                },
+            ],
+        });
+        app.settle();
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        restored.settle();
+        let recorders = &restored.snap.recorders;
+        assert_eq!(recorders.len(), 2);
+        assert_eq!(recorders[1].name, "CAN2");
+        assert_eq!(recorders[1].record_path, "can2.asc");
+        assert!(!recorders[1].enabled);
+        assert_eq!(recorders[1].filter_text, "CAN2:200");
+        assert_eq!(recorders[1].filter.can[0], (Some(1), 0x200, false));
     }
 
     /// A project with no analysis windows gets none back: an empty saved list

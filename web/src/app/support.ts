@@ -2,7 +2,7 @@
 //! storage access, small formatters and the UI-FPS hook.
 
 import { useEffect, useState } from "preact/hooks";
-import type { SignalSeries } from "../types";
+import type { MeasurementFilter, SignalSeries } from "../types";
 import { normalizeFilter } from "../filterTree";
 import type { FilterGroup } from "../filterTree";
 import {
@@ -74,6 +74,8 @@ export interface SavedView {
   cursors: ChartCursor[];
   filters?: ViewFilters;
   filterLibrary?: SavedFilter[];
+  measurementFilters?: MeasurementFilter[];
+  recorderFilters?: Record<string, string>;
 }
 
 export interface SavedWorkspace extends Partial<SavedView>, LegacyView {
@@ -157,6 +159,34 @@ export function normalizeView(
     state: normalizeFilter(rawFilters.state, SIGNAL_FILTER_SPECS),
     stats: normalizeFilter(rawFilters.stats, STATS_FILTER_SPECS),
   };
+  const measurementFilters: MeasurementFilter[] = [];
+  if (Array.isArray(raw.measurementFilters)) {
+    for (const entry of raw.measurementFilters.slice(0, 64)) {
+      if (
+        entry &&
+        typeof entry.id === "string" &&
+        entry.id &&
+        typeof entry.name === "string" &&
+        typeof entry.text === "string"
+      ) {
+        measurementFilters.push({
+          id: entry.id,
+          name: entry.name || entry.id,
+          text: entry.text,
+          enabled: entry.enabled !== false,
+        });
+      }
+    }
+  }
+  const recorderFilters: Record<string, string> = {};
+  if (raw.recorderFilters && typeof raw.recorderFilters === "object") {
+    for (const [id, filter] of Object.entries(raw.recorderFilters).slice(
+      0,
+      64,
+    )) {
+      if (typeof filter === "string" && filter) recorderFilters[id] = filter;
+    }
+  }
   const hasLibrary = Array.isArray(raw.filterLibrary);
   const filterLibrary = normalizeFilterLibrary(raw.filterLibrary);
   return {
@@ -169,6 +199,8 @@ export function normalizeView(
     cursors,
     ...(hasFilters ? { filters } : {}),
     ...(hasLibrary ? { filterLibrary } : {}),
+    ...(measurementFilters.length > 0 ? { measurementFilters } : {}),
+    ...(Object.keys(recorderFilters).length > 0 ? { recorderFilters } : {}),
   };
 }
 

@@ -104,7 +104,7 @@ import {
   type PanelId,
 } from "./dockLayout";
 import { traceQueryPredicate, matchesTraceFilter } from "./traceFilter";
-import type { StateRow, ValueRow } from "./types";
+import type { MeasurementFilter, StateRow, ValueRow } from "./types";
 import {
   catalogSignalCommand,
   catalogSignalSpec,
@@ -223,6 +223,12 @@ export function App() {
   const [filterLibrary, setFilterLibrary] = useState<SavedFilter[]>(
     () => savedView.filterLibrary ?? [],
   );
+  const [measurementFilters, setMeasurementFilters] = useState<
+    MeasurementFilter[]
+  >(() => savedView.measurementFilters ?? []);
+  const [recorderFilters, setRecorderFilters] = useState<
+    Record<string, string>
+  >(() => savedView.recorderFilters ?? {});
   const [writeKind, setWriteKind] = useState("all");
   const [writeQuery, setWriteQuery] = useState("");
   const [shellMode, setShellMode] = useState<ShellMode>(
@@ -406,6 +412,8 @@ export function App() {
       setMessageFilter(emptyFilterGroup());
       setStatsFilter(emptyFilterGroup());
       setFilterLibrary([]);
+      setMeasurementFilters([]);
+      setRecorderFilters({});
       chartCursorSeq.current = 1;
       return;
     }
@@ -431,6 +439,8 @@ export function App() {
       setStatsFilter(view.filters.stats);
     }
     if (view.filterLibrary) setFilterLibrary(view.filterLibrary);
+    setMeasurementFilters(view.measurementFilters ?? []);
+    setRecorderFilters(view.recorderFilters ?? {});
     const columns = parseTraceColumns(saved.traceColumns);
     if (columns) setTraceColumns(columns);
     setMessageColumns(saved.messageColumns);
@@ -591,6 +601,8 @@ export function App() {
         stats: statsFilter,
       },
       filterLibrary,
+      measurementFilters,
+      recorderFilters,
     }),
     [
       shellMode,
@@ -609,6 +621,8 @@ export function App() {
       stateFilter,
       statsFilter,
       filterLibrary,
+      measurementFilters,
+      recorderFilters,
     ],
   );
 
@@ -808,6 +822,8 @@ export function App() {
             stats: statsFilter,
           },
           filterLibrary,
+          measurementFilters,
+          recorderFilters,
         }),
       );
     } catch {
@@ -828,6 +844,8 @@ export function App() {
     stateFilter,
     statsFilter,
     filterLibrary,
+    measurementFilters,
+    recorderFilters,
   ]);
 
   useEffect(() => {
@@ -1643,6 +1661,89 @@ export function App() {
     void run({
       type: kind === "values" ? "add_values_window" : "add_state_window",
     });
+  };
+
+  const assignedRecorders = (filterId: string) =>
+    Object.entries(recorderFilters)
+      .filter(([, assigned]) => assigned === filterId)
+      .map(([id]) => Number(id));
+
+  const addMeasurementFilter = () => {
+    const id = `mf-${Date.now().toString(36)}`;
+    setMeasurementFilters((old) => [
+      ...old,
+      { id, name: `Filter ${old.length + 1}`, text: "", enabled: true },
+    ]);
+  };
+
+  const updateMeasurementFilter = (
+    id: string,
+    patch: Partial<MeasurementFilter>,
+  ) => {
+    setMeasurementFilters((old) =>
+      old.map((filter) => (filter.id === id ? { ...filter, ...patch } : filter)),
+    );
+    const ids = assignedRecorders(id);
+    if (patch.text !== undefined) {
+      for (const recorder of ids) {
+        void run({
+          type: "set_recorder_filter",
+          id: recorder,
+          text: patch.text,
+        });
+      }
+    }
+    if (patch.enabled !== undefined) {
+      for (const recorder of ids) {
+        void run({
+          type: "set_recorder_enabled",
+          id: recorder,
+          enabled: patch.enabled,
+        });
+      }
+    }
+  };
+
+  const deleteMeasurementFilter = (id: string) => {
+    setMeasurementFilters((old) => old.filter((filter) => filter.id !== id));
+    setRecorderFilters((old) => {
+      const next = { ...old };
+      for (const [recorder, filter] of Object.entries(next)) {
+        if (filter === id) delete next[recorder];
+      }
+      return next;
+    });
+  };
+
+  const assignRecorderFilter = (recorder: number, filterId: string | null) => {
+    setRecorderFilters((old) => {
+      const next = { ...old };
+      if (filterId) next[String(recorder)] = filterId;
+      else delete next[String(recorder)];
+      return next;
+    });
+    void run({
+      type: "set_recorder_filter",
+      id: recorder,
+      text: filterId
+        ? (measurementFilters.find((filter) => filter.id === filterId)?.text ??
+          "")
+        : "",
+    });
+    if (filterId) {
+      const filter = measurementFilters.find((entry) => entry.id === filterId);
+      if (filter) {
+        void run({
+          type: "set_recorder_enabled",
+          id: recorder,
+          enabled: filter.enabled,
+        });
+      }
+    }
+  };
+
+  const setRecorderEnabled = (id: number, enabled: boolean) => {
+    void run({ type: "set_recorder_enabled", id, enabled });
   };
 
   const openExport = (kind: string) => {
@@ -4856,6 +4957,8 @@ export function App() {
           dock={dock}
           instances={panelInstances}
           recorders={state?.recorders ?? []}
+          measurementFilters={measurementFilters}
+          recorderFilters={recorderFilters}
           onPick={(ref) => {
             revealPanel(ref);
             setPagesOpen(false);
@@ -4898,6 +5001,11 @@ export function App() {
           onSetRecorderFilter={(id, text) =>
             void run({ type: "set_recorder_filter", id, text })
           }
+          onSetRecorderEnabled={setRecorderEnabled}
+          onAddFilter={addMeasurementFilter}
+          onUpdateFilter={updateMeasurementFilter}
+          onDeleteFilter={deleteMeasurementFilter}
+          onAssignFilter={assignRecorderFilter}
           onClose={() => setPagesOpen(false)}
         />
       )}

@@ -1102,6 +1102,10 @@ enum WebCommand {
         id: u32,
         path: String,
     },
+    SetRecorderEnabled {
+        id: u32,
+        enabled: bool,
+    },
     SetRecorderFilter {
         id: u32,
         text: String,

@@ -1202,6 +1202,16 @@ impl App {
         // The bus half of "empty" is a command; wait for it to land so
         // the baseline below describes the emptied workspace.
         self.send(crate::bus::BusCommand::ClearDatabases);
+        self.send(crate::bus::BusCommand::RestoreRecorders {
+            recorders: vec![crate::recorder::RecorderSpec {
+                id: 1,
+                name: "Record 1".to_string(),
+                enabled: true,
+                record_path: String::new(),
+                filter: crate::recorder::RecordFilter::default(),
+                filter_text: String::new(),
+            }],
+        });
         self.settle();
         self.trace_windows.clear();
         self.msg_windows.clear();

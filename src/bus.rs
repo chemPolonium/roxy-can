@@ -485,10 +485,19 @@ pub enum BusCommand {
         id: u32,
         path: String,
     },
+    SetRecorderEnabled {
+        id: u32,
+        enabled: bool,
+    },
     SetRecorderFilter {
         id: u32,
         filter: crate::recorder::RecordFilter,
         text: String,
+    },
+    /// Replace the recorder module list when a project loads. The first entry
+    /// with id 1 becomes the primary toolbar recorder.
+    RestoreRecorders {
+        recorders: Vec<crate::recorder::RecorderSpec>,
     },
     /// The trace ring's retention in frames, clamped core-side. Takes
     /// effect on the next ingest; already-dropped frames stay gone.
@@ -998,6 +1007,7 @@ pub struct RecorderView {
     pub record_path: String,
     pub last_record: String,
     pub last_eth_record: String,
+    pub filter: crate::recorder::RecordFilter,
     pub filter_text: String,
 }
 

@@ -184,6 +184,9 @@ fn app_loop(
                 WebCommand::SetRecorderPath { id, path } => {
                     app.send(BusCommand::SetRecorderPath { id, path });
                 }
+                WebCommand::SetRecorderEnabled { id, enabled } => {
+                    app.send(BusCommand::SetRecorderEnabled { id, enabled });
+                }
                 WebCommand::SetRecorderFilter { id, text } => {
                     if id == 1 {
                         app.record_filter_text = text.clone();

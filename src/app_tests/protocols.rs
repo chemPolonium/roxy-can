@@ -202,6 +202,42 @@ fn a_signal_crossing_fires_on_the_crossing_not_the_level() {
 }
 
 #[test]
+fn recorder_modules_restore_from_the_project_shape() {
+    let mut app = App::headless();
+    app.send(crate::bus::BusCommand::RestoreRecorders {
+        recorders: vec![
+            crate::recorder::RecorderSpec {
+                id: 1,
+                name: "Primary".to_string(),
+                enabled: true,
+                record_path: "primary.asc".to_string(),
+                filter: crate::recorder::RecordFilter::default(),
+                filter_text: String::new(),
+            },
+            crate::recorder::RecorderSpec {
+                id: 4,
+                name: "CAN2 only".to_string(),
+                enabled: false,
+                record_path: "can2.asc".to_string(),
+                filter: crate::recorder::RecordFilter {
+                    can: vec![(Some(1), 0x200, false)],
+                    fr: Vec::new(),
+                },
+                filter_text: "CAN2:200".to_string(),
+            },
+        ],
+    });
+    app.settle();
+    assert_eq!(app.recorder.id, 1);
+    assert_eq!(app.recorder.name, "Primary");
+    assert_eq!(app.extra_recorders.len(), 1);
+    assert_eq!(app.extra_recorders[0].id, 4);
+    assert_eq!(app.extra_recorders[0].filter_text, "CAN2:200");
+    assert!(!app.extra_recorders[0].enabled);
+    assert_eq!(app.snap.recorders.len(), 2);
+}
+
+#[test]
 fn extra_recorders_write_parallel_filtered_files() {
     let mut app = quiet_app();
     let dir = std::env::temp_dir();

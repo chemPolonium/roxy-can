@@ -273,7 +273,9 @@ string/union 的 length-field 宽度与 alignment 会读取 SOMEIP-TRANSFORMATIO
 - 回放中发生器照常可注入（落在日志时基上；日志静默段注入随之冻结）。回放期间不录制，注入帧不写入文件。
 - **录制后端随扩展名**：`.asc` 写 Vector ASC v8 文本（CAN / CAN FD / FlexRay / Ethernet；Ethernet 用 CANoe 的 `ETH <ch> <dir> <len>:<L2 hex>` 行），`.blf` 写 Vector 二进制容器（经典 / FD / 远程 / 错误帧、FlexRay 收帧与 Ethernet 类型 71 都在主文件里）；有以太网帧时才生成 `.eth.pcap` sidecar（纯 CAN/FlexRay 不留空文件，sidecar 给 Wireshark/回放）。`.pcap` 只写 Ethernet PCAP。
 - **边录边写**：ASC/BLF 与以太网 PCAP 都在录制过程中增长，不用等停止；进程被中止也不会把整段丢掉。以太网 sidecar 可在 Recording 面板单独下载或作为回放源加入 Replay。
-- **多 Recorder 模块**：**Layout → Pages… → Recorders** 可新增多个 Recorder；每个有自己的名称、文件、CAN/FR 过滤和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。顶部 Record 按钮仍控制主 **Record 1**；额外模块在 Pages 里控制。过滤只作用于文件，Trace/统计/规格仍看全总线；当前 Ethernet 录制还不会按 flow/domain 过滤。
+- **多 Recorder 模块**：**Layout → Pages… → Recorders** 可新增多个 Recorder；每个有自己的名称、文件、CAN/FR 过滤和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。顶部 Record 按钮仍控制主 **Record 1**；额外模块在 Pages 里控制。每行可 **Disconnect**，断开后不再写入，但配置保留。
+- **命名 Filter 模块**：Pages 的 **Filters** 区可建可复用过滤（如 `CAN1:100`、`FR0:13`），Recorder 详情里选 **Input filter** 应用；改 filter 文本会同步到所有已分配 Recorder，**Disconnected** 会停掉所有下游 Recorder。Filter 只作用于文件，Trace/统计/规格仍看全总线；当前 Ethernet 录制还不会按 flow/domain 过滤。
+- Recorder 模块、filter 文本、连接状态与分派关系都随工程/workspace 保存；旧工程没有 Recorder 列表时恢复为主 Record 1。当前 Filter 已接到 Recorder；窗口模块的输入 filter 和断开占位尚未接。
 - **录制位置**：Record to 框只填**文件名**（默认 `record`，自动加日期后缀），存到打开工程的 `Record/` 下；填绝对路径则按它保存；没开工程时落到程序工作目录。开录时状态行显示完整路径。
 - **录制过滤**同时认两套编号：CAN 写 hex id 列表（`100, 3F4x`，`x` 为扩展帧；`CAN1:100` 只收第 1 路，裸 id 表示任意路），FlexRay 写 `FR<路>:<槽>`（如 `FR0:13`，路号是行末那个 `#n`，改了名也照旧用编号）。这个框列的是"要留什么"，不是"关掉哪条总线"，只写写了槽号不会让 CAN 一侧停止发送。过滤器只管文件，Trace / 统计 / 负载 / 规格仍看全总线。留空 = 全录。错误帧没有 id，过滤开启时不落文件。
 - **BLF→ASC 转存**：`--convert <in> <out.asc>` 纯流式转码，时间戳 / 帧类 / 载荷原样保留。

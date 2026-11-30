@@ -978,11 +978,58 @@ impl BusCore {
                     recorder.record_path = path;
                 }
             }
+            BusCommand::SetRecorderEnabled { id, enabled } => {
+                if let Some(recorder) = self.recorder_by_id_mut(id) {
+                    recorder.enabled = enabled;
+                    if !enabled {
+                        recorder.close();
+                        recorder.recording = false;
+                    }
+                }
+            }
             BusCommand::SetRecorderFilter { id, filter, text } => {
                 if let Some(recorder) = self.recorder_by_id_mut(id) {
                     recorder.filter = filter;
                     recorder.filter_text = text;
                 }
+            }
+            BusCommand::RestoreRecorders { recorders } => {
+                for recorder in self.recorders_mut() {
+                    recorder.close();
+                }
+                let mut restored: Vec<crate::recorder::Recorder> = recorders
+                    .into_iter()
+                    .filter(|spec| spec.id > 0)
+                    .map(|spec| {
+                        let mut recorder = crate::recorder::Recorder::module(
+                            spec.id,
+                            if spec.name.trim().is_empty() {
+                                "Recorder"
+                            } else {
+                                &spec.name
+                            },
+                        );
+                        recorder.enabled = spec.enabled;
+                        recorder.record_path = spec.record_path;
+                        recorder.filter = spec.filter;
+                        recorder.filter_text = spec.filter_text;
+                        recorder
+                    })
+                    .collect();
+                if restored.is_empty() {
+                    restored.push(crate::recorder::Recorder::new());
+                }
+                let primary = restored
+                    .iter()
+                    .position(|recorder| recorder.id == 1)
+                    .unwrap_or(0);
+                self.recorder = restored.remove(primary);
+                self.extra_recorders = restored;
+                self.recorder_counter = self
+                    .recorders()
+                    .map(|recorder| recorder.id)
+                    .max()
+                    .unwrap_or(1);
             }
             BusCommand::SetTraceLimit { frames } => {
                 self.trace_limit = frames.clamp(1_000, 5_000_000)

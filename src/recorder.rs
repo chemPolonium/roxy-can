@@ -21,7 +21,7 @@ enum Backend {
 /// The two halves stay apart on purpose: `13` is a CAN id and a slot number at
 /// once, so a filter that folded them would let a CAN entry admit a FlexRay row
 /// (or drop one) with no way to tell the user which bus it decided on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecordFilter {
     /// `(channel, id, extended)`; `channel = None` means any CAN channel.
     pub can: Vec<(Option<u8>, u32, bool)>,
@@ -59,6 +59,27 @@ impl RecordFilter {
 /// ticking Record while stopped only arms the intent -- the file itself is
 /// created by the next measurement start, so an armed checkbox never leaves
 /// an empty record behind.
+/// Persisted recorder module settings.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RecorderSpec {
+    #[serde(default)]
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "true_default")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub record_path: String,
+    #[serde(default)]
+    pub filter: RecordFilter,
+    #[serde(default)]
+    pub filter_text: String,
+}
+
+fn true_default() -> bool {
+    true
+}
+
 pub struct Recorder {
     /// Stable module id; the original recorder is 1.
     pub id: u32,

@@ -386,6 +386,13 @@ export interface SysVar {
   bandSetId?: string | null;
 }
 
+export interface MeasurementFilter {
+  id: string;
+  name: string;
+  text: string;
+  enabled: boolean;
+}
+
 export interface Recorder {
   id: number;
   name: string;
@@ -854,6 +861,7 @@ export type Command =
   | { type: "rename_recorder"; id: number; name: string }
   | { type: "toggle_recorder"; id: number }
   | { type: "set_recorder_path"; id: number; path: string }
+  | { type: "set_recorder_enabled"; id: number; enabled: boolean }
   | { type: "set_recorder_filter"; id: number; text: string }
   | {
       type: "add_script";

@@ -10,12 +10,14 @@ import {
 } from "../dockLayout";
 import { ModalHeader } from "./ModalHeader";
 import type { PanelInstanceInfo } from "./DockSlot";
-import type { Recorder } from "../types";
+import type { MeasurementFilter, Recorder } from "../types";
 
 interface Props {
   dock: DockState;
   instances: PanelInstanceInfo[];
   recorders: Recorder[];
+  measurementFilters: MeasurementFilter[];
+  recorderFilters: Record<string, string>;
   onPick: (ref: string) => void;
   onNew: (kind: "values" | "state") => void;
   onRename: (kind: "values" | "state", id: number, name: string) => void;
@@ -26,6 +28,11 @@ interface Props {
   onRenameRecorder: (id: number, name: string) => void;
   onSetRecorderPath: (id: number, path: string) => void;
   onSetRecorderFilter: (id: number, text: string) => void;
+  onSetRecorderEnabled: (id: number, enabled: boolean) => void;
+  onAddFilter: () => void;
+  onUpdateFilter: (id: string, patch: Partial<MeasurementFilter>) => void;
+  onDeleteFilter: (id: string) => void;
+  onAssignFilter: (recorder: number, filterId: string | null) => void;
   onClose: () => void;
 }
 
@@ -37,6 +44,7 @@ interface Row {
   count?: number;
   managed: boolean;
   recorder?: Recorder;
+  filter?: MeasurementFilter;
 }
 
 function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
@@ -55,6 +63,8 @@ export function PagesModal({
   dock,
   instances,
   recorders,
+  measurementFilters,
+  recorderFilters,
   onPick,
   onNew,
   onRename,
@@ -65,6 +75,11 @@ export function PagesModal({
   onRenameRecorder,
   onSetRecorderPath,
   onSetRecorderFilter,
+  onSetRecorderEnabled,
+  onAddFilter,
+  onUpdateFilter,
+  onDeleteFilter,
+  onAssignFilter,
   onClose,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -75,6 +90,7 @@ export function PagesModal({
   const [nameDraft, setNameDraft] = useState("");
   const [pathDraft, setPathDraft] = useState("");
   const [filterDraft, setFilterDraft] = useState("");
+  const [filterTextDraft, setFilterTextDraft] = useState("");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -123,6 +139,25 @@ export function PagesModal({
         : groupRows;
       if (filtered.length > 0) out.push({ group, rows: filtered });
     }
+    if (measurementFilters.length > 0) {
+      const needle = query.trim().toLowerCase();
+      const rows = measurementFilters
+        .filter(
+          (filter) =>
+            !needle ||
+            filter.name.toLowerCase().includes(needle) ||
+            filter.text.toLowerCase().includes(needle),
+        )
+        .map((filter) => ({
+          key: `filter#${filter.id}`,
+          kind: "filter",
+          id: 0,
+          name: filter.name,
+          managed: false,
+          filter,
+        }));
+      if (rows.length > 0) out.push({ group: "Filters", rows });
+    }
     if (recorders.length > 0) {
       const needle = query.trim().toLowerCase();
       const rows = recorders
@@ -161,30 +196,54 @@ export function PagesModal({
         })
       : undefined;
   const selectedRecorder = selectedRow?.recorder;
+  const selectedFilter = selectedRow?.filter;
+  const assignedCount = selectedFilter
+    ? Object.values(recorderFilters).filter(
+        (filter) => filter === selectedFilter.id,
+      ).length
+    : 0;
   const managed =
     selectedRef?.kind === "values" || selectedRef?.kind === "state";
   const sameKind = instances.filter((entry) => entry.kind === selectedRef?.kind);
 
   useEffect(() => {
-    setNameDraft(selectedInstance?.name ?? selectedRecorder?.name ?? "");
+    setNameDraft(
+      selectedInstance?.name ??
+        selectedRecorder?.name ??
+        selectedFilter?.name ??
+        "",
+    );
     setPathDraft(selectedRecorder?.recordPath ?? "");
     setFilterDraft(selectedRecorder?.filterText ?? "");
+    setFilterTextDraft(selectedFilter?.text ?? "");
   }, [
     selected,
     selectedInstance?.name,
     selectedRecorder?.name,
     selectedRecorder?.recordPath,
     selectedRecorder?.filterText,
+    selectedFilter?.name,
+    selectedFilter?.text,
   ]);
 
   const commitName = () => {
     const name = nameDraft.trim();
+    if (selectedFilter && name && name !== selectedFilter.name) {
+      onUpdateFilter(selectedFilter.id, { name });
+      return;
+    }
     if (selectedRecorder && name && name !== selectedRecorder.name) {
       onRenameRecorder(selectedRecorder.id, name);
       return;
     }
     if (managed && selectedInstance && name && name !== selectedInstance.name) {
       onRename(selectedInstance.kind, selectedInstance.id, name);
+    }
+  };
+
+  const commitFilterText = () => {
+    if (selectedFilter && filterTextDraft !== selectedFilter.text) {
+      onUpdateFilter(selectedFilter.id, { text: filterTextDraft });
     }
   };
 
@@ -233,11 +292,15 @@ export function PagesModal({
               <section key={group.group} class="pages-group">
                 <div class="pages-group-head">{group.group}</div>
                 {group.rows.map((row) => {
-                  const slot = row.recorder
-                    ? row.recorder.recording
-                      ? "Recording"
-                      : "Idle"
-                    : slotOf(dock, row, instances);
+                  const slot = row.filter
+                    ? row.filter.enabled
+                      ? `${Object.values(recorderFilters).filter((filter) => filter === row.filter?.id).length} rec`
+                      : "Off"
+                    : row.recorder
+                      ? row.recorder.recording
+                        ? "Recording"
+                        : "Idle"
+                      : slotOf(dock, row, instances);
                   const active = row.key === selected;
                   return (
                     <button
@@ -247,17 +310,19 @@ export function PagesModal({
                       aria-pressed={active}
                       onClick={() => setSelected(row.key)}
                       onDblClick={() => {
-                        if (!row.recorder) onPick(row.key);
+                        if (!row.recorder && !row.filter) onPick(row.key);
                       }}
                     >
                       <span class="pages-type">
-                        {row.recorder
-                          ? "R"
-                          : row.managed
-                            ? row.kind === "values"
-                              ? "V"
-                              : "S"
-                            : panelLabel(panelRefKind(row.key)).slice(0, 1)}
+                        {row.filter
+                          ? "F"
+                          : row.recorder
+                            ? "R"
+                            : row.managed
+                              ? row.kind === "values"
+                                ? "V"
+                                : "S"
+                              : panelLabel(panelRefKind(row.key)).slice(0, 1)}
                       </span>
                       <span class="pages-name">{row.name}</span>
                       {typeof row.count === "number" && (
@@ -278,6 +343,95 @@ export function PagesModal({
             ))}
           </div>
           <div class="pages-detail">
+            {selectedRow && selectedFilter && (
+              <>
+                <div class="pages-detail-title">
+                  <span class="pages-type pages-type-large">F</span>
+                  <div>
+                    <strong>{selectedFilter.name}</strong>
+                    <small>
+                      Filter module · {assignedCount} recorder
+                      {assignedCount === 1 ? "" : "s"}
+                    </small>
+                  </div>
+                </div>
+                <label class="pages-field">
+                  <span>Name</span>
+                  <input
+                    value={nameDraft}
+                    maxLength={80}
+                    onInput={(event) =>
+                      setNameDraft((event.target as HTMLInputElement).value)
+                    }
+                    onBlur={commitName}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </label>
+                <label class="pages-field">
+                  <span>Only ids / FR slots</span>
+                  <input
+                    value={filterTextDraft}
+                    placeholder="100, CAN1:3F4x, FR0:13"
+                    spellcheck={false}
+                    onInput={(event) =>
+                      setFilterTextDraft(
+                        (event.target as HTMLInputElement).value,
+                      )
+                    }
+                    onBlur={commitFilterText}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </label>
+                <div class="pages-actions">
+                  <button
+                    type="button"
+                    class={selectedFilter.enabled ? "primary" : ""}
+                    onClick={() =>
+                      onUpdateFilter(selectedFilter.id, {
+                        enabled: !selectedFilter.enabled,
+                      })
+                    }
+                  >
+                    {selectedFilter.enabled ? "Connected" : "Disconnected"}
+                  </button>
+                  <button
+                    type="button"
+                    class="danger"
+                    onClick={() => onDeleteFilter(selectedFilter.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+                <p class="pages-note">
+                  Disconnecting a filter stops every recorder assigned to it.
+                  The filter text is pushed to all assigned recorders when it
+                  changes.
+                </p>
+                {assignedCount > 0 && (
+                  <p class="pages-note">
+                    <b>Recorders:</b>{" "}
+                    {recorders
+                      .filter(
+                        (recorder) =>
+                          recorderFilters[String(recorder.id)] ===
+                          selectedFilter.id,
+                      )
+                      .map((recorder) => recorder.name)
+                      .join(", ")}
+                  </p>
+                )}
+              </>
+            )}
             {selectedRow && selectedRecorder && (
               <>
                 <div class="pages-detail-title">
@@ -306,6 +460,25 @@ export function PagesModal({
                       }
                     }}
                   />
+                </label>
+                <label class="pages-field">
+                  <span>Input filter</span>
+                  <select
+                    value={recorderFilters[String(selectedRecorder.id)] ?? ""}
+                    onChange={(event) =>
+                      onAssignFilter(
+                        selectedRecorder.id,
+                        (event.target as HTMLSelectElement).value || null,
+                      )
+                    }
+                  >
+                    <option value="">No filter (record everything)</option>
+                    {measurementFilters.map((filter) => (
+                      <option key={filter.id} value={filter.id}>
+                        {filter.name}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label class="pages-field">
                   <span>File</span>
@@ -360,6 +533,18 @@ export function PagesModal({
                     onClick={() => onToggleRecorder(selectedRecorder.id)}
                   >
                     {selectedRecorder.recording ? "Stop" : "Start"}
+                  </button>
+                  <button
+                    type="button"
+                    class={selectedRecorder.enabled ? "" : "danger"}
+                    onClick={() =>
+                      onSetRecorderEnabled(
+                        selectedRecorder.id,
+                        !selectedRecorder.enabled,
+                      )
+                    }
+                  >
+                    {selectedRecorder.enabled ? "Disconnect" : "Connect"}
                   </button>
                   {selectedRecorder.id > 1 && (
                     <button
@@ -480,6 +665,9 @@ export function PagesModal({
           </button>
           <button type="button" class="mini" onClick={onNewRecorder}>
             + New Recorder
+          </button>
+          <button type="button" class="mini" onClick={onAddFilter}>
+            + New Filter
           </button>
           <span class="spacer" />
           <button type="button" onClick={onClose}>
