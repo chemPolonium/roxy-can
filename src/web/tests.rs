@@ -804,7 +804,7 @@ mod tests {
             "values rows carry the frame path"
         );
         assert_eq!(rows[0].digits, 1, "core default");
-        assert_eq!(rows[0].layout, "tile", "new rows start as tiles");
+        assert_eq!(rows[0].layout, "row", "every row uses the unified layout");
         app.set_values_columns(0, 2);
         let state = build_state(&app, &VecDeque::new(), 0.0);
         assert_eq!(state.values[0].columns, 2);

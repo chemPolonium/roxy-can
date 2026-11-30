@@ -10,7 +10,6 @@ import { EmptyState } from "./EmptyState";
 interface Props {
   rows: ValueRow[];
   filtered?: boolean;
-  columns?: number;
   theme: Theme;
   /// Replaces the signal empty state when no bus/project is open.
   empty?: ComponentChildren;
@@ -19,7 +18,6 @@ interface Props {
   onMoveRow?: (key: string, to: number) => void;
   onVisible: (row: ValueRow, visible: boolean) => void;
   onConfigure: (row: ValueRow) => void;
-  onLayout: (row: ValueRow, layout: ValueRow["layout"]) => void;
   onBar: (row: ValueRow, bar: ValueRow["bar"]) => void;
   onRemove: (row: ValueRow) => void;
 }
@@ -57,13 +55,11 @@ function ValueBarView({
 export function ValuesPanel({
   rows,
   filtered = false,
-  columns = 1,
   theme,
   empty,
   onMoveRow,
   onVisible,
   onConfigure,
-  onLayout,
   onBar,
   onRemove,
 }: Props) {
@@ -78,9 +74,6 @@ export function ValuesPanel({
     x: number;
     y: number;
   } | null>(null);
-
-  const tiles = rows.filter((row) => row.layout === "tile");
-  const detailed = rows.filter((row) => row.layout === "row");
 
   const openMenu = (event: MouseEvent, row: ValueRow) => {
     event.preventDefault();
@@ -182,105 +175,57 @@ export function ValuesPanel({
   return (
     <>
       <div class="values-host">
-        {tiles.length > 0 && (
-          <section class="values-section">
-            <header>
-              <span>Tiles</span>
-              <em>{tiles.length}</em>
-            </header>
-            <div class={`values-tiles ${columns >= 2 ? "two-col" : ""}`}>
-              {tiles.map((row) => (
-                <div
-                  class={`monitor-row values-tile ${row.visible ? "" : "hidden"} ${dragClass(row)}`}
-                  key={row.key}
-                  style={{ borderLeftColor: bandColor(row, theme) }}
-                  title={`${row.bus}${
-                    row.path ? ` · ${rowPathWithoutName(row.path, row.name)}` : ""
-                  } · right-click for settings`}
-                  onContextMenu={(event) => openMenu(event, row)}
-                  {...dragProps(row)}
-                >
-                  <div class="monitor-main">
-                    <span class="monitor-label" title={row.path}>
-                      {row.label}
-                      <small>
-                        {row.bus}
-                        {row.path
-                          ? ` · ${rowPathWithoutName(row.path, row.name)}`
-                          : ""}
-                      </small>
-                    </span>
-                    <strong
-                      class="monitor-value"
-                      style={{ color: row.hasValue ? bandColor(row, theme) : undefined }}
-                    >
-                      {row.hasValue ? row.valueText : "—"}
-                      {row.hasValue && row.unit && <em>{row.unit}</em>}
-                    </strong>
-                  </div>
-                  <ValueBarView row={row} theme={theme} thin />
-                </div>
-              ))}
+        <div class="data-list values-rows">
+          {rows.map((row) => (
+            <div
+              class={`data-row values-row ${row.visible ? "" : "hidden"} ${dragClass(row)}`}
+              key={row.key}
+              title={`${row.bus}${
+                row.path ? ` · ${rowPathWithoutName(row.path, row.name)}` : ""
+              } · right-click for settings`}
+              onContextMenu={(event) => openMenu(event, row)}
+              {...dragProps(row)}
+            >
+              <label class="data-check" title="Dim this signal in Values">
+                <input
+                  type="checkbox"
+                  checked={row.visible}
+                  onChange={(event) =>
+                    onVisible(row, (event.target as HTMLInputElement).checked)
+                  }
+                />
+              </label>
+              <div class="data-name" title={row.path}>
+                <strong>{row.label}</strong>
+                <small>
+                  {row.bus}
+                  {row.path
+                    ? ` · ${rowPathWithoutName(row.path, row.name)}`
+                    : ""}
+                </small>
+              </div>
+              <div
+                class="data-value"
+                title={row.valueText}
+                style={{
+                  color: row.hasValue ? bandColor(row, theme) : undefined,
+                }}
+              >
+                {row.valueText}
+                {row.unit && <em>{row.unit}</em>}
+              </div>
+              <div class="data-raw" title={`raw ${row.raw}`}>
+                raw {row.raw}
+              </div>
+              <div class="data-stats">
+                <span>min {row.min}</span>
+                <span>avg {row.avg}</span>
+                <span>max {row.max}</span>
+              </div>
+              <ValueBarView row={row} theme={theme} />
             </div>
-          </section>
-        )}
-        {detailed.length > 0 && (
-          <section class="values-section">
-            <header>
-              <span>Rows</span>
-              <em>{detailed.length}</em>
-            </header>
-            <div class="data-list values-rows">
-              {detailed.map((row) => (
-                <div
-                  class={`data-row values-row ${row.visible ? "" : "hidden"} ${dragClass(row)}`}
-                  key={row.key}
-                  title={`${row.bus}${
-                    row.path ? ` · ${rowPathWithoutName(row.path, row.name)}` : ""
-                  } · right-click for settings`}
-                  onContextMenu={(event) => openMenu(event, row)}
-                  {...dragProps(row)}
-                >
-                  <label class="data-check" title="Dim this signal in Values">
-                    <input
-                      type="checkbox"
-                      checked={row.visible}
-                      onChange={(event) =>
-                        onVisible(row, (event.target as HTMLInputElement).checked)
-                      }
-                    />
-                  </label>
-                  <div class="data-name" title={row.path}>
-                    <strong>{row.label}</strong>
-                    <small>
-                      {row.bus}
-                      {row.path
-                        ? ` · ${rowPathWithoutName(row.path, row.name)}`
-                        : ""}
-                    </small>
-                  </div>
-                  <div
-                    class="data-value"
-                    title={row.valueText}
-                    style={{ color: row.hasValue ? bandColor(row, theme) : undefined }}
-                  >
-                    {row.valueText}
-                    {row.unit && <em>{row.unit}</em>}
-                  </div>
-                  <div class="data-raw" title={`raw ${row.raw}`}>
-                    raw {row.raw}
-                  </div>
-                  <div class="data-stats">
-                    <span>min {row.min}</span>
-                    <span>avg {row.avg}</span>
-                    <span>max {row.max}</span>
-                  </div>
-                  <ValueBarView row={row} theme={theme} />
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+          ))}
+        </div>
       </div>
       {menu && (
         <ContextMenu
@@ -288,14 +233,6 @@ export function ValuesPanel({
           y={menu.y}
           label="Values row actions"
           items={[
-            {
-              label: `${menu.row.layout === "tile" ? "✓ " : "   "}Show as tile`,
-              onSelect: () => onLayout(menu.row, "tile"),
-            },
-            {
-              label: `${menu.row.layout === "row" ? "✓ " : "   "}Show as row`,
-              onSelect: () => onLayout(menu.row, "row"),
-            },
             { label: "bar", separator: true },
             {
               label: `${menu.row.bar === "none" ? "✓ " : "   "}Bar: none`,

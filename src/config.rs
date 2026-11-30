@@ -1446,7 +1446,7 @@ impl ProjectSettings {
                             digits: m.digits,
                             bands,
                             band_set_id: m.band_set_id,
-                            layout: ValueLayout::Tile,
+                            layout: ValueLayout::Row,
                             bar: ValueBar::None,
                         });
                     }
@@ -1490,7 +1490,7 @@ impl ProjectSettings {
                                     r.bands
                                 },
                                 band_set_id: r.band_set_id,
-                                layout: ValueLayout::from_u8(r.layout),
+                                layout: ValueLayout::Row,
                                 bar: ValueBar::from_u8(r.bar),
                             }
                         })
@@ -2252,7 +2252,7 @@ mod tests {
             .unwrap()
             .apply(&mut restored);
         let row = &restored.values_windows[0].rows[0];
-        assert_eq!(row.layout, crate::observe::ValueLayout::Tile);
+        assert_eq!(row.layout, crate::observe::ValueLayout::Row);
         assert_eq!(row.bar, crate::observe::ValueBar::None);
         assert_eq!(row.digits, 2);
         assert_eq!(row.bands[0].upper, Some(87.5));

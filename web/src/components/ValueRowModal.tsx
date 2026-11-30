@@ -11,17 +11,15 @@ interface Props {
     digits: number,
     bands: ValueRow["bands"],
     bandSetId: string | null,
-    layout: ValueRow["layout"],
     bar: ValueRow["bar"],
   ) => void;
   onClose: () => void;
 }
 
-/** Right-click a Values row: tile/row, bar, decimals and colour bands. */
+/** Right-click a Values row: bar, decimals and colour bands. */
 export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
   const [digits, setDigits] = useState(row.digits);
   const [bandSetId, setBandSetId] = useState(row.bandSetId ?? "");
-  const [layout, setLayout] = useState(row.layout);
   const [bar, setBar] = useState(row.bar);
 
   useEffect(() => {
@@ -50,25 +48,6 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
           onClose={onClose}
         />
         <div class="state-rule-body">
-          <div class="monitor-style-row">
-            <span>Layout</span>
-            <button
-              type="button"
-              class={`mini monitor-style-button ${layout === "tile" ? "on" : ""}`}
-              aria-pressed={layout === "tile"}
-              onClick={() => setLayout("tile")}
-            >
-              Tile
-            </button>
-            <button
-              type="button"
-              class={`mini monitor-style-button ${layout === "row" ? "on" : ""}`}
-              aria-pressed={layout === "row"}
-              onClick={() => setLayout("row")}
-            >
-              Row
-            </button>
-          </div>
           <div class="monitor-style-row">
             <span>Bar</span>
             {(["none", "range", "bands"] as const).map((value) => (
@@ -135,7 +114,6 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
                   digits,
                   chosen?.bands ?? [finalBand()],
                   bandSetId || null,
-                  layout,
                   bar,
                 );
               }}

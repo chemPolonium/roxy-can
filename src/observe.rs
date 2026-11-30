@@ -679,10 +679,6 @@ impl ValueLayout {
             Self::Row => 1,
         }
     }
-
-    pub fn from_u8(value: u8) -> Self {
-        if value == 1 { Self::Row } else { Self::Tile }
-    }
 }
 
 /// Optional bar under a Values row. `Bands` needs a BandSet; `Range` uses the
@@ -736,7 +732,7 @@ impl Default for ValueRow {
             digits: 1,
             bands: vec![crate::band::Band::final_band(Some(0))],
             band_set_id: None,
-            layout: ValueLayout::Tile,
+            layout: ValueLayout::Row,
             bar: ValueBar::None,
         }
     }

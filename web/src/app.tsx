@@ -3069,9 +3069,6 @@ export function App() {
     windowConnected("trace", window);
   const messagesEnabledFor = (window: number) =>
     windowConnected("messages", window);
-  const valuesColumnsFor = (window: number) =>
-    (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
-      ?.columns ?? 1;
   const stateEnabledFor = (window: number) =>
     windowConnected("state", window);
   const stateRowsFor = (window: number) => {
@@ -3640,7 +3637,6 @@ export function App() {
     firstValuesId,
     valueRowsFor,
     visibleValueRowsFor,
-    valuesColumnsFor,
     valuesEnabledFor,
     signalsEnabledFor,
     firstGraphicId,
@@ -5226,7 +5222,7 @@ export function App() {
         <ValueRowModal
           row={valueStyle.row}
           bandSets={state?.bandSets ?? []}
-          onApply={(digits, bands, bandSetId, layout, bar) => {
+          onApply={(digits, bands, bandSetId, bar) => {
             void run({
               type: "configure_value",
               window: valueStyle.window,
@@ -5235,7 +5231,7 @@ export function App() {
               bands,
               // An empty string clears the binding; null means "keep it".
               band_set_id: bandSetId ?? "",
-              layout,
+              layout: "row",
               bar,
             });
             const name = state?.bandSets.find((set) => set.id === bandSetId)?.name;

@@ -34,7 +34,6 @@ import { CursorAnalysis } from "../components/CursorAnalysis";
 import { ColumnsMenu } from "../components/ColumnsMenu";
 import { DbcExplorer } from "../components/DbcExplorer";
 import { ValuesPanel } from "../components/ValuesPanel";
-import { MenuButton } from "../components/MenuButton";
 import { MessageTable } from "../components/MessageTable";
 import { PanelFilterInput } from "../components/PanelFilterInput";
 import { RateChart } from "../components/RateChart";
@@ -201,7 +200,6 @@ export interface PanelRenderContext {
   firstValuesId: number;
   valueRowsFor: (window: number) => ValueRow[];
   visibleValueRowsFor: (window: number) => ValueRow[];
-  valuesColumnsFor: (window: number) => number;
   valuesEnabledFor: (window: number) => boolean;
   signalsEnabledFor: (window: number) => boolean;
   firstGraphicId: number;
@@ -369,7 +367,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     firstValuesId,
     valueRowsFor,
     visibleValueRowsFor,
-    valuesColumnsFor,
     valuesEnabledFor,
     signalsEnabledFor,
     firstGraphicId,
@@ -1045,63 +1042,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               savedFilters={filterLibrary}
               onSavedFilters={setFilterLibrary}
             />
-            <MenuButton
-              label="Layout"
-              buttonClass="mini"
-              fixed
-              ariaLabel="Values layout"
-              title="Set every row to tiles or rows"
-            >
-              {(close) => (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void run({
-                        type: "set_values_layout",
-                        window,
-                        layout: "tile",
-                      });
-                      close();
-                    }}
-                  >
-                    All tiles
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void run({
-                        type: "set_values_layout",
-                        window,
-                        layout: "row",
-                      });
-                      close();
-                    }}
-                  >
-                    All rows
-                  </button>
-                </>
-              )}
-            </MenuButton>
-            <button
-              type="button"
-              class="mini"
-              title={
-                valuesColumnsFor(window) >= 2
-                  ? "Switch tiles to one column"
-                  : "Switch tiles to two columns"
-              }
-              aria-label="Tile columns"
-              onClick={() =>
-                void run({
-                  type: "set_values_columns",
-                  window,
-                  columns: valuesColumnsFor(window) >= 2 ? 1 : 2,
-                })
-              }
-            >
-              {valuesColumnsFor(window) >= 2 ? "2 col" : "1 col"}
-            </button>
             <button
               type="button"
               class="mini icon-btn"
@@ -1134,7 +1074,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         rows={visibleValueRowsFor(window)}
         filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
-        columns={valuesColumnsFor(window)}
         theme={theme}
         onMoveRow={(key, to) =>
           void run({ type: "move_value_row", window, key, to })
@@ -1153,14 +1092,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           })
         }
         onConfigure={(row) => setValueStyle({ window, row })}
-        onLayout={(row, layout) =>
-          void run({
-            type: "configure_value",
-            window,
-            key: row.key,
-            layout,
-          })
-        }
         onBar={(row, bar) =>
           void run({
             type: "configure_value",
