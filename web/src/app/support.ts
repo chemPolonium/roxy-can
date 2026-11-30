@@ -80,6 +80,8 @@ export interface SavedView {
   windowFilters?: Record<string, string>;
   /// Window module disconnected state; absent means connected.
   windowEnabled?: Record<string, boolean>;
+  traceInstances?: { id: number; name: string }[];
+  messageInstances?: { id: number; name: string }[];
 }
 
 export interface SavedWorkspace extends Partial<SavedView>, LegacyView {
@@ -203,6 +205,28 @@ export function normalizeView(
       if (typeof enabled === "boolean") windowEnabled[key] = enabled;
     }
   }
+  const parseInstances = (value: unknown): { id: number; name: string }[] => {
+    if (!Array.isArray(value)) return [];
+    const out: { id: number; name: string }[] = [];
+    const seen = new Set<number>();
+    for (const entry of value.slice(0, 16)) {
+      if (!entry || typeof entry.id !== "number" || !Number.isInteger(entry.id)) {
+        continue;
+      }
+      if (entry.id <= 0 || seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      out.push({
+        id: entry.id,
+        name:
+          typeof entry.name === "string" && entry.name
+            ? entry.name
+            : `Page ${entry.id}`,
+      });
+    }
+    return out;
+  };
+  const traceInstances = parseInstances(raw.traceInstances);
+  const messageInstances = parseInstances(raw.messageInstances);
   const hasLibrary = Array.isArray(raw.filterLibrary);
   const filterLibrary = normalizeFilterLibrary(raw.filterLibrary);
   return {
@@ -219,6 +243,8 @@ export function normalizeView(
     ...(Object.keys(recorderFilters).length > 0 ? { recorderFilters } : {}),
     ...(Object.keys(windowFilters).length > 0 ? { windowFilters } : {}),
     ...(Object.keys(windowEnabled).length > 0 ? { windowEnabled } : {}),
+    ...(traceInstances.length > 0 ? { traceInstances } : {}),
+    ...(messageInstances.length > 0 ? { messageInstances } : {}),
   };
 }
 

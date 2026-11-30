@@ -21,9 +21,9 @@ interface Props {
   windowFilters: Record<string, string>;
   windowEnabled: Record<string, boolean>;
   onPick: (ref: string) => void;
-  onNew: (kind: "values" | "state") => void;
-  onRename: (kind: "values" | "state", id: number, name: string) => void;
-  onDelete: (kind: "values" | "state", id: number) => void;
+  onNew: (kind: "values" | "state" | "trace" | "messages") => void;
+  onRename: (kind: InstanceKind, id: number, name: string) => void;
+  onDelete: (kind: InstanceKind, id: number) => void;
   onNewRecorder: () => void;
   onToggleRecorder: (id: number) => void;
   onRemoveRecorder: (id: number) => void;
@@ -49,6 +49,7 @@ interface Props {
 }
 
 type FilterableKind = "values" | "state" | "signals" | "trace" | "messages";
+type InstanceKind = "values" | "state" | "trace" | "messages";
 
 function isFilterableKind(kind: string): kind is FilterableKind {
   return ["values", "state", "signals", "trace", "messages"].includes(kind);
@@ -128,7 +129,12 @@ export function PagesModal({
     for (const group of ["Live", "Stream", "Analysis"] as const) {
       const groupRows: Row[] = [];
       for (const panel of PANELS.filter((entry) => entry.group === group)) {
-        if (panel.id === "values" || panel.id === "state") {
+        if (
+          panel.id === "values" ||
+          panel.id === "state" ||
+          panel.id === "trace" ||
+          panel.id === "messages"
+        ) {
           const managed = instances.filter((entry) => entry.kind === panel.id);
           for (const entry of managed) {
             groupRows.push({
@@ -206,17 +212,16 @@ export function PagesModal({
   const selectedRow =
     rows.flatMap((group) => group.rows).find((row) => row.key === selected) ??
     null;
-  const selectedInstance =
-    selectedRef?.kind === "values" || selectedRef?.kind === "state"
-      ? instances.find((entry) => {
-          if (entry.kind !== selectedRef.kind) return false;
-          if (selectedRef.window) return entry.id === selectedRef.window;
-          const first = instances.find(
-            (candidate) => candidate.kind === selectedRef.kind,
-          );
-          return entry.id === first?.id;
-        })
-      : undefined;
+  const selectedInstance = selectedRef
+    ? instances.find((entry) => {
+        if (entry.kind !== selectedRef.kind) return false;
+        if (selectedRef.window) return entry.id === selectedRef.window;
+        const first = instances.find(
+          (candidate) => candidate.kind === selectedRef.kind,
+        );
+        return entry.id === first?.id;
+      })
+    : undefined;
   const selectedRecorder = selectedRow?.recorder;
   const selectedFilter = selectedRow?.filter;
   const assignedWindows = selectedFilter
@@ -229,8 +234,7 @@ export function PagesModal({
         (filter) => filter === selectedFilter.id,
       ).length + assignedWindows.length
     : 0;
-  const managed =
-    selectedRef?.kind === "values" || selectedRef?.kind === "state";
+  const managed = !!selectedInstance;
   const filterKind =
     selectedRow && isFilterableKind(selectedRow.kind)
       ? selectedRow.kind
@@ -356,7 +360,11 @@ export function PagesModal({
                             : row.managed
                               ? row.kind === "values"
                                 ? "V"
-                                : "S"
+                                : row.kind === "state"
+                                  ? "S"
+                                  : row.kind === "trace"
+                                    ? "T"
+                                    : "M"
                               : panelLabel(panelRefKind(row.key)).slice(0, 1)}
                       </span>
                       <span class="pages-name">{row.name}</span>
@@ -611,10 +619,14 @@ export function PagesModal({
               <>
                 <div class="pages-detail-title">
                   <span class="pages-type pages-type-large">
-                    {managed
-                      ? selectedRef?.kind === "values"
+                    {managed && selectedInstance
+                      ? selectedInstance.kind === "values"
                         ? "V"
-                        : "S"
+                        : selectedInstance.kind === "state"
+                          ? "S"
+                          : selectedInstance.kind === "trace"
+                            ? "T"
+                            : "M"
                       : panelLabel(panelRefKind(selectedRow.key)).slice(0, 1)}
                   </span>
                   <div>
@@ -748,6 +760,12 @@ export function PagesModal({
           </button>
           <button type="button" class="mini" onClick={onNewRecorder}>
             + New Recorder
+          </button>
+          <button type="button" class="mini" onClick={() => onNew("trace")}>
+            + New Trace
+          </button>
+          <button type="button" class="mini" onClick={() => onNew("messages")}>
+            + New Messages
           </button>
           <button type="button" class="mini" onClick={onAddFilter}>
             + New Filter

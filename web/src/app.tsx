@@ -238,6 +238,21 @@ export function App() {
   const [windowEnabled, setWindowEnabled] = useState<Record<string, boolean>>(
     () => savedView.windowEnabled ?? {},
   );
+  const [traceInstances, setTraceInstances] = useState<{ id: number; name: string }[]>(
+    () =>
+      savedView.traceInstances?.length
+        ? savedView.traceInstances
+        : [{ id: 1, name: "Trace 1" }],
+  );
+  const [messageInstances, setMessageInstances] = useState<
+    { id: number; name: string }[]
+  >(() =>
+    savedView.messageInstances?.length
+      ? savedView.messageInstances
+      : [{ id: 1, name: "Messages 1" }],
+  );
+  const firstTraceId = traceInstances[0]?.id ?? 0;
+  const firstMessageId = messageInstances[0]?.id ?? 0;
   const [writeKind, setWriteKind] = useState("all");
   const [writeQuery, setWriteQuery] = useState("");
   const [shellMode, setShellMode] = useState<ShellMode>(
@@ -425,6 +440,8 @@ export function App() {
       setRecorderFilters({});
       setWindowFilters({});
       setWindowEnabled({});
+      setTraceInstances([{ id: 1, name: "Trace 1" }]);
+      setMessageInstances([{ id: 1, name: "Messages 1" }]);
       chartCursorSeq.current = 1;
       return;
     }
@@ -454,6 +471,16 @@ export function App() {
     setRecorderFilters(view.recorderFilters ?? {});
     setWindowFilters(view.windowFilters ?? {});
     setWindowEnabled(view.windowEnabled ?? {});
+    setTraceInstances(
+      view.traceInstances?.length
+        ? view.traceInstances
+        : [{ id: 1, name: "Trace 1" }],
+    );
+    setMessageInstances(
+      view.messageInstances?.length
+        ? view.messageInstances
+        : [{ id: 1, name: "Messages 1" }],
+    );
     const columns = parseTraceColumns(saved.traceColumns);
     if (columns) setTraceColumns(columns);
     setMessageColumns(saved.messageColumns);
@@ -618,6 +645,8 @@ export function App() {
       recorderFilters,
       windowFilters,
       windowEnabled,
+      traceInstances,
+      messageInstances,
     }),
     [
       shellMode,
@@ -640,6 +669,8 @@ export function App() {
       recorderFilters,
       windowFilters,
       windowEnabled,
+      traceInstances,
+      messageInstances,
     ],
   );
 
@@ -843,6 +874,8 @@ export function App() {
           recorderFilters,
           windowFilters,
           windowEnabled,
+          traceInstances,
+          messageInstances,
         }),
       );
     } catch {
@@ -867,6 +900,8 @@ export function App() {
     recorderFilters,
     windowFilters,
     windowEnabled,
+    traceInstances,
+    messageInstances,
   ]);
 
   useEffect(() => {
@@ -1677,7 +1712,21 @@ export function App() {
     void loadCatalog();
   };
 
-  const onNewPanel = (kind: "values" | "state") => {
+  const onNewPanel = (
+    kind: "values" | "state" | "trace" | "messages",
+  ) => {
+    if (kind === "trace") {
+      const id = Math.max(0, ...traceInstances.map((entry) => entry.id)) + 1;
+      setTraceInstances((old) => [...old, { id, name: `Trace ${id}` }]);
+      revealPanel(panelRef("trace", id));
+      return;
+    }
+    if (kind === "messages") {
+      const id = Math.max(0, ...messageInstances.map((entry) => entry.id)) + 1;
+      setMessageInstances((old) => [...old, { id, name: `Messages ${id}` }]);
+      revealPanel(panelRef("messages", id));
+      return;
+    }
     setPendingNewPanel(kind);
     void run({
       type: kind === "values" ? "add_values_window" : "add_state_window",
@@ -2415,9 +2464,9 @@ export function App() {
       marker_cap: limits.markerCap,
     });
 
-  const mainMessages = useMemo(() => {
-    if (!windowConnected("messages", 0)) return [];
-    const filter = filterForWindow("messages", 0);
+  const mainMessagesFor = (window: number) => {
+    if (!windowConnected("messages", window)) return [];
+    const filter = filterForWindow("messages", window);
     const rows = state?.messages ?? [];
     const selected = bus;
     const visible =
@@ -2441,15 +2490,8 @@ export function App() {
           row.addr.toLowerCase().includes(needle) ||
           row.busName.toLowerCase().includes(needle)),
     );
-  }, [
-    state?.messages,
-    messageQuery,
-    messageFilter,
-    bus,
-    windowFilters,
-    windowEnabled,
-    measurementFilters,
-  ]);
+  };
+  const mainMessages = mainMessagesFor(firstMessageId);
 
   const writeRows = useMemo(() => {
     const rows = state?.write ?? [];
@@ -2473,9 +2515,9 @@ export function App() {
   }, [state?.stats, panelQuery, statsFilter]);
 
   const tracePredicate = useMemo(() => traceQueryPredicate(query), [query]);
-  const visibleRows = useMemo(() => {
-    if (!windowConnected("trace", 0)) return [];
-    const filter = filterForWindow("trace", 0);
+  const visibleRowsFor = (window: number) => {
+    if (!windowConnected("trace", window)) return [];
+    const filter = filterForWindow("trace", window);
     return traceRows.filter(
       (frame) =>
         (bus === "all" || frame.busName === bus) &&
@@ -2490,28 +2532,22 @@ export function App() {
         matchesTraceFilter(traceFilter, frame) &&
         tracePredicate(frame),
     );
-  }, [
-    traceRows,
-    tracePredicate,
-    bus,
-    traceFilter,
-    windowFilters,
-    windowEnabled,
-    measurementFilters,
-  ]);
+  };
+  const visibleRows = visibleRowsFor(firstTraceId);
   const traceFilterKey = useMemo(
     () =>
       JSON.stringify([
         query,
         bus,
         traceFilter,
-        filterForWindow("trace", 0)?.text ?? "",
-        windowConnected("trace", 0),
+        filterForWindow("trace", firstTraceId)?.text ?? "",
+        windowConnected("trace", firstTraceId),
       ]),
     [
       query,
       bus,
       traceFilter,
+      firstTraceId,
       windowFilters,
       windowEnabled,
       measurementFilters,
@@ -2804,6 +2840,16 @@ export function App() {
       name: window.name,
       count: window.rows.length,
     })),
+    ...traceInstances.map((window) => ({
+      kind: "trace" as const,
+      id: window.id,
+      name: window.name,
+    })),
+    ...messageInstances.map((window) => ({
+      kind: "messages" as const,
+      id: window.id,
+      name: window.name,
+    })),
   ];
   useEffect(() => {
     if (!pendingNewPanel) return;
@@ -2844,8 +2890,10 @@ export function App() {
   const valuesEnabledFor = (window: number) =>
     windowConnected("values", window);
   const signalsEnabledFor = () => windowConnected("signals", 0);
-  const traceEnabledFor = () => windowConnected("trace", 0);
-  const messagesEnabledFor = () => windowConnected("messages", 0);
+  const traceEnabledFor = (window: number) =>
+    windowConnected("trace", window);
+  const messagesEnabledFor = (window: number) =>
+    windowConnected("messages", window);
   const valuesColumnsFor = (window: number) =>
     (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
       ?.columns ?? 1;
@@ -3433,6 +3481,12 @@ export function App() {
     signalsEnabledFor,
     traceEnabledFor,
     messagesEnabledFor,
+    firstTraceId,
+    firstMessageId,
+    traceIds: traceInstances.map((entry) => entry.id),
+    messageIds: messageInstances.map((entry) => entry.id),
+    visibleRowsFor,
+    mainMessagesFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -5134,25 +5188,49 @@ export function App() {
             setPagesOpen(false);
           }}
           onNew={onNewPanel}
-          onRename={(kind, id, name) =>
-            void run({
-              type:
-                kind === "values"
-                  ? "rename_values_window"
-                  : "rename_state_window",
-              window: id,
-              name,
-            })
-          }
-          onDelete={(kind, id) =>
-            void run({
-              type:
-                kind === "values"
-                  ? "remove_values_window"
-                  : "remove_state_window",
-              window: id,
-            })
-          }
+          onRename={(kind, id, name) => {
+            if (kind === "trace") {
+              setTraceInstances((old) =>
+                old.map((entry) =>
+                  entry.id === id ? { ...entry, name } : entry,
+                ),
+              );
+            } else if (kind === "messages") {
+              setMessageInstances((old) =>
+                old.map((entry) =>
+                  entry.id === id ? { ...entry, name } : entry,
+                ),
+              );
+            } else {
+              void run({
+                type:
+                  kind === "values"
+                    ? "rename_values_window"
+                    : "rename_state_window",
+                window: id,
+                name,
+              });
+            }
+          }}
+          onDelete={(kind, id) => {
+            if (kind === "trace") {
+              setTraceInstances((old) =>
+                old.filter((entry) => entry.id !== id),
+              );
+            } else if (kind === "messages") {
+              setMessageInstances((old) =>
+                old.filter((entry) => entry.id !== id),
+              );
+            } else {
+              void run({
+                type:
+                  kind === "values"
+                    ? "remove_values_window"
+                    : "remove_state_window",
+                window: id,
+              });
+            }
+          }}
           onNewRecorder={() =>
             void run({ type: "add_recorder", name: "" })
           }

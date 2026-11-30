@@ -184,7 +184,7 @@ export function DockSlotSurface({
 }
 
 export interface PanelInstanceInfo {
-  kind: "values" | "state";
+  kind: "values" | "state" | "trace" | "messages";
   id: number;
   name: string;
   count?: number;
@@ -197,7 +197,7 @@ interface SlotMenuProps {
   instances?: PanelInstanceInfo[];
   onPick: (panel: string) => void;
   onMove: (to: number) => void;
-  onNew?: (kind: "values" | "state") => void;
+  onNew?: (kind: "values" | "state" | "trace" | "messages") => void;
 }
 
 export function SlotMenu({
@@ -329,6 +329,26 @@ export function SlotMenu({
                 <span class="slot-menu-check" />
                 <span>New State</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNew("trace");
+                  close();
+                }}
+              >
+                <span class="slot-menu-check" />
+                <span>New Trace</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNew("messages");
+                  close();
+                }}
+              >
+                <span class="slot-menu-check" />
+                <span>New Messages</span>
+              </button>
             </>
           )}
           {slots.length > 1 && (
@@ -405,7 +425,7 @@ interface SlotHeaderProps {
   slot: number;
   panel: string;
   instances?: PanelInstanceInfo[];
-  onNew?: (kind: "values" | "state") => void;
+  onNew?: (kind: "values" | "state" | "trace" | "messages") => void;
   onPick: (panel: string) => void;
   onMove: (to: number) => void;
   onMaximize: () => void;

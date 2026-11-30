@@ -116,7 +116,7 @@ export interface PanelRenderContext {
   bus: string;
   query: string;
   traceEpoch: number;
-  visibleRows: Frame[];
+
   traceFilterKey: string;
   traceFilter: FilterRule | FilterGroup;
   traceColumns: TraceColumnPrefs;
@@ -152,7 +152,7 @@ export interface PanelRenderContext {
   addExplorerChart: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
   addExplorerValues: (channel: CatalogChannel, message: CatalogMessage, signal: CatalogSignal) => void;
   setExplorerOpen: (value: StateUpdater<boolean>) => void;
-  mainMessages: Message[];
+
   messageQuery: string;
   setMessageQuery: (value: StateUpdater<string>) => void;
   messageFilter: FilterRule | FilterGroup;
@@ -207,8 +207,14 @@ export interface PanelRenderContext {
   valuesColumnsFor: (window: number) => number;
   valuesEnabledFor: (window: number) => boolean;
   signalsEnabledFor: () => boolean;
-  traceEnabledFor: () => boolean;
-  messagesEnabledFor: () => boolean;
+  traceEnabledFor: (window: number) => boolean;
+  messagesEnabledFor: (window: number) => boolean;
+  firstTraceId: number;
+  firstMessageId: number;
+  traceIds: number[];
+  messageIds: number[];
+  visibleRowsFor: (window: number) => Frame[];
+  mainMessagesFor: (window: number) => Message[];
   setValuesQuery: (value: StateUpdater<string>) => void;
   setValuesFilter: (value: StateUpdater<FilterNode>) => void;
   openValuesPicker: (window?: number) => void;
@@ -243,7 +249,7 @@ export interface PanelRenderContext {
   setWriteQuery: (value: StateUpdater<string>) => void;
   revealPanel: (panel: PanelId, preferredSlot?: number) => void;
   panelInstances: PanelInstanceInfo[];
-  onNewPanel: (kind: "values" | "state") => void;
+  onNewPanel: (kind: "values" | "state" | "trace" | "messages") => void;
   setFocusedSlot: (value: StateUpdater<number>) => void;
   dropCatalogSignal: (event: DragEvent, target: string) => void;
   setDockDrag: (value: StateUpdater<DockDrag>) => void;
@@ -277,7 +283,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     bus,
     query,
     traceEpoch,
-    visibleRows,
     traceFilterKey,
     traceFilter,
     traceColumns,
@@ -313,7 +318,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     addExplorerChart,
     addExplorerValues,
     setExplorerOpen,
-    mainMessages,
     messageQuery,
     setMessageQuery,
     messageFilter,
@@ -370,6 +374,12 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     signalsEnabledFor,
     traceEnabledFor,
     messagesEnabledFor,
+    firstTraceId,
+    firstMessageId,
+    traceIds,
+    messageIds,
+    visibleRowsFor,
+    mainMessagesFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -489,11 +499,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     />
   );
 
-  const renderTracePanel = (slot: number) => (
+  const renderTracePanel = (slot: number, window: number) => {
+    const rows = visibleRowsFor(window);
+    return (
     <>
       <TraceTable
         key={`${bus}:${traceEpoch}`}
-        rows={visibleRows}
+        rows={rows}
         filterKey={traceFilterKey}
         filtered={Boolean(
           query.trim() ||
@@ -505,7 +517,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         jump={traceJump}
         onJumpDone={() => setTraceJump(null)}
         leading={slotMenu(slot, "trace")}
-        meta={panelMeta("frame", visibleRows.length, traceRows.length)}
+        meta={panelMeta("frame", rows.length, traceRows.length)}
         actions={
           <>
             <button
@@ -587,7 +599,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         trailing={slotMax(slot)}
         onQuery={setQuery}
         empty={
-          !traceEnabledFor() ? (
+          !traceEnabledFor(window) ? (
             <div class="pages-empty">
               Disconnected. Reconnect Trace in Layout → Pages → Filters, or
               choose another input filter.
@@ -620,6 +632,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       )}
     </>
   );
+  };
 
   const messageAsFrame = (message: Message): Frame => ({
     kind: message.kind,
@@ -637,10 +650,12 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     brs: false,
   });
 
-  const renderMessagesPanel = (slot: number) => (
+  const renderMessagesPanel = (slot: number, window: number) => {
+    const messages = mainMessagesFor(window);
+    return (
     <>
       {slotHeader(slot, "messages", {
-        meta: panelMeta("message", mainMessages.length),
+        meta: panelMeta("message", messages.length),
         actions: (
           <>
             <select
@@ -672,11 +687,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             <button
               type="button"
               class="mini icon-btn"
-              disabled={mainMessages.length === 0}
+              disabled={messages.length === 0}
               title="Copy the visible messages as tab-separated rows"
               aria-label="Copy messages"
               onClick={() => {
-                const text = mainMessages
+                const text = messages
                   .map(
                     (message) =>
                       `${message.busName}\t${message.addr || `0x${message.id.toString(16).toUpperCase()}`}\t${message.name}\t${message.cycleMs.toFixed(1)}\t${message.data}`,
@@ -685,7 +700,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 void navigator.clipboard
                   .writeText(text)
                   .then(() =>
-                    showToast(`Copied ${mainMessages.length} messages`),
+                    showToast(`Copied ${messages.length} messages`),
                   )
                   .catch(() => showToast("Clipboard is unavailable"));
               }}
@@ -694,7 +709,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             </button>
             <ArmedClearButton
               className="message-clear"
-              disabled={mainMessages.length === 0}
+              disabled={messages.length === 0}
               title="Reset message counters; Trace data is kept"
               confirmTitle="Click again to reset message counters"
               label="Reset message counters"
@@ -704,7 +719,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             <button
               type="button"
               class="mini icon-btn"
-              disabled={mainMessages.length === 0}
+              disabled={messages.length === 0}
               title={
                 allMessagesExpanded
                   ? "Collapse all decoded signal rows"
@@ -735,12 +750,12 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       })}
       <MessageTable
         key={state?.log ?? state?.projectPath ?? "untitled"}
-        rows={messagesEnabledFor() ? mainMessages : []}
+        rows={messagesEnabledFor(window) ? messages : []}
         filtered={messageQuery.trim() !== "" || filterActive(messageFilter)}
         columnWidths={messageColumns}
         onColumnWidthsChange={setMessageColumns}
         empty={
-          !messagesEnabledFor() ? (
+          !messagesEnabledFor(window) ? (
             <div class="pages-empty">
               Disconnected. Reconnect Messages in Layout → Pages → Filters, or
               choose another input filter.
@@ -766,6 +781,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       />
     </>
   );
+  };
 
   const renderRatePanel = (slot: number) => (
     <>
@@ -1367,11 +1383,19 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       ref?.window && stateWindows.some((entry) => entry.id === ref.window)
         ? ref.window
         : firstStateId;
+    const traceWindow =
+      ref?.window && traceIds.includes(ref.window)
+        ? ref.window
+        : firstTraceId;
+    const messageWindow =
+      ref?.window && messageIds.includes(ref.window)
+        ? ref.window
+        : firstMessageId;
     switch (kind) {
       case "trace":
-        return renderTracePanel(slot);
+        return renderTracePanel(slot, traceWindow);
       case "messages":
-        return renderMessagesPanel(slot);
+        return renderMessagesPanel(slot, messageWindow);
       case "rate":
         return renderRatePanel(slot);
       case "signals":
@@ -1391,7 +1415,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       case "write":
         return renderWritePanel(slot);
       default:
-        return renderMessagesPanel(slot);
+        return renderMessagesPanel(slot, messageWindow);
     }
   };
 
