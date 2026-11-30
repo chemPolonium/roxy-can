@@ -21,7 +21,8 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   自己维护。
 - **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开。左侧先按 **Measurement Setup** 列出
   Filter：展开后能看到挂在该 Filter 下的 Recorder 与观测实例，未分配 Filter 的 Recorder
-  列在同一组末尾；下面按 **Stream / Analysis** 两组列出所有实例和单例页面，显示信号数、
+  列在同一组末尾；把 Recorder 或实例行拖到 Filter 行即可分配，拖到底部 **Unassigned** 区即可解除，
+  该区同时显示未分配模块数。下面按 **Stream / Analysis** 两组列出所有实例和单例页面，显示信号数、
   所在槽位或 Hidden。右侧可改名、删除（至少保留一个同类型实例），或用 **Slot** 下拉直接分配到某个槽位。隐藏只是不在槽位里，实例、信号与工程配置都保留；
   槽位分配随 workspace 保存。
 - **Move to**：页面菜单里的 Move to 把当前页整体移到另一个槽位，同样与目标页交换，

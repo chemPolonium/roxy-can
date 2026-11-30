@@ -3489,6 +3489,39 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   outline-offset: -1px;
 }
 
+.pages-row.drop-target {
+  background: var(--accent-soft);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.pages-dropzone {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 8px 0 0 22px;
+  padding: 6px;
+  color: var(--muted);
+  font-size: 10px;
+  border: 1px dashed var(--line);
+}
+
+.pages-dropzone.on {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pages-dropzone em {
+  color: var(--text);
+  font-style: normal;
+}
+
+.pages-dropzone small {
+  margin-left: auto;
+  font-size: 9px;
+}
+
 .pages-type {
   display: inline-grid;
   flex: 0 0 18px;

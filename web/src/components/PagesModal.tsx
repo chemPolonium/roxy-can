@@ -57,6 +57,12 @@ function isFilterableKind(kind: string): kind is FilterableKind {
   return ["values", "state", "signals", "trace", "messages"].includes(kind);
 }
 
+interface ModuleTarget {
+  kind: "record" | "window";
+  id: number;
+  filterKind?: FilterableKind;
+}
+
 interface Row {
   key: string;
   kind: string;
@@ -66,6 +72,7 @@ interface Row {
   managed: boolean;
   recorder?: Recorder;
   filter?: MeasurementFilter;
+  module?: ModuleTarget;
   /// Modules fed by this Filter, shown as an indented subtree.
   children?: Row[];
 }
@@ -145,6 +152,43 @@ export function PagesModal({
       else next.add(key);
       return next;
     });
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  const readModule = (event: DragEvent): ModuleTarget | null => {
+    const raw =
+      event.dataTransfer?.getData("application/x-roxy-filter-module") ??
+      event.dataTransfer?.getData("text/plain") ??
+      "";
+    try {
+      const parsed = JSON.parse(raw) as Partial<ModuleTarget>;
+      if (parsed.kind === "record" && Number.isInteger(parsed.id)) {
+        return { kind: "record", id: Number(parsed.id) };
+      }
+      if (
+        parsed.kind === "window" &&
+        Number.isInteger(parsed.id) &&
+        typeof parsed.filterKind === "string" &&
+        isFilterableKind(parsed.filterKind)
+      ) {
+        return {
+          kind: "window",
+          id: Number(parsed.id),
+          filterKind: parsed.filterKind,
+        };
+      }
+    } catch {
+      // Not one of our drags.
+    }
+    return null;
+  };
+
+  const assignModule = (module: ModuleTarget, filterId: string | null) => {
+    if (module.kind === "record") {
+      onAssignFilter(module.id, filterId);
+    } else if (module.filterKind) {
+      onAssignWindowFilter(module.filterKind, module.id, filterId);
+    }
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -178,6 +222,7 @@ export function PagesModal({
           name: recorder.name,
           managed: false,
           recorder,
+          module: { kind: "record", id: recorder.id },
         });
       }
       for (const [key, filterId] of Object.entries(windowFilters)) {
@@ -195,6 +240,7 @@ export function PagesModal({
           name: instance?.name ?? panelLabel(panelRefKind(kind)),
           count: instance?.count,
           managed: !!instance,
+          module: { kind: "window", id, filterKind: kind },
         });
       }
       setupRows.push({
@@ -217,6 +263,7 @@ export function PagesModal({
         name: recorder.name,
         managed: false,
         recorder,
+        module: { kind: "record", id: recorder.id },
       });
     }
     if (setupRows.length > 0) {
@@ -243,6 +290,7 @@ export function PagesModal({
             name: entry.name,
             count: entry.count,
             managed: true,
+            module: { kind: "window", id: entry.id, filterKind: panel.id },
           });
         }
         continue;
@@ -309,6 +357,17 @@ export function PagesModal({
         (filter) => filter === selectedFilter.id,
       ).length + assignedWindows.length
     : 0;
+  const filterIds = new Set(measurementFilters.map((filter) => filter.id));
+  const unassignedModules =
+    recorders.filter((recorder) => {
+      const id = recorderFilters[String(recorder.id)];
+      return !id || !filterIds.has(id);
+    }).length +
+    instances.filter((instance) => {
+      if (!isFilterableKind(instance.kind)) return false;
+      const id = windowFilters[`${instance.kind}:${instance.id}`];
+      return !id || !filterIds.has(id);
+    }).length;
   const managed = !!selectedInstance;
   const filterKind =
     selectedRow && isFilterableKind(selectedRow.kind)
@@ -423,9 +482,42 @@ export function PagesModal({
       <button
         type="button"
         key={row.key}
-        class={`pages-row ${active ? "on" : ""}`}
+        class={`pages-row ${active ? "on" : ""} ${
+          row.filter && dropTarget === row.key ? "drop-target" : ""
+        }`}
         style={{ paddingLeft: `${6 + depth * 16}px` }}
         aria-pressed={active}
+        draggable={!!row.module}
+        onDragStart={(event) => {
+          if (!row.module) return;
+          event.dataTransfer?.setData(
+            "application/x-roxy-filter-module",
+            JSON.stringify(row.module),
+          );
+          if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(event) => {
+          if (!row.filter) return;
+          event.preventDefault();
+          if (dropTarget !== row.key) setDropTarget(row.key);
+        }}
+        onDragLeave={(event) => {
+          if (!row.filter) return;
+          const next = event.relatedTarget as Node | null;
+          if (
+            dropTarget === row.key &&
+            (!next || !(event.currentTarget as HTMLElement).contains(next))
+          ) {
+            setDropTarget(null);
+          }
+        }}
+        onDrop={(event) => {
+          if (!row.filter) return;
+          event.preventDefault();
+          const module = readModule(event);
+          if (module) assignModule(module, row.filter.id);
+          setDropTarget(null);
+        }}
         onClick={() => setSelected(row.key)}
         onDblClick={() => {
           if (!row.recorder && !row.filter) onPick(row.key);
@@ -498,6 +590,39 @@ export function PagesModal({
               <section key={group.group} class="pages-group">
                 <div class="pages-group-head">{group.group}</div>
                 {group.rows.map((row) => renderRow(row, 0))}
+                {group.group === "Measurement Setup" && (
+                  <div
+                    class={`pages-dropzone ${
+                      dropTarget === "__unassigned" ? "on" : ""
+                    }`}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (dropTarget !== "__unassigned") {
+                        setDropTarget("__unassigned");
+                      }
+                    }}
+                    onDragLeave={(event) => {
+                      const next = event.relatedTarget as Node | null;
+                      if (
+                        (!next ||
+                          !(event.currentTarget as HTMLElement).contains(next)) &&
+                        dropTarget === "__unassigned"
+                      ) {
+                        setDropTarget(null);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const module = readModule(event);
+                      if (module) assignModule(module, null);
+                      setDropTarget(null);
+                    }}
+                  >
+                    <span>Unassigned</span>
+                    <em>{unassignedModules} modules</em>
+                    <small>Drag a module here to remove its Filter</small>
+                  </div>
+                )}
               </section>
             ))}
           </div>
