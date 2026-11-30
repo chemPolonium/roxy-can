@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
+import type { JSX } from "preact";
 import {
   PANELS,
   layoutInfo,
@@ -64,6 +65,8 @@ interface Row {
   managed: boolean;
   recorder?: Recorder;
   filter?: MeasurementFilter;
+  /// Modules fed by this Filter, shown as an indented subtree.
+  children?: Row[];
 }
 
 function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
@@ -114,6 +117,21 @@ export function PagesModal({
   const [pathDraft, setPathDraft] = useState("");
   const [filterDraft, setFilterDraft] = useState("");
   const [filterTextDraft, setFilterTextDraft] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () =>
+      new Set(
+        measurementFilters.length > 0
+          ? [`filter#${measurementFilters[0].id}`]
+          : [],
+      ),
+  );
+  const toggleExpanded = (key: string) =>
+    setExpanded((old) => {
+      const next = new Set(old);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -125,7 +143,73 @@ export function PagesModal({
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    const matches = (name: string, extra = "") =>
+      !needle ||
+      name.toLowerCase().includes(needle) ||
+      extra.toLowerCase().includes(needle);
     const out: { group: string; rows: Row[] }[] = [];
+
+    // Measurement Setup reads as a data path: a Filter owns the Recorders and
+    // observer pages assigned to it. Modules without a Filter stay visible at
+    // the end of the same group.
+    const setupRows: Row[] = [];
+    for (const filter of measurementFilters) {
+      if (!matches(filter.name, filter.text)) continue;
+      const children: Row[] = [];
+      for (const recorder of recorders) {
+        if (recorderFilters[String(recorder.id)] !== filter.id) continue;
+        children.push({
+          key: `record#${recorder.id}`,
+          kind: "record",
+          id: recorder.id,
+          name: recorder.name,
+          managed: false,
+          recorder,
+        });
+      }
+      for (const [key, filterId] of Object.entries(windowFilters)) {
+        if (filterId !== filter.id) continue;
+        const [kind, rawId] = key.split(":");
+        if (!isFilterableKind(kind)) continue;
+        const id = Number(rawId);
+        const instance = instances.find(
+          (entry) => entry.kind === kind && entry.id === id,
+        );
+        children.push({
+          key: panelRef(kind, instance?.id ?? id),
+          kind,
+          id,
+          name: instance?.name ?? panelLabel(panelRefKind(kind)),
+          count: instance?.count,
+          managed: !!instance,
+        });
+      }
+      setupRows.push({
+        key: `filter#${filter.id}`,
+        kind: "filter",
+        id: 0,
+        name: filter.name,
+        managed: false,
+        filter,
+        children,
+      });
+    }
+    for (const recorder of recorders) {
+      if (recorderFilters[String(recorder.id)]) continue;
+      if (!matches(recorder.name, recorder.recordPath)) continue;
+      setupRows.push({
+        key: `record#${recorder.id}`,
+        kind: "record",
+        id: recorder.id,
+        name: recorder.name,
+        managed: false,
+        recorder,
+      });
+    }
+    if (setupRows.length > 0) {
+      out.push({ group: "Measurement Setup", rows: setupRows });
+    }
+
     for (const group of ["Live", "Stream", "Analysis"] as const) {
       const groupRows: Row[] = [];
       for (const panel of PANELS.filter((entry) => entry.group === group)) {
@@ -168,51 +252,22 @@ export function PagesModal({
         : groupRows;
       if (filtered.length > 0) out.push({ group, rows: filtered });
     }
-    if (measurementFilters.length > 0) {
-      const needle = query.trim().toLowerCase();
-      const rows = measurementFilters
-        .filter(
-          (filter) =>
-            !needle ||
-            filter.name.toLowerCase().includes(needle) ||
-            filter.text.toLowerCase().includes(needle),
-        )
-        .map((filter) => ({
-          key: `filter#${filter.id}`,
-          kind: "filter",
-          id: 0,
-          name: filter.name,
-          managed: false,
-          filter,
-        }));
-      if (rows.length > 0) out.push({ group: "Filters", rows });
-    }
-    if (recorders.length > 0) {
-      const needle = query.trim().toLowerCase();
-      const rows = recorders
-        .filter(
-          (recorder) =>
-            !needle ||
-            recorder.name.toLowerCase().includes(needle) ||
-            recorder.recordPath.toLowerCase().includes(needle),
-        )
-        .map((recorder) => ({
-          key: `record#${recorder.id}`,
-          kind: "record",
-          id: recorder.id,
-          name: recorder.name,
-          managed: false,
-          recorder,
-        }));
-      if (rows.length > 0) out.push({ group: "Recorders", rows });
-    }
     return out;
-  }, [instances, query, recorders]);
+  }, [
+    dock,
+    instances,
+    query,
+    recorders,
+    measurementFilters,
+    recorderFilters,
+    windowFilters,
+  ]);
 
+  const allRows = rows.flatMap((group) =>
+    group.rows.flatMap((row) => [row, ...(row.children ?? [])]),
+  );
   const selectedRef = parsePanelRef(selected);
-  const selectedRow =
-    rows.flatMap((group) => group.rows).find((row) => row.key === selected) ??
-    null;
+  const selectedRow = allRows.find((row) => row.key === selected) ?? null;
   const selectedInstance = selectedRef
     ? instances.find((entry) => {
         if (entry.kind !== selectedRef.kind) return false;
@@ -298,6 +353,82 @@ export function PagesModal({
     }
   };
 
+  const renderRow = (row: Row, depth: number): JSX.Element[] => {
+    const slot = row.filter
+      ? row.filter.enabled
+        ? `${Object.values(recorderFilters).filter((filter) => filter === row.filter?.id).length +
+            Object.values(windowFilters).filter((filter) => filter === row.filter?.id).length} mod`
+        : "Off"
+      : row.recorder
+        ? row.recorder.recording
+          ? "Recording"
+          : "Idle"
+        : slotOf(dock, row, instances);
+    const active = row.key === selected;
+    const hasChildren = (row.children?.length ?? 0) > 0;
+    const open = hasChildren && expanded.has(row.key);
+    const toggle = (event: Event) => {
+      event.stopPropagation();
+      toggleExpanded(row.key);
+    };
+    return [
+      <button
+        type="button"
+        key={row.key}
+        class={`pages-row ${active ? "on" : ""}`}
+        style={{ paddingLeft: `${6 + depth * 16}px` }}
+        aria-pressed={active}
+        onClick={() => setSelected(row.key)}
+        onDblClick={() => {
+          if (!row.recorder && !row.filter) onPick(row.key);
+        }}
+      >
+        {hasChildren && (
+          <span
+            class="pages-chevron"
+            role="button"
+            tabIndex={0}
+            aria-label={`Toggle modules under ${row.name}`}
+            onClick={toggle}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                toggle(event);
+              }
+            }}
+          >
+            {open ? "▾" : "▸"}
+          </span>
+        )}
+        <span class="pages-type">
+          {row.filter
+            ? "F"
+            : row.recorder
+              ? "R"
+              : row.managed
+                ? row.kind === "values"
+                  ? "V"
+                  : row.kind === "state"
+                    ? "S"
+                    : row.kind === "trace"
+                      ? "T"
+                      : row.kind === "messages"
+                        ? "M"
+                        : "G"
+                : panelLabel(panelRefKind(row.key)).slice(0, 1)}
+        </span>
+        <span class="pages-name">{row.name}</span>
+        {typeof row.count === "number" && <em>{row.count}</em>}
+        <span class={`pages-slot ${slot && slot !== "Hidden" ? "" : "hidden"}`}>
+          {slot || "Hidden"}
+        </span>
+      </button>,
+      ...(open
+        ? (row.children ?? []).flatMap((child) => renderRow(child, depth + 1))
+        : []),
+    ];
+  };
+
   return (
     <div class="modal-backdrop" onMouseDown={onClose}>
       <div
@@ -319,7 +450,7 @@ export function PagesModal({
             }
           />
           <span class="pages-hint">
-            Slots show {layoutInfo(dock.layout).label}; hidden pages stay here.
+            Filters expand to their modules. Slots show {layoutInfo(dock.layout).label}; hidden pages stay here.
           </span>
         </div>
         <div class="pages-body">
@@ -330,58 +461,7 @@ export function PagesModal({
             {rows.map((group) => (
               <section key={group.group} class="pages-group">
                 <div class="pages-group-head">{group.group}</div>
-                {group.rows.map((row) => {
-                  const slot = row.filter
-                    ? row.filter.enabled
-                      ? `${Object.values(recorderFilters).filter((filter) => filter === row.filter?.id).length +
-                          Object.values(windowFilters).filter((filter) => filter === row.filter?.id).length} mod`
-                      : "Off"
-                    : row.recorder
-                      ? row.recorder.recording
-                        ? "Recording"
-                        : "Idle"
-                      : slotOf(dock, row, instances);
-                  const active = row.key === selected;
-                  return (
-                    <button
-                      type="button"
-                      key={row.key}
-                      class={`pages-row ${active ? "on" : ""}`}
-                      aria-pressed={active}
-                      onClick={() => setSelected(row.key)}
-                      onDblClick={() => {
-                        if (!row.recorder && !row.filter) onPick(row.key);
-                      }}
-                    >
-                      <span class="pages-type">
-                        {row.filter
-                          ? "F"
-                          : row.recorder
-                            ? "R"
-                            : row.managed
-                              ? row.kind === "values"
-                                ? "V"
-                                : row.kind === "state"
-                                  ? "S"
-                                  : row.kind === "trace"
-                                    ? "T"
-                                    : row.kind === "messages"
-                                      ? "M"
-                                      : "G"
-                              : panelLabel(panelRefKind(row.key)).slice(0, 1)}
-                      </span>
-                      <span class="pages-name">{row.name}</span>
-                      {typeof row.count === "number" && (
-                        <em>{row.count}</em>
-                      )}
-                      <span
-                        class={`pages-slot ${slot && slot !== "Hidden" ? "" : "hidden"}`}
-                      >
-                        {slot || "Hidden"}
-                      </span>
-                    </button>
-                  );
-                })}
+                {group.rows.map((row) => renderRow(row, 0))}
                 {(group.group === "Live" && group.rows.length === 0) && (
                   <div class="pages-empty">No instances.</div>
                 )}

@@ -19,7 +19,7 @@
 界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**
 四种布局，每个槽位用页眉菜单选面板或移动；顶栏 **Standard / 页名** 切换工作区与 Panel 页。
 Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load /
-Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Messages / Graphic 可多实例**。**Layout → Pages…** 集中管理实例、命名、删除与槽位。入口与操作见
+Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Messages / Graphic 可多实例**。**Layout → Pages…** 集中管理实例、命名、删除与槽位，并以 Filter 为父节点展示 Measurement Setup。入口与操作见
 [docs/usage.md](docs/usage.md)。下文的“窗口”指 core 的观测模型，Web 用对应页面呈现。
 
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC；删除总线时观测器、过滤器与生成器条目自动跟着重映射。
