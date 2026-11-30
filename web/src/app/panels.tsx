@@ -205,6 +205,7 @@ export interface PanelRenderContext {
   valueRowsFor: (window: number) => ValueRow[];
   visibleValueRowsFor: (window: number) => ValueRow[];
   valuesColumnsFor: (window: number) => number;
+  valuesEnabledFor: (window: number) => boolean;
   setValuesQuery: (value: StateUpdater<string>) => void;
   setValuesFilter: (value: StateUpdater<FilterNode>) => void;
   openValuesPicker: (window?: number) => void;
@@ -219,6 +220,7 @@ export interface PanelRenderContext {
   stateRowsFor: (window: number) => StateRow[];
   visibleStateRowsFor: (window: number) => StateRow[];
   stateWindowSFor: (window: number) => number;
+  stateEnabledFor: (window: number) => boolean;
   setStateQuery: (value: StateUpdater<string>) => void;
   setStateFilter: (value: StateUpdater<FilterNode>) => void;
   openStatePicker: (window?: number) => void;
@@ -361,6 +363,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     valueRowsFor,
     visibleValueRowsFor,
     valuesColumnsFor,
+    valuesEnabledFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -373,6 +376,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     stateRowsFor,
     visibleStateRowsFor,
     stateWindowSFor,
+    stateEnabledFor,
     setStateQuery,
     setStateFilter,
     openStatePicker,
@@ -1037,7 +1041,15 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           </>
         ),
       })}
-      <ValuesPanel
+      {!valuesEnabledFor(window) && (
+        <div class="values-host">
+          <div class="pages-empty">
+            Disconnected. Reconnect this page in Layout → Pages → Filters, or
+            choose another input filter.
+          </div>
+        </div>
+      )}
+      {valuesEnabledFor(window) && <ValuesPanel
         rows={visibleValueRowsFor(window)}
         filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
@@ -1090,7 +1102,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 name: row.name,
               })
         }
-      />
+      />}
     </>
   );
 
@@ -1139,7 +1151,15 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           </>
         ),
       })}
-      <StatePanel
+      {!stateEnabledFor(window) && (
+        <div class="values-host">
+          <div class="pages-empty">
+            Disconnected. Reconnect this page in Layout → Pages → Filters, or
+            choose another input filter.
+          </div>
+        </div>
+      )}
+      {stateEnabledFor(window) && <StatePanel
         rows={visibleStateRowsFor(window)}
         filtered={stateQuery.trim() !== "" || filterActive(stateFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
@@ -1150,7 +1170,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         }
         onRule={(row) => stateRowRule(window, row)}
         onRemove={(row) => stateRowRemove(window, row)}
-      />
+      />}
     </>
   );
 

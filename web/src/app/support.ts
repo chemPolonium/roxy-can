@@ -76,6 +76,10 @@ export interface SavedView {
   filterLibrary?: SavedFilter[];
   measurementFilters?: MeasurementFilter[];
   recorderFilters?: Record<string, string>;
+  /// Window module input filter: `values:1` / `state:2` -> filter id.
+  windowFilters?: Record<string, string>;
+  /// Window module disconnected state; absent means connected.
+  windowEnabled?: Record<string, boolean>;
 }
 
 export interface SavedWorkspace extends Partial<SavedView>, LegacyView {
@@ -187,6 +191,18 @@ export function normalizeView(
       if (typeof filter === "string" && filter) recorderFilters[id] = filter;
     }
   }
+  const windowFilters: Record<string, string> = {};
+  if (raw.windowFilters && typeof raw.windowFilters === "object") {
+    for (const [key, filter] of Object.entries(raw.windowFilters).slice(0, 64)) {
+      if (typeof filter === "string" && filter) windowFilters[key] = filter;
+    }
+  }
+  const windowEnabled: Record<string, boolean> = {};
+  if (raw.windowEnabled && typeof raw.windowEnabled === "object") {
+    for (const [key, enabled] of Object.entries(raw.windowEnabled).slice(0, 64)) {
+      if (typeof enabled === "boolean") windowEnabled[key] = enabled;
+    }
+  }
   const hasLibrary = Array.isArray(raw.filterLibrary);
   const filterLibrary = normalizeFilterLibrary(raw.filterLibrary);
   return {
@@ -201,6 +217,8 @@ export function normalizeView(
     ...(hasLibrary ? { filterLibrary } : {}),
     ...(measurementFilters.length > 0 ? { measurementFilters } : {}),
     ...(Object.keys(recorderFilters).length > 0 ? { recorderFilters } : {}),
+    ...(Object.keys(windowFilters).length > 0 ? { windowFilters } : {}),
+    ...(Object.keys(windowEnabled).length > 0 ? { windowEnabled } : {}),
   };
 }
 

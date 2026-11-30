@@ -226,6 +226,7 @@ roxy-can -h                               完整帮助
 - **Tile**：标签 + 值/单位，可选细 Bar；BandSet 命中时值文字和左边框用该段颜色。**Row**：值/单位、raw、min/avg/max 与可选 Bar；左侧勾选把该行变暗，但保留订阅。Bar 三档：`none` / `range`（按声明量程，缺失时用观察范围）/ `bands`（按 BandSet 分段颜色）；枚举或无范围信号不显示 Bar。
 - 页眉搜索框按信号名、帧、PDU、总线或单位过滤（F2 聚焦、Esc 清空），过滤时显示匹配数；旁边的漏斗打开高级 filter：AND/OR 组、NOT，条件可按 Signal / Label / Bus / Frame / PDU / Unit 做 contains、equals 或否定；空条件忽略，和搜索框同时生效，条件随工程保存。
 - **右键一行**：Show as tile / Show as row、Bar: none/range/bands、Settings…（小数位与 BandSet）、Dim/Show row、Remove。页眉 **Layout** 一键把所有行切成 Tile 或 Row；`1 col / 2 col` 只影响 Tile 段。
+- **Input filter / 断开**：在 **Layout → Pages…** 的 Values/State 详情里选命名 Filter，只显示匹配该 filter 的行；Filter 断开或页面 **Disconnect** 时页面显示 Disconnected 占位。Filter 文本和分配随 workspace 保存。
 - Tiles 段在上、Rows 段在下；整行可拖动排序（拖到目标行上半/下半），过滤生效时暂停拖动以免错位。行序、每行 Tile/Row、Bar、标签、小数位、BandSet 与列数都随工程保存。垃圾桶图标（Clear）二次确认清空。
 - 旧工程打开时，原 Monitor 行迁移成 Tile，原 Data 行迁移成 Row；同一信号两边都有时只留一行，保留 Monitor 的标签/BandSet 和 Data 的 Row 详情。
 

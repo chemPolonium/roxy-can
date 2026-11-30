@@ -23,6 +23,7 @@ import {
 } from "./api";
 import { triggerDownload } from "./download";
 import { filterSignalRows } from "./signalRows";
+import { measurementFilterMatches } from "./measurementFilter";
 import {
   emptySignalFilter,
   matchesSignalFilter,
@@ -229,6 +230,12 @@ export function App() {
   const [recorderFilters, setRecorderFilters] = useState<
     Record<string, string>
   >(() => savedView.recorderFilters ?? {});
+  const [windowFilters, setWindowFilters] = useState<Record<string, string>>(
+    () => savedView.windowFilters ?? {},
+  );
+  const [windowEnabled, setWindowEnabled] = useState<Record<string, boolean>>(
+    () => savedView.windowEnabled ?? {},
+  );
   const [writeKind, setWriteKind] = useState("all");
   const [writeQuery, setWriteQuery] = useState("");
   const [shellMode, setShellMode] = useState<ShellMode>(
@@ -414,6 +421,8 @@ export function App() {
       setFilterLibrary([]);
       setMeasurementFilters([]);
       setRecorderFilters({});
+      setWindowFilters({});
+      setWindowEnabled({});
       chartCursorSeq.current = 1;
       return;
     }
@@ -441,6 +450,8 @@ export function App() {
     if (view.filterLibrary) setFilterLibrary(view.filterLibrary);
     setMeasurementFilters(view.measurementFilters ?? []);
     setRecorderFilters(view.recorderFilters ?? {});
+    setWindowFilters(view.windowFilters ?? {});
+    setWindowEnabled(view.windowEnabled ?? {});
     const columns = parseTraceColumns(saved.traceColumns);
     if (columns) setTraceColumns(columns);
     setMessageColumns(saved.messageColumns);
@@ -603,6 +614,8 @@ export function App() {
       filterLibrary,
       measurementFilters,
       recorderFilters,
+      windowFilters,
+      windowEnabled,
     }),
     [
       shellMode,
@@ -623,6 +636,8 @@ export function App() {
       filterLibrary,
       measurementFilters,
       recorderFilters,
+      windowFilters,
+      windowEnabled,
     ],
   );
 
@@ -824,6 +839,8 @@ export function App() {
           filterLibrary,
           measurementFilters,
           recorderFilters,
+          windowFilters,
+          windowEnabled,
         }),
       );
     } catch {
@@ -846,6 +863,8 @@ export function App() {
     filterLibrary,
     measurementFilters,
     recorderFilters,
+    windowFilters,
+    windowEnabled,
   ]);
 
   useEffect(() => {
@@ -1668,6 +1687,43 @@ export function App() {
       .filter(([, assigned]) => assigned === filterId)
       .map(([id]) => Number(id));
 
+  const windowFilterKey = (kind: "values" | "state", id: number) =>
+    `${kind}:${id}`;
+  const filterForWindow = (kind: "values" | "state", id: number) => {
+    const filterId = windowFilters[windowFilterKey(kind, id)];
+    return filterId
+      ? measurementFilters.find((filter) => filter.id === filterId)
+      : undefined;
+  };
+  const windowConnected = (kind: "values" | "state", id: number) => {
+    if (windowEnabled[windowFilterKey(kind, id)] === false) return false;
+    return filterForWindow(kind, id)?.enabled !== false;
+  };
+  const assignWindowFilter = (
+    kind: "values" | "state",
+    id: number,
+    filterId: string | null,
+  ) => {
+    setWindowFilters((old) => {
+      const next = { ...old };
+      const key = windowFilterKey(kind, id);
+      if (filterId) next[key] = filterId;
+      else delete next[key];
+      return next;
+    });
+  };
+  const setWindowConnected = (
+    kind: "values" | "state",
+    id: number,
+    enabled: boolean,
+  ) => {
+    setWindowEnabled((old) => ({
+      ...old,
+      [windowFilterKey(kind, id)]: enabled,
+    }));
+  };
+
+
   const addMeasurementFilter = () => {
     const id = `mf-${Date.now().toString(36)}`;
     setMeasurementFilters((old) => [
@@ -1710,6 +1766,13 @@ export function App() {
       const next = { ...old };
       for (const [recorder, filter] of Object.entries(next)) {
         if (filter === id) delete next[recorder];
+      }
+      return next;
+    });
+    setWindowFilters((old) => {
+      const next = { ...old };
+      for (const [window, filter] of Object.entries(next)) {
+        if (filter === id) delete next[window];
       }
       return next;
     });
@@ -2685,11 +2748,22 @@ export function App() {
   };
   const valueKeysFor = (window: number) =>
     new Set(valueRowsFor(window).map((row) => row.key));
-  const visibleValueRowsFor = (window: number) =>
-    filterSignalRows(valueRowsFor(window), valuesQuery, valuesFilter);
+  const visibleValueRowsFor = (window: number) => {
+    const filter = filterForWindow("values", window);
+    const rows = filter
+      ? valueRowsFor(window).filter((row) =>
+          measurementFilterMatches(filter.text, row),
+        )
+      : valueRowsFor(window);
+    return filterSignalRows(rows, valuesQuery, valuesFilter);
+  };
+  const valuesEnabledFor = (window: number) =>
+    windowConnected("values", window);
   const valuesColumnsFor = (window: number) =>
     (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
       ?.columns ?? 1;
+  const stateEnabledFor = (window: number) =>
+    windowConnected("state", window);
   const stateRowsFor = (window: number) => {
     const found =
       stateWindows.find((entry) => entry.id === window) ?? stateWindows[0];
@@ -2702,7 +2776,9 @@ export function App() {
       ?.timeWindowS ?? 20;
   const visibleStateRowsFor = (window: number) => {
     const needle = stateQuery.trim().toLowerCase();
+    const filter = filterForWindow("state", window);
     return stateRowsFor(window).filter((row) => {
+      if (filter && !measurementFilterMatches(filter.text, row)) return false;
       const meta = signalMeta.get(row.key);
       const unit = meta?.unit;
       const frame = row.frame ?? meta?.frame;
@@ -3266,6 +3342,7 @@ export function App() {
     valueRowsFor,
     visibleValueRowsFor,
     valuesColumnsFor,
+    valuesEnabledFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -3278,6 +3355,7 @@ export function App() {
     stateRowsFor,
     visibleStateRowsFor,
     stateWindowSFor,
+    stateEnabledFor,
     setStateQuery,
     setStateFilter,
     openStatePicker,
@@ -4959,6 +5037,8 @@ export function App() {
           recorders={state?.recorders ?? []}
           measurementFilters={measurementFilters}
           recorderFilters={recorderFilters}
+          windowFilters={windowFilters}
+          windowEnabled={windowEnabled}
           onPick={(ref) => {
             revealPanel(ref);
             setPagesOpen(false);
@@ -5006,6 +5086,8 @@ export function App() {
           onUpdateFilter={updateMeasurementFilter}
           onDeleteFilter={deleteMeasurementFilter}
           onAssignFilter={assignRecorderFilter}
+          onAssignWindowFilter={assignWindowFilter}
+          onSetWindowEnabled={setWindowConnected}
           onClose={() => setPagesOpen(false)}
         />
       )}

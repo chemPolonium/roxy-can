@@ -18,6 +18,8 @@ interface Props {
   recorders: Recorder[];
   measurementFilters: MeasurementFilter[];
   recorderFilters: Record<string, string>;
+  windowFilters: Record<string, string>;
+  windowEnabled: Record<string, boolean>;
   onPick: (ref: string) => void;
   onNew: (kind: "values" | "state") => void;
   onRename: (kind: "values" | "state", id: number, name: string) => void;
@@ -33,6 +35,16 @@ interface Props {
   onUpdateFilter: (id: string, patch: Partial<MeasurementFilter>) => void;
   onDeleteFilter: (id: string) => void;
   onAssignFilter: (recorder: number, filterId: string | null) => void;
+  onAssignWindowFilter: (
+    kind: "values" | "state",
+    id: number,
+    filterId: string | null,
+  ) => void;
+  onSetWindowEnabled: (
+    kind: "values" | "state",
+    id: number,
+    enabled: boolean,
+  ) => void;
   onClose: () => void;
 }
 
@@ -65,6 +77,8 @@ export function PagesModal({
   recorders,
   measurementFilters,
   recorderFilters,
+  windowFilters,
+  windowEnabled,
   onPick,
   onNew,
   onRename,
@@ -80,6 +94,8 @@ export function PagesModal({
   onUpdateFilter,
   onDeleteFilter,
   onAssignFilter,
+  onAssignWindowFilter,
+  onSetWindowEnabled,
   onClose,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -197,10 +213,15 @@ export function PagesModal({
       : undefined;
   const selectedRecorder = selectedRow?.recorder;
   const selectedFilter = selectedRow?.filter;
+  const assignedWindows = selectedFilter
+    ? Object.entries(windowFilters)
+        .filter(([, filter]) => filter === selectedFilter.id)
+        .map(([key]) => key)
+    : [];
   const assignedCount = selectedFilter
     ? Object.values(recorderFilters).filter(
         (filter) => filter === selectedFilter.id,
-      ).length
+      ).length + assignedWindows.length
     : 0;
   const managed =
     selectedRef?.kind === "values" || selectedRef?.kind === "state";
@@ -294,7 +315,8 @@ export function PagesModal({
                 {group.rows.map((row) => {
                   const slot = row.filter
                     ? row.filter.enabled
-                      ? `${Object.values(recorderFilters).filter((filter) => filter === row.filter?.id).length} rec`
+                      ? `${Object.values(recorderFilters).filter((filter) => filter === row.filter?.id).length +
+                          Object.values(windowFilters).filter((filter) => filter === row.filter?.id).length} mod`
                       : "Off"
                     : row.recorder
                       ? row.recorder.recording
@@ -419,15 +441,24 @@ export function PagesModal({
                 </p>
                 {assignedCount > 0 && (
                   <p class="pages-note">
-                    <b>Recorders:</b>{" "}
-                    {recorders
-                      .filter(
-                        (recorder) =>
-                          recorderFilters[String(recorder.id)] ===
-                          selectedFilter.id,
-                      )
-                      .map((recorder) => recorder.name)
-                      .join(", ")}
+                    <b>Modules:</b>{" "}
+                    {[
+                      ...recorders
+                        .filter(
+                          (recorder) =>
+                            recorderFilters[String(recorder.id)] ===
+                            selectedFilter.id,
+                        )
+                        .map((recorder) => recorder.name),
+                      ...assignedWindows.map((key) => {
+                        const [kind, id] = key.split(":");
+                        const instance = instances.find(
+                          (entry) =>
+                            entry.kind === kind && entry.id === Number(id),
+                        );
+                        return instance?.name ?? key;
+                      }),
+                    ].join(", ")}
                   </p>
                 )}
               </>
@@ -604,6 +635,32 @@ export function PagesModal({
                     />
                   </label>
                 )}
+                {managed && selectedInstance && (
+                  <label class="pages-field">
+                    <span>Input filter</span>
+                    <select
+                      value={
+                        windowFilters[
+                          `${selectedInstance.kind}:${selectedInstance.id}`
+                        ] ?? ""
+                      }
+                      onChange={(event) =>
+                        onAssignWindowFilter(
+                          selectedInstance.kind,
+                          selectedInstance.id,
+                          (event.target as HTMLSelectElement).value || null,
+                        )
+                      }
+                    >
+                      <option value="">No filter (show everything)</option>
+                      {measurementFilters.map((filter) => (
+                        <option key={filter.id} value={filter.id}>
+                          {filter.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <div class="pages-meta">
                   <span>
                     <b>Slot</b>{" "}
@@ -623,6 +680,33 @@ export function PagesModal({
                   >
                     Show in focused slot
                   </button>
+                  {managed && selectedInstance && (
+                    <button
+                      type="button"
+                      class={
+                        windowEnabled[
+                          `${selectedInstance.kind}:${selectedInstance.id}`
+                        ] === false
+                          ? "danger"
+                          : ""
+                      }
+                      onClick={() =>
+                        onSetWindowEnabled(
+                          selectedInstance.kind,
+                          selectedInstance.id,
+                          windowEnabled[
+                            `${selectedInstance.kind}:${selectedInstance.id}`
+                          ] === false,
+                        )
+                      }
+                    >
+                      {windowEnabled[
+                        `${selectedInstance.kind}:${selectedInstance.id}`
+                      ] === false
+                        ? "Connect"
+                        : "Disconnect"}
+                    </button>
+                  )}
                   {managed && selectedInstance && (
                     <button
                       type="button"
