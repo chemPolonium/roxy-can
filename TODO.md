@@ -11,6 +11,7 @@
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
 - **多实例观测窗口**：Values / State / Trace / Messages / Graphic 已有实例、Pages 管理与四槽指派；Graphic 实例已有独立信号选择、时间轴与游标，Trace/Messages 仍共用搜索/高级 filter/列宽，Graphic 仍共用搜索/高级 filter、Y 轴模式与 Reference CSV。
 - **Measurement Setup 数据路径**：Recorder 与全部观测页已支持命名 Filter、连接/断开和保存；真正上游 Filter 节点（多级/树级联）、Ethernet recorder 过滤仍待做。
+- **触发器的录制目标**：Start/Stop recording 还没有目标 Recorder 字段，当前作用于第一个模块；后续让动作明确选择 Recorder，或定义成作用于全部。
 
 ## 硬件与台架
 
