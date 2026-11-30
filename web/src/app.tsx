@@ -5465,6 +5465,7 @@ export function App() {
             revealPanel(ref);
             setPagesOpen(false);
           }}
+          onPickSlot={(ref, slot) => revealPanel(ref, slot)}
           onNew={onNewPanel}
           onRename={(kind, id, name) => {
             if (kind === "signals") {

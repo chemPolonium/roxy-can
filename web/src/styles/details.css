@@ -3581,8 +3581,22 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
 
 .pages-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.pages-slot-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.pages-slot-pick select {
+  min-width: 120px;
 }
 
 .pages-note {

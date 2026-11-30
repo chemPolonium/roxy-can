@@ -22,6 +22,7 @@ interface Props {
   windowFilters: Record<string, string>;
   windowEnabled: Record<string, boolean>;
   onPick: (ref: string) => void;
+  onPickSlot: (ref: string, slot: number) => void;
   onNew: (kind: "values" | "state" | "trace" | "messages" | "signals") => void;
   onRename: (kind: InstanceKind, id: number, name: string) => void;
   onDelete: (kind: InstanceKind, id: number) => void;
@@ -69,15 +70,25 @@ interface Row {
   children?: Row[];
 }
 
-function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
+function slotIndexOf(
+  dock: DockState,
+  row: Row,
+  instances: PanelInstanceInfo[],
+) {
   const first = instances.find((entry) => entry.kind === row.kind)?.id;
   const slots = dock.panels[dock.layout];
-  const at = slots.findIndex((value) => {
+  return slots.findIndex((value) => {
     const ref = parsePanelRef(value);
     if (!ref || ref.kind !== row.kind) return false;
-    if (row.managed) return ref.window === 0 ? row.id === first : ref.window === row.id;
+    if (row.managed) {
+      return ref.window === 0 ? row.id === first : ref.window === row.id;
+    }
     return ref.window === 0;
   });
+}
+
+function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
+  const at = slotIndexOf(dock, row, instances);
   return at >= 0 ? layoutInfo(dock.layout).slotLabels[at] ?? "" : "";
 }
 
@@ -90,6 +101,7 @@ export function PagesModal({
   windowFilters,
   windowEnabled,
   onPick,
+  onPickSlot,
   onNew,
   onRename,
   onDelete,
@@ -305,6 +317,10 @@ export function PagesModal({
     !!filterKind && !selectedRecorder && !selectedFilter;
   const filterKey = selectedRow ? `${selectedRow.kind}:${selectedRow.id}` : "";
   const sameKind = instances.filter((entry) => entry.kind === selectedRef?.kind);
+  const selectedSlotIndex = selectedRow
+    ? slotIndexOf(dock, selectedRow, instances)
+    : -1;
+  const slotLabels = layoutInfo(dock.layout).slotLabels;
 
   useEffect(() => {
     setNameDraft(
@@ -693,7 +709,7 @@ export function PagesModal({
                 </p>
               </>
             )}
-            {selectedRow && !selectedRecorder && (
+            {selectedRow && !selectedRecorder && !selectedFilter && (
               <>
                 <div class="pages-detail-title">
                   <span class="pages-type pages-type-large">
@@ -764,13 +780,33 @@ export function PagesModal({
                   )}
                 </div>
                 <div class="pages-actions">
-                  <button
-                    type="button"
-                    class="primary"
-                    onClick={() => onPick(selectedRow.key)}
-                  >
-                    Show in focused slot
-                  </button>
+                  <label class="pages-slot-pick">
+                    <span>Slot</span>
+                    <select
+                      value={
+                        selectedSlotIndex >= 0
+                          ? String(selectedSlotIndex)
+                          : ""
+                      }
+                      onChange={(event) => {
+                        const slot = Number(
+                          (event.target as HTMLSelectElement).value,
+                        );
+                        if (Number.isInteger(slot)) {
+                          onPickSlot(selectedRow.key, slot);
+                        }
+                      }}
+                    >
+                      <option value="" disabled>
+                        Assign to…
+                      </option>
+                      {slotLabels.map((label, index) => (
+                        <option key={label} value={index}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   {filterable && filterKind && (
                     <button
                       type="button"
