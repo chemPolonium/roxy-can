@@ -1581,6 +1581,12 @@ enum WebCommand {
         id: u32,
         name: String,
     },
+    PinEntrySignal {
+        ch: u8,
+        id: u32,
+        name: String,
+        value: f64,
+    },
     AddEntry {
         ch: u8,
         id: u32,

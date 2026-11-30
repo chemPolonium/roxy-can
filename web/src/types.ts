@@ -35,6 +35,8 @@ export interface State {
   recordFile: string;
   recordEthFile: string;
   recordFilter: string;
+  recordDraft: string;
+  recordFormat: number;
   mode: string;
   markers: number[];
   frames: number;
@@ -195,10 +197,18 @@ export interface CanBusDetail {
   attached: HwAttachment | null;
 }
 
+export interface FlexRaySlotChoice {
+  slot: number;
+  name: string;
+  node: string;
+}
+
 export interface FlexRayBusDetail {
   cluster: string;
   attached: boolean;
   channel: number;
+  cycleUs: number;
+  txSlots: FlexRaySlotChoice[];
 }
 
 export interface EthernetBusDetail {
@@ -365,6 +375,8 @@ export interface BandSet {
 export interface SysVar {
   namespace: string;
   name: string;
+  /// Synthetic stream key; absent in older fixtures.
+  key?: string;
   value: number;
   init: number;
   min: number | null;
@@ -1126,6 +1138,13 @@ export type Command =
   | { type: "set_entry_hex"; ch: number; id: number; text: string }
   | { type: "set_entry_source"; ch: number; id: number; src: TxSource }
   | { type: "clear_entry_source"; ch: number; id: number; name: string }
+  | {
+      type: "pin_entry_signal";
+      ch: number;
+      id: number;
+      name: string;
+      value: number;
+    }
   | {
       type: "add_replay_block";
       channel: number;

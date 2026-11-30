@@ -7,7 +7,6 @@ use can_dbc::{
 
 #[cfg(test)]
 use crate::can::frame::CanFrame;
-#[cfg(test)]
 use crate::decode;
 
 /// Reads a DBC file's text. Vector-era tooling exports DBCs in the
@@ -587,7 +586,6 @@ impl SymbolTable {
     /// Returns false if the message or signal is unknown. The id picks the
     /// frame class like `send` does: up to 0x7FF standard (with the extended
     /// declaration as fallback), above it extended only.
-    #[cfg(test)]
     pub fn encode_signal(&self, id: u32, name: &str, phys: f64, data: &mut [u8]) -> bool {
         let key = if id <= 0x7FF {
             if self.messages.contains_key(&(id, false)) {
@@ -603,7 +601,6 @@ impl SymbolTable {
 
     /// Encodes into one exact message key, so an extended frame whose numeric
     /// id sits in the standard range never picks the wrong table.
-    #[cfg(test)]
     pub fn encode_signal_in(&self, key: MsgKey, name: &str, phys: f64, data: &mut [u8]) -> bool {
         let Some(msg) = self.messages.get(&key) else {
             return false;

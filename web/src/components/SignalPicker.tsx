@@ -5,6 +5,7 @@ import type {
   CatalogChannel,
   CatalogMessage,
   CatalogSignal,
+  SysVar,
 } from "../types";
 import type { DerivedDef } from "../derived";
 
@@ -41,6 +42,8 @@ interface Props {
   ) => void;
   onCopyTo?: (target: "monitor" | "data" | "state") => void;
   derived?: DerivedDef[];
+  /// System variables published as synthetic streams under their namespace.
+  sysvars?: SysVar[];
   onManageDerived?: () => void;
   onDerivedToggle?: (definition: DerivedDef, on: boolean) => void;
   onDerivedReadToggle?: (definition: DerivedDef, on: boolean) => void;
@@ -50,7 +53,10 @@ interface Props {
   onClose: () => void;
 }
 
+const SYSVAR_STREAM_ID = 0xffffffff;
+
 function messageId(channel: CatalogChannel, message: CatalogMessage): string {
+  if (message.id === SYSVAR_STREAM_ID) return "sysvar";
   if (channel.kind === "fr") return `Slot ${message.id}`;
   if (channel.kind === "eth") return "frame";
   const width = message.extended ? 8 : 3;
@@ -86,6 +92,7 @@ export function SignalPicker({
   onReadToggle,
   onCopyTo,
   derived = [],
+  sysvars = [],
   onManageDerived,
   onDerivedToggle,
   onDerivedReadToggle,
@@ -170,6 +177,67 @@ export function SignalPicker({
       .filter((group) => group.messages.length > 0);
   }, [catalog, query, kinds, selectedOnly, selected, read]);
 
+  const sysvarGroups = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const active = (key: string) => selected.has(key) || !!read?.has(key);
+    const matching = sysvars.filter(
+      (variable) =>
+        !needle ||
+        variable.namespace.toLowerCase().includes(needle) ||
+        variable.name.toLowerCase().includes(needle) ||
+        variable.unit.toLowerCase().includes(needle) ||
+        variable.comment.toLowerCase().includes(needle),
+    );
+    const namespaces = new Map<string, SysVar[]>();
+    for (const variable of matching) {
+      const list = namespaces.get(variable.namespace) ?? [];
+      list.push(variable);
+      namespaces.set(variable.namespace, list);
+    }
+    return [...namespaces.entries()]
+      .map(([namespace, variables]) => {
+        const signals: CatalogSignal[] = variables.map((variable) => ({
+          key:
+            variable.key ??
+            `sysvar:${variable.namespace}::${variable.name}`,
+          name: variable.name,
+          unit: variable.unit,
+          min: variable.min ?? 0,
+          max: variable.max ?? 0,
+          initial: variable.init,
+          comment: variable.comment,
+        }));
+        const visible = selectedOnly
+          ? signals.filter((signal) => active(signal.key))
+          : signals;
+        const message: CatalogMessage = {
+          id: SYSVAR_STREAM_ID,
+          extended: false,
+          name: namespace,
+          signals: visible,
+        };
+        const channel: CatalogChannel = {
+          kind: "can",
+          index: 0,
+          name: `System variables · ${namespace}`,
+          messages: [message],
+        };
+        return {
+          channel,
+          messages: [
+            {
+              message,
+              signals: visible,
+              key: `sysvar:${namespace}`,
+              total: signals.length,
+              active: signals.filter((signal) => active(signal.key)).length,
+            },
+          ],
+        };
+      })
+      .filter((group) => group.messages[0]?.signals.length > 0);
+  }, [sysvars, query, selectedOnly, selected, read]);
+
   const selectedEntries = useMemo(() => {
     if (!catalog) return [];
     const out: {
@@ -196,6 +264,27 @@ export function SignalPicker({
     }
     return out;
   }, [catalog, selected, read]);
+
+  const selectedSysvarEntries = useMemo(() => {
+    const out: (typeof selectedEntries)[number][] = [];
+    for (const group of sysvarGroups) {
+      for (const entry of group.messages) {
+        for (const signal of entry.message.signals) {
+          const plotted = selected.has(signal.key);
+          const reading = !!read?.has(signal.key);
+          if (plotted || reading) {
+            out.push({
+              channel: group.channel,
+              message: entry.message,
+              signal,
+              readOnly: reading && !plotted,
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }, [sysvarGroups, selected, read]);
 
   const selectedDerived = useMemo(
     () =>
@@ -225,12 +314,13 @@ export function SignalPicker({
       )
     : computed;
 
-  const selectedCount = selectedEntries.length + selectedDerived.length;
+  const allSelected = [...selectedEntries, ...selectedSysvarEntries];
+  const selectedCount = allSelected.length + selectedDerived.length;
   const querying = query.trim().length > 0;
-  const visibleSelected = selectedEntries.slice(0, 16);
+  const visibleSelected = allSelected.slice(0, 16);
   const visibleDerived = selectedDerived.slice(0, 8);
   const hiddenSelected =
-    selectedEntries.length -
+    allSelected.length -
     visibleSelected.length +
     (selectedDerived.length - visibleDerived.length);
 
@@ -385,7 +475,12 @@ export function SignalPicker({
               <span>{error}</span>
             </div>
           )}
-          {!loading && !error && groups.length === 0 && visibleComputed.length === 0 && selectedCount === 0 && (
+          {!loading &&
+            !error &&
+            groups.length === 0 &&
+            sysvarGroups.length === 0 &&
+            visibleComputed.length === 0 &&
+            selectedCount === 0 && (
             <div class="empty">
               <strong>
                 {selectedOnly
@@ -451,10 +546,10 @@ export function SignalPicker({
           )}
           {!loading &&
             !error &&
-            groups.map(({ channel, messages }) => (
+            [...groups, ...sysvarGroups].map(({ channel, messages }) => (
               <section
                 class="picker-channel"
-                key={`${channel.kind}:${channel.index}`}
+                key={`${channel.kind}:${channel.index}:${channel.name}`}
               >
                 <h4>{channel.name}</h4>
                 {messages.map(({ message, signals, key, total, active }) => {

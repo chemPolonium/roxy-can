@@ -840,7 +840,7 @@ export function TraceTable({
             {
               label: "Trigger on this frame",
               title: "Add a trigger rule watched at this address",
-              disabled: !onTrigger || menu.frame.kind === "eth",
+              disabled: !onTrigger,
               onSelect: () => onTrigger?.(menu.frame),
             },
             {

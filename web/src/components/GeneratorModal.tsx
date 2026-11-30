@@ -5,6 +5,7 @@ import type {
   Catalog,
   CatalogMessage,
   CatalogSignal,
+  FlexRaySlotChoice,
   FrTxEntry,
   ReplayBlock,
   TxEntry,
@@ -20,7 +21,13 @@ interface Props {
   frTx: FrTxEntry[];
   blocks: ReplayBlock[];
   buses: Bus[];
-  frBuses: { index: number; name: string; cluster: string }[];
+  frBuses: {
+    index: number;
+    name: string;
+    cluster: string;
+    cycleUs: number;
+    txSlots: FlexRaySlotChoice[];
+  }[];
   catalog: Catalog | null;
   catalogLoading: boolean;
   catalogError: string;
@@ -31,6 +38,7 @@ interface Props {
   onHex: (entry: TxEntry, text: string) => void;
   onSource: (entry: TxEntry, src: TxSource) => void;
   onClearSource: (entry: TxEntry, name: string) => void;
+  onPinSignal: (entry: TxEntry, name: string, value: number) => void;
   onFrToggle: (entry: FrTxEntry, on: boolean) => void;
   onFrCycle: (entry: FrTxEntry, cycleUs: number) => void;
   onFrHex: (entry: FrTxEntry, text: string) => void;
@@ -238,16 +246,19 @@ function SourceEditor({
   signals,
   onSource,
   onClearSource,
+  onPinSignal,
 }: {
   entry: TxEntry;
   message: CatalogMessage | null;
   signals: CatalogSignal[];
   onSource: (entry: TxEntry, src: TxSource) => void;
   onClearSource: (entry: TxEntry, name: string) => void;
+  onPinSignal: (entry: TxEntry, name: string, value: number) => void;
 }) {
   const available = signals.filter(
     (signal) => !entry.srcs.some((src) => src.name === signal.name),
   );
+  const staticSignals = available;
   const options: GroupedOption[] = available.map((signal) => ({
     key: signal.name,
     group: message?.name || entry.name || hexId(entry.id),
@@ -281,6 +292,25 @@ function SourceEditor({
           onRemove={() => onClearSource(entry, src.name)}
         />
       ))}
+      {staticSignals.length > 0 && (
+        <div class="gen-pin-list">
+          <span class="gen-pin-title">Static values</span>
+          {staticSignals.map((signal) => (
+            <label
+              key={signal.name}
+              class="gen-pin-signal"
+              title={`${signal.unit || "no unit"} · ${signal.min}..${signal.max}`}
+            >
+              <span>{signal.name}</span>
+              <NumField
+                value={signal.initial ?? signal.min}
+                onCommit={(value) => onPinSignal(entry, signal.name, value)}
+              />
+              <small>{signal.unit}</small>
+            </label>
+          ))}
+        </div>
+      )}
       {signals.length === 0 ? (
         <div class="gen-src-empty">
           Load a DBC for this message to drive its signals.
@@ -322,6 +352,7 @@ function EntryRow({
   onHex,
   onSource,
   onClearSource,
+  onPinSignal,
   onRemove,
 }: {
   entry: TxEntry;
@@ -334,6 +365,7 @@ function EntryRow({
   onHex: (entry: TxEntry, text: string) => void;
   onSource: (entry: TxEntry, src: TxSource) => void;
   onClearSource: (entry: TxEntry, name: string) => void;
+  onPinSignal: (entry: TxEntry, name: string, value: number) => void;
   onRemove: (entry: TxEntry) => void;
 }) {
   const [cycle, setCycle] = useState((entry.cycleUs / 1000).toString());
@@ -476,6 +508,7 @@ function EntryRow({
           signals={signals}
           onSource={onSource}
           onClearSource={onClearSource}
+          onPinSignal={onPinSignal}
         />
       )}
     </div>
@@ -495,6 +528,7 @@ function BusGroup({
   onHex,
   onSource,
   onClearSource,
+  onPinSignal,
   onAdd,
   onRemove,
   onSimulate,
@@ -511,6 +545,7 @@ function BusGroup({
   onHex: (entry: TxEntry, text: string) => void;
   onSource: (entry: TxEntry, src: TxSource) => void;
   onClearSource: (entry: TxEntry, name: string) => void;
+  onPinSignal: (entry: TxEntry, name: string, value: number) => void;
   onAdd: (ch: number, id: number) => void;
   onRemove: (entry: TxEntry) => void;
   onSimulate: (ch: number) => void;
@@ -520,6 +555,7 @@ function BusGroup({
   const catalogMessages = catalog?.channels[bus.index]?.messages ?? [];
   const messages = catalogMessages.filter((message) => !existing.has(message.id));
   const activeCount = entries.filter((entry) => entry.active).length;
+  const nodeCount = bus.can?.nodes.length ?? 0;
 
   return (
     <section class="gen-bus">
@@ -549,12 +585,14 @@ function BusGroup({
         <button
           type="button"
           class="mini"
-          disabled={
-            !bus.descriptions.some(
-              (description) => description.kind === "dbc" && description.path,
-            )
+          disabled={nodeCount === 0}
+          title={
+            nodeCount === 0
+              ? bus.descriptions.length === 0
+                ? "Load a DBC or CAN ARXML on this bus first"
+                : "No transmitter nodes declared on this bus"
+              : "Set every node on this bus to Simulated; entries still need On to transmit"
           }
-          title="Set every DBC node on this bus to Simulated; entries still need On to transmit"
           onClick={() => onSimulate(bus.index)}
         >
           Simulate nodes
@@ -620,6 +658,7 @@ function BusGroup({
               onHex={onHex}
               onSource={onSource}
               onClearSource={onClearSource}
+              onPinSignal={onPinSignal}
               onRemove={onRemove}
             />
           );
@@ -631,26 +670,32 @@ function BusGroup({
 
 function FrEntryRow({
   entry,
+  cycleUs,
   onToggle,
   onCycle,
   onHex,
   onRemove,
 }: {
   entry: FrTxEntry;
+  cycleUs: number;
   onToggle: (entry: FrTxEntry, on: boolean) => void;
   onCycle: (entry: FrTxEntry, cycleUs: number) => void;
   onHex: (entry: FrTxEntry, text: string) => void;
   onRemove: (entry: FrTxEntry) => void;
 }) {
-  const [cycle, setCycle] = useState((entry.cycleUs / 1000).toString());
+  const cycleText = (source: FrTxEntry) =>
+    cycleUs > 0
+      ? Math.max(1, Math.round(source.cycleUs / cycleUs)).toString()
+      : (source.cycleUs / 1000).toString();
+  const [cycle, setCycle] = useState(cycleText(entry));
   const cycleRef = useRef(cycle);
   const [hex, setHex] = useState(entry.dataText);
   const hexRef = useRef(hex);
   useEffect(() => {
-    const next = (entry.cycleUs / 1000).toString();
+    const next = cycleText(entry);
     setCycle(next);
     cycleRef.current = next;
-  }, [entry.cycleUs]);
+  }, [entry.cycleUs, cycleUs]);
   useEffect(() => {
     setHex(entry.dataText);
     hexRef.current = entry.dataText;
@@ -675,8 +720,15 @@ function FrEntryRow({
         {entry.node && <span class="gen-node">{entry.node}</span>}
         {entry.muted && <span class="gen-warn">muted</span>}
         {entry.undescribed && <span class="gen-warn">undescribed</span>}
-        <label class="gen-cycle" title="0 = event-triggered">
-          Cycle
+        <label
+          class="gen-cycle"
+          title={
+            cycleUs > 0
+              ? `Enter whole communication cycles; one cycle is ${(cycleUs / 1000).toFixed(3)} ms`
+              : "No cluster cycle time is available; enter milliseconds"
+          }
+        >
+          {cycleUs > 0 ? "Every" : "Cycle"}
           <input
             value={cycle}
             onInput={(event) => {
@@ -684,12 +736,16 @@ function FrEntryRow({
               setCycle(cycleRef.current);
             }}
             onBlur={() => {
-              const ms = Number(cycleRef.current);
-              if (Number.isFinite(ms) && ms >= 0) {
-                onCycle(entry, Math.round(ms * 1000));
-              } else {
-                setCycle((entry.cycleUs / 1000).toString());
+              const count = Number(cycleRef.current);
+              if (!Number.isFinite(count) || count <= 0) {
+                setCycle(cycleText(entry));
+                cycleRef.current = cycleText(entry);
+                return;
               }
+              onCycle(
+                entry,
+                Math.round(count * (cycleUs > 0 ? cycleUs : 1000)),
+              );
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
@@ -697,7 +753,7 @@ function FrEntryRow({
               }
             }}
           />
-          ms
+          {cycleUs > 0 ? "cycles" : "ms"}
         </label>
         <span class="spacer" />
         <button
@@ -743,7 +799,13 @@ function FrBusGroup({
   onAdd,
   onRemove,
 }: {
-  bus: { index: number; name: string; cluster: string };
+  bus: {
+    index: number;
+    name: string;
+    cluster: string;
+    cycleUs: number;
+    txSlots: FlexRaySlotChoice[];
+  };
   entries: FrTxEntry[];
   onToggle: (entry: FrTxEntry, on: boolean) => void;
   onCycle: (entry: FrTxEntry, cycleUs: number) => void;
@@ -752,6 +814,10 @@ function FrBusGroup({
   onRemove: (entry: FrTxEntry) => void;
 }) {
   const [slot, setSlot] = useState("");
+  const existingSlots = new Set(entries.map((entry) => entry.slot));
+  const available = bus.txSlots.filter(
+    (choice) => !existingSlots.has(choice.slot),
+  );
   const parsed = Number(slot);
   return (
     <section class="gen-bus">
@@ -779,16 +845,47 @@ function FrBusGroup({
           All off
         </button>
         <span class="spacer" />
-        <input
-          class="gen-slot"
-          value={slot}
-          placeholder="slot"
-          inputMode="numeric"
-          onInput={(event) => setSlot((event.target as HTMLInputElement).value)}
-        />
+        {bus.txSlots.length > 0 ? (
+          <select
+            class="gen-slot"
+            value={slot}
+            title="Only slots declared as transmitted by a cluster node are listed"
+            onChange={(event) =>
+              setSlot((event.target as HTMLSelectElement).value)
+            }
+          >
+            <option value="">Select a transmitted slot…</option>
+            {available.map((choice) => (
+              <option key={choice.slot} value={choice.slot}>
+                {choice.slot} · {choice.name} ({choice.node})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            class="gen-slot"
+            value={slot}
+            placeholder={
+              bus.cluster
+                ? "No transmitted slots declared"
+                : "No cluster description"
+            }
+            disabled
+            title={
+              bus.cluster
+                ? "The cluster description declares no slot with a sending node"
+                : "Load a FIBEX or ARXML cluster description first"
+            }
+          />
+        )}
         <button
           type="button"
           disabled={!Number.isInteger(parsed) || parsed <= 0}
+          title={
+            bus.txSlots.length === 0
+              ? "Load a cluster description that declares transmitted slots first"
+              : "Add the selected slot"
+          }
           onClick={() => {
             onAdd(bus.index, parsed);
             setSlot("");
@@ -807,6 +904,7 @@ function FrBusGroup({
           <FrEntryRow
             key={`${entry.bus}:${entry.slot}`}
             entry={entry}
+            cycleUs={bus.cycleUs}
             onToggle={onToggle}
             onCycle={onCycle}
             onHex={onHex}
@@ -834,6 +932,7 @@ export function GeneratorModal({
   onHex,
   onSource,
   onClearSource,
+  onPinSignal,
   onFrToggle,
   onFrCycle,
   onFrHex,
@@ -932,6 +1031,7 @@ export function GeneratorModal({
               onHex={onHex}
               onSource={onSource}
               onClearSource={onClearSource}
+              onPinSignal={onPinSignal}
               onAdd={onAdd}
               onRemove={onRemove}
               onSimulate={onSimulate}

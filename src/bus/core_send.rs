@@ -614,8 +614,6 @@ impl BusCore {
     /// Writes a physical value into the base payload and pins that signal
     /// by dropping only its source: grabbing a moving slider means "hold
     /// here". Returns false when the database cannot encode it.
-    #[cfg(test)]
-    #[cfg(test)]
     pub(crate) fn pin_entry_signal(&mut self, ch: u8, id: u32, name: &str, phys: f64) -> bool {
         let mut data = match self.entry_mut(ch, id) {
             Some(tx) => tx.data,

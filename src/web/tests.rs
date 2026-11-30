@@ -57,6 +57,27 @@ mod tests {
     }
 
     #[test]
+    fn pin_entry_and_someip_trigger_commands_parse() {
+        let pin: WebCommand = serde_json::from_value(serde_json::json!({
+            "type": "pin_entry_signal",
+            "ch": 0,
+            "id": 0x100,
+            "name": "EngineSpeed",
+            "value": 1234.0,
+        }))
+        .expect("pin command");
+        assert!(matches!(
+            pin,
+            WebCommand::PinEntrySignal { ch: 0, id: 0x100, .. }
+        ));
+        assert_eq!(
+            parse_someip_frame("SOMEIP 0x1234/0x8001"),
+            Some((0x1234, 0x8001))
+        );
+        assert_eq!(parse_someip_frame("not someip"), None);
+    }
+
+    #[test]
     fn bus_binding_commands_deserialize() {
         let add: WebCommand = serde_json::from_value(serde_json::json!({
             "type": "add_bus_description",
@@ -610,6 +631,23 @@ mod tests {
         assert_eq!(v.value, 500.0, "writes clamp into the declared bounds");
         assert_eq!((v.min, v.max), (Some(0.0), Some(500.0)));
         assert_eq!(v.unit, "rpm");
+        assert!(
+            v.key.starts_with("sig:can:") && v.key.ends_with(":Setpoint"),
+            "the synthetic stream key reaches the signal picker: {}",
+            v.key
+        );
+    }
+
+    #[test]
+    fn record_draft_settings_reach_the_web_dialog() {
+        let mut app = App::headless();
+        app.record_path_buf = "Record/bench".to_string();
+        app.record_format = 1;
+        app.record_filter_text = "100, 3F4x".to_string();
+        let state = build_state(&app, &VecDeque::new(), 0.0);
+        assert_eq!(state.record_draft, "Record/bench");
+        assert_eq!(state.record_format, 1);
+        assert_eq!(state.record_filter, "100, 3F4x");
     }
 
     /// Duplicating a rule copies its whole shape -- condition, action and
@@ -1307,6 +1345,8 @@ mod tests {
             .expect("FlexRay bus listed");
         assert!(!fr_bus.name.is_empty());
         assert!(fr_bus.frames > 0);
+        let fr_detail = fr_bus.flexray.as_ref().expect("FlexRay detail");
+        assert!(fr_detail.cycle_us > 0, "cluster cycle feeds the editor");
         let eth_bus = state
             .buses
             .iter()

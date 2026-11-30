@@ -1373,6 +1373,36 @@ button.mini.on {
   border-radius: 4px;
 }
 
+.gen-pin-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  padding-top: 3px;
+  border-top: 1px solid #1b2634;
+}
+
+.gen-pin-title {
+  flex: 0 0 100%;
+  color: var(--muted);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.gen-pin-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #aab7c7;
+  font-size: 10px;
+}
+
+.gen-pin-signal small {
+  color: var(--muted);
+  font-size: 9px;
+}
+
 .gen-src-row {
   display: flex;
   flex-wrap: wrap;

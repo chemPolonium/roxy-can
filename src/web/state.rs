@@ -130,6 +130,8 @@ struct WebState {
     record_file: String,
     record_eth_file: String,
     record_filter: String,
+    record_draft: String,
+    record_format: usize,
     mode: String,
     /// Bus-event marker times in seconds, oldest first.
     markers: Vec<f64>,
@@ -219,6 +221,16 @@ struct WebFrBus {
     cluster: String,
     attached: bool,
     channel: i32,
+    cycle_us: u64,
+    tx_slots: Vec<WebFrSlotChoice>,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebFrSlotChoice {
+    slot: u16,
+    name: String,
+    node: String,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -775,6 +787,7 @@ struct WebScriptInfo {
 struct WebSysVar {
     namespace: String,
     name: String,
+    key: String,
     value: f64,
     init: f64,
     min: Option<f64>,
@@ -1067,6 +1080,33 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             })
             .filter(|count| *count > 0)
             .unwrap_or(cfg.frames.len());
+        let fr_db = app.fr_db(*bus);
+        let cycle_us = fr_db
+            .as_ref()
+            .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
+            .unwrap_or(0);
+        let tx_slots = fr_db
+            .as_ref()
+            .map(|db| {
+                let mut slots = std::collections::BTreeMap::new();
+                for (index, frame) in db.frames.iter().enumerate() {
+                    let Some(node) = db.frame_sender(index) else {
+                        continue;
+                    };
+                    if frame.triggering.slot_id > u32::from(u16::MAX) {
+                        continue;
+                    }
+                    slots
+                        .entry(frame.triggering.slot_id as u16)
+                        .or_insert_with(|| WebFrSlotChoice {
+                            slot: frame.triggering.slot_id as u16,
+                            name: frame.name.clone(),
+                            node: node.to_string(),
+                        });
+                }
+                slots.into_values().collect()
+            })
+            .unwrap_or_default();
         buses.push(WebBus {
             index: *bus,
             id: snap.cluster_ids.fr.get(bus).copied().unwrap_or(0),
@@ -1083,6 +1123,8 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                 cluster: app.fr_cluster_label(*bus),
                 attached: watch.is_some(),
                 channel: watch.map(|watch| watch.channel_index).unwrap_or(-1),
+                cycle_us,
+                tx_slots,
             }),
             ethernet: None,
         });
@@ -1613,6 +1655,12 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         .map(|v| WebSysVar {
             namespace: v.def.namespace.clone(),
             name: v.def.name.clone(),
+            key: format!(
+                "sig:can:{}:{}:false:{}",
+                snap.cluster_ids.can.first().copied().unwrap_or(0),
+                crate::app::EMITTED_ID_BASE | (crate::bus::SYSVAR_STREAM_ID as u32),
+                v.def.name
+            ),
             value: v.value,
             init: v.def.init,
             min: v.def.min,
@@ -2064,6 +2112,12 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         record_file: snap.last_record.clone(),
         record_eth_file: snap.last_eth_record.clone(),
         record_filter: app.record_filter_text.clone(),
+        record_draft: if app.record_path_buf.trim().is_empty() {
+            "record".to_string()
+        } else {
+            app.record_path_buf.clone()
+        },
+        record_format: app.record_format,
         markers: snap
             .markers
             .iter()

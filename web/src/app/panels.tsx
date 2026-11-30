@@ -588,6 +588,22 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     </>
   );
 
+  const messageAsFrame = (message: Message): Frame => ({
+    kind: message.kind,
+    addr: message.addr,
+    tUs: 0,
+    bus: message.bus,
+    busName: message.busName,
+    id: message.id,
+    extended: message.extended,
+    name: message.name,
+    dir: "Rx",
+    len: message.len,
+    data: message.data,
+    fd: false,
+    brs: false,
+  });
+
   const renderMessagesPanel = (slot: number) => (
     <>
       {slotHeader(slot, "messages", {
@@ -693,6 +709,17 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
         onExpand={(key, on) =>
           void run({ type: "set_message_expanded", key, on })
+        }
+        onShowInTrace={(message) => {
+          setQuery(`id:${message.addr || `0x${message.id.toString(16).toUpperCase()}`}`);
+          setBus(message.busName);
+          revealPanel("trace");
+        }}
+        onAddSignals={(message, target) =>
+          void addFrameSignals(messageAsFrame(message), target)
+        }
+        onTriggerMessage={(message) =>
+          triggerFromTrace(messageAsFrame(message))
         }
       />
     </>

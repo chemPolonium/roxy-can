@@ -458,6 +458,20 @@ export function App() {
     setWorkspaceHydrated(true);
   }, [state?.workspaceRev]);
 
+  // The recording dialog edits a backend draft. Adopt the host copy whenever
+  // it opens or a project load bumps the revision; ordinary state polling does
+  // not overwrite what the user is typing.
+  useEffect(() => {
+    if (!state || !sessionOpen) return;
+    const draft = state.recordDraft?.trim() || "record";
+    const cut = Math.max(draft.lastIndexOf("\\"), draft.lastIndexOf("/"));
+    setRecordDir(cut > 0 ? draft.slice(0, cut) : "");
+    setRecordName(cut > 0 ? draft.slice(cut + 1) : draft);
+    setRecordFormat(state.recordFormat ?? 0);
+    setRecordFilter(state.recordFilter ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionOpen, state?.workspaceRev]);
+
   const panelPagesSignature = useMemo(
     () => JSON.stringify(state?.panelPages ?? []),
     [state?.panelPages],
@@ -2198,15 +2212,24 @@ export function App() {
     } else if (frame.kind === "fr") {
       addTrigger("fr_frame", { bus: frame.bus, slot: frame.id });
       showToast("Trigger added for this FlexRay slot");
+    } else if (frame.kind === "eth") {
+      addTrigger("eth_flow", { bus: frame.bus, id: frame.id });
+      showToast("Trigger added for this Ethernet flow");
     } else {
-      showToast("Triggers watch CAN and FlexRay frames; Ethernet has no condition yet");
+      showToast("This frame type has no trigger condition");
       return;
     }
     openTriggers();
   };
   const triggerFromSignal = (key: string) => {
-    if (!key.startsWith("sig:can:") && !key.startsWith("sig:fr:")) {
-      showToast("Triggers watch CAN and FlexRay signals; Ethernet has no condition yet");
+    if (
+      !key.startsWith("sig:can:") &&
+      !key.startsWith("sig:fr:") &&
+      !key.startsWith("sig:eth:") &&
+      !key.startsWith("derived:") &&
+      !key.startsWith("sysvar:")
+    ) {
+      showToast("This signal has no trigger condition");
       return;
     }
     addTrigger("signal", { signal_key: key });
@@ -2281,8 +2304,12 @@ export function App() {
   const needsLog = state?.runMode === "Replay" && !state?.log;
   const noBuses = state ? state.buses.length === 0 : false;
   const attachedBuses =
-    state?.buses.filter((bus) => bus.can?.attached || bus.flexray?.attached)
-      .length ?? 0;
+    state?.buses.filter(
+      (bus) =>
+        bus.can?.attached ||
+        bus.flexray?.attached ||
+        Boolean(bus.ethernet?.attached),
+    ).length ?? 0;
   const replaying = state?.runMode === "Replay";
   const runModeLabel = replaying ? "Replay" : "Simulation";
   const recordActive = Boolean(state?.recording) && measuring;
@@ -2715,7 +2742,7 @@ export function App() {
       id: "open-replay",
       label: "Open replay list…",
       group: "Open",
-      hint: "Choose the recording Offline plays",
+      hint: "Choose the recording Replay plays",
       run: openReplay,
     },
     {
@@ -4307,6 +4334,8 @@ export function App() {
               index: bus.index,
               name: bus.name,
               cluster: bus.flexray?.cluster ?? "",
+              cycleUs: bus.flexray?.cycleUs ?? 0,
+              txSlots: bus.flexray?.txSlots ?? [],
             }))}
           catalog={catalog}
           catalogLoading={catalogLoading}
@@ -4330,6 +4359,15 @@ export function App() {
               ch: entry.channel,
               id: entry.id,
               name,
+            })
+          }
+          onPinSignal={(entry, name, value) =>
+            void run({
+              type: "pin_entry_signal",
+              ch: entry.channel,
+              id: entry.id,
+              name,
+              value,
             })
           }
           onAdd={addEntry}
@@ -4542,6 +4580,7 @@ export function App() {
           onReadToggle={toggleReadSignal}
           onCopyTo={copyChartSelection}
           derived={derivedDefs}
+          sysvars={state?.sysvars ?? []}
           onDerivedToggle={toggleDerivedSignal}
           onDerivedReadToggle={toggleDerivedRead}
           onManageDerived={() => {
@@ -4562,6 +4601,7 @@ export function App() {
           title="Monitor signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
+          sysvars={state?.sysvars ?? []}
           derivedToggleLabel="Watch"
           onDerivedToggle={(definition, on) =>
             toggleDerivedObserver("monitor", definition, on)
@@ -4608,6 +4648,7 @@ export function App() {
           title="Data signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
+          sysvars={state?.sysvars ?? []}
           onDerivedToggle={(definition, on) =>
             toggleDerivedObserver("data", definition, on)
           }
@@ -4653,6 +4694,7 @@ export function App() {
           title="State signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
+          sysvars={state?.sysvars ?? []}
           onDerivedToggle={(definition, on) =>
             toggleDerivedObserver("state", definition, on)
           }
@@ -4864,6 +4906,11 @@ export function App() {
                           )
                         }
                         onBlur={pushRecordSettings}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.currentTarget.blur();
+                          }
+                        }}
                       />
                       <select
                         class="field-codes"
@@ -5106,7 +5153,7 @@ export function App() {
                                   title={
                                     active
                                       ? "Active recording"
-                                      : "Make this the Offline source"
+                                      : "Make this the Replay source"
                                   }
                                   onChange={() => {
                                     if (!active) loadLog(file.path, false);
@@ -5143,7 +5190,7 @@ export function App() {
 
                   <p class="hint">
                     Folders are saved with the project; Refresh rescans them.
-                    The checked row is the Offline source.
+                    The checked row is the Replay source.
                   </p>
 
                   <ReplayChannelMap

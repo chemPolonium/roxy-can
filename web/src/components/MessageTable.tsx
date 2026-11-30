@@ -2,6 +2,7 @@ import { Fragment } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Message } from "../types";
+import { ContextMenu } from "./ContextMenu";
 import {
   ColumnResizeHandle,
   useColumnWidths,
@@ -52,11 +53,17 @@ export function MessageTable({
   empty,
   columnWidths,
   onColumnWidthsChange,
+  onShowInTrace,
+  onAddSignals,
+  onTriggerMessage,
 }: {
   rows: Message[];
   filtered?: boolean;
   onExpand?: (key: string, on: boolean) => void;
   empty?: ComponentChildren;
+  onShowInTrace?: (message: Message) => void;
+  onAddSignals?: (message: Message, target: "chart" | "monitor") => void;
+  onTriggerMessage?: (message: Message) => void;
   /// Widths from the project workspace; localStorage is only the fallback.
   columnWidths?: unknown;
   onColumnWidthsChange?: (widths: Record<string, number>) => void;
@@ -79,6 +86,11 @@ export function MessageTable({
   const [showAllSignals, setShowAllSignals] = useState<Record<string, boolean>>(
     {},
   );
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    message: Message;
+  } | null>(null);
   const sortKey = sort?.key ?? null;
   const sortDir = sort?.dir ?? "asc";
   const sortedRows = useMemo(() => {
@@ -313,6 +325,14 @@ export function MessageTable({
                       : "No decoded signals for this message"
                   }
                   onClick={() => toggle(message)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setMenu({
+                      x: Math.min(event.clientX, window.innerWidth - 200),
+                      y: Math.min(event.clientY, window.innerHeight - 220),
+                      message,
+                    });
+                  }}
                 >
                   {showBus && <td>{message.busName}</td>}
                   <td class="mono">{message.addr || hexId(message)}</td>
@@ -382,6 +402,49 @@ export function MessageTable({
           })}
         </tbody>
       </table>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={`Message actions for ${menu.message.name || menu.message.addr}`}
+          items={[
+            {
+              label: "Show in Trace",
+              disabled: !onShowInTrace,
+              onSelect: () => onShowInTrace?.(menu.message),
+            },
+            {
+              label: "Add signals to chart",
+              disabled: !onAddSignals || (menu.message.signals?.length ?? 0) === 0,
+              onSelect: () => onAddSignals?.(menu.message, "chart"),
+            },
+            {
+              label: "Watch in Monitor",
+              disabled: !onAddSignals || (menu.message.signals?.length ?? 0) === 0,
+              onSelect: () => onAddSignals?.(menu.message, "monitor"),
+            },
+            {
+              label: "Trigger on this message",
+              disabled: !onTriggerMessage,
+              onSelect: () => onTriggerMessage?.(menu.message),
+            },
+            {
+              label: "Copy row",
+              onSelect: () =>
+                void navigator.clipboard.writeText(
+                  [
+                    menu.message.busName,
+                    menu.message.addr || hexId(menu.message),
+                    menu.message.name,
+                    menu.message.cycleMs.toFixed(1),
+                    menu.message.data,
+                  ].join("\t"),
+                ),
+            },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

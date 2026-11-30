@@ -154,7 +154,7 @@ export function ReplayChannelMap({ map, buses, logName, onSet }: Props) {
       )}
 
       <span class="task-state">
-        Saved with the project and applied to every Offline replay. As-is
+        Saved with the project and applied to every Replay run. As-is
         keeps the log's channel number as the bus number.
       </span>
       {totals.droppedFrames > 0 && (

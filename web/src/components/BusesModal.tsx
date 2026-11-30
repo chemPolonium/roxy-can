@@ -620,17 +620,26 @@ export function BusesModal({
         return { text: "—", cls: "none", title: "No FlexRay port attached" };
       }
       return {
-        text: `V ch${detail.channel} · RX${realBus ? "" : " · off"}`,
+        text: `V ch${detail.channel}${realBus ? "" : " · off"}`,
         cls: realBus ? "live" : "off",
         title: realBus
-          ? "Receive-only FlexRay watch"
+          ? "Attached FlexRay port is on the wire"
           : "Port configured; Real bus is off",
+      };
+    }
+    if (bus.ethernet?.attached) {
+      return {
+        text: `Live${realBus ? "" : " · off"}`,
+        cls: realBus ? "live" : "off",
+        title: realBus
+          ? `Live port: ${bus.ethernet.attached}`
+          : `Port configured (${bus.ethernet.attached}); Real bus is off`,
       };
     }
     return {
       text: "session",
       cls: "none",
-      title: "Ethernet frames stay in this session; there is no send port",
+      title: "No live Ethernet port; frames stay in this session",
     };
   };
 
@@ -909,7 +918,7 @@ export function BusesModal({
               disabled={wireLocked || attachedCount === 0}
               title={
                 wireLocked
-                  ? "Offline is wire-free; switch Online first"
+                  ? "Replay is wire-free; switch Run mode to Simulation first"
                   : attachedCount === 0
                     ? "Attach an adapter first"
                     : "Use attached adapters on the wire"
@@ -924,7 +933,7 @@ export function BusesModal({
               disabled={wireLocked}
               title={
                 wireLocked
-                  ? "Offline is wire-free; switch Online first"
+                  ? "Replay is wire-free; switch Run mode to Simulation first"
                   : "Keep adapters attached but parked"
               }
               onClick={() => onSetReal(false)}
@@ -934,7 +943,7 @@ export function BusesModal({
           </div>
           <span class="hint">
             {wireLocked
-              ? "Offline is wire-free; switch to Online to change the wire mode."
+              ? "Replay is wire-free; switch Run mode to Simulation to change the wire mode."
               : realBus
                 ? "Attached adapters receive and transmit on the wire."
                 : "Adapters stay parked; generators run only in this session."}
@@ -1007,8 +1016,8 @@ export function BusesModal({
               <em>{selectedFrBus.frames} frames</em>
               {selectedFrBus.flexray?.attached ? (
                 <>
-                  <em class="fr-watch" title="Receive-only Vector FlexRay watch">
-                    ch{selectedFrBus.flexray.channel} · RX
+                  <em class="fr-watch" title="Attached Vector FlexRay port">
+                    ch{selectedFrBus.flexray.channel}
                   </em>
                   <button
                     type="button"

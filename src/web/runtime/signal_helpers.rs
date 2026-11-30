@@ -104,6 +104,18 @@ pub(crate) fn series_key(key: &SigKey) -> String {
 
 fn signal_bus(app: &App, key: &SigKey) -> String {
     match key {
+        SigKey::Can { id, name, .. }
+            if *id
+                == crate::app::EMITTED_ID_BASE
+                    | (crate::bus::SYSVAR_STREAM_ID as u32) =>
+        {
+            app.snap
+                .sysvars
+                .iter()
+                .find(|variable| variable.def.name == *name)
+                .map(|variable| variable.def.namespace.clone())
+                .unwrap_or_else(|| "SysVar".to_string())
+        }
         SigKey::Can { .. } => app
             .key_bus(key)
             .map(|ch| bus_name(app, ch))

@@ -1,3 +1,10 @@
+fn parse_someip_frame(frame: &str) -> Option<(u16, u16)> {
+    let (service, method) = frame.strip_prefix("SOMEIP ")?.split_once('/')?;
+    let service = u16::from_str_radix(service.trim().trim_start_matches("0x"), 16).ok()?;
+    let method = u16::from_str_radix(method.trim().trim_start_matches("0x"), 16).ok()?;
+    Some((service, method))
+}
+
 /// Bind or clear a Monitor row's BandSet. `None` and an empty id both mean
 /// "no bands", so Apply from the Settings dialog can actually unbind.
 fn bind_monitor_band_set(app: &mut App, key: &str, band_set_id: Option<String>) {
@@ -1161,6 +1168,19 @@ fn app_loop(
                 WebCommand::ClearEntrySource { ch, id, name } => {
                     app.send(BusCommand::ClearEntrySource { ch, id, name });
                 }
+                WebCommand::PinEntrySignal {
+                    ch,
+                    id,
+                    name,
+                    value,
+                } => {
+                    app.send(BusCommand::PinEntrySignal {
+                        ch,
+                        id,
+                        name,
+                        value,
+                    });
+                }
                 WebCommand::SetNodeRole {
                     bus,
                     node,
@@ -1274,44 +1294,93 @@ fn app_loop(
                     // backend owns the cluster -> bus resolution.
                     let mut cond: Option<TriggerCond> = None;
                     if let Some(text) = signal_key.as_deref() {
-                        match crate::observe::SigKey::from_text(text) {
-                            Some(key) => match app.key_bus(&key) {
-                                Some(bus_index) => {
-                                    cond = match key {
-                                        crate::observe::SigKey::Can { id, ext, name, .. } => {
-                                            Some(TriggerCond::SignalCross {
-                                                ch: bus_index,
-                                                id,
-                                                ext,
-                                                signal: name,
-                                                threshold: 0.0,
-                                                rising: true,
-                                            })
-                                        }
-                                        crate::observe::SigKey::Fr { slot, name, .. } => {
-                                            Some(TriggerCond::FrSignalCross {
-                                                bus: bus_index,
-                                                slot,
-                                                signal: name,
-                                                threshold: 0.0,
-                                                rising: true,
-                                            })
-                                        }
-                                        crate::observe::SigKey::Eth { .. } => {
-                                            app.fail(
-                                                "Ethernet signals have no trigger condition yet",
-                                            );
-                                            None
-                                        }
-                                        crate::observe::SigKey::Derived { .. } => None,
-                                    };
-                                }
+                        if let Some(key) = text.strip_prefix("sysvar:") {
+                            cond = Some(TriggerCond::SysVar {
+                                key: key.to_string(),
+                                threshold: 0.0,
+                                rising: true,
+                            });
+                        } else if let Some(id) = text.strip_prefix("derived:") {
+                            cond = Some(TriggerCond::DerivedSignal {
+                                id: id.to_string(),
+                                threshold: 0.0,
+                                rising: true,
+                            });
+                        } else {
+                            match crate::observe::SigKey::from_text(text) {
+                                Some(key) => match app.key_bus(&key) {
+                                    Some(bus_index) => {
+                                        cond = match key {
+                                            crate::observe::SigKey::Can { id, ext, name, .. } => {
+                                                Some(TriggerCond::SignalCross {
+                                                    ch: bus_index,
+                                                    id,
+                                                    ext,
+                                                    signal: name,
+                                                    threshold: 0.0,
+                                                    rising: true,
+                                                })
+                                            }
+                                            crate::observe::SigKey::Fr { slot, name, .. } => {
+                                                Some(TriggerCond::FrSignalCross {
+                                                    bus: bus_index,
+                                                    slot,
+                                                    signal: name,
+                                                    threshold: 0.0,
+                                                    rising: true,
+                                                })
+                                            }
+                                            crate::observe::SigKey::Eth { frame, .. } => {
+                                                if let Some((service, method)) =
+                                                    parse_someip_frame(&frame)
+                                                {
+                                                    Some(TriggerCond::SomeIp {
+                                                        bus: bus_index,
+                                                        service,
+                                                        method: Some(method),
+                                                        message_type: None,
+                                                    })
+                                                } else {
+                                                    let (ethertype, vlan) = app
+                                                        .eth_buses
+                                                        .get(&bus_index)
+                                                        .and_then(|db| {
+                                                            db.frames.iter().find(|entry| {
+                                                                entry.name == frame
+                                                            })
+                                                        })
+                                                        .map(|entry| {
+                                                            (
+                                                                entry
+                                                                    .ethertype_hint
+                                                                    .unwrap_or(0x0800),
+                                                                entry.vlan,
+                                                            )
+                                                        })
+                                                        .unwrap_or((0x0800, None));
+                                                    Some(TriggerCond::EthFlow {
+                                                        bus: bus_index,
+                                                        ethertype,
+                                                        vlan,
+                                                    })
+                                                }
+                                            }
+                                            crate::observe::SigKey::Derived { id, .. } => {
+                                                Some(TriggerCond::DerivedSignal {
+                                                    id,
+                                                    threshold: 0.0,
+                                                    rising: true,
+                                                })
+                                            }
+                                        };
+                                    }
+                                    None => {
+                                        app.fail("that signal's bus is not in this project");
+                                    }
+                                },
                                 None => {
-                                    app.fail("that signal's bus is not in this project");
+                                    app.fail(format!("unrecognised signal key: {text}"));
                                 }
-                            },
-                            None => {
-                                app.fail(format!("unrecognised signal key: {text}"));
                             }
                         }
                     }
@@ -1327,6 +1396,14 @@ fn app_loop(
                                 cond = Some(TriggerCond::FrFramePresent {
                                     bus: bus.unwrap_or(0),
                                     slot: slot.unwrap_or(1),
+                                });
+                            }
+                            "eth_flow" => {
+                                cond = Some(TriggerCond::EthFlow {
+                                    bus: bus.unwrap_or(0),
+                                    ethertype: id.unwrap_or(0x0800).min(u32::from(u16::MAX))
+                                        as u16,
+                                    vlan: None,
                                 });
                             }
                             _ => {}

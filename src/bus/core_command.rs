@@ -850,6 +850,17 @@ impl BusCore {
                     tx.srcs.retain(|s| s.name != name);
                 }
             }
+            BusCommand::PinEntrySignal {
+                ch,
+                id,
+                name,
+                value,
+            } => {
+                if !self.pin_entry_signal(ch, id, &name, value) {
+                    *status =
+                        format!("[generator] signal \"{name}\" could not be encoded on 0x{id:X}");
+                }
+            }
             BusCommand::AddFrEntry { bus, slot, node } => self.add_fr_entry(bus, slot, node),
             BusCommand::RemoveFrEntry { bus, slot } => {
                 self.fr_tx_list

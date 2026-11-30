@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { FilePick } from "./FilePick";
 import { checkTriggers } from "../triggerCheck";
 import { MenuButton } from "./MenuButton";
 import { ModalHeader } from "./ModalHeader";
 import { GroupedSelect } from "./GroupedSelect";
+import { SuggestionInput } from "./PanelControls";
 import type { GroupedOption } from "../groupedOptions";
 import type {
   Bus,
@@ -212,6 +213,8 @@ function TriggerEditor({
   catalog,
   catalogLoading,
   derived,
+  sysvars,
+  scripts,
   onChange,
   onCancel,
   onSave,
@@ -223,6 +226,8 @@ function TriggerEditor({
   catalog: Catalog | null;
   catalogLoading: boolean;
   derived: DerivedDef[];
+  sysvars: SysVar[];
+  scripts: ScriptInfo[];
   onChange: (next: Draft) => void;
   onCancel: () => void;
   onSave: () => void;
@@ -271,13 +276,39 @@ function TriggerEditor({
     draft.kind === "fr_timeout";
   const isDerived = draft.kind === "derived";
   const isEth = draft.kind === "eth_flow";
+  const isSomeIp = draft.kind === "someip";
   const isPayload = draft.kind === "payload";
+  const isCan = !isFr && !isEth && !isSomeIp && !isDerived && draft.kind !== "sysvar";
+  const canBuses = buses.filter((bus) => bus.kind === "can");
+  const ethBuses = buses.filter((bus) => bus.kind === "ethernet");
+  const frBuses = buses.filter((bus) => bus.kind === "flexray");
+  const frChannel = catalog?.channels.find(
+    (channel) => channel.kind === "fr" && channel.index === draft.bus,
+  );
+  const frMessages = frChannel?.messages ?? [];
+  const ethFrames =
+    catalog?.channels.find(
+      (channel) => channel.kind === "eth" && channel.index === draft.sendCh,
+    )?.messages.map((message) => message.frame ?? message.name) ?? [];
+  const scriptActions = [
+    ...new Set(scripts.flatMap((script) => script.panelActions)),
+  ];
+  const frSignalChoices = useMemo(
+    () =>
+      frMessages.flatMap((message) =>
+        message.signals.map((signal) => ({
+          key: `${message.id}:${signal.name}`,
+          message,
+          signal,
+        })),
+      ),
+    [frMessages],
+  );
   const needsThreshold =
     draft.kind === "signal" ||
     draft.kind === "fr_signal" ||
     draft.kind === "sysvar" ||
     isDerived;
-  const needsTarget = !isFr && !isEth && draft.kind !== "sysvar" && !isDerived;
   const canSave =
     (draft.kind !== "sysvar" || draft.key.trim().length > 0) &&
     (!isDerived || draft.derivedId.length > 0) &&
@@ -313,7 +344,7 @@ function TriggerEditor({
       </div>
 
       <div class="trig-fields">
-        {needsTarget && !isFr && (
+        {isCan && (
           <>
             <label class="trig-field">
               Bus
@@ -323,7 +354,7 @@ function TriggerEditor({
                   set({ ch: Number((event.target as HTMLSelectElement).value) })
                 }
               >
-                {buses.map((bus) => (
+                {canBuses.map((bus) => (
                   <option key={bus.index} value={bus.index}>
                     {bus.name}
                   </option>
@@ -331,7 +362,7 @@ function TriggerEditor({
               </select>
             </label>
             <label class="trig-field">
-              {draft.kind === "someip" ? "Service" : "ID"}
+              ID
               <input
                 value={draft.idText}
                 class="trig-hex"
@@ -340,40 +371,66 @@ function TriggerEditor({
                 }
               />
             </label>
-            {draft.kind === "someip" && (
-              <>
-                <label class="trig-field">
-                  Method (blank = any)
-                  <input
-                    value={draft.condSomeipMethodText}
-                    class="trig-hex"
-                    placeholder="any"
-                    onInput={(event) =>
-                      set({
-                        condSomeipMethodText: (
-                          event.target as HTMLInputElement
-                        ).value,
-                      })
-                    }
-                  />
-                </label>
-                <label class="trig-field">
-                  Type (blank = any)
-                  <input
-                    value={draft.condSomeipTypeText}
-                    class="trig-hex"
-                    placeholder="any"
-                    onInput={(event) =>
-                      set({
-                        condSomeipTypeText: (
-                          event.target as HTMLInputElement
-                        ).value,
-                      })
-                    }
-                  />
-                </label>
-              </>
-            )}
+          </>
+        )}
+
+        {isSomeIp && (
+          <>
+            <label class="trig-field">
+              Bus
+              <select
+                value={draft.bus}
+                onChange={(event) =>
+                  set({ bus: Number((event.target as HTMLSelectElement).value) })
+                }
+              >
+                {ethBuses.map((bus) => (
+                  <option key={bus.index} value={bus.index}>
+                    {bus.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label class="trig-field">
+              Service
+              <input
+                value={draft.idText}
+                class="trig-hex"
+                onInput={(event) =>
+                  set({ idText: (event.target as HTMLInputElement).value })
+                }
+              />
+            </label>
+            <label class="trig-field">
+              Method (blank = any)
+              <input
+                value={draft.condSomeipMethodText}
+                class="trig-hex"
+                placeholder="any"
+                onInput={(event) =>
+                  set({
+                    condSomeipMethodText: (
+                      event.target as HTMLInputElement
+                    ).value,
+                  })
+                }
+              />
+            </label>
+            <label class="trig-field">
+              Type (blank = any)
+              <input
+                value={draft.condSomeipTypeText}
+                class="trig-hex"
+                placeholder="any"
+                onInput={(event) =>
+                  set({
+                    condSomeipTypeText: (
+                      event.target as HTMLInputElement
+                    ).value,
+                  })
+                }
+              />
+            </label>
           </>
         )}
 
@@ -424,7 +481,7 @@ function TriggerEditor({
                   set({ bus: Number((event.target as HTMLSelectElement).value) })
                 }
               >
-                {buses.map((bus) => (
+                {ethBuses.map((bus) => (
                   <option key={bus.index} value={bus.index}>
                     {bus.name}
                   </option>
@@ -496,34 +553,85 @@ function TriggerEditor({
           <>
             <label class="trig-field">
               FR bus
-              <input
-                type="number"
-                min="0"
+              <select
                 value={draft.bus}
-                onInput={(event) =>
-                  set({ bus: Number((event.target as HTMLInputElement).value) })
+                onChange={(event) =>
+                  set({ bus: Number((event.target as HTMLSelectElement).value) })
                 }
-              />
+              >
+                {frBuses.map((bus) => (
+                  <option key={bus.index} value={bus.index}>
+                    {bus.name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label class="trig-field">
               Slot
-              <input
-                type="number"
-                min="0"
+              <select
                 value={draft.slot}
-                onInput={(event) =>
-                  set({ slot: Number((event.target as HTMLInputElement).value) })
-                }
-              />
+                onChange={(event) => {
+                  const slot = Number(
+                    (event.target as HTMLSelectElement).value,
+                  );
+                  const first = frSignalChoices.find(
+                    (choice) => choice.message.id === slot,
+                  );
+                  set({
+                    slot,
+                    signal: first?.signal.name ?? draft.signal,
+                  });
+                }}
+              >
+                <option value={0}>
+                  {frMessages.length === 0 ? "No cluster frames" : "Pick a slot…"}
+                </option>
+                {frMessages.map((message) => (
+                  <option key={message.id} value={message.id}>
+                    Slot {message.id} · {message.name}
+                  </option>
+                ))}
+              </select>
             </label>
             {draft.kind === "fr_signal" && (
-              <label class="trig-field">
+              <label class="trig-field trig-wide">
                 Signal
-                <input
-                  value={draft.signal}
-                  onInput={(event) =>
-                    set({ signal: (event.target as HTMLInputElement).value })
+                <GroupedSelect
+                  options={frSignalChoices.map(({ key, message, signal }) => ({
+                    key,
+                    group: `Slot ${message.id}`,
+                    groupMeta: message.name,
+                    label: signal.name,
+                    meta: `${signal.unit || "no unit"} · ${signal.min}..${signal.max}`,
+                  }))}
+                  valueKey={`${draft.slot}:${draft.signal}`}
+                  valueLabel={
+                    frSignalChoices.find(
+                      (choice) =>
+                        choice.message.id === draft.slot &&
+                        choice.signal.name === draft.signal,
+                    )?.signal.name ?? draft.signal
                   }
+                  placeholder={
+                    frMessages.length === 0
+                      ? "No FlexRay signals"
+                      : "Pick a slot signal…"
+                  }
+                  searchPlaceholder="Search slot or signal…"
+                  ariaLabel="Trigger FlexRay signal"
+                  disabled={frSignalChoices.length === 0}
+                  menuWidth={320}
+                  onPick={(option) => {
+                    const chosen = frSignalChoices.find(
+                      (choice) => choice.key === option.key,
+                    );
+                    if (chosen) {
+                      set({
+                        slot: chosen.message.id,
+                        signal: chosen.signal.name,
+                      });
+                    }
+                  }}
                 />
               </label>
             )}
@@ -533,12 +641,14 @@ function TriggerEditor({
         {draft.kind === "sysvar" && (
           <label class="trig-field trig-wide">
             Variable
-            <input
+            <SuggestionInput
               value={draft.key}
-              placeholder="Namespace.Variable"
-              onInput={(event) =>
-                set({ key: (event.target as HTMLInputElement).value })
-              }
+              options={sysvars.map(
+                (variable) => `${variable.namespace}::${variable.name}`,
+              )}
+              placeholder="Namespace::Variable"
+              onFocus={() => undefined}
+              onCommit={(key) => set({ key })}
             />
           </label>
         )}
@@ -764,14 +874,12 @@ function TriggerEditor({
             </label>
             <label class="trig-field">
               Frame
-              <input
+              <SuggestionInput
                 value={draft.sendFrame}
+                options={ethFrames}
                 placeholder="frame name"
-                onInput={(event) =>
-                  set({
-                    sendFrame: (event.target as HTMLInputElement).value,
-                  })
-                }
+                onFocus={() => undefined}
+                onCommit={(sendFrame) => set({ sendFrame })}
               />
             </label>
             <label class="trig-field trig-wide">
@@ -955,12 +1063,14 @@ function TriggerEditor({
           <>
             <label class="trig-field trig-wide">
               Variable
-              <input
+              <SuggestionInput
                 value={draft.sysVarKey}
+                options={sysvars.map(
+                  (variable) => `${variable.namespace}::${variable.name}`,
+                )}
                 placeholder="Namespace::Variable"
-                onInput={(event) =>
-                  set({ sysVarKey: (event.target as HTMLInputElement).value })
-                }
+                onFocus={() => undefined}
+                onCommit={(sysVarKey) => set({ sysVarKey })}
               />
             </label>
             <label class="trig-field">
@@ -983,12 +1093,12 @@ function TriggerEditor({
           <>
             <label class="trig-field trig-wide">
               Action name
-              <input
+              <SuggestionInput
                 value={draft.scriptName}
+                options={scriptActions}
                 placeholder='on panel_action("…")'
-                onInput={(event) =>
-                  set({ scriptName: (event.target as HTMLInputElement).value })
-                }
+                onFocus={() => undefined}
+                onCommit={(scriptName) => set({ scriptName })}
               />
             </label>
             <label class="trig-field">
@@ -1099,6 +1209,19 @@ export function TriggersModal({
   const [post, setPost] = useState(String(limits.postFrames));
   const [cap, setCap] = useState(String(limits.markerCap));
   const [check, setCheck] = useState<string[] | null>(null);
+  const pendingEdit = useRef(false);
+  const lastCount = useRef(triggers.length);
+
+  useEffect(() => {
+    if (
+      pendingEdit.current &&
+      triggers.length > lastCount.current
+    ) {
+      pendingEdit.current = false;
+      setDraft(draftOf(triggers.length - 1, triggers[triggers.length - 1]));
+    }
+    lastCount.current = triggers.length;
+  }, [triggers]);
 
   useEffect(() => {
     setPre(String(limits.preFrames));
@@ -1247,6 +1370,8 @@ export function TriggersModal({
                         class="app-menu-item"
                         key={kind}
                         onClick={() => {
+                          pendingEdit.current = true;
+                          lastCount.current = triggers.length;
                           onAdd(kind);
                           close();
                         }}
@@ -1398,12 +1523,14 @@ export function TriggersModal({
               catalog={catalog}
               catalogLoading={catalogLoading}
               derived={derived}
+              sysvars={sysvars}
+              scripts={scripts}
               onChange={setDraft}
               onCancel={() => setDraft(null)}
               onSave={save}
             />
           )}
-          {draft && error && <p class="modal-error">{error}</p>}
+          {error && <p class="modal-error">{error}</p>}
           {triggers.length === 0 && (
             <div class="empty">
               <strong>No trigger rules</strong>

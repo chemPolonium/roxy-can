@@ -487,6 +487,14 @@
   background: #f4f6f9;
 }
 
+[data-theme="light"] .gen-pin-list {
+  border-top-color: #e1e7ee;
+}
+
+[data-theme="light"] .gen-pin-signal {
+  color: #526174;
+}
+
 [data-theme="light"] .gen-warn {
   border-color: #e3c58f;
 }

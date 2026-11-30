@@ -349,8 +349,14 @@ pub enum BusCommand {
         id: u32,
         name: String,
     },
-    /// Write a physical value into the base payload and pin that signal
-    /// by dropping only its source: grabbing a moving slider means
+    /// Write a physical value into the base payload and pin that signal by
+    /// dropping only its source.
+    PinEntrySignal {
+        ch: u8,
+        id: u32,
+        name: String,
+        value: f64,
+    },
     /// The FlexRay twin of the entry commands above, keyed by `(bus, slot)`:
     /// one entry per slot per cluster, the same identity a window's hand-picked
     /// set and `fr_sig` use. A slot is addressed, not identified by a message
