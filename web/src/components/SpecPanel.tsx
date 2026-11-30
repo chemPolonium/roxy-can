@@ -131,10 +131,12 @@ export function SpecPanel({
         <span class="spec-count">{visible.length} violations</span>
       </div>
       {visible.length === 0 ? (
-        <EmptyState
-          title="No violations"
-          hint="The selected rules have no findings in this session."
-        />
+        empty ?? (
+          <EmptyState
+            title="No violations"
+            hint="The selected rules have no findings in this session."
+          />
+        )
       ) : (
         <div class="spec-list">
           {visible.map((row) => (

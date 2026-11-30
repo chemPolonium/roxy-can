@@ -129,6 +129,7 @@ export interface PanelRenderContext {
   openExplorer: () => void;
   openExport: (kind: string) => void;
   openReplay: () => void;
+  openBuses: () => void;
   canControl: boolean;
   run: (command: Command) => Promise<boolean>;
   showMessageInTrace: (message: Message) => void;
@@ -310,6 +311,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     openExplorer,
     openExport,
     openReplay,
+    openBuses,
     canControl,
     run,
     showMessageInTrace,
@@ -1417,7 +1419,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onGrace={(value) => void run({ type: "set_spec_grace", value })}
         onClear={() => void run({ type: "clear_spec" })}
         onExport={() => openExport("spec")}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          state && state.buses.length === 0
+            ? emptyWorkspace
+            : !measuring && !state?.log
+              ? trafficEmpty("No specification data yet")
+              : undefined
+        }
       />
     </>
   );
@@ -1433,6 +1441,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         subscriptions={state?.someipSubscriptions ?? []}
         issues={state?.someipIssues ?? []}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        onBrowse={openReplay}
+        onBuses={openBuses}
       />
     </>
   );

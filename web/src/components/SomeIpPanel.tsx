@@ -94,18 +94,32 @@ export function SomeIpPanel({
   subscriptions = [],
   issues = [],
   empty,
+  onBrowse,
+  onBuses,
 }: {
   rows: SomeIpEvent[];
   services?: SomeIpService[];
   subscriptions?: SomeIpSubscription[];
   issues?: string[];
   empty?: ComponentChildren;
+  onBrowse?: () => void;
+  onBuses?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<
     "events" | "services" | "availability" | "database"
   >("events");
   const [selected, setSelected] = useState<string | null>(null);
+  const browseAction = onBrowse ? (
+    <button type="button" class="mini primary" onClick={onBrowse}>
+      Browse recordings…
+    </button>
+  ) : undefined;
+  const busesAction = onBuses ? (
+    <button type="button" class="mini primary" onClick={onBuses}>
+      Open Buses…
+    </button>
+  ) : undefined;
   const trafficServices = useMemo(() => groupSomeIpServices(rows), [rows]);
   const [dbQuery, setDbQuery] = useState("");
   const dbServices = useMemo(() => {
@@ -183,6 +197,7 @@ export function SomeIpPanel({
           <EmptyState
             title="No service offers"
             hint="SD offer/stop-offer entries define availability."
+            actions={browseAction}
           />
         ) : (
           <div class="table-scroll">
@@ -249,6 +264,7 @@ export function SomeIpPanel({
           <EmptyState
             title="No ARXML service objects"
             hint="Import an Ethernet ARXML with SERVICE-INTERFACE deployments."
+            actions={busesAction}
           />
         ) : (
           <div class="table-scroll">
@@ -338,6 +354,7 @@ export function SomeIpPanel({
           <EmptyState
             title="No SOME/IP services"
             hint="Only method/event traffic is counted; SD is the directory."
+            actions={browseAction}
           />
         ) : (
           <div class="table-scroll">
@@ -406,6 +423,7 @@ export function SomeIpPanel({
         <EmptyState
           title="No SOME/IP messages"
           hint="Load a PCAP/PCAPNG with SOME/IP over UDP (SD included) and replay it."
+          actions={browseAction}
         />
       ) : (
         <div class="table-scroll">

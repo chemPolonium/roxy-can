@@ -3786,6 +3786,7 @@ export function App() {
     openExplorer,
     openExport,
     openReplay,
+    openBuses,
     canControl,
     run,
     showMessageInTrace,
