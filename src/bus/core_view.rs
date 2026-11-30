@@ -435,7 +435,6 @@ impl BusCore {
                     type_tag: s.type_tag.clone(),
                     min: s.min,
                     max: s.max,
-                    avg: s.avg,
                     history: s.published.clone(),
                 })
                 .collect(),

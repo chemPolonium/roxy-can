@@ -10,6 +10,7 @@ import { EmptyState } from "./EmptyState";
 interface Props {
   rows: ValueRow[];
   filtered?: boolean;
+  columns?: number;
   theme: Theme;
   /// Replaces the signal empty state when no bus/project is open.
   empty?: ComponentChildren;
@@ -48,6 +49,7 @@ function ValueBarView({ row, theme }: { row: ValueRow; theme: Theme }) {
 export function ValuesPanel({
   rows,
   filtered = false,
+  columns = 1,
   theme,
   empty,
   onMoveRow,
@@ -168,7 +170,7 @@ export function ValuesPanel({
   return (
     <>
       <div class="values-host">
-        <div class="data-list values-rows">
+        <div class={`data-list values-rows ${columns >= 2 ? "two-col" : ""}`}>
           {rows.map((row) => (
             <div
               class={`data-row values-row ${row.visible ? "" : "hidden"} ${dragClass(row)}`}
@@ -179,15 +181,6 @@ export function ValuesPanel({
               onContextMenu={(event) => openMenu(event, row)}
               {...dragProps(row)}
             >
-              <label class="data-check" title="Dim this signal in Values">
-                <input
-                  type="checkbox"
-                  checked={row.visible}
-                  onChange={(event) =>
-                    onVisible(row, (event.target as HTMLInputElement).checked)
-                  }
-                />
-              </label>
               <div class="data-name" title={row.path}>
                 <strong>{row.label}</strong>
                 <small>
@@ -212,7 +205,6 @@ export function ValuesPanel({
               </div>
               <div class="data-stats">
                 <span>min {row.min}</span>
-                <span>avg {row.avg}</span>
                 <span>max {row.max}</span>
               </div>
               <ValueBarView row={row} theme={theme} />

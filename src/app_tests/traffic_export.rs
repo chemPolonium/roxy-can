@@ -696,8 +696,6 @@ fn blank_sub() -> Subscription {
         type_tag: String::new(),
         min: f64::INFINITY,
         max: f64::NEG_INFINITY,
-        avg: 0.0,
-        sum: 0.0,
         n: 0,
         last_update_us: 0,
         last_sample_us: 0,
@@ -1317,7 +1315,6 @@ fn signal_stats_track_min_avg_max() {
         sub.min.is_finite() && sub.max.is_finite(),
         "samples update min/max"
     );
-    assert!(sub.min <= sub.avg && sub.avg <= sub.max, "avg within range");
     assert!(!sub.history.is_empty(), "history sampled");
 }
 

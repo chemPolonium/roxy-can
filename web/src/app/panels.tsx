@@ -201,6 +201,7 @@ export interface PanelRenderContext {
   valueRowsFor: (window: number) => ValueRow[];
   visibleValueRowsFor: (window: number) => ValueRow[];
   valuesEnabledFor: (window: number) => boolean;
+  valuesColumnsFor: (window: number) => number;
   signalsEnabledFor: (window: number) => boolean;
   firstGraphicId: number;
   graphicIds: number[];
@@ -368,6 +369,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     valueRowsFor,
     visibleValueRowsFor,
     valuesEnabledFor,
+    valuesColumnsFor,
     signalsEnabledFor,
     firstGraphicId,
     graphicIds,
@@ -1044,6 +1046,25 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             />
             <button
               type="button"
+              class="mini"
+              title={
+                valuesColumnsFor(window) >= 2
+                  ? "Switch Values to one column"
+                  : "Switch Values to two columns"
+              }
+              aria-label="Values columns"
+              onClick={() =>
+                void run({
+                  type: "set_values_columns",
+                  window,
+                  columns: valuesColumnsFor(window) >= 2 ? 1 : 2,
+                })
+              }
+            >
+              {valuesColumnsFor(window) >= 2 ? "2 col" : "1 col"}
+            </button>
+            <button
+              type="button"
               class="mini icon-btn"
               title="Choose the signals to watch"
               aria-label="Add signals"
@@ -1074,6 +1095,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         rows={visibleValueRowsFor(window)}
         filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        columns={valuesColumnsFor(window)}
         theme={theme}
         onMoveRow={(key, to) =>
           void run({ type: "move_value_row", window, key, to })

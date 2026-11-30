@@ -660,7 +660,6 @@ struct WebValueRow {
     digits: usize,
     raw: String,
     min: String,
-    avg: String,
     max: String,
     frac: f64,
     bands: Vec<crate::band::Band>,
@@ -1712,7 +1711,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                     } = row_address(app, &row.key);
                     let name = row.key.name().to_string();
                     let sub = signal_sub(app, &row.key);
-                    let (value, has_value, value_text, unit, raw, min, avg, max, frac) =
+                    let (value, has_value, value_text, unit, raw, min, max, frac) =
                         match sub {
                             // An empty subscription has min = inf / max = -inf;
                             // a fresh row shows dashes until its first frame.
@@ -1748,7 +1747,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                                         sub.last_raw.to_string()
                                     },
                                     crate::dbc::fmt_decoded(&sub.type_tag, sub.min),
-                                    crate::dbc::fmt_decoded(&sub.type_tag, sub.avg),
                                     crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
                                     frac,
                                 )
@@ -1758,7 +1756,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                                 false,
                                 "-".to_string(),
                                 String::new(),
-                                "-".to_string(),
                                 "-".to_string(),
                                 "-".to_string(),
                                 "-".to_string(),
@@ -1793,7 +1790,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                         digits: row.digits,
                         raw,
                         min,
-                        avg,
                         max,
                         frac,
                         bands,

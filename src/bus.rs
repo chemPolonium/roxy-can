@@ -1403,9 +1403,6 @@ pub struct SubView {
     pub type_tag: String,
     pub min: f64,
     pub max: f64,
-    /// Running average over the samples taken this run (the Data window's
-    /// Avg column).
-    pub avg: f64,
     /// Sampled history at the frame's stride, for the curve windows --
     /// shared by Arc and rebuilt only when the cache actually changed,
     /// never deep-copied per frame.

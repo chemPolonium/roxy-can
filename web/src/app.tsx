@@ -3063,6 +3063,9 @@ export function App() {
   };
   const valuesEnabledFor = (window: number) =>
     windowConnected("values", window);
+  const valuesColumnsFor = (window: number) =>
+    (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
+      ?.columns ?? 1;
   const signalsEnabledFor = (window: number) =>
     windowConnected("signals", window);
   const traceEnabledFor = (window: number) =>
@@ -3638,6 +3641,7 @@ export function App() {
     valueRowsFor,
     visibleValueRowsFor,
     valuesEnabledFor,
+    valuesColumnsFor,
     signalsEnabledFor,
     firstGraphicId,
     graphicIds: graphicInstances.map((entry) => entry.id),

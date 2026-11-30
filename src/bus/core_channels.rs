@@ -371,8 +371,6 @@ impl BusCore {
                     type_tag,
                     min: f64::INFINITY,
                     max: f64::NEG_INFINITY,
-                    avg: 0.0,
-                    sum: 0.0,
                     n: 0,
                     last_update_us: 0,
                     last_sample_us: 0,

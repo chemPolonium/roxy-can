@@ -3357,6 +3357,25 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   padding: 0;
 }
 
+.values-row {
+  grid-template-areas:
+    "name value raw"
+    "stats stats stats"
+    "bar bar bar";
+  grid-template-columns: minmax(70px, 1fr) auto auto;
+}
+
+.values-rows.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 4px;
+}
+
+.values-rows.two-col .values-row {
+  min-width: 0;
+}
+
 .values-tile.hidden,
 .values-row.hidden {
   opacity: 0.5;

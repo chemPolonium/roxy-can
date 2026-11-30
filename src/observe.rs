@@ -305,9 +305,6 @@ pub struct Subscription {
     pub type_tag: String,
     pub min: f64,
     pub max: f64,
-    /// Running average over the sampled values.
-    pub avg: f64,
-    pub(crate) sum: f64,
     pub(crate) n: u64,
     pub last_update_us: u64,
     pub last_sample_us: u64,
@@ -322,8 +319,8 @@ pub struct Subscription {
 
 impl Subscription {
     /// Records one sample and drops whatever has fallen out of the retention
-    /// span. `min`/`max`/`avg` stay cumulative over everything sampled since the
-    /// run began -- recomputing them every time the oldest point is trimmed would
+    /// span. `min`/`max` stay cumulative over everything sampled since the run
+    /// began -- recomputing them every time the oldest point is trimmed would
     /// cost an O(n) rescan per sample.
     pub(crate) fn push_sample(&mut self, t_us: u64, v: f64, min_gap: u64) {
         // A value change is real bus data even when it lands inside the
@@ -352,9 +349,7 @@ impl Subscription {
         if v > self.max {
             self.max = v;
         }
-        self.sum += v;
         self.n += 1;
-        self.avg = self.sum / self.n as f64;
     }
 
     /// Forgets everything the sampler accumulates, keeping the signal's identity
@@ -385,8 +380,6 @@ impl Subscription {
         self.label = None;
         self.min = f64::INFINITY;
         self.max = f64::NEG_INFINITY;
-        self.avg = 0.0;
-        self.sum = 0.0;
         self.n = 0;
         self.last_update_us = 0;
         self.last_sample_us = 0;
@@ -751,7 +744,7 @@ pub struct ValuesWindow {
     #[cfg(test)]
     pub(crate) text_keys: Vec<SigKey>,
     #[cfg(test)]
-    pub(crate) text_cache: Vec<[String; 6]>,
+    pub(crate) text_cache: Vec<[String; 5]>,
 }
 
 /// A signal's custom state definitions -- CANoe's "Value Definition"
@@ -919,7 +912,6 @@ impl App {
                 sub.unit.clone(),
                 sub.last_raw.to_string(),
                 crate::dbc::fmt_decoded(&sub.type_tag, sub.min),
-                crate::dbc::fmt_decoded(&sub.type_tag, sub.avg),
                 crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
             ]);
         }
