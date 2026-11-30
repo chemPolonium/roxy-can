@@ -129,6 +129,7 @@ struct WebState {
     recording: bool,
     record_file: String,
     record_eth_file: String,
+    recorders: Vec<WebRecorder>,
     record_filter: String,
     record_draft: String,
     record_format: usize,
@@ -608,6 +609,19 @@ struct WebStatsRow {
     jitter_ms: String,
     share: String,
     len: u8,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebRecorder {
+    id: u32,
+    name: String,
+    enabled: bool,
+    recording: bool,
+    record_path: String,
+    last_record: String,
+    last_eth_record: String,
+    filter_text: String,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -2129,6 +2143,24 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         trace_paused: snap.trace_paused,
         recording: snap.recording,
         record_file: snap.last_record.clone(),
+        recorders: snap
+            .recorders
+            .iter()
+            .map(|recorder| WebRecorder {
+                id: recorder.id,
+                name: recorder.name.clone(),
+                enabled: recorder.enabled,
+                recording: recorder.recording,
+                record_path: recorder.record_path.clone(),
+                last_record: recorder.last_record.clone(),
+                last_eth_record: recorder.last_eth_record.clone(),
+                filter_text: if recorder.id == 1 {
+                    app.record_filter_text.clone()
+                } else {
+                    recorder.filter_text.clone()
+                },
+            })
+            .collect(),
         record_eth_file: snap.last_eth_record.clone(),
         record_filter: app.record_filter_text.clone(),
         record_draft: if app.record_path_buf.trim().is_empty() {

@@ -4855,6 +4855,7 @@ export function App() {
         <PagesModal
           dock={dock}
           instances={panelInstances}
+          recorders={state?.recorders ?? []}
           onPick={(ref) => {
             revealPanel(ref);
             setPagesOpen(false);
@@ -4878,6 +4879,24 @@ export function App() {
                   : "remove_state_window",
               window: id,
             })
+          }
+          onNewRecorder={() =>
+            void run({ type: "add_recorder", name: "" })
+          }
+          onToggleRecorder={(id) =>
+            void run({ type: "toggle_recorder", id })
+          }
+          onRemoveRecorder={(id) =>
+            void run({ type: "remove_recorder", id })
+          }
+          onRenameRecorder={(id, name) =>
+            void run({ type: "rename_recorder", id, name })
+          }
+          onSetRecorderPath={(id, path) =>
+            void run({ type: "set_recorder_path", id, path })
+          }
+          onSetRecorderFilter={(id, text) =>
+            void run({ type: "set_recorder_filter", id, text })
           }
           onClose={() => setPagesOpen(false)}
         />
@@ -5047,7 +5066,7 @@ export function App() {
                   Only ids / FR slots
                   <input
                     value={recordFilter}
-                    placeholder="100, 3F4x, FR0:13"
+                    placeholder="100, CAN1:3F4x, FR0:13"
                     spellcheck={false}
                     onInput={(event) =>
                       setRecordFilter(

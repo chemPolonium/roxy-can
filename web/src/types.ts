@@ -34,6 +34,7 @@ export interface State {
   recording: boolean;
   recordFile: string;
   recordEthFile: string;
+  recorders: Recorder[];
   recordFilter: string;
   recordDraft: string;
   recordFormat: number;
@@ -383,6 +384,17 @@ export interface SysVar {
   comment: string;
   labelSets: BandSet[];
   bandSetId?: string | null;
+}
+
+export interface Recorder {
+  id: number;
+  name: string;
+  enabled: boolean;
+  recording: boolean;
+  recordPath: string;
+  lastRecord: string;
+  lastEthRecord: string;
+  filterText: string;
 }
 
 export interface ValueRow {
@@ -837,6 +849,12 @@ export type Command =
   | { type: "record_toggle"; name: string | null; format: number | null }
   | { type: "set_record_settings"; name: string; format: number }
   | { type: "set_record_filter"; text: string }
+  | { type: "add_recorder"; name: string }
+  | { type: "remove_recorder"; id: number }
+  | { type: "rename_recorder"; id: number; name: string }
+  | { type: "toggle_recorder"; id: number }
+  | { type: "set_recorder_path"; id: number; path: string }
+  | { type: "set_recorder_filter"; id: number; text: string }
   | {
       type: "add_script";
       name: string;

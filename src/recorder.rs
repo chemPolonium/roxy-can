@@ -23,7 +23,8 @@ enum Backend {
 /// (or drop one) with no way to tell the user which bus it decided on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordFilter {
-    pub can: Vec<(u32, bool)>,
+    /// `(channel, id, extended)`; `channel = None` means any CAN channel.
+    pub can: Vec<(Option<u8>, u32, bool)>,
     pub fr: Vec<(u8, u16)>,
 }
 
@@ -33,16 +34,19 @@ impl RecordFilter {
     #[cfg(test)]
     pub fn can(ids: Vec<(u32, bool)>) -> Self {
         Self {
-            can: ids,
+            can: ids.into_iter().map(|(id, ext)| (None, id, ext)).collect(),
             fr: Vec::new(),
         }
     }
 
-    pub fn admits_can(&self, id: u32, extended: bool) -> bool {
+    pub fn admits_can(&self, channel: u8, id: u32, extended: bool) -> bool {
         // A filter that names only FlexRay slots says nothing about CAN frames:
         // it is a whitelist of what to record, not a switch that mutes the
         // other bus -- ticking "FR0:13" must not silently lose the CAN trace.
-        self.can.is_empty() || self.can.contains(&(id, extended))
+        self.can.is_empty()
+            || self.can.iter().any(|(bus, id2, ext)| {
+                id2 == &id && ext == &extended && bus.is_none_or(|bus| bus == channel)
+            })
     }
 
     pub fn admits_fr(&self, bus: u8, slot: u16) -> bool {
@@ -56,6 +60,12 @@ impl RecordFilter {
 /// created by the next measurement start, so an armed checkbox never leaves
 /// an empty record behind.
 pub struct Recorder {
+    /// Stable module id; the original recorder is 1.
+    pub id: u32,
+    /// User-facing module name.
+    pub name: String,
+    /// A disconnected module keeps its settings but writes nothing.
+    pub enabled: bool,
     writer: Option<Backend>,
     /// Ethernet sidecar (or the main `.pcap` when that extension is chosen).
     eth: Option<PcapWriter>,
@@ -74,11 +84,20 @@ pub struct Recorder {
     /// Optional whitelist for the file. The filter gates the file's contents
     /// only -- trace, aggregates, and the spec always see the whole bus.
     pub filter: RecordFilter,
+    /// Source text for the filter editor, kept with the module.
+    pub filter_text: String,
 }
 
 impl Recorder {
     pub fn new() -> Self {
+        Self::module(1, "Record 1")
+    }
+
+    pub fn module(id: u32, name: &str) -> Self {
         Recorder {
+            id,
+            name: name.to_string(),
+            enabled: true,
             writer: None,
             eth: None,
             eth_path: None,
@@ -88,18 +107,19 @@ impl Recorder {
             last_eth_record: String::new(),
             record_counter: 0,
             filter: RecordFilter::default(),
+            filter_text: String::new(),
         }
     }
 
     /// Whether a frame belongs in the file under the current filter.
     pub fn admits(&self, f: &CanFrame) -> bool {
-        self.filter.admits_can(f.id, f.extended)
+        self.filter.admits_can(f.channel, f.id, f.extended)
     }
 
     /// Writes one frame if a recording is open and the frame passes the
     /// record filter; a no-op otherwise.
     pub fn write(&mut self, f: &CanFrame) {
-        if !self.admits(f) {
+        if !self.enabled || !self.admits(f) {
             return;
         }
         match &mut self.writer {
@@ -118,7 +138,7 @@ impl Recorder {
     /// every row comes back on bus 0 -- the log has no place for either, exactly
     /// as in BLF.
     pub fn write_fr(&mut self, r: &crate::trace::FrRow) {
-        if !self.filter.admits_fr(r.bus, r.slot) {
+        if !self.enabled || !self.filter.admits_fr(r.bus, r.slot) {
             return;
         }
         match &mut self.writer {
@@ -143,6 +163,9 @@ impl Recorder {
     }
 
     pub fn write_eth(&mut self, f: &crate::eth::EthFrame) {
+        if !self.enabled {
+            return;
+        }
         match &mut self.writer {
             Some(Backend::Blf(writer)) => writer.write_eth(f),
             Some(Backend::Asc(writer)) => {

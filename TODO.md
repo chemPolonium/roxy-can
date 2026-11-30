@@ -10,6 +10,7 @@
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
 - **多实例观测窗口**：Values / State 已有稳定 id、Pages 管理与四槽指派；Graphic / Trace / Messages 的实例化、每实例 filter/cursor 仍待做。
+- **Measurement Setup 数据路径**：Recorder 模块已支持多实例、独立路径与 CAN/FR 过滤；总线/域前置 filter、分支通断（enabled）、窗口模块输入过滤和 Ethernet recorder 过滤仍待做。
 
 ## 硬件与台架
 

@@ -169,6 +169,31 @@ fn app_loop(
                         filter: parse_record_filter(&text),
                     });
                 }
+                WebCommand::AddRecorder { name } => {
+                    app.send(BusCommand::AddRecorder { name });
+                }
+                WebCommand::RemoveRecorder { id } => {
+                    app.send(BusCommand::RemoveRecorder { id });
+                }
+                WebCommand::RenameRecorder { id, name } => {
+                    app.send(BusCommand::RenameRecorder { id, name });
+                }
+                WebCommand::ToggleRecorder { id } => {
+                    app.send(BusCommand::ToggleRecorder { id });
+                }
+                WebCommand::SetRecorderPath { id, path } => {
+                    app.send(BusCommand::SetRecorderPath { id, path });
+                }
+                WebCommand::SetRecorderFilter { id, text } => {
+                    if id == 1 {
+                        app.record_filter_text = text.clone();
+                    }
+                    app.send(BusCommand::SetRecorderFilter {
+                        id,
+                        filter: parse_record_filter(&text),
+                        text,
+                    });
+                }
                 WebCommand::ClearTrace => {
                     app.send(BusCommand::ClearTrace);
                 }

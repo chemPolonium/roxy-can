@@ -338,6 +338,19 @@ impl BusCore {
                         .map(|error| (runtime.def.id.clone(), error))
                 })
                 .collect(),
+            recorders: self
+                .recorders()
+                .map(|recorder| RecorderView {
+                    id: recorder.id,
+                    name: recorder.name.clone(),
+                    enabled: recorder.enabled,
+                    recording: recorder.recording,
+                    record_path: recorder.record_path.clone(),
+                    last_record: recorder.last_record.clone(),
+                    last_eth_record: recorder.last_eth_record.clone(),
+                    filter_text: recorder.filter_text.clone(),
+                })
+                .collect(),
             last_record: self.recorder.last_record.clone(),
             last_eth_record: self.recorder.last_eth_record.clone(),
             channels: (0..self.can_count())
@@ -368,7 +381,7 @@ impl BusCore {
             run_mode: self.run_mode,
             measuring: self.measuring,
             trace_paused: self.trace_paused,
-            recording: self.recorder.recording,
+            recording: self.recorders().any(|recorder| recorder.recording),
             status: None,
             aggs: self.aggs.values().copied().collect(),
             fr_aggs: {

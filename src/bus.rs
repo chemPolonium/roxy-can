@@ -465,6 +465,31 @@ pub enum BusCommand {
     SetRecordFilter {
         filter: crate::recorder::RecordFilter,
     },
+    /// Add a manual recorder module; the primary toolbar recorder keeps id 1.
+    AddRecorder {
+        name: String,
+    },
+    /// Remove one extra recorder (id 1 is the primary and stays).
+    RemoveRecorder {
+        id: u32,
+    },
+    RenameRecorder {
+        id: u32,
+        name: String,
+    },
+    /// Arm/disarm one recorder, opening the file when measuring.
+    ToggleRecorder {
+        id: u32,
+    },
+    SetRecorderPath {
+        id: u32,
+        path: String,
+    },
+    SetRecorderFilter {
+        id: u32,
+        filter: crate::recorder::RecordFilter,
+        text: String,
+    },
     /// The trace ring's retention in frames, clamped core-side. Takes
     /// effect on the next ingest; already-dropped frames stay gone.
     SetTraceLimit {
@@ -963,6 +988,19 @@ fn send_someip_tcp_rc(
         .map_err(|error| format!("SOME/IP TCP {address}: {error}"))
 }
 
+/// One recorder module as the UI sees it.
+#[derive(Clone, Debug, Default)]
+pub struct RecorderView {
+    pub id: u32,
+    pub name: String,
+    pub enabled: bool,
+    pub recording: bool,
+    pub record_path: String,
+    pub last_record: String,
+    pub last_eth_record: String,
+    pub filter_text: String,
+}
+
 /// What the frontend may see of the bus: one immutable, frame-shaped
 /// bundle of the read-only facts, published behind an Arc swap.
 #[derive(Clone, Debug, Default)]
@@ -1118,6 +1156,8 @@ pub struct Snapshot {
     pub measuring: bool,
     pub trace_paused: bool,
     pub recording: bool,
+    /// Primary recorder plus manual extra recorder modules.
+    pub recorders: Vec<RecorderView>,
     /// One-shot text from the commands drained since the last publish;
     /// `None` on routine frame publishes. Status is news, not state: the
     /// frontend surfaces it once and the next publish clears it.
@@ -1744,6 +1784,11 @@ pub struct BusCore {
     pub(crate) buf: Vec<CanFrame>,
     /// ASC recording state: the checkbox intent plus the open file.
     pub(crate) recorder: crate::recorder::Recorder,
+    /// Extra record modules. The primary recorder above stays the one the
+    /// toolbar and trigger actions drive, so existing trigger semantics do not
+    /// change while manual recorders can run in parallel.
+    pub(crate) extra_recorders: Vec<crate::recorder::Recorder>,
+    pub(crate) recorder_counter: u32,
     /// User rules judged per frame (edges) and per step (aggregate sweeps).
     pub(crate) triggers: Vec<crate::trigger::Trigger>,
     /// Recent trigger edges, capped oldest-out. Runtime only.
@@ -1806,6 +1851,27 @@ pub struct BusCore {
     pub(crate) pre_frames: usize,
     pub(crate) post_frames: u32,
     pub(crate) marker_cap: usize,
+}
+
+impl BusCore {
+    /// Every recorder module, primary first.
+    pub(crate) fn recorders(&self) -> impl Iterator<Item = &crate::recorder::Recorder> {
+        std::iter::once(&self.recorder).chain(self.extra_recorders.iter())
+    }
+
+    /// Every recorder module, primary first.
+    pub(crate) fn recorders_mut(&mut self) -> impl Iterator<Item = &mut crate::recorder::Recorder> {
+        std::iter::once(&mut self.recorder).chain(self.extra_recorders.iter_mut())
+    }
+
+    pub(crate) fn recorder_by_id_mut(&mut self, id: u32) -> Option<&mut crate::recorder::Recorder> {
+        if self.recorder.id == id {
+            return Some(&mut self.recorder);
+        }
+        self.extra_recorders
+            .iter_mut()
+            .find(|recorder| recorder.id == id)
+    }
 }
 
 /// The bus a log channel replays on, given the map and the three cluster

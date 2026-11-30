@@ -94,6 +94,8 @@ impl BusCore {
             measuring: false,
             buf: Vec::new(),
             recorder: crate::recorder::Recorder::new(),
+            extra_recorders: Vec::new(),
+            recorder_counter: 1,
             triggers: Vec::new(),
             trigger_fires: std::collections::VecDeque::new(),
             spec: crate::spec::Spec::default(),
@@ -935,6 +937,53 @@ impl BusCore {
             BusCommand::SetBusCounter(n) => self.bus_counter = n,
             BusCommand::SetRecordPath(path) => self.recorder.record_path = path,
             BusCommand::SetRecordFilter { filter } => self.recorder.filter = filter,
+            BusCommand::AddRecorder { name } => {
+                if self.extra_recorders.len() < 8 {
+                    self.recorder_counter += 1;
+                    let name = if name.trim().is_empty() {
+                        format!("Record {}", self.recorder_counter)
+                    } else {
+                        name.chars().take(80).collect()
+                    };
+                    self.extra_recorders.push(crate::recorder::Recorder::module(
+                        self.recorder_counter,
+                        &name,
+                    ));
+                } else {
+                    *status = "at most 8 recorders".to_string();
+                }
+            }
+            BusCommand::RemoveRecorder { id } => {
+                if id > 1
+                    && let Some(index) = self
+                        .extra_recorders
+                        .iter()
+                        .position(|recorder| recorder.id == id)
+                {
+                    let mut recorder = self.extra_recorders.remove(index);
+                    recorder.close();
+                }
+            }
+            BusCommand::RenameRecorder { id, name } => {
+                let name = name.trim();
+                if !name.is_empty()
+                    && let Some(recorder) = self.recorder_by_id_mut(id)
+                {
+                    recorder.name = name.chars().take(80).collect();
+                }
+            }
+            BusCommand::ToggleRecorder { id } => self.toggle_recorder(id, status),
+            BusCommand::SetRecorderPath { id, path } => {
+                if let Some(recorder) = self.recorder_by_id_mut(id) {
+                    recorder.record_path = path;
+                }
+            }
+            BusCommand::SetRecorderFilter { id, filter, text } => {
+                if let Some(recorder) = self.recorder_by_id_mut(id) {
+                    recorder.filter = filter;
+                    recorder.filter_text = text;
+                }
+            }
             BusCommand::SetTraceLimit { frames } => {
                 self.trace_limit = frames.clamp(1_000, 5_000_000)
             }

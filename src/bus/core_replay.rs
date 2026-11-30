@@ -161,10 +161,10 @@ impl BusCore {
         self.log_fr_ids_file = fr_ids;
         self.remap_log_ids();
         let info = stream.describe();
-        self.recorder.close();
-        // Replay just re-emits an existing log; recording it would only
-        // duplicate the file, so drop the Record state.
-        self.recorder.recording = false;
+        for recorder in self.recorders_mut() {
+            recorder.close();
+            recorder.recording = false;
+        }
         let mut source = crate::source::replay::ReplaySource::new(stream);
         source.set_speed(speed);
         self.source = Box::new(source);

@@ -101,6 +101,11 @@ impl BusCore {
         if self.recorder.recording {
             self.recorder.write_event(&BusEvent::Fr(&row));
         }
+        for recorder in &mut self.extra_recorders {
+            if recorder.recording && recorder.enabled {
+                recorder.write_event(&BusEvent::Fr(&row));
+            }
+        }
         let ix = self.tally_fr_row(&row);
         if let Some(frame_ix) = ix {
             self.track_fr_e2e(&row, frame_ix);

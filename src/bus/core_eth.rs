@@ -251,6 +251,11 @@ impl BusCore {
         if self.recorder.recording {
             self.recorder.write_event(&BusEvent::Eth(&frame));
         }
+        for recorder in &mut self.extra_recorders {
+            if recorder.recording && recorder.enabled {
+                recorder.write_event(&BusEvent::Eth(&frame));
+            }
+        }
         let mut status = String::new();
         if let Some(decode_frame) = self.someip_ip.feed(&frame) {
             if let Some(event) = crate::eth::someip::decode(&decode_frame) {

@@ -202,6 +202,81 @@ fn a_signal_crossing_fires_on_the_crossing_not_the_level() {
 }
 
 #[test]
+fn extra_recorders_write_parallel_filtered_files() {
+    let mut app = quiet_app();
+    let dir = std::env::temp_dir();
+    let first = dir.join("roxy_can_extra_a.asc");
+    let second = dir.join("roxy_can_extra_b.asc");
+    app.send(crate::bus::BusCommand::AddRecorder {
+        name: "CAN 100".to_string(),
+    });
+    app.send(crate::bus::BusCommand::SetRecorderPath {
+        id: 2,
+        path: first.to_string_lossy().into_owned(),
+    });
+    app.send(crate::bus::BusCommand::SetRecorderFilter {
+        id: 2,
+        filter: crate::recorder::RecordFilter {
+            can: vec![(Some(0), 0x100, false)],
+            fr: Vec::new(),
+        },
+        text: "100".to_string(),
+    });
+    app.send(crate::bus::BusCommand::AddRecorder {
+        name: "CAN 200".to_string(),
+    });
+    app.send(crate::bus::BusCommand::SetRecorderPath {
+        id: 3,
+        path: second.to_string_lossy().into_owned(),
+    });
+    app.send(crate::bus::BusCommand::SetRecorderFilter {
+        id: 3,
+        filter: crate::recorder::RecordFilter {
+            can: vec![(Some(1), 0x200, false)],
+            fr: Vec::new(),
+        },
+        text: "200".to_string(),
+    });
+    app.send(crate::bus::BusCommand::ToggleRecorder { id: 2 });
+    app.send(crate::bus::BusCommand::ToggleRecorder { id: 3 });
+    let mut other_channel = rx_frame(11_000, 0x200, 2, FrameFlags::NONE);
+    other_channel.channel = 1;
+    let mut same_id_other_channel = rx_frame(13_000, 0x100, 2, FrameFlags::NONE);
+    same_id_other_channel.channel = 1;
+    receive(
+        &mut app,
+        10_000,
+        vec![
+            rx_frame(10_000, 0x100, 2, FrameFlags::NONE),
+            other_channel,
+            rx_frame(12_000, 0x100, 2, FrameFlags::NONE),
+            same_id_other_channel,
+        ],
+    );
+    app.send(crate::bus::BusCommand::Stop);
+    receive(&mut app, 20_000, Vec::new());
+
+    let a = crate::log::asc::parse_asc(
+        &std::fs::read_to_string(&app.extra_recorders[0].last_record).unwrap(),
+    );
+    let b = crate::log::asc::parse_asc(
+        &std::fs::read_to_string(&app.extra_recorders[1].last_record).unwrap(),
+    );
+    assert_eq!(
+        a.iter().map(|frame| frame.id).collect::<Vec<_>>(),
+        vec![0x100, 0x100],
+        "first recorder sees only 0x100"
+    );
+    assert_eq!(
+        b.iter().map(|frame| frame.id).collect::<Vec<_>>(),
+        vec![0x200],
+        "second recorder sees only 0x200"
+    );
+    std::fs::remove_file(&app.extra_recorders[0].last_record).ok();
+    std::fs::remove_file(&app.extra_recorders[1].last_record).ok();
+}
+
+#[test]
 fn an_id_present_trigger_latches_and_can_stop_a_recording() {
     let mut app = quiet_app();
     let base = std::env::temp_dir().join("roxy_can_trigger_id.asc");

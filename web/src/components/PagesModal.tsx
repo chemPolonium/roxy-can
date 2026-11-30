@@ -10,14 +10,22 @@ import {
 } from "../dockLayout";
 import { ModalHeader } from "./ModalHeader";
 import type { PanelInstanceInfo } from "./DockSlot";
+import type { Recorder } from "../types";
 
 interface Props {
   dock: DockState;
   instances: PanelInstanceInfo[];
+  recorders: Recorder[];
   onPick: (ref: string) => void;
   onNew: (kind: "values" | "state") => void;
   onRename: (kind: "values" | "state", id: number, name: string) => void;
   onDelete: (kind: "values" | "state", id: number) => void;
+  onNewRecorder: () => void;
+  onToggleRecorder: (id: number) => void;
+  onRemoveRecorder: (id: number) => void;
+  onRenameRecorder: (id: number, name: string) => void;
+  onSetRecorderPath: (id: number, path: string) => void;
+  onSetRecorderFilter: (id: number, text: string) => void;
   onClose: () => void;
 }
 
@@ -28,6 +36,7 @@ interface Row {
   name: string;
   count?: number;
   managed: boolean;
+  recorder?: Recorder;
 }
 
 function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
@@ -45,10 +54,17 @@ function slotOf(dock: DockState, row: Row, instances: PanelInstanceInfo[]) {
 export function PagesModal({
   dock,
   instances,
+  recorders,
   onPick,
   onNew,
   onRename,
   onDelete,
+  onNewRecorder,
+  onToggleRecorder,
+  onRemoveRecorder,
+  onRenameRecorder,
+  onSetRecorderPath,
+  onSetRecorderFilter,
   onClose,
 }: Props) {
   const [query, setQuery] = useState("");
@@ -57,6 +73,8 @@ export function PagesModal({
     return first ? panelRef(first.kind, first.id) : "messages";
   });
   const [nameDraft, setNameDraft] = useState("");
+  const [pathDraft, setPathDraft] = useState("");
+  const [filterDraft, setFilterDraft] = useState("");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -105,8 +123,27 @@ export function PagesModal({
         : groupRows;
       if (filtered.length > 0) out.push({ group, rows: filtered });
     }
+    if (recorders.length > 0) {
+      const needle = query.trim().toLowerCase();
+      const rows = recorders
+        .filter(
+          (recorder) =>
+            !needle ||
+            recorder.name.toLowerCase().includes(needle) ||
+            recorder.recordPath.toLowerCase().includes(needle),
+        )
+        .map((recorder) => ({
+          key: `record#${recorder.id}`,
+          kind: "record",
+          id: recorder.id,
+          name: recorder.name,
+          managed: false,
+          recorder,
+        }));
+      if (rows.length > 0) out.push({ group: "Recorders", rows });
+    }
     return out;
-  }, [instances, query]);
+  }, [instances, query, recorders]);
 
   const selectedRef = parsePanelRef(selected);
   const selectedRow =
@@ -123,22 +160,43 @@ export function PagesModal({
           return entry.id === first?.id;
         })
       : undefined;
+  const selectedRecorder = selectedRow?.recorder;
   const managed =
     selectedRef?.kind === "values" || selectedRef?.kind === "state";
   const sameKind = instances.filter((entry) => entry.kind === selectedRef?.kind);
 
   useEffect(() => {
-    setNameDraft(selectedInstance?.name ?? "");
-  }, [selected, selectedInstance?.name]);
+    setNameDraft(selectedInstance?.name ?? selectedRecorder?.name ?? "");
+    setPathDraft(selectedRecorder?.recordPath ?? "");
+    setFilterDraft(selectedRecorder?.filterText ?? "");
+  }, [
+    selected,
+    selectedInstance?.name,
+    selectedRecorder?.name,
+    selectedRecorder?.recordPath,
+    selectedRecorder?.filterText,
+  ]);
 
   const commitName = () => {
-    if (
-      managed &&
-      selectedInstance &&
-      nameDraft.trim() &&
-      nameDraft.trim() !== selectedInstance.name
-    ) {
-      onRename(selectedInstance.kind, selectedInstance.id, nameDraft.trim());
+    const name = nameDraft.trim();
+    if (selectedRecorder && name && name !== selectedRecorder.name) {
+      onRenameRecorder(selectedRecorder.id, name);
+      return;
+    }
+    if (managed && selectedInstance && name && name !== selectedInstance.name) {
+      onRename(selectedInstance.kind, selectedInstance.id, name);
+    }
+  };
+
+  const commitPath = () => {
+    if (selectedRecorder && pathDraft.trim() !== selectedRecorder.recordPath) {
+      onSetRecorderPath(selectedRecorder.id, pathDraft.trim());
+    }
+  };
+
+  const commitFilter = () => {
+    if (selectedRecorder && filterDraft.trim() !== selectedRecorder.filterText) {
+      onSetRecorderFilter(selectedRecorder.id, filterDraft.trim());
     }
   };
 
@@ -175,7 +233,11 @@ export function PagesModal({
               <section key={group.group} class="pages-group">
                 <div class="pages-group-head">{group.group}</div>
                 {group.rows.map((row) => {
-                  const slot = slotOf(dock, row, instances);
+                  const slot = row.recorder
+                    ? row.recorder.recording
+                      ? "Recording"
+                      : "Idle"
+                    : slotOf(dock, row, instances);
                   const active = row.key === selected;
                   return (
                     <button
@@ -184,20 +246,26 @@ export function PagesModal({
                       class={`pages-row ${active ? "on" : ""}`}
                       aria-pressed={active}
                       onClick={() => setSelected(row.key)}
-                      onDblClick={() => onPick(row.key)}
+                      onDblClick={() => {
+                        if (!row.recorder) onPick(row.key);
+                      }}
                     >
                       <span class="pages-type">
-                        {row.managed
-                          ? row.kind === "values"
-                            ? "V"
-                            : "S"
-                          : panelLabel(panelRefKind(row.key)).slice(0, 1)}
+                        {row.recorder
+                          ? "R"
+                          : row.managed
+                            ? row.kind === "values"
+                              ? "V"
+                              : "S"
+                            : panelLabel(panelRefKind(row.key)).slice(0, 1)}
                       </span>
                       <span class="pages-name">{row.name}</span>
                       {typeof row.count === "number" && (
                         <em>{row.count}</em>
                       )}
-                      <span class={`pages-slot ${slot ? "" : "hidden"}`}>
+                      <span
+                        class={`pages-slot ${slot && slot !== "Hidden" ? "" : "hidden"}`}
+                      >
                         {slot || "Hidden"}
                       </span>
                     </button>
@@ -210,7 +278,107 @@ export function PagesModal({
             ))}
           </div>
           <div class="pages-detail">
-            {selectedRow && (
+            {selectedRow && selectedRecorder && (
+              <>
+                <div class="pages-detail-title">
+                  <span class="pages-type pages-type-large">R</span>
+                  <div>
+                    <strong>{selectedRecorder.name}</strong>
+                    <small>
+                      Recorder module
+                      {selectedRecorder.id === 1 ? " · primary" : ""}
+                    </small>
+                  </div>
+                </div>
+                <label class="pages-field">
+                  <span>Name</span>
+                  <input
+                    value={nameDraft}
+                    maxLength={80}
+                    onInput={(event) =>
+                      setNameDraft((event.target as HTMLInputElement).value)
+                    }
+                    onBlur={commitName}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </label>
+                <label class="pages-field">
+                  <span>File</span>
+                  <input
+                    value={pathDraft}
+                    placeholder="Record/name.asc"
+                    spellcheck={false}
+                    onInput={(event) =>
+                      setPathDraft((event.target as HTMLInputElement).value)
+                    }
+                    onBlur={commitPath}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </label>
+                <label class="pages-field">
+                  <span>Only ids / FR slots</span>
+                  <input
+                    value={filterDraft}
+                    placeholder="100, CAN1:3F4x, FR0:13"
+                    spellcheck={false}
+                    onInput={(event) =>
+                      setFilterDraft((event.target as HTMLInputElement).value)
+                    }
+                    onBlur={commitFilter}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        (event.target as HTMLInputElement).blur();
+                      }
+                    }}
+                  />
+                </label>
+                <div class="pages-meta">
+                  <span>
+                    <b>State</b>{" "}
+                    {selectedRecorder.recording ? "Recording" : "Idle"}
+                  </span>
+                  <span>
+                    <b>Last</b>{" "}
+                    {selectedRecorder.lastRecord || "nothing written yet"}
+                  </span>
+                </div>
+                <div class="pages-actions">
+                  <button
+                    type="button"
+                    class="primary"
+                    onClick={() => onToggleRecorder(selectedRecorder.id)}
+                  >
+                    {selectedRecorder.recording ? "Stop" : "Start"}
+                  </button>
+                  {selectedRecorder.id > 1 && (
+                    <button
+                      type="button"
+                      class="danger"
+                      onClick={() => onRemoveRecorder(selectedRecorder.id)}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+                <p class="pages-note">
+                  Each recorder has its own filter and file and can run in
+                  parallel. The toolbar Record button drives the primary
+                  recorder; extra modules are controlled here.
+                </p>
+              </>
+            )}
+            {selectedRow && !selectedRecorder && (
               <>
                 <div class="pages-detail-title">
                   <span class="pages-type pages-type-large">
@@ -309,6 +477,9 @@ export function PagesModal({
           </button>
           <button type="button" class="mini" onClick={() => onNew("state")}>
             + New State
+          </button>
+          <button type="button" class="mini" onClick={onNewRecorder}>
+            + New Recorder
           </button>
           <span class="spacer" />
           <button type="button" onClick={onClose}>

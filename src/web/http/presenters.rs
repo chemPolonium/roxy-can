@@ -222,7 +222,26 @@ fn parse_record_filter(text: &str) -> crate::recorder::RecordFilter {
                     filter.fr.push((bus, slot));
                 }
             }
-            None => filter.can.extend(parse_id_filter(token)),
+            None => {
+                if let Some(rest) = token
+                    .strip_prefix("CAN")
+                    .or_else(|| token.strip_prefix("can"))
+                {
+                    let Some((bus, id)) = rest.split_once(':') else {
+                        continue;
+                    };
+                    let Ok(bus) = bus.trim().parse::<u8>() else {
+                        continue;
+                    };
+                    for (id, ext) in parse_id_filter(id) {
+                        filter.can.push((Some(bus.saturating_sub(1)), id, ext));
+                    }
+                } else {
+                    for (id, ext) in parse_id_filter(token) {
+                        filter.can.push((None, id, ext));
+                    }
+                }
+            }
         }
     }
     filter
@@ -1064,6 +1083,27 @@ enum WebCommand {
         format: u8,
     },
     SetRecordFilter {
+        text: String,
+    },
+    AddRecorder {
+        name: String,
+    },
+    RemoveRecorder {
+        id: u32,
+    },
+    RenameRecorder {
+        id: u32,
+        name: String,
+    },
+    ToggleRecorder {
+        id: u32,
+    },
+    SetRecorderPath {
+        id: u32,
+        path: String,
+    },
+    SetRecorderFilter {
+        id: u32,
         text: String,
     },
     ClearTrace,

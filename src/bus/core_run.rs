@@ -6,7 +6,9 @@ impl BusCore {
     /// Fresh virtual run: new source, blank run state, wall-clock
     /// measuring.
     pub(super) fn start_virtual(&mut self, status: &mut String) {
-        self.recorder.close();
+        for recorder in self.recorders_mut() {
+            recorder.close();
+        }
         self.source = Box::new(crate::source::virtual_source::VirtualSource::new());
         self.mode = Mode::Virtual;
         self.run_mode = Mode::Virtual;
@@ -42,6 +44,14 @@ impl BusCore {
             match self.recorder.open() {
                 Ok(path) => *status = format!("recording to {path}"),
                 Err(e) => *status = format!("record failed: {e}"),
+            }
+        }
+        for recorder in &mut self.extra_recorders {
+            if recorder.recording
+                && recorder.enabled
+                && let Err(e) = recorder.open()
+            {
+                *status = format!("{} record failed: {e}", recorder.name);
             }
         }
     }
@@ -184,7 +194,9 @@ impl BusCore {
         self.measuring = false;
         self.replay_stop_at = None;
         self.source.set_poll_limit(None);
-        self.recorder.close();
+        for recorder in self.recorders_mut() {
+            recorder.close();
+        }
         self.finish_nodes();
         self.nodes_dirty = true;
         *status = "stopped".to_string();
@@ -240,6 +252,33 @@ impl BusCore {
                     }
                     Err(e) => *status = format!("record failed: {e}"),
                 }
+            }
+        }
+    }
+
+    pub(super) fn toggle_recorder(&mut self, id: u32, status: &mut String) {
+        if id == 1 {
+            self.toggle_record(status);
+            return;
+        }
+        let measuring = self.measuring;
+        let Some(recorder) = self.recorder_by_id_mut(id) else {
+            *status = format!("recorder {id} not found");
+            return;
+        };
+        if recorder.recording {
+            recorder.close();
+            recorder.recording = false;
+            *status = format!("{} stopped", recorder.name);
+            return;
+        }
+        recorder.recording = true;
+        if measuring {
+            let opened = recorder.open();
+            recorder.recording = opened.is_ok();
+            match opened {
+                Ok(path) => *status = format!("{} recording to {path}", recorder.name),
+                Err(e) => *status = format!("{} record failed: {e}", recorder.name),
             }
         }
     }
@@ -900,6 +939,13 @@ impl BusCore {
                     }
                 }
             }
+            // Extra recorders have their own filters and intent; the primary
+            // filter above never gates them.
+            for recorder in &mut self.extra_recorders {
+                if recorder.recording && recorder.enabled {
+                    recorder.write_event(&BusEvent::Can(&f));
+                }
+            }
             // Ingest first, then dispatch to nodes: `sig()` in node
             // handlers reads the freshly-updated aggregates.
             self.ingest(f, stride);
@@ -966,13 +1012,17 @@ impl BusCore {
         // decision (128 KiB of objects), so on a slow bench the file would
         // otherwise sit at its 144-byte header for minutes while frames scroll
         // past in Trace.
-        self.recorder.flush();
+        for recorder in self.recorders_mut() {
+            recorder.flush();
+        }
 
         if replay_done {
             self.measuring = false;
             self.replay_stop_at = None;
             self.source.set_poll_limit(None);
-            self.recorder.close();
+            for recorder in self.recorders_mut() {
+                recorder.close();
+            }
             self.finish_nodes();
             self.nodes_dirty = true;
             let dur = self.source.duration().unwrap_or(0) as f64 / 1e6;
