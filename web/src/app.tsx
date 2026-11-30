@@ -171,6 +171,7 @@ import {
   shortSize,
   useUiFps,
   type DockDrag,
+  type GraphicSeriesSelection,
   type ReferenceRun,
   type SavedWorkspace,
   type ShellMode,
@@ -278,6 +279,12 @@ export function App() {
   const [graphicCursors, setGraphicCursors] = useState<
     Record<number, ChartCursor[]>
   >(() => savedView.graphicCursors ?? {});
+  const [graphicSeries, setGraphicSeries] = useState<
+    Record<number, GraphicSeriesSelection>
+  >(() => savedView.graphicSeries ?? {});
+  const [pickerGraphicWindow, setPickerGraphicWindow] = useState(firstGraphicId);
+  const adoptedInitialSeries = useRef(false);
+  const pendingGraphicSubscriptions = useRef(new Set<string>());
   const [writeKind, setWriteKind] = useState("all");
   const [writeQuery, setWriteQuery] = useState("");
   const [shellMode, setShellMode] = useState<ShellMode>(
@@ -482,6 +489,10 @@ export function App() {
       setGraphicInstances([{ id: 1, name: "Graphic 1" }]);
       setGraphicViews({});
       setGraphicCursors({});
+      setGraphicSeries({});
+      setPickerGraphicWindow(1);
+      adoptedInitialSeries.current = false;
+      pendingGraphicSubscriptions.current.clear();
       chartCursorSeq.current = 1;
       return;
     }
@@ -541,6 +552,10 @@ export function App() {
     }
     setGraphicViews(loadedViews);
     setGraphicCursors(view.graphicCursors ?? {});
+    setGraphicSeries(view.graphicSeries ?? {});
+    setPickerGraphicWindow(loadedGraphics[0]?.id ?? 1);
+    adoptedInitialSeries.current = false;
+    pendingGraphicSubscriptions.current.clear();
     const columns = parseTraceColumns(saved.traceColumns);
     if (columns) setTraceColumns(columns);
     setMessageColumns(saved.messageColumns);
@@ -710,6 +725,7 @@ export function App() {
       graphicInstances,
       graphicViews,
       graphicCursors,
+      graphicSeries,
     }),
     [
       shellMode,
@@ -737,6 +753,7 @@ export function App() {
       graphicInstances,
       graphicViews,
       graphicCursors,
+      graphicSeries,
     ],
   );
 
@@ -945,6 +962,7 @@ export function App() {
           graphicInstances,
           graphicViews,
           graphicCursors,
+          graphicSeries,
         }),
       );
     } catch {
@@ -974,6 +992,7 @@ export function App() {
     graphicInstances,
     graphicViews,
     graphicCursors,
+    graphicSeries,
   ]);
 
   useEffect(() => {
@@ -1010,6 +1029,23 @@ export function App() {
         if (next.signalsSeed) {
           series = next.signalsSeed;
           setSignals(series);
+          if (!adoptedInitialSeries.current) {
+            adoptedInitialSeries.current = true;
+            setGraphicSeries((old) =>
+              Object.keys(old).length > 0
+                ? old
+                : {
+                    [firstGraphicId]: {
+                      chart: series
+                        .filter((signal) => !signal.read)
+                        .map((signal) => signal.key),
+                      read: series
+                        .filter((signal) => signal.read)
+                        .map((signal) => signal.key),
+                    },
+                  },
+            );
+          }
         } else if (next.signalsDelta?.length) {
           const byKey = new Map(series.map((entry) => [entry.key, entry]));
           for (const delta of next.signalsDelta) {
@@ -1241,7 +1277,14 @@ export function App() {
     setChartYModes((current) => ({ ...current, [key]: mode }));
   };
 
-  const chartSignalAction = (key: string, action: ChartSignalAction) => {
+  const chartSignalAction = (
+    window: number,
+    key: string,
+    action: ChartSignalAction,
+  ) => {
+    if (action === "remove") {
+      setSeriesKey(window, key, null);
+    }
     if (key.startsWith("derived:")) {
       if (action === "remove") {
         removeDerived(key);
@@ -1259,7 +1302,7 @@ export function App() {
 
   const copyChartSelection = async (target: "values" | "state") => {
     setPickerOpen(false);
-    const keys = chartSeries.map((signal) => signal.key);
+    const keys = chartKeysFor(pickerGraphicWindow);
     if (keys.length === 0) {
       showToast("No plotted signals to copy");
       return;
@@ -1365,9 +1408,10 @@ export function App() {
         showToast("No decoded signals in this frame");
         return;
       }
+      const graphicWindow = activeGraphicWindow();
       const existing = new Set(
         target === "chart"
-          ? chartSeries.map((signal) => signal.key)
+          ? chartKeysFor(graphicWindow)
           : valueRowsFor(activeValuesId).map((row) => row.key),
       );
       const pending = message.signals.filter(
@@ -1395,6 +1439,13 @@ export function App() {
         ),
       );
       setError("");
+      if (target === "chart") {
+        setSeriesKeys(
+          graphicWindow,
+          pending.map((signal) => signal.key),
+          "chart",
+        );
+      }
       announceHidden(target === "chart" ? "signals" : "values");
       showToast(
         `${pending.length} signal(s) added to ${target === "chart" ? "the chart" : "Values"}`,
@@ -1767,8 +1818,10 @@ export function App() {
       : `Roxy CAN${mark}`;
   }, [state?.project, state?.log, state?.dirty, panelDirty]);
 
-  const openPicker = () => {
-    revealPanel("signals");
+  const openPicker = (window?: number) => {
+    const target = window ?? activeGraphicWindow();
+    setPickerGraphicWindow(target);
+    revealPanel(panelRef("signals", target));
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
@@ -1841,6 +1894,10 @@ export function App() {
       setGraphicInstances((old) => [...old, { id, name: `Graphic ${id}` }]);
       setGraphicViews((old) => ({ ...old, [id]: { ...signalView } }));
       setGraphicCursors((old) => ({ ...old, [id]: [] }));
+      setGraphicSeries((old) => ({
+        ...old,
+        [id]: { chart: chartKeysFor(pickerGraphicWindow), read: [] },
+      }));
       revealPanel(panelRef("signals", id));
       return;
     }
@@ -2202,20 +2259,126 @@ export function App() {
     });
   };
 
+  /// The Graphic whose picker/actions are currently in focus. Global entries
+  /// (command palette, Trace context menu) use the visible Graphic or the
+  /// first instance.
+  const activeGraphicWindow = () => {
+    const slots = dock.panels[dock.layout];
+    const focused = parsePanelRef(slots[focusedSlot]);
+    if (focused?.kind === "signals") return focused.window || firstGraphicId;
+    for (const slot of slots) {
+      const ref = parsePanelRef(slot);
+      if (ref?.kind === "signals") return ref.window || firstGraphicId;
+    }
+    return firstGraphicId;
+  };
+
+  const allGraphicKeys = () => {
+    const keys = new Set<string>();
+    for (const selection of Object.values(graphicSeries)) {
+      for (const key of selection.chart) keys.add(key);
+      for (const key of selection.read) keys.add(key);
+    }
+    return keys;
+  };
+
+  /// Keeps the core's session subscription in step with the per-Graphic
+  /// selection. The core owns samples; each Graphic owns which of them it
+  /// plots. A key used by another instance stays subscribed.
+  const ensureGraphicSubscription = (key: string, on: boolean) => {
+    const pending = pendingGraphicSubscriptions.current;
+    if (pending.has(key)) return;
+    let command: Command | null = null;
+    const hit = findCatalogSignal(catalog, key);
+    if (hit) {
+      command = catalogSignalCommand(
+        hit.channel,
+        hit.message,
+        hit.signal,
+        on ? false : null,
+      );
+    } else if (key.startsWith("derived:")) {
+      const id = key.slice("derived:".length);
+      const definition = derivedDefs.find((entry) => entry.id === id);
+      if (definition) {
+        command = on
+          ? {
+              type: "select_derived_signal",
+              id: definition.id,
+              name: definition.name,
+              read: false,
+            }
+          : { type: "unselect_derived_signal", id: definition.id, name: definition.name };
+      }
+    }
+    if (!command) return;
+    pending.add(key);
+    void sendCommand(command)
+      .catch(() => {})
+      .finally(() => pending.delete(key));
+  };
+
+  const setSeriesKeys = (
+    window: number,
+    keys: string[],
+    mode: "chart" | "read" | null,
+  ) => {
+    if (keys.length === 0) return;
+    const removing = new Set(keys);
+    const before = allGraphicKeys();
+    setGraphicSeries((old) => {
+      const current = old[window] ?? { chart: [], read: [] };
+      const chart = current.chart.filter((item) => !removing.has(item));
+      const read = current.read.filter((item) => !removing.has(item));
+      if (mode === "chart") {
+        chart.push(...keys.filter((key) => !chart.includes(key)));
+      } else if (mode === "read") {
+        read.push(...keys.filter((key) => !read.includes(key)));
+      }
+      return { ...old, [window]: { chart, read } };
+    });
+    for (const key of keys) {
+      if (mode !== null) {
+        if (!before.has(key)) ensureGraphicSubscription(key, true);
+        continue;
+      }
+      const otherUses = Object.entries(graphicSeries).some(
+        ([id, selection]) =>
+          Number(id) !== window &&
+          (selection.chart.includes(key) || selection.read.includes(key)),
+      );
+      if (!otherUses) ensureGraphicSubscription(key, false);
+    }
+  };
+
+  const setSeriesKey = (
+    window: number,
+    key: string,
+    mode: "chart" | "read" | null,
+  ) => setSeriesKeys(window, [key], mode);
+
+  // Project files carry the selection; the core only keeps the union of
+  // subscribed samples. Adopt any missing subscriptions when a project loads
+  // so instances beyond the first can plot their own signals.
+  useEffect(() => {
+    if (!workspaceHydrated) return;
+    const live = new Set(signals.map((signal) => signal.key));
+    for (const key of allGraphicKeys()) {
+      if (live.has(key)) continue;
+      ensureGraphicSubscription(key, true);
+    }
+  }, [workspaceHydrated, signals, graphicSeries, catalog, derivedDefs]);
+
   const toggleSignal = (
-    channel: CatalogChannel,
-    message: CatalogMessage,
+    _channel: CatalogChannel,
+    _message: CatalogMessage,
     signal: CatalogSignal,
     selected: boolean,
   ) => {
-    if (!selected) {
-      void run(catalogSignalCommand(channel, message, signal, null));
-      return;
-    }
-    if (readKeys.has(signal.key)) {
+    setSeriesKey(pickerGraphicWindow, signal.key, selected ? "chart" : null);
+    if (selected) {
       setReadSignals((old) => old.filter((spec) => spec.key !== signal.key));
     }
-    void run(catalogSignalCommand(channel, message, signal, false));
   };
 
   const toggleReadSignal = (
@@ -2224,17 +2387,16 @@ export function App() {
     signal: CatalogSignal,
     on: boolean,
   ) => {
+    setSeriesKey(pickerGraphicWindow, signal.key, on ? "read" : null);
     if (on) {
       const spec = catalogSignalSpec(channel, message, signal);
       setReadSignals((old) => [
         ...old.filter((candidate) => candidate.key !== spec.key),
         spec,
       ]);
-      void run(catalogSignalCommand(channel, message, signal, true));
       return;
     }
     setReadSignals((old) => old.filter((spec) => spec.key !== signal.key));
-    void run(catalogSignalCommand(channel, message, signal, null));
   };
 
   type ObserverTarget = "values" | "state";
@@ -2286,26 +2448,24 @@ export function App() {
   };
 
   const toggleDerivedSignal = (definition: DerivedDef, on: boolean) => {
-    setDerivedReads((old) =>
-      old.filter((entry) => entry.id !== definition.id),
+    setSeriesKey(
+      pickerGraphicWindow,
+      `derived:${definition.id}`,
+      on ? "chart" : null,
     );
-    void run(
-      on
-        ? {
-            type: "select_derived_signal",
-            id: definition.id,
-            name: definition.name,
-            read: false,
-          }
-        : {
-            type: "unselect_derived_signal",
-            id: definition.id,
-            name: definition.name,
-          },
-    );
+    if (!on) {
+      setDerivedReads((old) =>
+        old.filter((entry) => entry.id !== definition.id),
+      );
+    }
   };
 
   const toggleDerivedRead = (definition: DerivedDef, on: boolean) => {
+    setSeriesKey(
+      pickerGraphicWindow,
+      `derived:${definition.id}`,
+      on ? "read" : null,
+    );
     setDerivedReads((old) =>
       on
         ? [
@@ -2313,20 +2473,6 @@ export function App() {
             { id: definition.id, name: definition.name },
           ]
         : old.filter((entry) => entry.id !== definition.id),
-    );
-    void run(
-      on
-        ? {
-            type: "select_derived_signal",
-            id: definition.id,
-            name: definition.name,
-            read: true,
-          }
-        : {
-            type: "unselect_derived_signal",
-            id: definition.id,
-            name: definition.name,
-          },
     );
   };
 
@@ -2360,15 +2506,18 @@ export function App() {
     }
   };
 
-  const moveSignal = (key: string, to: number) => {    const from = chartSeries.findIndex((signal) => signal.key === key);
-    const target = clamp(to, 0, chartSeries.length - 1);
+  const moveSignal = (window: number, key: string, to: number) => {
+    const keys = chartKeysFor(window);
+    const from = keys.indexOf(key);
+    const target = clamp(to, 0, keys.length - 1);
     if (from < 0 || from === target) return;
-    const nextChart = [...chartSeries];
-    const [moved] = nextChart.splice(from, 1);
-    nextChart.splice(target, 0, moved);
-    const next = [...nextChart, ...readSeries];
-    signalRef.current = { ...signalRef.current, series: next };
-    setSignals(next);
+    const next = [...keys];
+    const [moved] = next.splice(from, 1);
+    next.splice(target, 0, moved);
+    setGraphicSeries((old) => ({
+      ...old,
+      [window]: { ...(old[window] ?? { chart: [], read: [] }), chart: next },
+    }));
     void run({ type: "move_signal", key, to: target });
   };
 
@@ -2830,10 +2979,23 @@ export function App() {
   const replayDropped = replayMapTotals(
     state?.replayMap ?? { can: [], fr: [], eth: [] },
   ).dropped;
-  const chartSeries = useMemo(
-    () => signals.filter((signal) => !signal.read),
+  const seriesByKey = useMemo(
+    () => new Map(signals.map((signal) => [signal.key, signal])),
     [signals],
   );
+  const seriesForKeys = (keys: string[]): SignalSeries[] => {
+    const out: SignalSeries[] = [];
+    for (const key of keys) {
+      const series = seriesByKey.get(key);
+      if (series) out.push(series);
+    }
+    return out;
+  };
+  const chartKeysFor = (window: number) => graphicSeries[window]?.chart ?? [];
+  const readKeysFor = (window: number) => graphicSeries[window]?.read ?? [];
+  const chartSeriesFor = (window: number) => seriesForKeys(chartKeysFor(window));
+  const readSeriesFor = (window: number) => seriesForKeys(readKeysFor(window));
+  const chartSeries = chartSeriesFor(firstGraphicId);
   const signalRanges = useMemo(() => {
     const ranges: Record<string, { min: number; max: number }> = {};
     for (const channel of catalog?.channels ?? []) {
@@ -2865,10 +3027,6 @@ export function App() {
     }
     return meta;
   }, [catalog]);
-  const readSeries = useMemo(
-    () => signals.filter((signal) => signal.read),
-    [signals],
-  );
   const signalRows = (series: SignalSeries[], window: number) => {
     const needle = signalsQuery.trim().toLowerCase();
     const filter = filterForWindow("signals", window);
@@ -2908,9 +3066,9 @@ export function App() {
     });
   };
   const visibleChartSeriesFor = (window: number) =>
-    signalRows(chartSeries, window);
+    signalRows(chartSeriesFor(window), window);
   const visibleReadSeriesFor = (window: number) =>
-    signalRows(readSeries, window);
+    signalRows(readSeriesFor(window), window);
   const cursorSeriesFor = (window: number) => [
     ...visibleChartSeriesFor(window),
     ...visibleReadSeriesFor(window),
@@ -2927,8 +3085,8 @@ export function App() {
     return Number.isFinite(first) && last > first ? { first, last } : null;
   };
   const cursorSeries = cursorSeriesFor(firstGraphicId);
-  const selectedKeys = new Set(chartSeries.map((signal) => signal.key));
-  const readKeys = new Set(readSeries.map((signal) => signal.key));
+  const selectedKeys = new Set(chartKeysFor(pickerGraphicWindow));
+  const readKeys = new Set(readKeysFor(pickerGraphicWindow));
   // Observer rows already carry the canonical `sig:` key (the same spelling
   // the catalog and commands use), so the pickers check the right box.
   const valuesWindows = state?.values ?? [];
@@ -3076,15 +3234,21 @@ export function App() {
       ? signalView.endS - signalView.windowS / 2
       : chartLatestS;
 
-  const downloadChartCsv = (fromS: number, toS: number) => {
-    const csv = buildAlignedCsv(cursorSeries, fromS, toS);
+  const downloadChartCsvFor = (
+    graphicWindow: number,
+    fromS: number,
+    toS: number,
+  ) => {
+    const csv = buildAlignedCsv(cursorSeriesFor(graphicWindow), fromS, toS);
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
     triggerDownload(
       url,
       `signals-${fromS.toFixed(3)}-${toS.toFixed(3)}.csv`,
     );
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`CSV downloaded · ${chartSeries.length} signals`);
+    showToast(
+      `CSV downloaded · ${chartKeysFor(graphicWindow).length} signals`,
+    );
   };
 
   const openExplorer = () => {
@@ -3094,12 +3258,13 @@ export function App() {
   };
 
   const addExplorerChart = (
-    channel: CatalogChannel,
-    message: CatalogMessage,
+    _channel: CatalogChannel,
+    _message: CatalogMessage,
     signal: CatalogSignal,
   ) => {
-    if (!selectedKeys.has(signal.key)) {
-      toggleSignal(channel, message, signal, true);
+    const window = activeGraphicWindow();
+    if (!chartKeysFor(window).includes(signal.key)) {
+      setSeriesKey(window, signal.key, "chart");
     }
     announceHidden("signals");
   };
@@ -3533,7 +3698,7 @@ export function App() {
     catalog,
     catalogLoading,
     catalogError,
-    selectedKeys,
+    activeChartKeys: new Set(chartKeysFor(activeGraphicWindow())),
     valueKeys,
     addExplorerChart,
     addExplorerValues,
@@ -3552,10 +3717,10 @@ export function App() {
     latest,
     signalsQuery,
     signalsFilter,
-    chartSeries,
+    chartSeriesFor,
     setSignalsQuery,
     setSignalsFilter,
-    readSeries,
+    readSeriesFor,
     signalOverlay,
     setSignalOverlay,
     setReferenceOpen,
@@ -3569,7 +3734,7 @@ export function App() {
     chartYModes,
     setSignalYMode,
     signalRanges,
-    downloadChartCsv,
+    downloadChartCsvFor,
     exportRange,
     setExportKind,
     setExportOpen,
@@ -5038,15 +5203,14 @@ export function App() {
           read={readKeys}
           kinds={["can", "fr", "eth"]}
           onToggle={toggleSignal}
-          onToggleMany={async (channel, message, signals, on) => {
-            const ok = await applySignalBatch(signals, (signal) =>
-              catalogSignalCommand(channel, message, signal, on ? false : null),
+          onToggleMany={async (_channel, _message, signals, on) => {
+            setSeriesKeys(
+              pickerGraphicWindow,
+              signals.map((signal) => signal.key),
+              on ? "chart" : null,
             );
-            if (!ok) return;
             const keys = new Set(signals.map((signal) => signal.key));
-            setReadSignals((old) =>
-              old.filter((spec) => !keys.has(spec.key)),
-            );
+            setReadSignals((old) => old.filter((spec) => !keys.has(spec.key)));
             if (on) announceHidden("signals");
           }}
           chartBatchLimit={8}
@@ -5349,7 +5513,24 @@ export function App() {
                 setChartCursors(graphicCursors[heir] ?? chartCursors);
               }
               delete chartExportRefs.current[id];
+              const removed = graphicSeries[id];
               setGraphicInstances(remaining);
+              setGraphicSeries((old) => {
+                const next = { ...old };
+                delete next[id];
+                return next;
+              });
+              if (removed) {
+                for (const key of [...removed.chart, ...removed.read]) {
+                  const usedElsewhere = Object.entries(graphicSeries).some(
+                    ([entryId, selection]) =>
+                      Number(entryId) !== id &&
+                      (selection.chart.includes(key) ||
+                        selection.read.includes(key)),
+                  );
+                  if (!usedElsewhere) ensureGraphicSubscription(key, false);
+                }
+              }
               setGraphicViews((old) => {
                 const next = { ...old };
                 delete next[id];

@@ -16,7 +16,8 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   当前在哪个槽位。**Values / State / Trace / Messages / Graphic** 可以有多实例，菜单的
   **Instances** 区列出每个实例，**New …** 新建并放到当前槽位。Trace/Messages 实例共用全局
   行数据、搜索、高级 filter 和列宽，但各自的 Input filter 与 Disconnect 独立；Graphic 实例
-  共用信号集合，但各自保存时间窗口、游标、Input filter 与 Disconnect 状态。
+  各自保存信号选择、时间窗口、游标、Input filter 与 Disconnect 状态。Input filter 只决定哪些
+  数据能进入该实例，Plot / Read 的信号表由 Graphic 自己维护。
 - **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开。左侧按 Live / Stream / Analysis 分组列出
   所有实例和单例页面，显示信号数、所在槽位或 Hidden；右侧可改名、删除（至少保留一个
   同类型实例）或 **Show in focused slot**。隐藏只是不在槽位里，实例、信号与工程配置都保留；

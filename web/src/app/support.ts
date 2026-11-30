@@ -64,6 +64,13 @@ interface ViewFilters {
   stats: FilterGroup;
 }
 
+export interface GraphicSeriesSelection {
+  /// Signal keys drawn as lanes, in lane order.
+  chart: string[];
+  /// Signal keys read at cursors without a lane.
+  read: string[];
+}
+
 export interface SavedView {
   shellMode: ShellMode;
   dock: DockState;
@@ -87,6 +94,9 @@ export interface SavedView {
   /// keeps using the top-level `signalView` / `cursors`.
   graphicViews?: Record<number, SignalView>;
   graphicCursors?: Record<number, ChartCursor[]>;
+  /// Per-instance signal selection: the filter decides what may arrive,
+  /// this list decides what a Graphic actually plots or reads.
+  graphicSeries?: Record<number, GraphicSeriesSelection>;
 }
 
 export interface SavedWorkspace extends Partial<SavedView>, LegacyView {
@@ -251,6 +261,45 @@ export function normalizeView(
       graphicViews[id] = { windowS, endS };
     }
   }
+  const parseSeriesKeys = (value: unknown): string[] => {
+    if (!Array.isArray(value)) return [];
+    const keys: string[] = [];
+    const seen = new Set<string>();
+    for (const key of value.slice(0, 64)) {
+      if (
+        typeof key !== "string" ||
+        !key ||
+        key.length > 200 ||
+        seen.has(key)
+      ) {
+        continue;
+      }
+      seen.add(key);
+      keys.push(key);
+    }
+    return keys;
+  };
+  const graphicSeries: Record<number, GraphicSeriesSelection> = {};
+  if (raw.graphicSeries && typeof raw.graphicSeries === "object") {
+    for (const [key, value] of Object.entries(
+      raw.graphicSeries as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const source =
+        value && typeof value === "object"
+          ? (value as Record<string, unknown>)
+          : {};
+      const chart = parseSeriesKeys(source.chart);
+      const chartSet = new Set(chart);
+      const read = parseSeriesKeys(source.read).filter(
+        (item) => !chartSet.has(item),
+      );
+      if (chart.length > 0 || read.length > 0) {
+        graphicSeries[id] = { chart, read };
+      }
+    }
+  }
   const graphicCursors: Record<number, ChartCursor[]> = {};
   if (raw.graphicCursors && typeof raw.graphicCursors === "object") {
     for (const [key, value] of Object.entries(
@@ -295,6 +344,7 @@ export function normalizeView(
     ...(graphicInstances.length > 0 ? { graphicInstances } : {}),
     ...(Object.keys(graphicViews).length > 0 ? { graphicViews } : {}),
     ...(Object.keys(graphicCursors).length > 0 ? { graphicCursors } : {}),
+    ...(Object.keys(graphicSeries).length > 0 ? { graphicSeries } : {}),
   };
 }
 

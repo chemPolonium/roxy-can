@@ -74,6 +74,39 @@ describe("graphic instances in a saved view", () => {
   });
 });
 
+describe("per-Graphic signal selection", () => {
+  it("keeps each instance's chart and read keys separate and disjoint", () => {
+    const view = normalizeView({
+      graphicSeries: {
+        "1": {
+          chart: ["sig:can:0:100:false:Speed", "sig:can:0:100:false:Speed"],
+          read: ["derived:d1", "sig:can:0:100:false:Speed"],
+        },
+        "2": { chart: ["sig:eth:0:Frame:Value"], read: [] },
+        "0": { chart: ["sig:can:0:1:false:Bad"], read: [] },
+      },
+    });
+    expect(view.graphicSeries).toEqual({
+      1: {
+        chart: ["sig:can:0:100:false:Speed"],
+        read: ["derived:d1"],
+      },
+      2: { chart: ["sig:eth:0:Frame:Value"], read: [] },
+    });
+  });
+
+  it("drops malformed entries instead of trusting them", () => {
+    const view = normalizeView({
+      graphicSeries: {
+        "3": { chart: "not-an-array", read: [1, null, "", "derived:d2"] },
+      },
+    } as unknown as Parameters<typeof normalizeView>[0]);
+    expect(view.graphicSeries).toEqual({
+      3: { chart: [], read: ["derived:d2"] },
+    });
+  });
+});
+
 describe("panel header counts", () => {
   it("uses one noun form for zero, one and many", () => {
     expect(panelMeta("message", 0)).toBe("0 messages");
