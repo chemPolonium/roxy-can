@@ -57,17 +57,25 @@ import {
   SlotHeader,
   SlotMaximizeButton,
   SlotMenu,
+  type PanelInstanceInfo,
 } from "../components/DockSlot";
 import { UiIcon } from "../components/icons";
 import {
   assignPanel,
   moveSlot,
   panelsFor,
+  panelRefKind,
+  parsePanelRef,
   type DockState,
   type PanelId,
 } from "../dockLayout";
 import { TRACE_FILTER_SPECS } from "../traceFilter";
-import type { StateRow, ValueRow } from "../types";
+import type {
+  StateRow,
+  StateWindow as StateWindowInfo,
+  ValueRow,
+  ValuesWindow as ValueWindowInfo,
+} from "../types";
 import {
   type Theme,
 } from "../theme";
@@ -192,23 +200,30 @@ export interface PanelRenderContext {
   setExportOpen: (value: StateUpdater<boolean>) => void;
   valuesQuery: string;
   valuesFilter: FilterRule | FilterGroup;
-  valueRows: ValueRow[];
-  visibleValueRows: ValueRow[];
-  valuesColumns: number;
+  valuesWindows: ValueWindowInfo[];
+  firstValuesId: number;
+  valueRowsFor: (window: number) => ValueRow[];
+  visibleValueRowsFor: (window: number) => ValueRow[];
+  valuesColumnsFor: (window: number) => number;
   setValuesQuery: (value: StateUpdater<string>) => void;
   setValuesFilter: (value: StateUpdater<FilterNode>) => void;
-  openValuesPicker: () => void;
-  setValueStyle: (value: StateUpdater<ValueRow | null>) => void;
+  openValuesPicker: (window?: number) => void;
+  setValueStyle: (
+    value: StateUpdater<{ window: number; row: ValueRow } | null>,
+  ) => void;
   removeDerived: (key?: string | undefined) => void;
   stateQuery: string;
   stateFilter: FilterRule | FilterGroup;
-  stateRows: StateRow[];
-  visibleStateRows: StateRow[];
+  stateWindows: StateWindowInfo[];
+  firstStateId: number;
+  stateRowsFor: (window: number) => StateRow[];
+  visibleStateRowsFor: (window: number) => StateRow[];
+  stateWindowSFor: (window: number) => number;
   setStateQuery: (value: StateUpdater<string>) => void;
   setStateFilter: (value: StateUpdater<FilterNode>) => void;
-  openStatePicker: () => void;
-  stateRowRule: (row: StateRow) => void;
-  stateRowRemove: (row: StateRow) => void;
+  openStatePicker: (window?: number) => void;
+  stateRowRule: (window: number, row: StateRow) => void;
+  stateRowRemove: (window: number, row: StateRow) => void;
   lowerStats: StatsRow[];
   panelQuery: string;
   statsFilter: FilterRule | FilterGroup;
@@ -222,8 +237,10 @@ export interface PanelRenderContext {
   writeQuery: string;
   setWriteQuery: (value: StateUpdater<string>) => void;
   revealPanel: (panel: PanelId, preferredSlot?: number) => void;
+  panelInstances: PanelInstanceInfo[];
+  onNewPanel: (kind: "values" | "state") => void;
   setFocusedSlot: (value: StateUpdater<number>) => void;
-  dropCatalogSignal: (event: DragEvent, target: PanelId) => void;
+  dropCatalogSignal: (event: DragEvent, target: string) => void;
   setDockDrag: (value: StateUpdater<DockDrag>) => void;
   sideRef: { current: HTMLDivElement | null; };
   setShellMode: (value: StateUpdater<ShellMode>) => void;
@@ -339,9 +356,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setExportOpen,
     valuesQuery,
     valuesFilter,
-    valueRows,
-    visibleValueRows,
-    valuesColumns,
+    valuesWindows,
+    firstValuesId,
+    valueRowsFor,
+    visibleValueRowsFor,
+    valuesColumnsFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -349,8 +368,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     removeDerived,
     stateQuery,
     stateFilter,
-    stateRows,
-    visibleStateRows,
+    stateWindows,
+    firstStateId,
+    stateRowsFor,
+    visibleStateRowsFor,
+    stateWindowSFor,
     setStateQuery,
     setStateFilter,
     openStatePicker,
@@ -369,6 +391,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     writeQuery,
     setWriteQuery,
     revealPanel,
+    panelInstances,
+    onNewPanel,
     setFocusedSlot,
     dropCatalogSignal,
     setDockDrag,
@@ -398,7 +422,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       />
     );
 
-  const slotPick = (slot: number, panel: PanelId) => {
+  const slotPick = (slot: number, panel: string) => {
     setDock((old) => assignPanel(old, slot, panel));
   };
 
@@ -411,7 +435,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setMaximizedSlot((old) => (old === slot ? null : slot));
   };
 
-  const slotMenu = (slot: number, panel: PanelId) => (
+  const slotMenu = (slot: number, panel: string) => (
     <SlotMenu
       dock={dock}
       slot={slot}
@@ -432,7 +456,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
 
   const slotHeader = (
     slot: number,
-    panel: PanelId,
+    panel: string,
     props: {
       leading?: ComponentChildren;
       meta?: ComponentChildren;
@@ -443,6 +467,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       dock={dock}
       slot={slot}
       panel={panel}
+      instances={panelInstances}
+      onNew={onNewPanel}
       onPick={(next) => slotPick(slot, next)}
       onMove={(to) => slotMove(slot, to)}
       onMaximize={() => toggleSlotMaximize(slot)}
@@ -909,12 +935,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       </>
     );
   };
-  const renderValuesPanel = (slot: number) => (
+  const renderValuesPanel = (slot: number, window: number) => (
     <>
       {slotHeader(slot, "values", {
         meta:
           valuesQuery.trim() || filterActive(valuesFilter)
-            ? panelMeta("row", visibleValueRows.length, valueRows.length)
+            ? panelMeta(
+                "row",
+                visibleValueRowsFor(window).length,
+                valueRowsFor(window).length,
+              )
             : undefined,
         actions: (
           <>
@@ -944,7 +974,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                     onClick={() => {
                       void run({
                         type: "set_values_layout",
-                        window: 0,
+                        window,
                         layout: "tile",
                       });
                       close();
@@ -957,7 +987,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                     onClick={() => {
                       void run({
                         type: "set_values_layout",
-                        window: 0,
+                        window,
                         layout: "row",
                       });
                       close();
@@ -972,7 +1002,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               type="button"
               class="mini"
               title={
-                valuesColumns >= 2
+                valuesColumnsFor(window) >= 2
                   ? "Switch tiles to one column"
                   : "Switch tiles to two columns"
               }
@@ -980,46 +1010,46 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               onClick={() =>
                 void run({
                   type: "set_values_columns",
-                  window: 0,
-                  columns: valuesColumns >= 2 ? 1 : 2,
+                  window,
+                  columns: valuesColumnsFor(window) >= 2 ? 1 : 2,
                 })
               }
             >
-              {valuesColumns >= 2 ? "2 col" : "1 col"}
+              {valuesColumnsFor(window) >= 2 ? "2 col" : "1 col"}
             </button>
             <button
               type="button"
               class="mini icon-btn"
               title="Choose the signals to watch"
               aria-label="Add signals"
-              onClick={() => void openValuesPicker()}
+              onClick={() => void openValuesPicker(window)}
             >
               <UiIcon name="plus-signal" />
             </button>
             <ArmedClearButton
-              disabled={valueRows.length === 0}
+              disabled={valueRowsFor(window).length === 0}
               title="Clear watched signals"
               confirmTitle="Click again to clear all watched signals"
               label="Clear watched signals"
               confirmLabel="Confirm clear watched signals"
-              onClear={() => void run({ type: "clear_values", window: 0 })}
+              onClear={() => void run({ type: "clear_values", window })}
             />
           </>
         ),
       })}
       <ValuesPanel
-        rows={visibleValueRows}
+        rows={visibleValueRowsFor(window)}
         filtered={valuesQuery.trim() !== "" || filterActive(valuesFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
-        columns={valuesColumns}
+        columns={valuesColumnsFor(window)}
         theme={theme}
         onMoveRow={(key, to) =>
-          void run({ type: "move_value_row", window: 0, key, to })
+          void run({ type: "move_value_row", window, key, to })
         }
         onVisible={(row, visible) =>
           void run({
             type: "set_value_visible",
-            window: 0,
+            window,
             kind: row.kind,
             ch: row.ch,
             id: row.id,
@@ -1029,11 +1059,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             visible,
           })
         }
-        onConfigure={setValueStyle}
+        onConfigure={(row) => setValueStyle({ window, row })}
         onLayout={(row, layout) =>
           void run({
             type: "configure_value",
-            window: 0,
+            window,
             key: row.key,
             layout,
           })
@@ -1041,7 +1071,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onBar={(row, bar) =>
           void run({
             type: "configure_value",
-            window: 0,
+            window,
             key: row.key,
             bar,
           })
@@ -1051,7 +1081,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             ? removeDerived(row.frame)
             : void run({
                 type: "remove_value",
-                window: 0,
+                window,
                 kind: row.kind,
                 ch: row.ch,
                 id: row.id,
@@ -1064,12 +1094,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     </>
   );
 
-  const renderStatePanel = (slot: number) => (
+  const renderStatePanel = (slot: number, window: number) => (
     <>
       {slotHeader(slot, "state", {
         meta:
           stateQuery.trim() || filterActive(stateFilter)
-            ? panelMeta("row", visibleStateRows.length, stateRows.length)
+            ? panelMeta(
+                "row",
+                visibleStateRowsFor(window).length,
+                stateRowsFor(window).length,
+              )
             : undefined,
         actions: (
           <>
@@ -1090,30 +1124,32 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               class="mini icon-btn"
               title="Choose the signals to show as bands"
               aria-label="Add signals"
-              onClick={() => void openStatePicker()}
+              onClick={() => void openStatePicker(window)}
             >
               <UiIcon name="plus-signal" />
             </button>
             <ArmedClearButton
-              disabled={!(state?.stateRows.length ?? 0)}
+              disabled={stateRowsFor(window).length === 0}
               title="Clear state bands"
               confirmTitle="Click again to clear all state bands"
               label="Clear state bands"
               confirmLabel="Confirm clear state bands"
-              onClear={() => void run({ type: "clear_state" })}
+              onClear={() => void run({ type: "clear_state", window })}
             />
           </>
         ),
       })}
       <StatePanel
-        rows={visibleStateRows}
+        rows={visibleStateRowsFor(window)}
         filtered={stateQuery.trim() !== "" || filterActive(stateFilter)}
         empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
-        windowS={state?.stateWindowS ?? 20}
+        windowS={stateWindowSFor(window)}
         theme={theme}
-        onWindow={(seconds) => void run({ type: "set_state_window", seconds })}
-        onRule={stateRowRule}
-        onRemove={stateRowRemove}
+        onWindow={(seconds) =>
+          void run({ type: "set_state_window", window, seconds })
+        }
+        onRule={(row) => stateRowRule(window, row)}
+        onRemove={(row) => stateRowRemove(window, row)}
       />
     </>
   );
@@ -1269,8 +1305,18 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     </>
   );
 
-  const renderDockPanel = (panel: PanelId, slot: number) => {
-    switch (panel) {
+  const renderDockPanel = (panel: string, slot: number) => {
+    const ref = parsePanelRef(panel);
+    const kind = ref?.kind ?? panelRefKind(panel);
+    const valuesWindow =
+      ref?.window && valuesWindows.some((entry) => entry.id === ref.window)
+        ? ref.window
+        : firstValuesId;
+    const stateWindow =
+      ref?.window && stateWindows.some((entry) => entry.id === ref.window)
+        ? ref.window
+        : firstStateId;
+    switch (kind) {
       case "trace":
         return renderTracePanel(slot);
       case "messages":
@@ -1280,9 +1326,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       case "signals":
         return renderSignalsPanel(slot);
       case "values":
-        return renderValuesPanel(slot);
+        return renderValuesPanel(slot, valuesWindow);
       case "state":
-        return renderStatePanel(slot);
+        return renderStatePanel(slot, stateWindow);
       case "statistics":
         return renderStatisticsPanel(slot);
       case "bus":
@@ -1300,7 +1346,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
 
   const renderSlot = (slot: number, style?: JSX.CSSProperties) => {
     const panel = panelsFor(dock)[slot] ?? "messages";
-    const acceptsDrop = panel === "signals" || panel === "values";
+    const kind = panelRefKind(panel);
+    const acceptsDrop = kind === "signals" || kind === "values";
     return (
       <DockSlotSurface
         panel={panel}
@@ -1322,7 +1369,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             : undefined
         }
         onDrop={
-          acceptsDrop ? (event) => dropCatalogSignal(event, panel) : undefined
+          acceptsDrop ? (event) => dropCatalogSignal(event, kind) : undefined
         }
       >
         {renderDockPanel(panel, slot)}

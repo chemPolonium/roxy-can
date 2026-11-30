@@ -634,6 +634,8 @@ impl YMode {
 }
 
 pub struct GraphicsWindow {
+    /// Stable instance id; survives saves and slot assignments.
+    pub id: u32,
     pub name: String,
     pub signals: Vec<GfxSignal>,
     pub time_window_s: f64,
@@ -741,6 +743,8 @@ impl Default for ValueRow {
 }
 
 pub struct ValuesWindow {
+    /// Stable instance id; survives saves and slot assignments.
+    pub id: u32,
     pub name: String,
     pub rows: Vec<ValueRow>,
     pub columns: u8,
@@ -795,6 +799,8 @@ impl StateRule {
 /// the shared list, and persistence treat all three alike (the value-axis
 /// policy is dead weight here but harmless).
 pub struct StateWin {
+    /// Stable instance id; survives saves and slot assignments.
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     pub signals: Vec<GfxSignal>,
@@ -824,6 +830,7 @@ pub struct StateWin {
 impl Default for StateWin {
     fn default() -> Self {
         Self {
+            id: 0,
             name: String::new(),
             opened: false,
             signals: Vec::new(),

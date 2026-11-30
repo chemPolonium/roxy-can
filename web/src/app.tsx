@@ -59,6 +59,7 @@ import { ExportModal } from "./components/ExportModal";
 import { fileBrowserOpen, useFileBrowser } from "./components/FileBrowser";
 import { GeneratorModal } from "./components/GeneratorModal";
 import { HelpModal } from "./components/HelpModal";
+import { PagesModal } from "./components/PagesModal";
 import { TriggersModal } from "./components/TriggersModal";
 import { ValueRowModal } from "./components/ValueRowModal";
 import { PagePanel } from "./components/PagePanel";
@@ -91,6 +92,9 @@ import {
   layoutInfo,
   panelsFor,
   panelLabel,
+  panelRef,
+  panelRefKind,
+  parsePanelRef,
   resetLayoutPanels,
   setLayout,
   setRatio,
@@ -273,14 +277,24 @@ export function App() {
   const [recordFormat, setRecordFormat] = useState(0);
   const [recordFilter, setRecordFilter] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [pagesOpen, setPagesOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [valuesPickerOpen, setValuesPickerOpen] = useState(false);
-  const [statePickerOpen, setStatePickerOpen] = useState(false);
+  const [valuesPicker, setValuesPicker] = useState<number | null>(null);
+  const [statePicker, setStatePicker] = useState<number | null>(null);
+  const [pendingNewPanel, setPendingNewPanel] = useState<
+    "values" | "state" | null
+  >(null);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportKind, setExportKind] = useState("trace");
-  const [stateRule, setStateRule] = useState<StateRow | null>(null);
-  const [valueStyle, setValueStyle] = useState<ValueRow | null>(null);
+  const [stateRule, setStateRule] = useState<{
+    window: number;
+    row: StateRow;
+  } | null>(null);
+  const [valueStyle, setValueStyle] = useState<{
+    window: number;
+    row: ValueRow;
+  } | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState("");
@@ -1002,22 +1016,23 @@ export function App() {
     saveDerived(derivedDefs.filter((definition) => definition.id !== id));
   };
 
-  const stateRowRule = (row: StateRow) => {
+  const stateRowRule = (window: number, row: StateRow) => {
     if (row.kind === "derived") {
       const def = derivedDefs.find((definition) => definition.id === row.frame);
       if (def) setDerivedRule(def);
       return;
     }
-    setStateRule(row);
+    setStateRule({ window, row });
   };
 
-  const stateRowRemove = (row: StateRow) => {
+  const stateRowRemove = (window: number, row: StateRow) => {
     if (row.kind === "derived") {
       removeDerived(row.frame);
       return;
     }
     void run({
       type: "remove_state",
+      window,
       kind: row.kind,
       ch: row.ch,
       id: row.id,
@@ -1095,10 +1110,12 @@ export function App() {
     message: CatalogMessage,
     name: string,
     target: "chart" | "values",
+    window = 0,
   ): Command => {
     if (target === "values") {
       return {
         type: "add_value",
+        window,
         kind: frame.kind,
         ch: frame.bus,
         id: frame.id,
@@ -1156,7 +1173,7 @@ export function App() {
       const existing = new Set(
         target === "chart"
           ? chartSeries.map((signal) => signal.key)
-          : (state?.values?.[0]?.rows ?? []).map((row) => row.key),
+          : valueRowsFor(activeValuesId).map((row) => row.key),
       );
       const pending = message.signals.filter(
         (signal) => !existing.has(signal.key),
@@ -1171,7 +1188,15 @@ export function App() {
       }
       await Promise.all(
         pending.map((signal) =>
-          sendCommand(signalCommand(frame, message, signal.name, target)),
+          sendCommand(
+            signalCommand(
+              frame,
+              message,
+              signal.name,
+              target,
+              target === "values" ? activeValuesId : 0,
+            ),
+          ),
         ),
       );
       setError("");
@@ -1262,7 +1287,7 @@ export function App() {
     showToast("Layout: " + layoutInfo(layout).label);
   };
 
-  const revealPanel = (panel: PanelId, preferredSlot = focusedSlot) => {
+  const revealPanel = (panel: string, preferredSlot = focusedSlot) => {
     setShellMode("standard");
     const slot = Math.max(
       0,
@@ -1274,7 +1299,7 @@ export function App() {
   };
 
   const announceHidden = (panel: PanelId) => {
-    if (!panelsFor(dock).includes(panel)) {
+    if (!panelsFor(dock).some((ref) => panelRefKind(ref) === panel)) {
       showToast(
         `${panelLabel(panel)} is not on screen; use a page header menu to show it`,
       );
@@ -1555,8 +1580,8 @@ export function App() {
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
-    setValuesPickerOpen(false);
-    setStatePickerOpen(false);
+    setValuesPicker(null);
+    setStatePicker(null);
     setPickerOpen(true);
     void loadCatalog();
   };
@@ -1566,8 +1591,8 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setValuesPickerOpen(false);
-    setStatePickerOpen(false);
+    setValuesPicker(null);
+    setStatePicker(null);
     setTriggersOpen(false);
     setSysvarsOpen(false);
     setGeneratorOpen(true);
@@ -1579,8 +1604,8 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setValuesPickerOpen(false);
-    setStatePickerOpen(false);
+    setValuesPicker(null);
+    setStatePicker(null);
     setGeneratorOpen(false);
     setSysvarsOpen(false);
     setTriggersOpen(true);
@@ -1592,25 +1617,32 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setValuesPickerOpen(false);
-    setStatePickerOpen(false);
+    setValuesPicker(null);
+    setStatePicker(null);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setVariablesTab(tab);
     setSysvarsOpen(true);
   };
 
-  const openValuesPicker = () => {
+  const openValuesPicker = (window?: number) => {
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setStatePickerOpen(false);
+    setStatePicker(null);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
-    setValuesPickerOpen(true);
+    setValuesPicker(window && window > 0 ? window : 0);
     void loadCatalog();
+  };
+
+  const onNewPanel = (kind: "values" | "state") => {
+    setPendingNewPanel(kind);
+    void run({
+      type: kind === "values" ? "add_values_window" : "add_state_window",
+    });
   };
 
   const openExport = (kind: string) => {
@@ -1738,16 +1770,16 @@ export function App() {
     focusedSlot,
   ]);
 
-  const openStatePicker = () => {
+  const openStatePicker = (window?: number) => {
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setValuesPickerOpen(false);
+    setValuesPicker(null);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
-    setStatePickerOpen(true);
+    setStatePicker(window && window > 0 ? window : 0);
     void loadCatalog();
   };
 
@@ -1756,15 +1788,21 @@ export function App() {
     setScriptsOpen(false);
     setBusesOpen(false);
     setPickerOpen(false);
-    setValuesPickerOpen(false);
-    setStatePickerOpen(false);
+    setValuesPicker(null);
+    setStatePicker(null);
     setGeneratorOpen(false);
     setTriggersOpen(false);
     setSysvarsOpen(false);
     setExportOpen(false);
     setHelpOpen(false);
+    setPagesOpen(false);
     setStateRule(null);
     setValueStyle(null);
+  };
+
+  const openPages = () => {
+    closeDialogs();
+    setPagesOpen(true);
   };
 
   const openBuses = () => {
@@ -1863,6 +1901,7 @@ export function App() {
     signal: CatalogSignal,
     target: ObserverTarget,
     on: boolean,
+    window = 0,
   ): Command => ({
     type: (target === "values"
       ? on
@@ -1871,6 +1910,7 @@ export function App() {
       : on
         ? "add_state"
         : "remove_state") as "add_value" | "remove_value" | "add_state" | "remove_state",
+    window,
     kind: channel.kind,
     ch: channel.index,
     id: message.id,
@@ -1950,8 +1990,10 @@ export function App() {
     target: "values" | "state",
     definition: DerivedDef,
     on: boolean,
+    window = 0,
   ) => {
     const common = {
+      window,
       kind: "derived",
       ch: 0,
       id: 0,
@@ -2497,39 +2539,69 @@ export function App() {
   const readKeys = new Set(readSeries.map((signal) => signal.key));
   // Observer rows already carry the canonical `sig:` key (the same spelling
   // the catalog and commands use), so the pickers check the right box.
-  const valuesWindow = state?.values?.[0];
-  const valueRows = valuesWindow?.rows ?? [];
-  const valueKeys = new Set(valueRows.map((row) => row.key));
-  const exportRange = useMemo(() => {
-    const labels = cursorLabels(chartCursors);
-    const a = chartCursors[labels.indexOf("A")];
-    const b = chartCursors[labels.indexOf("B")];
-    if (!a || !b) return null;
-    const fromUs = Math.round(Math.min(a.t, b.t) * 1e6);
-    const toUs = Math.round(Math.max(a.t, b.t) * 1e6);
-    return fromUs >= 0 && toUs > 0 && fromUs < toUs
-      ? { fromUs, toUs }
-      : null;
-  }, [chartCursors]);
-  const stateKeys = new Set((state?.stateRows ?? []).map((row) => row.key));
-  // Derived channels are ordinary core subscriptions now, so the chart
-  // series and every observer row include them without synthesis here.
-  const chartLatestS = useMemo(
-    () =>
-      signals.reduce((latest, signal) => {
-        const point = signal.points[signal.points.length - 1];
-        return point ? Math.max(latest, point[0]) : latest;
-      }, 0),
-    [signals],
-  );
-  const visibleValueRows = useMemo(
-    () => filterSignalRows(valueRows, valuesQuery, valuesFilter),
-    [valueRows, valuesQuery, valuesFilter],
-  );
-  const stateRows = state?.stateRows ?? [];
-  const visibleStateRows = useMemo(() => {
+  const valuesWindows = state?.values ?? [];
+  const stateWindows = state?.states ?? [];
+  const firstValuesId = valuesWindows[0]?.id ?? 0;
+  const firstStateId = stateWindows[0]?.id ?? 0;
+  const panelInstances = [
+    ...valuesWindows.map((window) => ({
+      kind: "values" as const,
+      id: window.id,
+      name: window.name,
+      count: window.rows.length,
+    })),
+    ...stateWindows.map((window) => ({
+      kind: "state" as const,
+      id: window.id,
+      name: window.name,
+      count: window.rows.length,
+    })),
+  ];
+  useEffect(() => {
+    if (!pendingNewPanel) return;
+    const list = pendingNewPanel === "values" ? valuesWindows : stateWindows;
+    if (list.length === 0) return;
+    const latest = list[list.length - 1];
+    revealPanel(
+      panelRef(pendingNewPanel === "values" ? "values" : "state", latest.id),
+    );
+    setPendingNewPanel(null);
+  }, [pendingNewPanel, valuesWindows, stateWindows]);
+  const slotRefs = panelsFor(dock).map(parsePanelRef);
+  const focusedRef = slotRefs[focusedSlot];
+  const valuesOnScreen = slotRefs
+    .filter((ref) => ref?.kind === "values")
+    .map((ref) => ref?.window || firstValuesId);
+  const activeValuesId =
+    focusedRef?.kind === "values"
+      ? focusedRef.window || firstValuesId
+      : (valuesOnScreen[0] ?? firstValuesId);
+
+  const valueRowsFor = (window: number) => {
+    const found =
+      valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0];
+    return found?.rows ?? [];
+  };
+  const valueKeysFor = (window: number) =>
+    new Set(valueRowsFor(window).map((row) => row.key));
+  const visibleValueRowsFor = (window: number) =>
+    filterSignalRows(valueRowsFor(window), valuesQuery, valuesFilter);
+  const valuesColumnsFor = (window: number) =>
+    (valuesWindows.find((entry) => entry.id === window) ?? valuesWindows[0])
+      ?.columns ?? 1;
+  const stateRowsFor = (window: number) => {
+    const found =
+      stateWindows.find((entry) => entry.id === window) ?? stateWindows[0];
+    return found?.rows ?? [];
+  };
+  const stateKeysFor = (window: number) =>
+    new Set(stateRowsFor(window).map((row) => row.key));
+  const stateWindowSFor = (window: number) =>
+    (stateWindows.find((entry) => entry.id === window) ?? stateWindows[0])
+      ?.timeWindowS ?? 20;
+  const visibleStateRowsFor = (window: number) => {
     const needle = stateQuery.trim().toLowerCase();
-    return stateRows.filter((row) => {
+    return stateRowsFor(window).filter((row) => {
       const meta = signalMeta.get(row.key);
       const unit = meta?.unit;
       const frame = row.frame ?? meta?.frame;
@@ -2550,7 +2622,29 @@ export function App() {
         path,
       });
     });
-  }, [stateRows, stateQuery, stateFilter, signalMeta]);
+  };
+  const valueKeys = valueKeysFor(activeValuesId);
+  const exportRange = useMemo(() => {
+    const labels = cursorLabels(chartCursors);
+    const a = chartCursors[labels.indexOf("A")];
+    const b = chartCursors[labels.indexOf("B")];
+    if (!a || !b) return null;
+    const fromUs = Math.round(Math.min(a.t, b.t) * 1e6);
+    const toUs = Math.round(Math.max(a.t, b.t) * 1e6);
+    return fromUs >= 0 && toUs > 0 && fromUs < toUs
+      ? { fromUs, toUs }
+      : null;
+  }, [chartCursors]);
+  // Derived channels are ordinary core subscriptions now, so the chart
+  // series and every observer row include them without synthesis here.
+  const chartLatestS = useMemo(
+    () =>
+      signals.reduce((latest, signal) => {
+        const point = signal.points[signal.points.length - 1];
+        return point ? Math.max(latest, point[0]) : latest;
+      }, 0),
+    [signals],
+  );
   const chartCenterS =
     signalView.endS !== null
       ? signalView.endS - signalView.windowS / 2
@@ -2589,9 +2683,10 @@ export function App() {
     message: CatalogMessage,
     signal: CatalogSignal,
   ) => {
-    if (!valueKeys.has(signal.key)) {
+    if (!valueKeysFor(activeValuesId).has(signal.key)) {
       void run({
         type: "add_value",
+        window: activeValuesId,
         kind: channel.kind,
         ch: channel.index,
         id: message.id,
@@ -2603,7 +2698,7 @@ export function App() {
     announceHidden("values");
   };
 
-  const dropCatalogSignal = (event: DragEvent, target: PanelId) => {
+  const dropCatalogSignal = (event: DragEvent, target: string) => {
     event.preventDefault();
     if (target !== "signals" && target !== "values") {
       return;
@@ -3065,9 +3160,11 @@ export function App() {
     setExportOpen,
     valuesQuery,
     valuesFilter,
-    valueRows,
-    visibleValueRows,
-    valuesColumns: valuesWindow?.columns ?? 1,
+    valuesWindows,
+    firstValuesId,
+    valueRowsFor,
+    visibleValueRowsFor,
+    valuesColumnsFor,
     setValuesQuery,
     setValuesFilter,
     openValuesPicker,
@@ -3075,8 +3172,11 @@ export function App() {
     removeDerived,
     stateQuery,
     stateFilter,
-    stateRows,
-    visibleStateRows,
+    stateWindows,
+    firstStateId,
+    stateRowsFor,
+    visibleStateRowsFor,
+    stateWindowSFor,
     setStateQuery,
     setStateFilter,
     openStatePicker,
@@ -3095,6 +3195,8 @@ export function App() {
     writeQuery,
     setWriteQuery,
     revealPanel,
+    panelInstances,
+    onNewPanel,
     setFocusedSlot,
     dropCatalogSignal,
     setDockDrag,
@@ -3114,6 +3216,9 @@ export function App() {
   };
 
   // panels.tsx only imports this type; there is no runtime cycle.
+  const valuesPickerId = valuesPicker ? valuesPicker : firstValuesId;
+  const statePickerId = statePicker ? statePicker : firstStateId;
+
   const panels = createPanelRenderers(panelCtx);
   const {
     renderDock,
@@ -3725,6 +3830,19 @@ export function App() {
                   </button>
                 ))}
                 <div class="app-menu-sep" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    openPages();
+                  }}
+                >
+                  <span class="layout-check" />
+                  <span class="menu-copy">
+                    <strong>Pages…</strong>
+                    <small>Instances, slots and visibility</small>
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -4508,25 +4626,26 @@ export function App() {
         />
       )}
 
-      {valuesPickerOpen && (
+      {valuesPicker !== null && (
         <SignalPicker
           catalog={catalog}
           loading={catalogLoading}
           error={catalogError}
-          selected={valueKeys}
+          selected={valueKeysFor(valuesPickerId)}
           title="Values signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
           sysvars={state?.sysvars ?? []}
           derivedToggleLabel="Show"
           onDerivedToggle={(definition, on) =>
-            toggleDerivedObserver("values", definition, on)
+            toggleDerivedObserver("values", definition, on, valuesPickerId)
           }
           onToggle={(channel, message, signal, on) =>
             void run(
               on
                 ? {
                     type: "add_value",
+                    window: valuesPickerId,
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4536,6 +4655,7 @@ export function App() {
                   }
                 : {
                     type: "remove_value",
+                    window: valuesPickerId,
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4547,32 +4667,40 @@ export function App() {
           }
           onToggleMany={async (channel, message, signals, on) => {
             await applySignalBatch(signals, (signal) =>
-              observerSignalCommand(channel, message, signal, "values", on),
+              observerSignalCommand(
+                channel,
+                message,
+                signal,
+                "values",
+                on,
+                valuesPickerId,
+              ),
             );
           }}
-          onClose={() => setValuesPickerOpen(false)}
+          onClose={() => setValuesPicker(null)}
         />
       )}
 
-      {statePickerOpen && (
+      {statePicker !== null && (
         <SignalPicker
           catalog={catalog}
           loading={catalogLoading}
           error={catalogError}
-          selected={stateKeys}
-          watched={valueKeys}
+          selected={stateKeysFor(statePickerId)}
+          watched={valueKeysFor(activeValuesId)}
           title="State signals"
           kinds={["can", "fr", "eth"]}
           derived={derivedDefs}
           sysvars={state?.sysvars ?? []}
           onDerivedToggle={(definition, on) =>
-            toggleDerivedObserver("state", definition, on)
+            toggleDerivedObserver("state", definition, on, statePickerId)
           }
           onToggle={(channel, message, signal, on) =>
             void run(
               on
                 ? {
                     type: "add_state",
+                    window: statePickerId,
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4582,6 +4710,7 @@ export function App() {
                   }
                 : {
                     type: "remove_state",
+                    window: statePickerId,
                     kind: channel.kind,
                     ch: channel.index,
                     id: message.id,
@@ -4593,10 +4722,17 @@ export function App() {
           }
           onToggleMany={async (channel, message, signals, on) => {
             await applySignalBatch(signals, (signal) =>
-              observerSignalCommand(channel, message, signal, "state", on),
+              observerSignalCommand(
+                channel,
+                message,
+                signal,
+                "state",
+                on,
+                statePickerId,
+              ),
             );
           }}
-          onClose={() => setStatePickerOpen(false)}
+          onClose={() => setStatePicker(null)}
         />
       )}
 
@@ -4621,12 +4757,13 @@ export function App() {
 
       {valueStyle && (
         <ValueRowModal
-          row={valueStyle}
+          row={valueStyle.row}
           bandSets={state?.bandSets ?? []}
           onApply={(digits, bands, bandSetId, layout, bar) => {
             void run({
               type: "configure_value",
-              key: valueStyle.key,
+              window: valueStyle.window,
+              key: valueStyle.row.key,
               digits,
               bands,
               // An empty string clears the binding; null means "keep it".
@@ -4644,18 +4781,19 @@ export function App() {
 
       {stateRule && (
         <StateRuleModal
-          signal={`${stateRule.name} · ${stateRule.bus}`}
-          rule={stateRule.rule}
+          signal={`${stateRule.row.name} · ${stateRule.row.bus}`}
+          rule={stateRule.row.rule}
           bandSets={state?.bandSets ?? []}
           onApply={(bands, bandSetId) => {
             void run({
               type: "set_state_rule",
-              kind: stateRule.kind,
-              ch: stateRule.ch,
-              id: stateRule.id,
-              ext: stateRule.ext,
-              frame: stateRule.frame,
-              name: stateRule.name,
+              window: stateRule.window,
+              kind: stateRule.row.kind,
+              ch: stateRule.row.ch,
+              id: stateRule.row.id,
+              ext: stateRule.row.ext,
+              frame: stateRule.row.frame,
+              name: stateRule.row.name,
               bands,
               band_set_id: bandSetId,
             });
@@ -4664,12 +4802,13 @@ export function App() {
           onClear={() => {
             void run({
               type: "clear_state_rule",
-              kind: stateRule.kind,
-              ch: stateRule.ch,
-              id: stateRule.id,
-              ext: stateRule.ext,
-              frame: stateRule.frame,
-              name: stateRule.name,
+              window: stateRule.window,
+              kind: stateRule.row.kind,
+              ch: stateRule.row.ch,
+              id: stateRule.row.id,
+              ext: stateRule.row.ext,
+              frame: stateRule.row.frame,
+              name: stateRule.row.name,
             });
             setStateRule(null);
           }}
@@ -4711,6 +4850,38 @@ export function App() {
       )}
 
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+
+      {pagesOpen && (
+        <PagesModal
+          dock={dock}
+          instances={panelInstances}
+          onPick={(ref) => {
+            revealPanel(ref);
+            setPagesOpen(false);
+          }}
+          onNew={onNewPanel}
+          onRename={(kind, id, name) =>
+            void run({
+              type:
+                kind === "values"
+                  ? "rename_values_window"
+                  : "rename_state_window",
+              window: id,
+              name,
+            })
+          }
+          onDelete={(kind, id) =>
+            void run({
+              type:
+                kind === "values"
+                  ? "remove_values_window"
+                  : "remove_state_window",
+              window: id,
+            })
+          }
+          onClose={() => setPagesOpen(false)}
+        />
+      )}
 
       {sessionOpen && (
         <div class="modal-backdrop" onMouseDown={() => setSessionOpen(false)}>

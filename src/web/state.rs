@@ -188,6 +188,9 @@ struct WebState {
     band_sets: Vec<crate::band::BandSet>,
     /// Values windows (Data + Monitor merged), one list each.
     values: Vec<WebValuesWindow>,
+    /// State Tracker instances.
+    states: Vec<WebStateWindow>,
+    /// First State instance, kept for older clients during the migration.
     state_rows: Vec<WebStateRow>,
     state_window_s: f64,
     scripts: Vec<WebScriptInfo>,
@@ -678,6 +681,15 @@ struct WebStateBand {
     end: f64,
     label: String,
     color: usize,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WebStateWindow {
+    id: u32,
+    name: String,
+    time_window_s: f64,
+    rows: Vec<WebStateRow>,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -1786,7 +1798,11 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                 })
                 .collect();
             WebValuesWindow {
-                id: index as u32 + 1,
+                id: if window.id == 0 {
+                    index as u32 + 1
+                } else {
+                    window.id
+                },
                 name: window.name.clone(),
                 columns: window.columns.clamp(1, 2),
                 rows,
@@ -1794,73 +1810,79 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         })
         .collect();
 
-    let state_window_s = app
-        .state_trackers
-        .first()
-        .map(|window| window.time_window_s)
-        .unwrap_or(20.0);
-    let state_rows: Vec<WebStateRow> = app
-        .state_trackers
-        .first()
-        .map(|window| {
-            let tw = window.time_window_s.max(0.1);
-            let right_s = app.plot_now_s();
-            let left_s = (right_s - tw).max(0.0);
-            let lo = (left_s * 1e6) as u64;
-            let hi = (right_s * 1e6) as u64;
-            window
-                .signals
-                .iter()
-                .map(|signal| {
-                    let RowAddress {
-                        kind,
-                        ch,
-                        id,
-                        ext,
-                        frame,
-                    } = row_address(app, &signal.key);
-                    let name = signal.key.name().to_string();
-                    // A derived channel carries its bands on the definition
-                    // (that is what the editor persists), not per window.
-                    let derived_rule = match &signal.key {
-                        SigKey::Derived { id, .. } if !window.rules.contains_key(&signal.key) => {
-                            app.derived_rule(id)
-                        }
-                        _ => None,
-                    };
-                    let rule = window.rules.get(&signal.key).or(derived_rule.as_ref());
-                    let (current, bands) = match signal_sub(app, &signal.key) {
-                        Some(sub) => {
-                            let held = sub.history.at(lo);
-                            let samples: Vec<(u64, f64)> =
-                                sub.history.range(lo, hi).copied().collect();
-                            match rule {
-                                Some(rule) => state_bands_custom(held, &samples, lo, hi, rule),
-                                None => state_bands_from(held, &samples, lo, hi),
-                            }
-                        }
-                        None => ("-".to_string(), Vec::new()),
-                    };
-                    WebStateRow {
-                        kind: kind.to_string(),
-                        ch,
-                        id,
-                        ext,
-                        frame,
-                        name,
-                        key: series_key(&signal.key),
-                        bus: signal_bus(app, &signal.key),
-                        current,
-                        bands,
-                        rule: rule.map(|rule| WebStateRule {
-                            bands: rule.bands.clone(),
-                            band_set_id: rule.band_set_id.clone(),
-                        }),
+    let state_rows_for = |window: &crate::observe::StateWin| -> Vec<WebStateRow> {
+        let tw = window.time_window_s.max(0.1);
+        let right_s = app.plot_now_s();
+        let left_s = (right_s - tw).max(0.0);
+        let lo = (left_s * 1e6) as u64;
+        let hi = (right_s * 1e6) as u64;
+        window
+            .signals
+            .iter()
+            .map(|signal| {
+                let RowAddress {
+                    kind,
+                    ch,
+                    id,
+                    ext,
+                    frame,
+                } = row_address(app, &signal.key);
+                let name = signal.key.name().to_string();
+                // A derived channel carries its bands on the definition
+                // (that is what the editor persists), not per window.
+                let derived_rule = match &signal.key {
+                    SigKey::Derived { id, .. } if !window.rules.contains_key(&signal.key) => {
+                        app.derived_rule(id)
                     }
-                })
-                .collect()
+                    _ => None,
+                };
+                let rule = window.rules.get(&signal.key).or(derived_rule.as_ref());
+                let (current, bands) = match signal_sub(app, &signal.key) {
+                    Some(sub) => {
+                        let held = sub.history.at(lo);
+                        let samples: Vec<(u64, f64)> =
+                            sub.history.range(lo, hi).copied().collect();
+                        match rule {
+                            Some(rule) => state_bands_custom(held, &samples, lo, hi, rule),
+                            None => state_bands_from(held, &samples, lo, hi),
+                        }
+                    }
+                    None => ("-".to_string(), Vec::new()),
+                };
+                WebStateRow {
+                    kind: kind.to_string(),
+                    ch,
+                    id,
+                    ext,
+                    frame,
+                    name,
+                    key: series_key(&signal.key),
+                    bus: signal_bus(app, &signal.key),
+                    current,
+                    bands,
+                    rule: rule.map(|rule| WebStateRule {
+                        bands: rule.bands.clone(),
+                        band_set_id: rule.band_set_id.clone(),
+                    }),
+                }
+            })
+            .collect()
+    };
+    let states: Vec<WebStateWindow> = app
+        .state_trackers
+        .iter()
+        .map(|window| WebStateWindow {
+            id: window.id,
+            name: window.name.clone(),
+            time_window_s: window.time_window_s,
+            rows: state_rows_for(window),
         })
-        .unwrap_or_default();
+        .collect();
+    let state_rows = states.first().map(|w| w.rows.clone()).unwrap_or_default();
+    let state_window_s = states
+        .first()
+        .map(|w| w.time_window_s)
+        .unwrap_or(20.0);
 
     let scripts: Vec<WebScriptInfo> = snap
         .nodes
@@ -2393,6 +2415,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         sysvars,
         band_sets: app.band_sets.clone(),
         values,
+        states,
         state_rows,
         state_window_s,
         scripts,

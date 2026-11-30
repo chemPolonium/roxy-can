@@ -5,6 +5,24 @@ fn parse_someip_frame(frame: &str) -> Option<(u16, u16)> {
     Some((service, method))
 }
 
+/// Resolve a Values window id to its current index. Id 0 means "first".
+fn values_window_index(app: &App, id: u32) -> Option<usize> {
+    if id == 0 {
+        (!app.values_windows.is_empty()).then_some(0)
+    } else {
+        app.values_windows.iter().position(|window| window.id == id)
+    }
+}
+
+/// Resolve a State window id to its current index. Id 0 means "first".
+fn state_window_index(app: &App, id: u32) -> Option<usize> {
+    if id == 0 {
+        (!app.state_trackers.is_empty()).then_some(0)
+    } else {
+        app.state_trackers.iter().position(|window| window.id == id)
+    }
+}
+
 /// Parse a Values row's layout from the web's string form.
 fn value_layout(text: &str) -> Option<crate::observe::ValueLayout> {
     match text {
@@ -916,11 +934,18 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    if app.values_windows.get(window).is_none() {
-                        app.new_values_window();
-                    }
-                    let window = window.min(app.values_windows.len().saturating_sub(1));
-                    app.set_win_signal(crate::workspace::PopupTarget::Values(window), key, true);
+                    let index = match values_window_index(&app, window) {
+                        Some(index) => index,
+                        None if window == 0 => {
+                            app.new_values_window();
+                            0
+                        }
+                        None => {
+                            app.fail(format!("values window {window} not found"));
+                            continue;
+                        }
+                    };
+                    app.set_win_signal(crate::workspace::PopupTarget::Values(index), key, true);
                 }
                 WebCommand::RemoveValue {
                     window,
@@ -935,25 +960,56 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    if app.values_windows.get(window).is_none() {
+                    let Some(index) = values_window_index(&app, window) else {
                         continue;
-                    }
+                    };
                     sync_chart_keep(&mut app, &signals);
-                    app.set_win_signal(crate::workspace::PopupTarget::Values(window), key, false);
+                    app.set_win_signal(crate::workspace::PopupTarget::Values(index), key, false);
                 }
                 WebCommand::ClearValues { window } => {
-                    let keys: Vec<SigKey> = app
-                        .values_windows
-                        .get(window)
-                        .map(|window| window.rows.iter().map(|row| row.key.clone()).collect())
-                        .unwrap_or_default();
+                    let Some(index) = values_window_index(&app, window) else {
+                        continue;
+                    };
+                    let keys: Vec<SigKey> = app.values_windows[index]
+                        .rows
+                        .iter()
+                        .map(|row| row.key.clone())
+                        .collect();
                     sync_chart_keep(&mut app, &signals);
                     for key in keys {
                         app.set_win_signal(
-                            crate::workspace::PopupTarget::Values(window),
+                            crate::workspace::PopupTarget::Values(index),
                             key,
                             false,
                         );
+                    }
+                }
+                WebCommand::AddValuesWindow => {
+                    app.new_values_window();
+                }
+                WebCommand::RemoveValuesWindow { window } => {
+                    let Some(index) = values_window_index(&app, window) else {
+                        continue;
+                    };
+                    let keys: Vec<SigKey> = app.values_windows[index]
+                        .rows
+                        .iter()
+                        .map(|row| row.key.clone())
+                        .collect();
+                    sync_chart_keep(&mut app, &signals);
+                    app.values_windows.remove(index);
+                    for key in keys {
+                        app.prune_signal(&key);
+                    }
+                }
+                WebCommand::RenameValuesWindow { window, name } => {
+                    if let Some(index) = values_window_index(&app, window) {
+                        let name = name.trim();
+                        if name.is_empty() {
+                            app.fail("values window name must not be empty");
+                        } else {
+                            app.values_windows[index].name = name.chars().take(80).collect();
+                        }
                     }
                 }
                 WebCommand::ConfigureValue {
@@ -985,9 +1041,13 @@ fn app_loop(
                         },
                         None => None,
                     };
+                    let Some(index) = values_window_index(&app, window) else {
+                        app.fail(format!("values window {window} not found"));
+                        continue;
+                    };
                     if let Err(error) = edit_value_row(
                         &mut app,
-                        window,
+                        index,
                         &key,
                         ValueEdit {
                             digits,
@@ -1003,8 +1063,8 @@ fn app_loop(
                 WebCommand::SetValuesColumns { window, columns } => {
                     if !(1..=2).contains(&columns) {
                         app.fail("values columns must be 1 or 2");
-                    } else {
-                        app.set_values_columns(window, columns);
+                    } else if let Some(index) = values_window_index(&app, window) {
+                        app.set_values_columns(index, columns);
                     }
                 }
                 WebCommand::SetValuesLayout { window, layout } => {
@@ -1012,15 +1072,17 @@ fn app_loop(
                         app.fail(format!("unknown values layout: {layout}"));
                         continue;
                     };
-                    if let Some(window) = app.values_windows.get_mut(window) {
-                        for row in &mut window.rows {
+                    if let Some(index) = values_window_index(&app, window) {
+                        for row in &mut app.values_windows[index].rows {
                             row.layout = layout;
                         }
                     }
                 }
                 WebCommand::MoveValueRow { window, key, to } => {
-                    if let Some(key) = SigKey::from_text(&key) {
-                        app.move_values_row(window, &key, to);
+                    if let Some(index) = values_window_index(&app, window)
+                        && let Some(key) = SigKey::from_text(&key)
+                    {
+                        app.move_values_row(index, &key, to);
                     }
                 }
                 WebCommand::SetValueVisible {
@@ -1037,15 +1099,17 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    if let Some(row) = app
-                        .values_windows
-                        .get_mut(window)
-                        .and_then(|window| window.rows.iter_mut().find(|row| row.key == key))
+                    if let Some(index) = values_window_index(&app, window)
+                        && let Some(row) = app.values_windows[index]
+                            .rows
+                            .iter_mut()
+                            .find(|row| row.key == key)
                     {
                         row.visible = visible;
                     }
                 }
                 WebCommand::AddState {
+                    window,
                     kind,
                     ch,
                     id,
@@ -1057,12 +1121,21 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    if app.state_trackers.is_empty() {
-                        app.new_state_window();
-                    }
-                    app.set_win_signal(crate::workspace::PopupTarget::State(0), key, true);
+                    let index = match state_window_index(&app, window) {
+                        Some(index) => index,
+                        None if window == 0 => {
+                            app.new_state_window();
+                            0
+                        }
+                        None => {
+                            app.fail(format!("state window {window} not found"));
+                            continue;
+                        }
+                    };
+                    app.set_win_signal(crate::workspace::PopupTarget::State(index), key, true);
                 }
                 WebCommand::RemoveState {
+                    window,
                     kind,
                     ch,
                     id,
@@ -1074,32 +1147,61 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
+                    let Some(index) = state_window_index(&app, window) else {
+                        continue;
+                    };
                     sync_chart_keep(&mut app, &signals);
-                    app.set_win_signal(crate::workspace::PopupTarget::State(0), key, false);
+                    app.set_win_signal(crate::workspace::PopupTarget::State(index), key, false);
                 }
-                WebCommand::ClearState => {
-                    let keys: Vec<SigKey> = app
-                        .state_trackers
-                        .first()
-                        .map(|window| {
-                            window
-                                .signals
-                                .iter()
-                                .map(|signal| signal.key.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                WebCommand::ClearState { window } => {
+                    let Some(index) = state_window_index(&app, window) else {
+                        continue;
+                    };
+                    let keys: Vec<SigKey> = app.state_trackers[index]
+                        .signals
+                        .iter()
+                        .map(|signal| signal.key.clone())
+                        .collect();
                     sync_chart_keep(&mut app, &signals);
                     for key in keys {
-                        app.set_win_signal(crate::workspace::PopupTarget::State(0), key, false);
+                        app.set_win_signal(crate::workspace::PopupTarget::State(index), key, false);
                     }
                 }
-                WebCommand::SetStateWindow { seconds } => {
-                    if let Some(window) = app.state_trackers.first_mut() {
-                        window.time_window_s = seconds.clamp(0.1, 3600.0);
+                WebCommand::AddStateWindow => {
+                    app.new_state_window();
+                }
+                WebCommand::RemoveStateWindow { window } => {
+                    let Some(index) = state_window_index(&app, window) else {
+                        continue;
+                    };
+                    let keys: Vec<SigKey> = app.state_trackers[index]
+                        .signals
+                        .iter()
+                        .map(|signal| signal.key.clone())
+                        .collect();
+                    sync_chart_keep(&mut app, &signals);
+                    app.state_trackers.remove(index);
+                    for key in keys {
+                        app.prune_signal(&key);
+                    }
+                }
+                WebCommand::RenameStateWindow { window, name } => {
+                    if let Some(index) = state_window_index(&app, window) {
+                        let name = name.trim();
+                        if name.is_empty() {
+                            app.fail("state window name must not be empty");
+                        } else {
+                            app.state_trackers[index].name = name.chars().take(80).collect();
+                        }
+                    }
+                }
+                WebCommand::SetStateWindow { window, seconds } => {
+                    if let Some(index) = state_window_index(&app, window) {
+                        app.state_trackers[index].time_window_s = seconds.clamp(0.1, 3600.0);
                     }
                 }
                 WebCommand::SetStateRule {
+                    window,
                     kind,
                     ch,
                     id,
@@ -1113,9 +1215,14 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    set_state_rule(&mut app, &key, bands, band_set_id);
+                    let Some(index) = state_window_index(&app, window) else {
+                        app.fail(format!("state window {window} not found"));
+                        continue;
+                    };
+                    set_state_rule(&mut app, index, &key, bands, band_set_id);
                 }
                 WebCommand::ClearStateRule {
+                    window,
                     kind,
                     ch,
                     id,
@@ -1127,7 +1234,9 @@ fn app_loop(
                         app.fail(format!("unknown signal kind: {kind}"));
                         continue;
                     };
-                    clear_state_rule(&mut app, &key);
+                    if let Some(index) = state_window_index(&app, window) {
+                        clear_state_rule(&mut app, index, &key);
+                    }
                 }
                 WebCommand::SetEntryActive { ch, id, on } => {
                     app.send(BusCommand::SetEntryActive { ch, id, on });

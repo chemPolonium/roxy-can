@@ -1,7 +1,7 @@
 //! Workspace persistence as project files (.rxproj): buses, observer
 //! windows, signals, filters and the generator are bundled in one JSON
 //! file. A small `roxy-can.meta.json` remembers the last opened project.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -138,6 +138,8 @@ fn merge_picks(
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TraceCfg {
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     pub scope: SigScope,
@@ -176,6 +178,8 @@ pub struct TraceCfg {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MsgCfg {
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     pub scope: SigScope,
@@ -277,6 +281,8 @@ impl RuleCfg {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GfxCfg {
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     #[serde(default)]
@@ -337,6 +343,8 @@ pub struct ValueRowCfg {
 /// A Values window: one list of rows plus its tile-column preference.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ValuesCfg {
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     #[serde(default = "one_u8_default")]
@@ -449,6 +457,8 @@ pub struct BlockCfg {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StateCfg {
+    #[serde(default)]
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     #[serde(default)]
@@ -775,6 +785,74 @@ fn sig_cfg_of(
     }
 }
 
+/// Stable instance ids are part of the project. Old files carry 0 (or a
+/// duplicate); every window gets the smallest unused positive id.
+trait WindowId {
+    fn window_id(&self) -> u32;
+    fn set_window_id(&mut self, id: u32);
+}
+
+impl WindowId for TraceWin {
+    fn window_id(&self) -> u32 {
+        self.id
+    }
+    fn set_window_id(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+impl WindowId for MsgWin {
+    fn window_id(&self) -> u32 {
+        self.id
+    }
+    fn set_window_id(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+impl WindowId for GraphicsWindow {
+    fn window_id(&self) -> u32 {
+        self.id
+    }
+    fn set_window_id(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+impl WindowId for ValuesWindow {
+    fn window_id(&self) -> u32 {
+        self.id
+    }
+    fn set_window_id(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+impl WindowId for crate::observe::StateWin {
+    fn window_id(&self) -> u32 {
+        self.id
+    }
+    fn set_window_id(&mut self, id: u32) {
+        self.id = id;
+    }
+}
+
+fn ensure_window_ids<T: WindowId>(windows: &mut [T]) {
+    let mut used = HashSet::new();
+    for window in windows {
+        let id = window.window_id();
+        if id != 0 && used.insert(id) {
+            continue;
+        }
+        let mut next = 1;
+        while used.contains(&next) {
+            next += 1;
+        }
+        window.set_window_id(next);
+        used.insert(next);
+    }
+}
+
 /// The bus-count to cluster map a window field set is rebuilt against.
 struct KeyMaps<'a> {
     can: &'a [u32],
@@ -937,6 +1015,7 @@ impl ProjectSettings {
                 .map(|w| {
                     let (manual, fr_manual, eth_manual) = split_picks(&w.manual);
                     TraceCfg {
+                        id: w.id,
                         name: w.name.clone(),
                         opened: w.opened,
                         scope: w.scope,
@@ -961,6 +1040,7 @@ impl ProjectSettings {
                 .map(|w| {
                     let (manual, fr_manual, eth_manual) = split_picks(&w.manual);
                     MsgCfg {
+                        id: w.id,
                         name: w.name.clone(),
                         opened: w.opened,
                         scope: w.scope,
@@ -991,6 +1071,7 @@ impl ProjectSettings {
                 .graphics
                 .iter()
                 .map(|g| GfxCfg {
+                    id: g.id,
                     name: g.name.clone(),
                     opened: g.opened,
                     signals: sig_cfgs(app, &g.signals),
@@ -1005,6 +1086,7 @@ impl ProjectSettings {
                 .values_windows
                 .iter()
                 .map(|w| ValuesCfg {
+                    id: w.id,
                     name: w.name.clone(),
                     opened: w.opened,
                     columns: w.columns.clamp(1, 2),
@@ -1045,6 +1127,7 @@ impl ProjectSettings {
                 .state_trackers
                 .iter()
                 .map(|w| StateCfg {
+                    id: w.id,
                     name: w.name.clone(),
                     opened: w.opened,
                     time_window_s: w.time_window_s,
@@ -1161,6 +1244,7 @@ impl ProjectSettings {
             .trace_windows
             .into_iter()
             .map(|w| TraceWin {
+                id: w.id,
                 name: w.name,
                 opened: w.opened,
                 scope: w.scope,
@@ -1190,6 +1274,7 @@ impl ProjectSettings {
             .msg_windows
             .into_iter()
             .map(|w| MsgWin {
+                id: w.id,
                 name: w.name,
                 opened: w.opened,
                 scope: w.scope,
@@ -1234,6 +1319,7 @@ impl ProjectSettings {
             .graphics
             .into_iter()
             .map(|g| GraphicsWindow {
+                id: g.id,
                 name: g.name,
                 signals: sig_keys(&maps, &g.signals),
                 time_window_s: g.time_window_s.clamp(0.1, 3600.0),
@@ -1261,6 +1347,7 @@ impl ProjectSettings {
                 .into_iter()
                 .enumerate()
                 .map(|(i, d)| ValuesWindow {
+                    id: 0,
                     name: format!("Values {}", i + 1),
                     rows: d
                         .signals
@@ -1287,6 +1374,7 @@ impl ProjectSettings {
             if !self.monitor_rows.is_empty() {
                 if windows.is_empty() {
                     windows.push(ValuesWindow {
+                        id: 0,
                         name: "Values 1".to_string(),
                         rows: Vec::new(),
                         columns: self.monitor_columns.clamp(1, 2),
@@ -1347,6 +1435,7 @@ impl ProjectSettings {
                 .into_iter()
                 .enumerate()
                 .map(|(i, w)| ValuesWindow {
+                    id: w.id,
                     name: if w.name.is_empty() {
                         format!("Values {}", i + 1)
                     } else {
@@ -1422,6 +1511,7 @@ impl ProjectSettings {
                     }
                 }
                 crate::observe::StateWin {
+                    id: w.id,
                     name: w.name,
                     opened: w.opened,
                     signals,
@@ -1433,6 +1523,11 @@ impl ProjectSettings {
                 }
             })
             .collect();
+        ensure_window_ids(&mut app.trace_windows);
+        ensure_window_ids(&mut app.msg_windows);
+        ensure_window_ids(&mut app.graphics);
+        ensure_window_ids(&mut app.values_windows);
+        ensure_window_ids(&mut app.state_trackers);
         app.text_rate_hz = self.text_rate_hz;
         app.trace_limit = self.trace_limit;
         app.set_trace_limit(self.trace_limit);
@@ -1621,6 +1716,39 @@ mod tests {
         assert!(restored.tx_list[0].flags.contains(FrameFlags::FD));
         assert!(restored.tx_list[0].flags.contains(FrameFlags::BRS));
         assert_eq!(restored.can_count(), app.can_count());
+    }
+
+    /// Instance ids are part of the project and survive a save/load.
+    #[test]
+    fn window_instance_ids_round_trip() {
+        let mut app = App::headless();
+        app.new_trace_window();
+        app.new_msg_window();
+        app.new_graphics_window();
+        app.new_values_window();
+        app.new_state_window();
+        let ids = (
+            app.trace_windows[0].id,
+            app.msg_windows[0].id,
+            app.graphics[0].id,
+            app.values_windows[0].id,
+            app.state_trackers[0].id,
+        );
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        assert_eq!(
+            (
+                restored.trace_windows[0].id,
+                restored.msg_windows[0].id,
+                restored.graphics[0].id,
+                restored.values_windows[0].id,
+                restored.state_trackers[0].id,
+            ),
+            ids
+        );
     }
 
     /// A project with no analysis windows gets none back: an empty saved list

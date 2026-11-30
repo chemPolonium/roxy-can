@@ -5,8 +5,9 @@ import {
   PANELS,
   layoutInfo,
   panelLabel,
+  panelRef,
+  panelRefKind,
   type DockState,
-  type PanelId,
 } from "../dockLayout";
 import type { Theme } from "../theme";
 
@@ -45,8 +46,8 @@ function ThemeIcon({ theme }: { theme: Theme }) {
 /// One glyph per page. The header keeps only this icon so the panel chooser
 /// costs about 25 px instead of a page name; the name stays in the trigger
 /// tooltip, its accessible label and the chooser menu.
-function PanelIcon({ panel }: { panel: PanelId }) {
-  switch (panel) {
+function PanelIcon({ panel }: { panel: string }) {
+  switch (panelRefKind(panel)) {
     case "trace":
       return (
         <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -129,7 +130,7 @@ function PanelIcon({ panel }: { panel: PanelId }) {
 }
 
 interface DockSlotSurfaceProps {
-  panel: PanelId;
+  panel: string;
   slot: number;
   maximized: boolean;
   style?: JSX.CSSProperties;
@@ -168,7 +169,7 @@ export function DockSlotSurface({
     <section
       ref={ref}
       class={`panel dock-slot ${
-        panel === "trace" ? "trace-panel trace" : ""
+        panelRefKind(panel) === "trace" ? "trace-panel trace" : ""
       } ${maximized ? "dock-maximized" : ""} ${narrow ? "dock-narrow" : ""}`}
       data-panel={panel}
       data-slot={slot}
@@ -182,25 +183,44 @@ export function DockSlotSurface({
   );
 }
 
+export interface PanelInstanceInfo {
+  kind: "values" | "state";
+  id: number;
+  name: string;
+  count?: number;
+}
+
 interface SlotMenuProps {
   dock: DockState;
   slot: number;
-  panel: PanelId;
-  onPick: (panel: PanelId) => void;
+  panel: string;
+  instances?: PanelInstanceInfo[];
+  onPick: (panel: string) => void;
   onMove: (to: number) => void;
+  onNew?: (kind: "values" | "state") => void;
 }
 
-export function SlotMenu({ dock, slot, panel, onPick, onMove }: SlotMenuProps) {
+export function SlotMenu({
+  dock,
+  slot,
+  panel,
+  instances = [],
+  onPick,
+  onMove,
+  onNew,
+}: SlotMenuProps) {
   const info = layoutInfo(dock.layout);
   const slots = dock.panels[dock.layout];
+  const activeKind = panelRefKind(panel);
+  const activeRef = slots[slot];
   return (
     <MenuButton
       className="slot-menu-wrap"
       buttonClass="slot-panel-trigger"
       menuClass="slot-panel-menu"
       fixed
-      ariaLabel={`Panel for ${info.slotLabels[slot] ?? `slot ${slot + 1}`}: ${panelLabel(panel)}`}
-      title={`${panelLabel(panel)} — choose this page's panel, or move it to another slot`}
+      ariaLabel={`Panel for ${info.slotLabels[slot] ?? `slot ${slot + 1}`}: ${panelLabel(activeKind)}`}
+      title={`${panelLabel(activeKind)} — choose this page's panel, or move it to another slot`}
       menuLabel="Panel and slot"
       label={
         <>
@@ -215,12 +235,49 @@ export function SlotMenu({ dock, slot, panel, onPick, onMove }: SlotMenuProps) {
     >
       {(close) => (
         <>
+          {instances.length > 0 && (
+            <div>
+              <div class="app-menu-group">Instances</div>
+              {instances.map((entry) => {
+                const key = panelRef(entry.kind, entry.id);
+                const firstId = instances.find(
+                  (candidate) => candidate.kind === entry.kind,
+                )?.id;
+                const active =
+                  key === activeRef ||
+                  (activeRef === entry.kind && entry.id === firstId);
+                return (
+                  <button
+                    type="button"
+                    key={key}
+                    class={active ? "on" : ""}
+                    aria-pressed={active}
+                    title={`Show ${entry.name}`}
+                    onClick={() => {
+                      onPick(key);
+                      close();
+                    }}
+                  >
+                    <span class="slot-menu-check">
+                      {active ? <CheckIcon /> : null}
+                    </span>
+                    <span class="slot-menu-icon" aria-hidden="true">
+                      <PanelIcon panel={key} />
+                    </span>
+                    <span class="slot-menu-label">{entry.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {(["Stream", "Live", "Analysis"] as const).map((group) => (
             <div key={group}>
               <div class="app-menu-group">{group}</div>
               {PANELS.filter((entry) => entry.group === group).map((entry) => {
-                const usedAt = slots.indexOf(entry.id);
-                const active = entry.id === panel;
+                const usedAt = slots.findIndex(
+                  (slotRef) => panelRefKind(slotRef) === entry.id,
+                );
+                const active = entry.id === activeKind;
                 return (
                   <button
                     type="button"
@@ -248,6 +305,32 @@ export function SlotMenu({ dock, slot, panel, onPick, onMove }: SlotMenuProps) {
               })}
             </div>
           ))}
+          {onNew && (
+            <>
+              <div class="app-menu-sep" />
+              <div class="app-menu-group">New instance</div>
+              <button
+                type="button"
+                onClick={() => {
+                  onNew("values");
+                  close();
+                }}
+              >
+                <span class="slot-menu-check" />
+                <span>New Values</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onNew("state");
+                  close();
+                }}
+              >
+                <span class="slot-menu-check" />
+                <span>New State</span>
+              </button>
+            </>
+          )}
           {slots.length > 1 && (
             <>
               <div class="app-menu-sep" />
@@ -264,7 +347,7 @@ export function SlotMenu({ dock, slot, panel, onPick, onMove }: SlotMenuProps) {
                   >
                     <span class="slot-menu-check" />
                     <span>{info.slotLabels[index]}</span>
-                    <em>{panelLabel(other)}</em>
+                    <em>{panelLabel(panelRefKind(other))}</em>
                   </button>
                 ),
               )}
@@ -320,8 +403,10 @@ export function SlotMaximizeButton({
 interface SlotHeaderProps {
   dock: DockState;
   slot: number;
-  panel: PanelId;
-  onPick: (panel: PanelId) => void;
+  panel: string;
+  instances?: PanelInstanceInfo[];
+  onNew?: (kind: "values" | "state") => void;
+  onPick: (panel: string) => void;
   onMove: (to: number) => void;
   onMaximize: () => void;
   maximized: boolean;
@@ -339,6 +424,8 @@ export function SlotHeader({
   dock,
   slot,
   panel,
+  instances = [],
+  onNew,
   onPick,
   onMove,
   onMaximize,
@@ -355,6 +442,8 @@ export function SlotHeader({
         dock={dock}
         slot={slot}
         panel={panel}
+        instances={instances}
+        onNew={onNew}
         onPick={onPick}
         onMove={onMove}
       />

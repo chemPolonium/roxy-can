@@ -57,6 +57,56 @@ mod tests {
     }
 
     #[test]
+    fn values_and_state_window_commands_parse_and_resolve() {
+        let add: WebCommand = serde_json::from_value(serde_json::json!({
+            "type": "add_values_window",
+        }))
+        .expect("add values window");
+        assert!(matches!(add, WebCommand::AddValuesWindow));
+        let rename: WebCommand = serde_json::from_value(serde_json::json!({
+            "type": "rename_state_window",
+            "window": 7,
+            "name": "Thermal",
+        }))
+        .expect("rename state window");
+        assert!(matches!(
+            rename,
+            WebCommand::RenameStateWindow { window: 7, ref name } if name == "Thermal"
+        ));
+        let remove: WebCommand = serde_json::from_value(serde_json::json!({
+            "type": "remove_values_window",
+            "window": 3,
+        }))
+        .expect("remove values window");
+        assert!(matches!(
+            remove,
+            WebCommand::RemoveValuesWindow { window: 3 }
+        ));
+
+        let mut app = App::headless();
+        app.new_values_window();
+        app.new_values_window();
+        app.new_state_window();
+        app.new_state_window();
+        let values = app.values_windows.iter().map(|w| w.id).collect::<Vec<_>>();
+        let states = app.state_trackers.iter().map(|w| w.id).collect::<Vec<_>>();
+        assert!(values.len() >= 2);
+        assert!(states.len() >= 2);
+        assert!(values.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(states.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(values_window_index(&app, 0), Some(0));
+        assert_eq!(
+            values_window_index(&app, *values.last().unwrap()),
+            Some(values.len() - 1)
+        );
+        assert_eq!(
+            state_window_index(&app, *states.last().unwrap()),
+            Some(states.len() - 1)
+        );
+        assert_eq!(state_window_index(&app, 99), None);
+    }
+
+    #[test]
     fn pin_entry_and_someip_trigger_commands_parse() {
         let pin: WebCommand = serde_json::from_value(serde_json::json!({
             "type": "pin_entry_signal",
@@ -1322,6 +1372,7 @@ mod tests {
         app.settle();
         set_state_rule(
             &mut app,
+            0,
             &key,
             vec![
                 crate::band::Band {
@@ -1350,7 +1401,7 @@ mod tests {
         assert_eq!(rule.bands[1].upper, Some(5000.0));
         assert_eq!(rule.bands[2].text, "fast");
 
-        clear_state_rule(&mut app, &key);
+        clear_state_rule(&mut app, 0, &key);
         let state = build_state(&app, &VecDeque::new(), 0.0);
         assert!(state.state_rows[0].rule.is_none());
     }

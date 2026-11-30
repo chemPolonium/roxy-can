@@ -254,6 +254,8 @@ pub fn parse_value_cond(text: &str) -> Option<ValueCond> {
 
 #[derive(Clone)]
 pub struct TraceWin {
+    /// Stable instance id; survives saves and slot assignments.
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     pub scope: SigScope,
@@ -480,6 +482,8 @@ impl RowsBuild {
 
 #[derive(Clone)]
 pub struct MsgWin {
+    /// Stable instance id; survives saves and slot assignments.
+    pub id: u32,
     pub name: String,
     pub opened: bool,
     pub scope: SigScope,
@@ -620,6 +624,7 @@ impl App {
     pub fn new_trace_window(&mut self) {
         self.trace_counter += 1;
         self.trace_windows.push(TraceWin {
+            id: self.trace_counter as u32,
             name: format!("Trace {}", self.trace_counter),
             opened: true,
             scope: SigScope::All,
@@ -649,6 +654,7 @@ impl App {
     pub fn new_msg_window(&mut self) {
         self.msg_counter += 1;
         self.msg_windows.push(MsgWin {
+            id: self.msg_counter as u32,
             name: format!("Messages {}", self.msg_counter),
             opened: true,
             scope: SigScope::All,
@@ -683,7 +689,8 @@ impl App {
     pub fn new_graphics_window(&mut self) {
         self.graphics_counter += 1;
         self.graphics.push(GraphicsWindow {
-            name: format!("Graphics {}", self.graphics_counter),
+            id: self.graphics_counter as u32,
+            name: format!("Graphic {}", self.graphics_counter),
             signals: Vec::new(),
             time_window_s: 10.0,
             stacked: false,
@@ -705,6 +712,7 @@ impl App {
     pub fn new_values_window(&mut self) {
         self.values_counter += 1;
         self.values_windows.push(ValuesWindow {
+            id: self.values_counter as u32,
             name: format!("Values {}", self.values_counter),
             rows: Vec::new(),
             columns: 1,
@@ -719,7 +727,8 @@ impl App {
     pub fn new_state_window(&mut self) {
         self.state_counter += 1;
         self.state_trackers.push(crate::observe::StateWin {
-            name: format!("State Tracker {}", self.state_counter),
+            id: self.state_counter as u32,
+            name: format!("State {}", self.state_counter),
             opened: true,
             signals: Vec::new(),
             time_window_s: 20.0,
@@ -1122,12 +1131,42 @@ impl App {
     }
 
     pub fn set_window_counters(&mut self, c: crate::config::Counters) {
-        self.trace_counter = c.trace.max(self.trace_windows.len());
-        self.msg_counter = c.msg.max(self.msg_windows.len());
+        self.trace_counter = c.trace.max(self.trace_windows.len()).max(
+            self.trace_windows
+                .iter()
+                .map(|w| w.id as usize)
+                .max()
+                .unwrap_or(0),
+        );
+        self.msg_counter = c.msg.max(self.msg_windows.len()).max(
+            self.msg_windows
+                .iter()
+                .map(|w| w.id as usize)
+                .max()
+                .unwrap_or(0),
+        );
         self.stats_counter = c.stats.max(self.stats_windows.len());
-        self.graphics_counter = c.graphics.max(self.graphics.len());
-        self.values_counter = c.values.max(c.data).max(self.values_windows.len());
-        self.state_counter = c.state.max(self.state_trackers.len());
+        self.graphics_counter = c.graphics.max(self.graphics.len()).max(
+            self.graphics
+                .iter()
+                .map(|w| w.id as usize)
+                .max()
+                .unwrap_or(0),
+        );
+        self.values_counter = c.values.max(c.data).max(self.values_windows.len()).max(
+            self.values_windows
+                .iter()
+                .map(|w| w.id as usize)
+                .max()
+                .unwrap_or(0),
+        );
+        self.state_counter = c.state.max(self.state_trackers.len()).max(
+            self.state_trackers
+                .iter()
+                .map(|w| w.id as usize)
+                .max()
+                .unwrap_or(0),
+        );
     }
 }
 

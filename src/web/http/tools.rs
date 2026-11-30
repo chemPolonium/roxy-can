@@ -472,11 +472,12 @@ fn chart_move(app: &mut App, store: &mut SignalStore, key: &SigKey, to: usize) {
 /// and deduplicated; names are padded so every band has a label.
 fn set_state_rule(
     app: &mut App,
+    window: usize,
     key: &SigKey,
     bands: Vec<crate::band::Band>,
     band_set_id: Option<String>,
 ) {
-    let Some(window) = app.state_trackers.first_mut() else {
+    let Some(window) = app.state_trackers.get_mut(window) else {
         app.fail("state rule needs a State Tracker window");
         return;
     };
@@ -486,8 +487,8 @@ fn set_state_rule(
     );
 }
 
-fn clear_state_rule(app: &mut App, key: &SigKey) {
-    if let Some(window) = app.state_trackers.first_mut() {
+fn clear_state_rule(app: &mut App, window: usize, key: &SigKey) {
+    if let Some(window) = app.state_trackers.get_mut(window) {
         window.rules.remove(key);
     }
 }

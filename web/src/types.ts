@@ -92,6 +92,7 @@ export interface State {
   sysvars: SysVar[];
   bandSets: BandSet[];
   values: ValuesWindow[];
+  states: StateWindow[];
   stateRows: StateRow[];
   stateWindowS: number;
   scripts: ScriptInfo[];
@@ -422,6 +423,13 @@ export interface ValuesWindow {
   /// One or two tile columns; rows always take the full width.
   columns: number;
   rows: ValueRow[];
+}
+
+export interface StateWindow {
+  id: number;
+  name: string;
+  timeWindowS: number;
+  rows: StateRow[];
 }
 
 export interface StateBand {
@@ -959,6 +967,9 @@ export type Command =
       name: string;
     }
   | { type: "clear_values"; window?: number }
+  | { type: "add_values_window" }
+  | { type: "remove_values_window"; window: number }
+  | { type: "rename_values_window"; window: number; name: string }
   | {
       /// Reorder Values rows: the `sig:` key lands before slot `to`.
       type: "move_value_row";
@@ -1000,6 +1011,7 @@ export type Command =
     }
   | {
       type: "add_state";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -1009,6 +1021,7 @@ export type Command =
     }
   | {
       type: "remove_state";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -1016,10 +1029,14 @@ export type Command =
       frame?: string;
       name: string;
     }
-  | { type: "clear_state" }
-  | { type: "set_state_window"; seconds: number }
+  | { type: "clear_state"; window?: number }
+  | { type: "add_state_window" }
+  | { type: "remove_state_window"; window: number }
+  | { type: "rename_state_window"; window: number; name: string }
+  | { type: "set_state_window"; window?: number; seconds: number }
   | {
       type: "set_state_rule";
+      window?: number;
       kind: string;
       ch: number;
       id: number;
@@ -1031,6 +1048,7 @@ export type Command =
     }
   | {
       type: "clear_state_rule";
+      window?: number;
       kind: string;
       ch: number;
       id: number;

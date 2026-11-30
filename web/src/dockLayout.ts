@@ -15,6 +15,33 @@ export type PanelId =
   | "someip"
   | "write";
 
+/// A concrete panel instance. `window` is 0 for the singleton pages and the
+/// stable instance id for Graphic / Values / State.
+export interface PanelRef {
+  kind: PanelId;
+  window: number;
+}
+
+/// Encoded ref stored in a slot: `kind` for the first/singleton instance,
+/// `kind#id` for a specific instance.
+export function panelRef(kind: PanelId, window = 0): string {
+  return window > 0 ? `${kind}#${window}` : kind;
+}
+
+export function parsePanelRef(value: unknown): PanelRef | null {
+  if (typeof value !== "string") return null;
+  const [kind, rawWindow, ...rest] = value.split("#");
+  if (rest.length > 0 || !isPanelId(kind)) return null;
+  if (rawWindow === undefined) return { kind, window: 0 };
+  const window = Number(rawWindow);
+  if (!Number.isInteger(window) || window <= 0) return null;
+  return { kind, window };
+}
+
+export function panelRefKind(value: string): PanelId {
+  return parsePanelRef(value)?.kind ?? "messages";
+}
+
 export type LayoutId = "focus" | "split" | "main-side" | "quad";
 
 export interface DockRatios {
@@ -24,7 +51,7 @@ export interface DockRatios {
 
 export interface DockState {
   layout: LayoutId;
-  panels: Record<LayoutId, PanelId[]>;
+  panels: Record<LayoutId, string[]>;
   ratios: Record<LayoutId, DockRatios>;
 }
 
@@ -91,7 +118,7 @@ export const LAYOUTS: LayoutInfo[] = [
 const PANEL_IDS = new Set<string>(PANELS.map((panel) => panel.id));
 const LAYOUT_IDS = new Set<string>(LAYOUTS.map((layout) => layout.id));
 
-const DEFAULT_PANELS: Record<LayoutId, PanelId[]> = {
+const DEFAULT_PANELS: Record<LayoutId, string[]> = {
   focus: ["messages"],
   split: ["trace", "rate"],
   "main-side": ["messages", "rate", "statistics"],
@@ -141,7 +168,7 @@ export function panelLabel(id: PanelId): string {
   return panelInfo(id).label;
 }
 
-export function defaultPanelsFor(id: LayoutId): PanelId[] {
+export function defaultPanelsFor(id: LayoutId): string[] {
   return [...DEFAULT_PANELS[id]];
 }
 
@@ -187,14 +214,16 @@ export function normalizeRatios(id: LayoutId, raw: unknown): DockRatios {
   };
 }
 
-export function normalizePanels(id: LayoutId, raw: unknown): PanelId[] {
+export function normalizePanels(id: LayoutId, raw: unknown): string[] {
   const slots = layoutInfo(id).slots;
   const defaults = defaultPanelsFor(id);
-  const out: PanelId[] = [];
+  const out: string[] = [];
   if (Array.isArray(raw)) {
     for (const value of raw) {
-      if (!isPanelId(value) || out.includes(value)) continue;
-      out.push(value);
+      const ref = parsePanelRef(value);
+      const key = ref ? panelRef(ref.kind, ref.window) : "";
+      if (!ref || out.includes(key)) continue;
+      out.push(key);
       if (out.length === slots) break;
     }
   }
@@ -216,7 +245,7 @@ export interface LegacyDockView {
   layout?: unknown;
 }
 
-function legacyPanels(view: LegacyDockView | undefined): PanelId[] {
+function legacyPanels(view: LegacyDockView | undefined): string[] {
   if (!view) return defaultPanelsFor("main-side");
   const main: PanelId =
     view.mainView === "trace" ? "trace" : "messages";
@@ -255,7 +284,7 @@ export function normalizeDock(
     source.ratios && typeof source.ratios === "object"
       ? (source.ratios as Record<string, unknown>)
       : {};
-  const panels = {} as Record<LayoutId, PanelId[]>;
+  const panels = {} as Record<LayoutId, string[]>;
   const ratios = {} as Record<LayoutId, DockRatios>;
   for (const info of LAYOUTS) {
     panels[info.id] = normalizePanels(info.id, rawPanels[info.id]);
@@ -278,7 +307,7 @@ export function normalizeDock(
   return { layout, panels, ratios };
 }
 
-export function panelsFor(dock: DockState): PanelId[] {
+export function panelsFor(dock: DockState): string[] {
   return dock.panels[dock.layout];
 }
 
@@ -292,7 +321,7 @@ export function slotLabels(dock: DockState): string[] {
 export function assignPanel(
   dock: DockState,
   slot: number,
-  panel: PanelId,
+  panel: string,
 ): DockState {
   const panels = [...dock.panels[dock.layout]];
   if (slot < 0 || slot >= panels.length) return dock;
@@ -337,7 +366,7 @@ export function moveSlot(
 /// slot is returned untouched; otherwise it replaces `preferredSlot`.
 export function showPanel(
   dock: DockState,
-  panel: PanelId,
+  panel: string,
   preferredSlot = 0,
 ): { dock: DockState; slot: number } {
   const panels = dock.panels[dock.layout];

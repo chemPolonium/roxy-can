@@ -1392,9 +1392,9 @@ enum WebCommand {
         id: String,
     },
     AddValue {
-        /// Values window index; omitted means the first window.
+        /// Values window id; omitted/0 means the first window.
         #[serde(default)]
-        window: usize,
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1404,7 +1404,7 @@ enum WebCommand {
     },
     RemoveValue {
         #[serde(default)]
-        window: usize,
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1414,13 +1414,21 @@ enum WebCommand {
     },
     ClearValues {
         #[serde(default)]
-        window: usize,
+        window: u32,
+    },
+    AddValuesWindow,
+    RemoveValuesWindow {
+        window: u32,
+    },
+    RenameValuesWindow {
+        window: u32,
+        name: String,
     },
     /// Edit one Values row: decimals, bands, layout and bar. `key` is the
     /// canonical `sig:` key; omitted fields keep their current value.
     ConfigureValue {
         #[serde(default)]
-        window: usize,
+        window: u32,
         key: String,
         digits: Option<usize>,
         bands: Option<Vec<crate::band::Band>>,
@@ -1434,25 +1442,25 @@ enum WebCommand {
     /// One or two tile columns per Values window.
     SetValuesColumns {
         #[serde(default)]
-        window: usize,
+        window: u32,
         columns: u8,
     },
     /// Switch every row in a Values window to `tile` or `row`.
     SetValuesLayout {
         #[serde(default)]
-        window: usize,
+        window: u32,
         layout: String,
     },
     /// Reorder Values rows: the `sig:` key moves to slot `to`.
     MoveValueRow {
         #[serde(default)]
-        window: usize,
+        window: u32,
         key: String,
         to: usize,
     },
     SetValueVisible {
         #[serde(default)]
-        window: usize,
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1462,6 +1470,8 @@ enum WebCommand {
         visible: bool,
     },
     AddState {
+        #[serde(default)]
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1470,6 +1480,8 @@ enum WebCommand {
         name: String,
     },
     RemoveState {
+        #[serde(default)]
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1477,11 +1489,26 @@ enum WebCommand {
         frame: Option<String>,
         name: String,
     },
-    ClearState,
+    ClearState {
+        #[serde(default)]
+        window: u32,
+    },
+    AddStateWindow,
+    RemoveStateWindow {
+        window: u32,
+    },
+    RenameStateWindow {
+        window: u32,
+        name: String,
+    },
     SetStateWindow {
+        #[serde(default)]
+        window: u32,
         seconds: f64,
     },
     SetStateRule {
+        #[serde(default)]
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
@@ -1493,6 +1520,8 @@ enum WebCommand {
         band_set_id: Option<String>,
     },
     ClearStateRule {
+        #[serde(default)]
+        window: u32,
         kind: String,
         ch: u8,
         id: u32,
