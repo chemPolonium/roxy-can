@@ -10,7 +10,7 @@ import {
   type DockState,
 } from "../dockLayout";
 import { ModalHeader } from "./ModalHeader";
-import type { PanelInstanceInfo } from "./DockSlot";
+import { PanelIcon, type PanelInstanceInfo } from "./DockSlot";
 import type { MeasurementFilter, Recorder } from "../types";
 
 interface Props {
@@ -407,21 +407,9 @@ export function PagesModal({
           </span>
         )}
         <span class="pages-type">
-          {row.filter
-            ? "F"
-            : row.recorder
-              ? "R"
-              : row.managed
-                ? row.kind === "values"
-                  ? "V"
-                  : row.kind === "state"
-                    ? "S"
-                    : row.kind === "trace"
-                      ? "T"
-                      : row.kind === "messages"
-                        ? "M"
-                        : "G"
-                : panelLabel(panelRefKind(row.key)).slice(0, 1)}
+          <PanelIcon
+            panel={row.filter ? "filter" : row.recorder ? "record" : row.key}
+          />
         </span>
         <span class="pages-name">{row.name}</span>
         {typeof row.count === "number" && <em>{row.count}</em>}
@@ -475,7 +463,9 @@ export function PagesModal({
             {selectedRow && selectedFilter && (
               <>
                 <div class="pages-detail-title">
-                  <span class="pages-type pages-type-large">F</span>
+                  <span class="pages-type pages-type-large">
+                    <PanelIcon panel="filter" />
+                  </span>
                   <div>
                     <strong>{selectedFilter.name}</strong>
                     <small>
@@ -573,7 +563,9 @@ export function PagesModal({
             {selectedRow && selectedRecorder && (
               <>
                 <div class="pages-detail-title">
-                  <span class="pages-type pages-type-large">R</span>
+                  <span class="pages-type pages-type-large">
+                    <PanelIcon panel="record" />
+                  </span>
                   <div>
                     <strong>{selectedRecorder.name}</strong>
                     <small>
@@ -705,17 +697,7 @@ export function PagesModal({
               <>
                 <div class="pages-detail-title">
                   <span class="pages-type pages-type-large">
-                    {managed && selectedInstance
-                      ? selectedInstance.kind === "values"
-                        ? "V"
-                        : selectedInstance.kind === "state"
-                          ? "S"
-                          : selectedInstance.kind === "trace"
-                            ? "T"
-                            : selectedInstance.kind === "messages"
-                              ? "M"
-                              : "G"
-                      : panelLabel(panelRefKind(selectedRow.key)).slice(0, 1)}
+                    <PanelIcon panel={selectedRow.key} />
                   </span>
                   <div>
                     <strong>

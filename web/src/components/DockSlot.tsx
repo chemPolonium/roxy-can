@@ -47,7 +47,22 @@ function ThemeIcon({ theme }: { theme: Theme }) {
 /// One glyph per page. The header keeps only this icon so the panel chooser
 /// costs about 25 px instead of a page name; the name stays in the trigger
 /// tooltip, its accessible label and the chooser menu.
-function PanelIcon({ panel }: { panel: string }) {
+export function PanelIcon({ panel }: { panel: string }) {
+  if (panel === "filter") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 3h12l-5 6v4l-2 1V9z" />
+      </svg>
+    );
+  }
+  if (panel === "record") {
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5" />
+        <circle cx="8" cy="8" r="2" />
+      </svg>
+    );
+  }
   switch (panelRefKind(panel)) {
     case "trace":
       return (
