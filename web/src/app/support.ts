@@ -82,6 +82,11 @@ export interface SavedView {
   windowEnabled?: Record<string, boolean>;
   traceInstances?: { id: number; name: string }[];
   messageInstances?: { id: number; name: string }[];
+  graphicInstances?: { id: number; name: string }[];
+  /// Extra Graphic instances own their window and cursors; the first instance
+  /// keeps using the top-level `signalView` / `cursors`.
+  graphicViews?: Record<number, SignalView>;
+  graphicCursors?: Record<number, ChartCursor[]>;
 }
 
 export interface SavedWorkspace extends Partial<SavedView>, LegacyView {
@@ -227,6 +232,48 @@ export function normalizeView(
   };
   const traceInstances = parseInstances(raw.traceInstances);
   const messageInstances = parseInstances(raw.messageInstances);
+  const graphicInstances = parseInstances(raw.graphicInstances);
+  const graphicViews: Record<number, SignalView> = {};
+  if (raw.graphicViews && typeof raw.graphicViews === "object") {
+    for (const [key, value] of Object.entries(
+      raw.graphicViews as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const source =
+        value && typeof value === "object"
+          ? (value as Record<string, unknown>)
+          : {};
+      const windowS = clamp(Number(source.windowS) || 30, 1, 120);
+      const rawEnd = source.endS;
+      const endS =
+        typeof rawEnd === "number" && Number.isFinite(rawEnd) ? rawEnd : null;
+      graphicViews[id] = { windowS, endS };
+    }
+  }
+  const graphicCursors: Record<number, ChartCursor[]> = {};
+  if (raw.graphicCursors && typeof raw.graphicCursors === "object") {
+    for (const [key, value] of Object.entries(
+      raw.graphicCursors as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0 || !Array.isArray(value)) continue;
+      const list: ChartCursor[] = [];
+      for (const cursor of value.slice(0, 16)) {
+        if (!Number.isFinite(cursor?.id) || !Number.isFinite(cursor?.t)) {
+          continue;
+        }
+        const label =
+          cursor.label === "A" || cursor.label === "B" ? cursor.label : undefined;
+        list.push({
+          id: cursor.id,
+          t: cursor.t,
+          ...(label ? { label } : {}),
+        });
+      }
+      if (list.length > 0) graphicCursors[id] = list;
+    }
+  }
   const hasLibrary = Array.isArray(raw.filterLibrary);
   const filterLibrary = normalizeFilterLibrary(raw.filterLibrary);
   return {
@@ -245,6 +292,9 @@ export function normalizeView(
     ...(Object.keys(windowEnabled).length > 0 ? { windowEnabled } : {}),
     ...(traceInstances.length > 0 ? { traceInstances } : {}),
     ...(messageInstances.length > 0 ? { messageInstances } : {}),
+    ...(graphicInstances.length > 0 ? { graphicInstances } : {}),
+    ...(Object.keys(graphicViews).length > 0 ? { graphicViews } : {}),
+    ...(Object.keys(graphicCursors).length > 0 ? { graphicCursors } : {}),
   };
 }
 

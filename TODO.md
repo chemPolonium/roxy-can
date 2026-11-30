@@ -9,7 +9,7 @@
 - **真实语料回归**：仍缺真实 CANoe 的以太网 BLF/PCAP 与 SOME/IP ARXML 语料；现有 BLF Ethernet 布局按 `vector_blf` 参考实现并用合成对象验证。
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
-- **多实例观测窗口**：Values / State / Trace / Messages 已有实例、Pages 管理与四槽指派；Trace/Messages 仍共用搜索/高级 filter/列宽，Graphic 仍是单实例（每实例 chart store、时间轴与游标待做）。
+- **多实例观测窗口**：Values / State / Trace / Messages / Graphic 已有实例、Pages 管理与四槽指派；Graphic 实例已有独立时间轴与游标但仍共用信号集合，Trace/Messages 仍共用搜索/高级 filter/列宽。
 - **Measurement Setup 数据路径**：Recorder 与全部观测页已支持命名 Filter、连接/断开和保存；真正上游 Filter 节点（多级/树级联）、Ethernet recorder 过滤仍待做。
 
 ## 硬件与台架

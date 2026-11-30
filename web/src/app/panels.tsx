@@ -164,36 +164,25 @@ export interface PanelRenderContext {
   setMessageColumns: (value: unknown) => void;
   chartPalette: Palette;
   latest: SeriesPoint | undefined;
-  chartCursors: ChartCursor[];
   signalsQuery: string;
   signalsFilter: FilterRule | FilterGroup;
   chartSeries: SignalSeries[];
-  visibleChartSeries: SignalSeries[];
   setSignalsQuery: (value: StateUpdater<string>) => void;
   setSignalsFilter: (value: StateUpdater<FilterNode>) => void;
   readSeries: SignalSeries[];
-  addChartCursorCenter: () => void;
-  clearChartCursors: () => void;
   signalOverlay: boolean;
   setSignalOverlay: (value: StateUpdater<boolean>) => void;
   setReferenceOpen: (value: StateUpdater<boolean>) => void;
   reference: ReferenceRun | null;
-  chartExportRef: MutableRef<(() => void) | null>;
+  chartExportRefFor: (window: number) => MutableRef<(() => void) | null>;
   openPicker: () => void;
   moveSignal: (key: string, to: number) => void;
-  signalView: SignalView;
-  setSignalView: (value: StateUpdater<SignalView>) => void;
-  addChartCursor: (t: number) => number;
-  moveChartCursor: (id: number, t: number) => void;
   chartSignalAction: (key: string, action: ChartSignalAction) => void;
   triggerFromSignal: (key: string) => void;
   measuring: boolean;
   chartYModes: { [x: string]: ChartYMode; };
   setSignalYMode: (key: string, mode: ChartYMode) => void;
   signalRanges: { [x: string]: { min: number; max: number; }; };
-  visibleReadSeries: SignalSeries[];
-  readRange: { first: number; last: number; } | null;
-  cursorSeries: SignalSeries[];
   downloadChartCsv: (fromS: number, toS: number) => void;
   exportRange: { fromUs: number; toUs: number; } | null;
   setExportKind: (value: StateUpdater<string>) => void;
@@ -206,7 +195,22 @@ export interface PanelRenderContext {
   visibleValueRowsFor: (window: number) => ValueRow[];
   valuesColumnsFor: (window: number) => number;
   valuesEnabledFor: (window: number) => boolean;
-  signalsEnabledFor: () => boolean;
+  signalsEnabledFor: (window: number) => boolean;
+  firstGraphicId: number;
+  graphicIds: number[];
+  visibleChartSeriesFor: (window: number) => SignalSeries[];
+  visibleReadSeriesFor: (window: number) => SignalSeries[];
+  cursorSeriesFor: (window: number) => SignalSeries[];
+  readRangeFor: (window: number) => { first: number; last: number } | null;
+  graphicViewFor: (window: number) => SignalView;
+  graphicCursorsFor: (window: number) => ChartCursor[];
+  updateGraphicView: (
+    window: number,
+    update: SignalView | ((old: SignalView) => SignalView),
+  ) => void;
+  addGraphicCursor: (window: number, t: number) => number;
+  moveGraphicCursor: (window: number, id: number, t: number) => void;
+  clearGraphicCursors: (window: number) => void;
   traceEnabledFor: (window: number) => boolean;
   messagesEnabledFor: (window: number) => boolean;
   firstTraceId: number;
@@ -249,7 +253,9 @@ export interface PanelRenderContext {
   setWriteQuery: (value: StateUpdater<string>) => void;
   revealPanel: (panel: PanelId, preferredSlot?: number) => void;
   panelInstances: PanelInstanceInfo[];
-  onNewPanel: (kind: "values" | "state" | "trace" | "messages") => void;
+  onNewPanel: (
+    kind: "values" | "state" | "trace" | "messages" | "signals",
+  ) => void;
   setFocusedSlot: (value: StateUpdater<number>) => void;
   dropCatalogSignal: (event: DragEvent, target: string) => void;
   setDockDrag: (value: StateUpdater<DockDrag>) => void;
@@ -329,36 +335,25 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setMessageColumns,
     chartPalette,
     latest,
-    chartCursors,
     signalsQuery,
     signalsFilter,
     chartSeries,
-    visibleChartSeries,
     setSignalsQuery,
     setSignalsFilter,
     readSeries,
-    addChartCursorCenter,
-    clearChartCursors,
     signalOverlay,
     setSignalOverlay,
     setReferenceOpen,
     reference,
-    chartExportRef,
+    chartExportRefFor,
     openPicker,
     moveSignal,
-    signalView,
-    setSignalView,
-    addChartCursor,
-    moveChartCursor,
     chartSignalAction,
     triggerFromSignal,
     measuring,
     chartYModes,
     setSignalYMode,
     signalRanges,
-    visibleReadSeries,
-    readRange,
-    cursorSeries,
     downloadChartCsv,
     exportRange,
     setExportKind,
@@ -372,6 +367,18 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     valuesColumnsFor,
     valuesEnabledFor,
     signalsEnabledFor,
+    firstGraphicId,
+    graphicIds,
+    visibleChartSeriesFor,
+    visibleReadSeriesFor,
+    cursorSeriesFor,
+    readRangeFor,
+    graphicViewFor,
+    graphicCursorsFor,
+    updateGraphicView,
+    addGraphicCursor,
+    moveGraphicCursor,
+    clearGraphicCursors,
     traceEnabledFor,
     messagesEnabledFor,
     firstTraceId,
@@ -817,19 +824,25 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     </>
   );
 
-  const renderSignalsPanel = (slot: number) => {
-    const labels = cursorLabels(chartCursors);
+  const renderSignalsPanel = (slot: number, window: number) => {
+    const cursors = graphicCursorsFor(window);
+    const view = graphicViewFor(window);
+    const chartLanes = visibleChartSeriesFor(window);
+    const readLanes = visibleReadSeriesFor(window);
+    const cursorLanes = cursorSeriesFor(window);
+    const readWindowRange = readRangeFor(window);
+    const labels = cursorLabels(cursors);
     const filtered =
       signalsQuery.trim() !== "" || filterActive(signalsFilter);
     const cursorA =
-      labels.indexOf("A") >= 0 ? chartCursors[labels.indexOf("A")] : undefined;
+      labels.indexOf("A") >= 0 ? cursors[labels.indexOf("A")] : undefined;
     const cursorB =
-      labels.indexOf("B") >= 0 ? chartCursors[labels.indexOf("B")] : undefined;
+      labels.indexOf("B") >= 0 ? cursors[labels.indexOf("B")] : undefined;
     return (
       <>
         {slotHeader(slot, "signals", {
           meta: filtered
-            ? panelMeta("lane", visibleChartSeries.length, chartSeries.length)
+            ? panelMeta("lane", chartLanes.length, chartSeries.length)
             : undefined,
           actions: (
             <>
@@ -851,17 +864,26 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 disabled={chartSeries.length === 0 && readSeries.length === 0}
                 title="Add a time cursor at the middle of the visible data"
                 aria-label="Add cursor"
-                onClick={addChartCursorCenter}
+                onClick={() =>
+                  addGraphicCursor(
+                    window,
+                    Math.max(
+                      0,
+                      (view.endS ?? (state?.simTimeUs ?? 0) / 1e6) -
+                        view.windowS / 2,
+                    ),
+                  )
+                }
               >
                 <UiIcon name="cursor" />
               </button>
-              {chartCursors.length > 0 && (
+              {cursors.length > 0 && (
                 <ArmedClearButton
                   title="Remove all time cursors"
                   confirmTitle="Click again to remove all time cursors"
                   label="Clear cursors"
                   confirmLabel="Confirm clear cursors"
-                  onClear={clearChartCursors}
+                  onClear={() => clearGraphicCursors(window)}
                 />
               )}
               <button
@@ -909,7 +931,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 disabled={chartSeries.length === 0 && readSeries.length === 0}
                 title="Save the current chart view as a PNG image"
                 aria-label="Export chart image"
-                onClick={() => chartExportRef.current?.()}
+                onClick={() => chartExportRefFor(window).current?.()}
               >
                 <UiIcon name="camera" />
               </button>
@@ -926,7 +948,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           ),
         })}
         <div class="signal-stack">
-          {!signalsEnabledFor() ? (
+          {!signalsEnabledFor(window) ? (
             <div class="values-host">
               <div class="pages-empty">
                 Disconnected. Reconnect this page in Layout → Pages → Filters,
@@ -937,16 +959,16 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             emptyWorkspace
           ) : (
             <SignalChart
-              series={visibleChartSeries}
+              series={chartLanes}
               markers={state?.markers ?? []}
               theme={theme}
               onReorder={filtered ? () => {} : moveSignal}
-              view={signalView}
-              onView={(update) => setSignalView(update)}
-              cursors={chartCursors}
-              onAddCursor={addChartCursor}
-              onMoveCursor={moveChartCursor}
-              onClearCursors={clearChartCursors}
+              view={view}
+              onView={(update) => updateGraphicView(window, update)}
+              cursors={cursors}
+              onAddCursor={(t) => addGraphicCursor(window, t)}
+              onMoveCursor={(id, t) => moveGraphicCursor(window, id, t)}
+              onClearCursors={() => clearGraphicCursors(window)}
               onSignalAction={chartSignalAction}
               onTriggerSignal={triggerFromSignal}
               fullscreen={maximizedSlot === slot}
@@ -959,18 +981,18 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               yModes={chartYModes}
               onYMode={setSignalYMode}
               ranges={signalRanges}
-              hasReadout={visibleReadSeries.length > 0}
-              readRange={readRange}
-              readCount={visibleReadSeries.length}
+              hasReadout={readLanes.length > 0}
+              readRange={readWindowRange}
+              readCount={readLanes.length}
               filtered={filtered}
               showCursorTools={false}
-              exportRef={chartExportRef}
+              exportRef={chartExportRefFor(window)}
             />
           )}
           {maximizedSlot === slot && (
             <CursorAnalysis
-              series={cursorSeries}
-              cursors={chartCursors}
+              series={cursorLanes}
+              cursors={cursors}
               onDownloadRange={downloadChartCsv}
               onExportRange={
                 exportRange
@@ -1383,6 +1405,10 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       ref?.window && stateWindows.some((entry) => entry.id === ref.window)
         ? ref.window
         : firstStateId;
+    const graphicWindow =
+      ref?.window && graphicIds.includes(ref.window)
+        ? ref.window
+        : firstGraphicId;
     const traceWindow =
       ref?.window && traceIds.includes(ref.window)
         ? ref.window
@@ -1399,7 +1425,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       case "rate":
         return renderRatePanel(slot);
       case "signals":
-        return renderSignalsPanel(slot);
+        return renderSignalsPanel(slot, graphicWindow);
       case "values":
         return renderValuesPanel(slot, valuesWindow);
       case "state":

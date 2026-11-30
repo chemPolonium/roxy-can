@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { MutableRef } from "preact/hooks";
 import type {
   Catalog,
   CatalogChannel,
@@ -253,6 +254,30 @@ export function App() {
   );
   const firstTraceId = traceInstances[0]?.id ?? 0;
   const firstMessageId = messageInstances[0]?.id ?? 0;
+  const [graphicInstances, setGraphicInstances] = useState<
+    { id: number; name: string }[]
+  >(() =>
+    savedView.graphicInstances?.length
+      ? savedView.graphicInstances
+      : [{ id: 1, name: "Graphic 1" }],
+  );
+  const firstGraphicId = graphicInstances[0]?.id ?? 1;
+  const [graphicViews, setGraphicViews] = useState<
+    Record<number, SignalView>
+  >(() => {
+    const saved = savedView.graphicViews ?? {};
+    const seed = savedView.signalView ?? { windowS: 30, endS: null };
+    const next = { ...saved };
+    for (const instance of graphicInstances) {
+      if (instance.id !== graphicInstances[0]?.id && !(instance.id in next)) {
+        next[instance.id] = { ...seed };
+      }
+    }
+    return next;
+  });
+  const [graphicCursors, setGraphicCursors] = useState<
+    Record<number, ChartCursor[]>
+  >(() => savedView.graphicCursors ?? {});
   const [writeKind, setWriteKind] = useState("all");
   const [writeQuery, setWriteQuery] = useState("");
   const [shellMode, setShellMode] = useState<ShellMode>(
@@ -379,12 +404,24 @@ export function App() {
   const uiFps = useUiFps();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
-  const chartCursorSeq = useRef(
-    Math.max(0, ...(savedView.cursors ?? []).map((cursor) => cursor.id)) + 1,
-  );
+  const savedCursorIds = [
+    ...(savedView.cursors ?? []).map((cursor) => cursor.id),
+    ...Object.values(savedView.graphicCursors ?? {}).flatMap((cursors) =>
+      cursors.map((cursor) => cursor.id),
+    ),
+  ];
+  const chartCursorSeq = useRef(Math.max(0, ...savedCursorIds) + 1);
   const traceJumpSeq = useRef(0);
-  /// Filled in by the chart; the page-header camera button calls it.
-  const chartExportRef = useRef<(() => void) | null>(null);
+  /// Filled in by each Graphic; the page-header camera button calls its own
+  /// instance rather than whichever chart happened to mount last.
+  const chartExportRefs = useRef<
+    Record<number, MutableRef<(() => void) | null>>
+  >({});
+  const chartExportRefFor = (window: number) => {
+    const refs = chartExportRefs.current;
+    if (!refs[window]) refs[window] = { current: null };
+    return refs[window];
+  };
   const toastTimer = useRef<number | null>(null);
   const lastStatus = useRef("");
   const statusReady = useRef(false);
@@ -442,6 +479,9 @@ export function App() {
       setWindowEnabled({});
       setTraceInstances([{ id: 1, name: "Trace 1" }]);
       setMessageInstances([{ id: 1, name: "Messages 1" }]);
+      setGraphicInstances([{ id: 1, name: "Graphic 1" }]);
+      setGraphicViews({});
+      setGraphicCursors({});
       chartCursorSeq.current = 1;
       return;
     }
@@ -455,9 +495,16 @@ export function App() {
     if (view.signalView) setSignalView(view.signalView);
     if (view.cursors) {
       setChartCursors(view.cursors);
-      chartCursorSeq.current =
-        Math.max(0, ...view.cursors.map((cursor) => cursor.id)) + 1;
     }
+    const extraCursors = Object.values(view.graphicCursors ?? {}).flatMap(
+      (cursors) => cursors,
+    );
+    chartCursorSeq.current =
+      Math.max(
+        0,
+        ...(view.cursors ?? []).map((cursor) => cursor.id),
+        ...extraCursors.map((cursor) => cursor.id),
+      ) + 1;
     if (view.filters) {
       setTraceFilter(view.filters.trace);
       setValuesFilter(view.filters.values);
@@ -481,6 +528,19 @@ export function App() {
         ? view.messageInstances
         : [{ id: 1, name: "Messages 1" }],
     );
+    const loadedGraphics = view.graphicInstances?.length
+      ? view.graphicInstances
+      : [{ id: 1, name: "Graphic 1" }];
+    setGraphicInstances(loadedGraphics);
+    const loadedViews = { ...(view.graphicViews ?? {}) };
+    const viewSeed = view.signalView ?? { windowS: 30, endS: null };
+    for (const instance of loadedGraphics) {
+      if (instance.id !== loadedGraphics[0]?.id && !(instance.id in loadedViews)) {
+        loadedViews[instance.id] = { ...viewSeed };
+      }
+    }
+    setGraphicViews(loadedViews);
+    setGraphicCursors(view.graphicCursors ?? {});
     const columns = parseTraceColumns(saved.traceColumns);
     if (columns) setTraceColumns(columns);
     setMessageColumns(saved.messageColumns);
@@ -647,6 +707,9 @@ export function App() {
       windowEnabled,
       traceInstances,
       messageInstances,
+      graphicInstances,
+      graphicViews,
+      graphicCursors,
     }),
     [
       shellMode,
@@ -671,6 +734,9 @@ export function App() {
       windowEnabled,
       traceInstances,
       messageInstances,
+      graphicInstances,
+      graphicViews,
+      graphicCursors,
     ],
   );
 
@@ -876,6 +942,9 @@ export function App() {
           windowEnabled,
           traceInstances,
           messageInstances,
+          graphicInstances,
+          graphicViews,
+          graphicCursors,
         }),
       );
     } catch {
@@ -902,6 +971,9 @@ export function App() {
     windowEnabled,
     traceInstances,
     messageInstances,
+    graphicInstances,
+    graphicViews,
+    graphicCursors,
   ]);
 
   useEffect(() => {
@@ -1061,11 +1133,6 @@ export function App() {
     return id;
   };
 
-  const addChartCursorCenter = () => {
-    const end = signalView.endS ?? (state?.simTimeUs ?? 0) / 1e6;
-    addChartCursor(Math.max(0, end - signalView.windowS / 2));
-  };
-
   const moveChartCursor = (id: number, t: number) => {
     setChartCursors((old) =>
       old.map((cursor) => (cursor.id === id ? { ...cursor, t } : cursor)),
@@ -1073,6 +1140,60 @@ export function App() {
   };
 
   const clearChartCursors = () => setChartCursors([]);
+
+  const graphicViewFor = (window: number): SignalView =>
+    window === firstGraphicId
+      ? signalView
+      : (graphicViews[window] ?? signalView);
+
+  const updateGraphicView = (
+    window: number,
+    update: SignalView | ((old: SignalView) => SignalView),
+  ) => {
+    if (window === firstGraphicId) {
+      setSignalView(update);
+      return;
+    }
+    setGraphicViews((old) => {
+      const current = old[window] ?? signalView;
+      const next = typeof update === "function" ? update(current) : update;
+      return { ...old, [window]: next };
+    });
+  };
+
+  const graphicCursorsFor = (window: number): ChartCursor[] =>
+    window === firstGraphicId ? chartCursors : (graphicCursors[window] ?? []);
+
+  const addGraphicCursor = (window: number, t: number) => {
+    if (window === firstGraphicId) return addChartCursor(t);
+    const id = chartCursorSeq.current++;
+    setGraphicCursors((old) => ({
+      ...old,
+      [window]: [...(old[window] ?? []), { id, t }],
+    }));
+    return id;
+  };
+
+  const moveGraphicCursor = (window: number, id: number, t: number) => {
+    if (window === firstGraphicId) {
+      moveChartCursor(id, t);
+      return;
+    }
+    setGraphicCursors((old) => ({
+      ...old,
+      [window]: (old[window] ?? []).map((cursor) =>
+        cursor.id === id ? { ...cursor, t } : cursor,
+      ),
+    }));
+  };
+
+  const clearGraphicCursors = (window: number) => {
+    if (window === firstGraphicId) {
+      clearChartCursors();
+      return;
+    }
+    setGraphicCursors((old) => ({ ...old, [window]: [] }));
+  };
 
   const saveDerived = (defs: DerivedDef[]) => {
     // Pin the editor's resolution; the core never guesses between same-named
@@ -1713,8 +1834,16 @@ export function App() {
   };
 
   const onNewPanel = (
-    kind: "values" | "state" | "trace" | "messages",
+    kind: "values" | "state" | "trace" | "messages" | "signals",
   ) => {
+    if (kind === "signals") {
+      const id = Math.max(0, ...graphicInstances.map((entry) => entry.id)) + 1;
+      setGraphicInstances((old) => [...old, { id, name: `Graphic ${id}` }]);
+      setGraphicViews((old) => ({ ...old, [id]: { ...signalView } }));
+      setGraphicCursors((old) => ({ ...old, [id]: [] }));
+      revealPanel(panelRef("signals", id));
+      return;
+    }
     if (kind === "trace") {
       const id = Math.max(0, ...traceInstances.map((entry) => entry.id)) + 1;
       setTraceInstances((old) => [...old, { id, name: `Trace ${id}` }]);
@@ -2740,10 +2869,10 @@ export function App() {
     () => signals.filter((signal) => signal.read),
     [signals],
   );
-  const signalRows = (series: SignalSeries[]) => {
+  const signalRows = (series: SignalSeries[], window: number) => {
     const needle = signalsQuery.trim().toLowerCase();
-    const filter = filterForWindow("signals", 0);
-    if (!windowConnected("signals", 0)) return [];
+    const filter = filterForWindow("signals", window);
+    if (!windowConnected("signals", window)) return [];
     return series.filter((signal) => {
       if (filter && filter.text.trim()) {
         const hit = findCatalogSignal(catalog, signal.key);
@@ -2778,47 +2907,26 @@ export function App() {
       return matchesSignalFilter(signalsFilter, row);
     });
   };
-  const visibleChartSeries = useMemo(
-    () => signalRows(chartSeries),
-    [
-      chartSeries,
-      signalsFilter,
-      signalsQuery,
-      signalMeta,
-      catalog,
-      windowFilters,
-      windowEnabled,
-      measurementFilters,
-    ],
-  );
-  const visibleReadSeries = useMemo(
-    () => signalRows(readSeries),
-    [
-      readSeries,
-      signalsFilter,
-      signalsQuery,
-      signalMeta,
-      catalog,
-      windowFilters,
-      windowEnabled,
-      measurementFilters,
-    ],
-  );
-  const cursorSeries = useMemo(
-    () => [...visibleChartSeries, ...visibleReadSeries],
-    [visibleChartSeries, visibleReadSeries],
-  );
-  const readRange = useMemo(() => {
+  const visibleChartSeriesFor = (window: number) =>
+    signalRows(chartSeries, window);
+  const visibleReadSeriesFor = (window: number) =>
+    signalRows(readSeries, window);
+  const cursorSeriesFor = (window: number) => [
+    ...visibleChartSeriesFor(window),
+    ...visibleReadSeriesFor(window),
+  ];
+  const readRangeFor = (window: number) => {
     let first = Number.POSITIVE_INFINITY;
     let last = 0;
-    for (const signal of visibleReadSeries) {
+    for (const signal of visibleReadSeriesFor(window)) {
       const start = signal.points[0]?.[0];
       const end = signal.points[signal.points.length - 1]?.[0];
       if (typeof start === "number") first = Math.min(first, start);
       if (typeof end === "number") last = Math.max(last, end);
     }
     return Number.isFinite(first) && last > first ? { first, last } : null;
-  }, [visibleReadSeries]);
+  };
+  const cursorSeries = cursorSeriesFor(firstGraphicId);
   const selectedKeys = new Set(chartSeries.map((signal) => signal.key));
   const readKeys = new Set(readSeries.map((signal) => signal.key));
   // Observer rows already carry the canonical `sig:` key (the same spelling
@@ -2847,6 +2955,11 @@ export function App() {
     })),
     ...messageInstances.map((window) => ({
       kind: "messages" as const,
+      id: window.id,
+      name: window.name,
+    })),
+    ...graphicInstances.map((window) => ({
+      kind: "signals" as const,
       id: window.id,
       name: window.name,
     })),
@@ -2889,7 +3002,8 @@ export function App() {
   };
   const valuesEnabledFor = (window: number) =>
     windowConnected("values", window);
-  const signalsEnabledFor = () => windowConnected("signals", 0);
+  const signalsEnabledFor = (window: number) =>
+    windowConnected("signals", window);
   const traceEnabledFor = (window: number) =>
     windowConnected("trace", window);
   const messagesEnabledFor = (window: number) =>
@@ -3436,36 +3550,25 @@ export function App() {
     setMessageColumns,
     chartPalette,
     latest,
-    chartCursors,
     signalsQuery,
     signalsFilter,
     chartSeries,
-    visibleChartSeries,
     setSignalsQuery,
     setSignalsFilter,
     readSeries,
-    addChartCursorCenter,
-    clearChartCursors,
     signalOverlay,
     setSignalOverlay,
     setReferenceOpen,
     reference,
-    chartExportRef,
+    chartExportRefFor,
     openPicker,
     moveSignal,
-    signalView,
-    setSignalView,
-    addChartCursor,
-    moveChartCursor,
     chartSignalAction,
     triggerFromSignal,
     measuring,
     chartYModes,
     setSignalYMode,
     signalRanges,
-    visibleReadSeries,
-    readRange,
-    cursorSeries,
     downloadChartCsv,
     exportRange,
     setExportKind,
@@ -3479,6 +3582,18 @@ export function App() {
     valuesColumnsFor,
     valuesEnabledFor,
     signalsEnabledFor,
+    firstGraphicId,
+    graphicIds: graphicInstances.map((entry) => entry.id),
+    visibleChartSeriesFor,
+    visibleReadSeriesFor,
+    cursorSeriesFor,
+    readRangeFor,
+    graphicViewFor,
+    graphicCursorsFor,
+    updateGraphicView,
+    addGraphicCursor,
+    moveGraphicCursor,
+    clearGraphicCursors,
     traceEnabledFor,
     messagesEnabledFor,
     firstTraceId,
@@ -5189,7 +5304,13 @@ export function App() {
           }}
           onNew={onNewPanel}
           onRename={(kind, id, name) => {
-            if (kind === "trace") {
+            if (kind === "signals") {
+              setGraphicInstances((old) =>
+                old.map((entry) =>
+                  entry.id === id ? { ...entry, name } : entry,
+                ),
+              );
+            } else if (kind === "trace") {
               setTraceInstances((old) =>
                 old.map((entry) =>
                   entry.id === id ? { ...entry, name } : entry,
@@ -5213,7 +5334,35 @@ export function App() {
             }
           }}
           onDelete={(kind, id) => {
-            if (kind === "trace") {
+            if (kind === "signals") {
+              const remaining = graphicInstances.filter(
+                (entry) => entry.id !== id,
+              );
+              // The first Graphic keeps the top-level view/cursors; hand them
+              // to the next instance so it does not lose its own timeline.
+              const heir =
+                id === firstGraphicId && remaining.length > 0
+                  ? remaining[0].id
+                  : null;
+              if (heir !== null) {
+                setSignalView(graphicViews[heir] ?? signalView);
+                setChartCursors(graphicCursors[heir] ?? chartCursors);
+              }
+              delete chartExportRefs.current[id];
+              setGraphicInstances(remaining);
+              setGraphicViews((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (heir !== null) delete next[heir];
+                return next;
+              });
+              setGraphicCursors((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (heir !== null) delete next[heir];
+                return next;
+              });
+            } else if (kind === "trace") {
               setTraceInstances((old) =>
                 old.filter((entry) => entry.id !== id),
               );

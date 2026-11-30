@@ -19,7 +19,7 @@
 
 - 固定外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad** 四种固定布局
   （顶栏 ▦ Layout 菜单切换）；每个槽位一个面板，用页眉菜单选择或移动到另一个槽位。
-  Values / State / Trace / Messages 可多实例，Graphic 暂为单实例；一个实例只在一个槽、
+  Values / State / Trace / Messages / Graphic 可多实例；一个实例只在一个槽、
   不浮动，可在 **Layout → Pages…** 新建、隐藏或删除。顶栏 **Standard / Panel** 切换操作页。不要做自由 dock、
   任意嵌套分割或窗口管理器；布局切换与槽位分配都只是同一套固定外壳的预设。
 - 界面风格：窄边距、直角（状态灯等小指示器除外）、无装饰阴影/渐变；新增样式

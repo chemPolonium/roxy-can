@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { globalShortcutsBlocked, panelMeta } from "./support";
+import {
+  globalShortcutsBlocked,
+  normalizeView,
+  panelMeta,
+} from "./support";
 
 describe("global shortcut context", () => {
   it("ignores fields, contenteditable and open overlays", () => {
@@ -20,6 +24,53 @@ describe("global shortcut context", () => {
       globalShortcutsBlocked({ tagName: "DIV", isContentEditable: true }, false),
     ).toBe(true);
     expect(globalShortcutsBlocked(null, true)).toBe(true);
+  });
+});
+
+describe("graphic instances in a saved view", () => {
+  it("keeps valid ids and drops duplicate or invalid entries", () => {
+    const view = normalizeView({
+      graphicInstances: [
+        { id: 1, name: "Graphic 1" },
+        { id: 1, name: "duplicate" },
+        { id: 0, name: "zero" },
+        { id: 2.5, name: "fraction" },
+        { id: 3, name: "" },
+      ],
+    });
+    expect(view.graphicInstances).toEqual([
+      { id: 1, name: "Graphic 1" },
+      { id: 3, name: "Page 3" },
+    ]);
+  });
+
+  it("normalizes per-instance windows and cursors independently", () => {
+    const view = normalizeView({
+      graphicViews: {
+        "2": { windowS: 500, endS: 12.5 },
+        "3": { windowS: "bad", endS: "bad" },
+        "0": { windowS: 4 },
+      },
+      graphicCursors: {
+        "2": [
+          { id: 7, t: 1.5, label: "A" },
+          { id: 8, t: "bad" },
+          { id: 9, t: 2, label: "C" },
+        ],
+        "3": [],
+        "-1": [{ id: 4, t: 3 }],
+      },
+    } as unknown as Parameters<typeof normalizeView>[0]);
+    expect(view.graphicViews).toEqual({
+      2: { windowS: 120, endS: 12.5 },
+      3: { windowS: 30, endS: null },
+    });
+    expect(view.graphicCursors).toEqual({
+      2: [
+        { id: 7, t: 1.5, label: "A" },
+        { id: 9, t: 2 },
+      ],
+    });
   });
 });
 
