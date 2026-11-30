@@ -451,6 +451,8 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
   const renderRate = () =>
     state && state.buses.length === 0 ? (
       emptyWorkspace
+    ) : (state?.series.length ?? 0) === 0 ? (
+      trafficEmpty("No rate data yet")
     ) : (
       <RateChart
         points={state?.series ?? []}
@@ -1388,7 +1390,13 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       <BusStatsPanel
         buses={state?.busStats ?? []}
         theme={theme}
-        empty={state && state.buses.length === 0 ? emptyWorkspace : undefined}
+        empty={
+          state && state.buses.length === 0
+            ? emptyWorkspace
+            : (state?.busStats.length ?? 0) === 0
+              ? trafficEmpty("No bus load data yet")
+              : undefined
+        }
       />
     </>
   );
