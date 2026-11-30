@@ -82,6 +82,11 @@ export interface MessageViewState {
   columns: unknown;
 }
 
+export interface SignalViewState {
+  query: string;
+  filter: FilterNode;
+}
+
 export interface GraphicSeriesSelection {
   /// Signal keys drawn as lanes, in lane order.
   chart: string[];
@@ -112,6 +117,9 @@ export interface SavedView {
   /// the first instance keeps using the top-level fields.
   extraTraceViews?: Record<number, TraceViewState>;
   extraMessageViews?: Record<number, MessageViewState>;
+  /// Extra Graphic instances own their search, filter and Y modes.
+  extraSignalViews?: Record<number, SignalViewState>;
+  extraGraphicYModes?: Record<number, Record<string, ChartYMode>>;
   /// Extra Graphic instances own their window and cursors; the first instance
   /// keeps using the top-level `signalView` / `cursors`.
   graphicViews?: Record<number, SignalView>;
@@ -297,6 +305,43 @@ export function normalizeView(
     raw.extraMessageViews,
     MESSAGE_FILTER_SPECS,
   );
+  const extraSignalViews: Record<number, SignalViewState> = {};
+  if (raw.extraSignalViews && typeof raw.extraSignalViews === "object") {
+    for (const [key, value] of Object.entries(
+      raw.extraSignalViews as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      const source =
+        value && typeof value === "object"
+          ? (value as Record<string, unknown>)
+          : {};
+      extraSignalViews[id] = {
+        query:
+          typeof source.query === "string" ? source.query.slice(0, 200) : "",
+        filter: normalizeFilter(source.filter, SIGNAL_FILTER_SPECS),
+      };
+    }
+  }
+  const extraGraphicYModes: Record<number, Record<string, ChartYMode>> = {};
+  if (raw.extraGraphicYModes && typeof raw.extraGraphicYModes === "object") {
+    for (const [key, value] of Object.entries(
+      raw.extraGraphicYModes as Record<string, unknown>,
+    ).slice(0, 16)) {
+      const id = Number(key);
+      if (!Number.isInteger(id) || id <= 0) continue;
+      if (!value || typeof value !== "object") continue;
+      const modes: Record<string, ChartYMode> = {};
+      for (const [signal, mode] of Object.entries(
+        value as Record<string, unknown>,
+      ).slice(0, 256)) {
+        if (mode === "auto" || mode === "memory" || mode === "dbc") {
+          modes[signal] = mode;
+        }
+      }
+      extraGraphicYModes[id] = modes;
+    }
+  }
   const graphicInstances = parseInstances(raw.graphicInstances);
   const graphicViews: Record<number, SignalView> = {};
   if (raw.graphicViews && typeof raw.graphicViews === "object") {
@@ -399,6 +444,10 @@ export function normalizeView(
     ...(Object.keys(extraTraceViews).length > 0 ? { extraTraceViews } : {}),
     ...(Object.keys(extraMessageViews).length > 0
       ? { extraMessageViews }
+      : {}),
+    ...(Object.keys(extraSignalViews).length > 0 ? { extraSignalViews } : {}),
+    ...(Object.keys(extraGraphicYModes).length > 0
+      ? { extraGraphicYModes }
       : {}),
     ...(graphicInstances.length > 0 ? { graphicInstances } : {}),
     ...(Object.keys(graphicViews).length > 0 ? { graphicViews } : {}),

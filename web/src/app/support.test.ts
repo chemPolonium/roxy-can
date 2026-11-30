@@ -141,6 +141,26 @@ describe("extra Trace and Messages views", () => {
   });
 });
 
+describe("extra Graphic views", () => {
+  it("keeps per-instance signal search and Y modes", () => {
+    const view = normalizeView({
+      extraSignalViews: {
+        "2": {
+          query: "engine",
+          filter: { kind: "group", op: "and", children: [] },
+        },
+      },
+      extraGraphicYModes: {
+        "2": { "sig:can:0:100:false:Speed": "dbc", bad: "nope" },
+      },
+    } as unknown as Parameters<typeof normalizeView>[0]);
+    expect(view.extraSignalViews?.[2].query).toBe("engine");
+    expect(view.extraGraphicYModes?.[2]).toEqual({
+      "sig:can:0:100:false:Speed": "dbc",
+    });
+  });
+});
+
 describe("panel header counts", () => {
   it("uses one noun form for zero, one and many", () => {
     expect(panelMeta("message", 0)).toBe("0 messages");

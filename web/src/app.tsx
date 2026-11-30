@@ -177,6 +177,7 @@ import {
   type ReferenceRun,
   type SavedWorkspace,
   type ShellMode,
+  type SignalViewState,
   type TraceViewState,
 } from "./app/support";
 import { createPanelRenderers } from "./app/panels";
@@ -265,6 +266,12 @@ export function App() {
   const [extraMessageViews, setExtraMessageViews] = useState<
     Record<number, MessageViewState>
   >(() => savedView.extraMessageViews ?? {});
+  const [extraSignalViews, setExtraSignalViews] = useState<
+    Record<number, SignalViewState>
+  >(() => savedView.extraSignalViews ?? {});
+  const [extraGraphicYModes, setExtraGraphicYModes] = useState<
+    Record<number, Record<string, ChartYMode>>
+  >(() => savedView.extraGraphicYModes ?? {});
   const [graphicInstances, setGraphicInstances] = useState<
     { id: number; name: string }[]
   >(() =>
@@ -461,7 +468,61 @@ export function App() {
   const traceTopRef = useRef<(() => void) | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [reference, setReference] = useState<ReferenceRun | null>(null);
+  const [extraReferences, setExtraReferences] = useState<
+    Record<number, ReferenceRun | null>
+  >({});
   const [referenceOpen, setReferenceOpen] = useState(false);
+  const [referenceWindow, setReferenceWindow] = useState(firstGraphicId);
+
+  const defaultSignalView = (): SignalViewState => ({
+    query: "",
+    filter: emptySignalFilter(),
+  });
+  const signalViewFor = (window: number): SignalViewState =>
+    window === firstGraphicId
+      ? { query: signalsQuery, filter: signalsFilter }
+      : (extraSignalViews[window] ?? defaultSignalView());
+  const updateSignalView = (window: number, patch: Partial<SignalViewState>) => {
+    if (window === firstGraphicId) {
+      if (patch.query !== undefined) setSignalsQuery(patch.query);
+      if (patch.filter !== undefined) setSignalsFilter(patch.filter);
+      return;
+    }
+    setExtraSignalViews((old) => ({
+      ...old,
+      [window]: { ...(old[window] ?? defaultSignalView()), ...patch },
+    }));
+  };
+  const yModesFor = (window: number): Record<string, ChartYMode> =>
+    window === firstGraphicId
+      ? chartYModes
+      : (extraGraphicYModes[window] ?? {});
+  const setYModeFor = (window: number, key: string, mode: ChartYMode) => {
+    if (window === firstGraphicId) {
+      setChartYModes((current) => ({ ...current, [key]: mode }));
+      return;
+    }
+    setExtraGraphicYModes((old) => ({
+      ...old,
+      [window]: { ...(old[window] ?? {}), [key]: mode },
+    }));
+  };
+  const referenceFor = (window: number): ReferenceRun | null => {
+    const ref =
+      window === firstGraphicId
+        ? reference
+        : (extraReferences[window] ?? null);
+    return ref
+      ? { ...ref, series: mapReferenceColumns(ref.columns, chartSeriesFor(window)) }
+      : null;
+  };
+  const setReferenceFor = (window: number, value: ReferenceRun | null) => {
+    if (window === firstGraphicId) {
+      setReference(value);
+      return;
+    }
+    setExtraReferences((old) => ({ ...old, [window]: value }));
+  };
   const [derivedDefs, setDerivedDefs] = useState<DerivedDef[]>([]);
   const [variablesTab, setVariablesTab] = useState<"values" | "computed">(
     "values",
@@ -472,6 +533,7 @@ export function App() {
   const appliedWorkspaceRev = useRef(-1);
   const appliedPanelPages = useRef("");
   const appliedReferenceRev = useRef(-1);
+  const appliedReferenceWindow = useRef(firstGraphicId);
   const uiFps = useUiFps();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
@@ -552,6 +614,10 @@ export function App() {
       setMessageInstances([{ id: 1, name: "Messages 1" }]);
       setExtraTraceViews({});
       setExtraMessageViews({});
+      setExtraSignalViews({});
+      setExtraGraphicYModes({});
+      setExtraReferences({});
+      setReferenceWindow(1);
       setGraphicInstances([{ id: 1, name: "Graphic 1" }]);
       setGraphicViews({});
       setGraphicCursors({});
@@ -607,9 +673,13 @@ export function App() {
     );
     setExtraTraceViews(view.extraTraceViews ?? {});
     setExtraMessageViews(view.extraMessageViews ?? {});
+    setExtraSignalViews(view.extraSignalViews ?? {});
+    setExtraGraphicYModes(view.extraGraphicYModes ?? {});
+    setExtraReferences({});
     const loadedGraphics = view.graphicInstances?.length
       ? view.graphicInstances
       : [{ id: 1, name: "Graphic 1" }];
+    setReferenceWindow(loadedGraphics[0]?.id ?? 1);
     setGraphicInstances(loadedGraphics);
     const loadedViews = { ...(view.graphicViews ?? {}) };
     const viewSeed = view.signalView ?? { windowS: 30, endS: null };
@@ -778,6 +848,8 @@ export function App() {
       messageInstances,
       extraTraceViews,
       extraMessageViews,
+      extraSignalViews,
+      extraGraphicYModes,
       graphicInstances,
       graphicViews,
       graphicCursors,
@@ -808,6 +880,8 @@ export function App() {
       messageInstances,
       extraTraceViews,
       extraMessageViews,
+      extraSignalViews,
+      extraGraphicYModes,
       graphicInstances,
       graphicViews,
       graphicCursors,
@@ -836,18 +910,20 @@ export function App() {
     appliedReferenceRev.current = rev;
     if (rev <= 0) return;
     if (!state.reference) {
-      setReference(null);
+      setReferenceFor(appliedReferenceWindow.current, null);
       return;
     }
+    const target = referenceWindow;
+    appliedReferenceWindow.current = target;
     const columns: ReferenceColumns = {};
     for (const signal of state.reference.signals) {
       columns[`${signal.bus}:${signal.name}`] = signal.points;
     }
-    setReference({
+    setReferenceFor(target, {
       name: state.reference.name,
       offsetS: 0,
       columns,
-      series: mapReferenceColumns(columns, signals),
+      series: mapReferenceColumns(columns, chartSeriesFor(target)),
     });
     showToast(`Reference ${state.reference.name} loaded`);
   }, [state?.referenceRev]);
@@ -1019,6 +1095,8 @@ export function App() {
           messageInstances,
           extraTraceViews,
           extraMessageViews,
+          extraSignalViews,
+          extraGraphicYModes,
           graphicInstances,
           graphicViews,
           graphicCursors,
@@ -1051,6 +1129,8 @@ export function App() {
     messageInstances,
     extraTraceViews,
     extraMessageViews,
+    extraSignalViews,
+    extraGraphicYModes,
     graphicInstances,
     graphicViews,
     graphicCursors,
@@ -1333,10 +1413,6 @@ export function App() {
       frame: row.frame,
       name: row.name,
     });
-  };
-
-  const setSignalYMode = (key: string, mode: ChartYMode) => {
-    setChartYModes((current) => ({ ...current, [key]: mode }));
   };
 
   const chartSignalAction = (
@@ -1945,6 +2021,15 @@ export function App() {
         ...old,
         [id]: { chart: chartKeysFor(pickerGraphicWindow), read: [] },
       }));
+      setExtraSignalViews((old) => ({
+        ...old,
+        [id]: { ...signalViewFor(firstGraphicId) },
+      }));
+      setExtraGraphicYModes((old) => ({
+        ...old,
+        [id]: { ...yModesFor(firstGraphicId) },
+      }));
+      setExtraReferences((old) => ({ ...old, [id]: null }));
       revealPanel(panelRef("signals", id));
       return;
     }
@@ -3040,7 +3125,8 @@ export function App() {
     return meta;
   }, [catalog]);
   const signalRows = (series: SignalSeries[], window: number) => {
-    const needle = signalsQuery.trim().toLowerCase();
+    const view = signalViewFor(window);
+    const needle = view.query.trim().toLowerCase();
     const filter = filterForWindow("signals", window);
     if (!windowConnected("signals", window)) return [];
     return series.filter((signal) => {
@@ -3074,7 +3160,7 @@ export function App() {
       ) {
         return false;
       }
-      return matchesSignalFilter(signalsFilter, row);
+      return matchesSignalFilter(view.filter, row);
     });
   };
   const visibleChartSeriesFor = (window: number) =>
@@ -3320,22 +3406,30 @@ export function App() {
   };
 
   const applyReference = (data: ReferenceData) => {
-    const mapped = mapReferenceColumns(data.columns, chartSeries);
+    const mapped = mapReferenceColumns(
+      data.columns,
+      chartSeriesFor(referenceWindow),
+    );
     const count = Object.keys(mapped).length;
     if (count === 0) {
       showToast("Reference has no columns matching the chart signals");
       return;
     }
-    setReference({ ...data, series: mapped });
+    setReferenceFor(referenceWindow, { ...data, series: mapped });
     setReferenceOpen(false);
     showToast(`Reference ${data.name} · ${count} signals`);
   };
 
   const clearReference = () => {
-    setReference(null);
+    setReferenceFor(referenceWindow, null);
     setReferenceOpen(false);
     void sendCommand({ type: "clear_reference" }).catch(() => {});
     showToast("Reference removed");
+  };
+
+  const openReference = (window: number) => {
+    setReferenceWindow(window);
+    setReferenceOpen(true);
   };
 
   const signalSignature = chartSeries.map((signal) => signal.key).join("|");
@@ -3427,7 +3521,7 @@ export function App() {
       label: "Overlay reference CSV…",
       group: "Signals",
       hint: "Compare a previous aligned export with an offset",
-      run: () => setReferenceOpen(true),
+      run: () => openReference(activeGraphicWindow()),
     },
     {
       id: "derived-signal",
@@ -3731,24 +3825,26 @@ export function App() {
     setAllMessagesExpanded,
     chartPalette,
     latest,
-    signalsQuery,
-    signalsFilter,
+    signalsQueryFor: (window: number) => signalViewFor(window).query,
+    signalsFilterFor: (window: number) => signalViewFor(window).filter,
     chartSeriesFor,
-    setSignalsQuery,
-    setSignalsFilter,
+    setSignalsQueryFor: (window: number, value: string) =>
+      updateSignalView(window, { query: value }),
+    setSignalsFilterFor: (window: number, value: FilterNode) =>
+      updateSignalView(window, { filter: value }),
     readSeriesFor,
     signalOverlay,
     setSignalOverlay,
-    setReferenceOpen,
-    reference,
+    openReferenceFor: openReference,
+    referenceFor,
     chartExportRefFor,
     openPicker,
     moveSignal,
     chartSignalAction,
     triggerFromSignal,
     measuring,
-    chartYModes,
-    setSignalYMode,
+    yModesFor,
+    setYModeFor,
     signalRanges,
     downloadChartCsvFor,
     exportRange,
@@ -3837,6 +3933,7 @@ export function App() {
   const statePickerId = statePicker ? statePicker : firstStateId;
 
   const panels = createPanelRenderers(panelCtx);
+  const activeReference = referenceFor(referenceWindow);
   const {
     renderDock,
     showStandard,
@@ -5495,6 +5592,11 @@ export function App() {
               if (heir !== null) {
                 setSignalView(graphicViews[heir] ?? signalView);
                 setChartCursors(graphicCursors[heir] ?? chartCursors);
+                const view = extraSignalViews[heir] ?? signalViewFor(id);
+                setSignalsQuery(view.query);
+                setSignalsFilter(view.filter);
+                setChartYModes(extraGraphicYModes[heir] ?? chartYModes);
+                setReference(extraReferences[heir] ?? null);
               }
               delete chartExportRefs.current[id];
               const removed = graphicSeries[id];
@@ -5522,6 +5624,24 @@ export function App() {
                 return next;
               });
               setGraphicCursors((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (heir !== null) delete next[heir];
+                return next;
+              });
+              setExtraSignalViews((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (heir !== null) delete next[heir];
+                return next;
+              });
+              setExtraGraphicYModes((old) => {
+                const next = { ...old };
+                delete next[id];
+                if (heir !== null) delete next[heir];
+                return next;
+              });
+              setExtraReferences((old) => {
                 const next = { ...old };
                 delete next[id];
                 if (heir !== null) delete next[heir];
@@ -5816,11 +5936,11 @@ export function App() {
       {referenceOpen && (
         <ReferenceModal
           current={
-            reference
+            activeReference
               ? {
-                  name: reference.name,
-                  offsetS: reference.offsetS,
-                  columns: reference.columns,
+                  name: activeReference.name,
+                  offsetS: activeReference.offsetS,
+                  columns: activeReference.columns,
                 }
               : null
           }

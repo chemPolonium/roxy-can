@@ -165,16 +165,16 @@ export interface PanelRenderContext {
   setAllMessagesExpanded: (value: StateUpdater<boolean>) => void;
   chartPalette: Palette;
   latest: SeriesPoint | undefined;
-  signalsQuery: string;
-  signalsFilter: FilterRule | FilterGroup;
+  signalsQueryFor: (window: number) => string;
+  signalsFilterFor: (window: number) => FilterRule | FilterGroup;
   chartSeriesFor: (window: number) => SignalSeries[];
-  setSignalsQuery: (value: StateUpdater<string>) => void;
-  setSignalsFilter: (value: StateUpdater<FilterNode>) => void;
+  setSignalsQueryFor: (window: number, value: string) => void;
+  setSignalsFilterFor: (window: number, value: FilterNode) => void;
   readSeriesFor: (window: number) => SignalSeries[];
   signalOverlay: boolean;
   setSignalOverlay: (value: StateUpdater<boolean>) => void;
-  setReferenceOpen: (value: StateUpdater<boolean>) => void;
-  reference: ReferenceRun | null;
+  openReferenceFor: (window: number) => void;
+  referenceFor: (window: number) => ReferenceRun | null;
   chartExportRefFor: (window: number) => MutableRef<(() => void) | null>;
   openPicker: (window?: number) => void;
   moveSignal: (window: number, key: string, to: number) => void;
@@ -185,8 +185,8 @@ export interface PanelRenderContext {
   ) => void;
   triggerFromSignal: (key: string) => void;
   measuring: boolean;
-  chartYModes: { [x: string]: ChartYMode; };
-  setSignalYMode: (key: string, mode: ChartYMode) => void;
+  yModesFor: (window: number) => { [x: string]: ChartYMode };
+  setYModeFor: (window: number, key: string, mode: ChartYMode) => void;
   signalRanges: { [x: string]: { min: number; max: number; }; };
   downloadChartCsvFor: (
     window: number,
@@ -344,24 +344,24 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setAllMessagesExpanded,
     chartPalette,
     latest,
-    signalsQuery,
-    signalsFilter,
+    signalsQueryFor,
+    signalsFilterFor,
     chartSeriesFor,
-    setSignalsQuery,
-    setSignalsFilter,
+    setSignalsQueryFor,
+    setSignalsFilterFor,
     readSeriesFor,
     signalOverlay,
     setSignalOverlay,
-    setReferenceOpen,
-    reference,
+    openReferenceFor,
+    referenceFor,
     chartExportRefFor,
     openPicker,
     moveSignal,
     chartSignalAction,
     triggerFromSignal,
     measuring,
-    chartYModes,
-    setSignalYMode,
+    yModesFor,
+    setYModeFor,
     signalRanges,
     downloadChartCsvFor,
     exportRange,
@@ -848,6 +848,10 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     const readLanes = visibleReadSeriesFor(window);
     const cursorLanes = cursorSeriesFor(window);
     const readWindowRange = readRangeFor(window);
+    const signalsQuery = signalsQueryFor(window);
+    const signalsFilter = signalsFilterFor(window);
+    const reference = referenceFor(window);
+    const chartYModes = yModesFor(window);
     const labels = cursorLabels(cursors);
     const filtered =
       signalsQuery.trim() !== "" || filterActive(signalsFilter);
@@ -865,9 +869,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
             <>
               <FilterBar
                 query={signalsQuery}
-                onQuery={setSignalsQuery}
+                onQuery={(value) => setSignalsQueryFor(window, value)}
                 filter={signalsFilter}
-                onFilter={setSignalsFilter}
+                onFilter={(value) => setSignalsFilterFor(window, value)}
                 fields={SIGNAL_FILTER_SPECS}
                 label="Filter chart signals"
                 placeholder="Filter signals…"
@@ -910,7 +914,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 class="mini icon-btn"
                 title="Overlay an aligned CSV from a previous run"
                 aria-label="Reference CSV"
-                onClick={() => setReferenceOpen(true)}
+                onClick={() => openReferenceFor(window)}
               >
                 <UiIcon name="file" />
               </button>
@@ -996,11 +1000,11 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               measuring={measuring}
               paused={state?.tracePaused ?? false}
               reference={reference}
-              onOpenReference={() => setReferenceOpen(true)}
+              onOpenReference={() => openReferenceFor(window)}
               overlay={signalOverlay}
               onToggleOverlay={() => setSignalOverlay((value) => !value)}
               yModes={chartYModes}
-              onYMode={setSignalYMode}
+              onYMode={(key, mode) => setYModeFor(window, key, mode)}
               ranges={signalRanges}
               hasReadout={readLanes.length > 0}
               readRange={readWindowRange}

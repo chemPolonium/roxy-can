@@ -16,8 +16,9 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   逐项列出每个实例；新建、改名与删除统一在 **Layout → Pages…** 里完成，
   选中实例后在 **Slot** 下拉里直接分配到某个槽位。Trace/Messages 实例共用全局行数据，
   但各自保存搜索、总线范围、高级 filter、列宽、Input filter 与 Disconnect 状态；Graphic 实例
-  各自保存信号选择、时间窗口、游标、Input filter 与 Disconnect 状态。Input filter 只决定哪些
-  数据能进入该实例，Plot / Read 的信号表由 Graphic 自己维护。
+  各自保存信号选择、时间窗口、游标、搜索、高级 filter、Y 轴模式、Reference CSV、Input filter
+  与 Disconnect 状态。Input filter 只决定哪些数据能进入该实例，Plot / Read 的信号表由 Graphic
+  自己维护。
 - **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开。左侧先按 **Measurement Setup** 列出
   Filter：展开后能看到挂在该 Filter 下的 Recorder 与观测实例，未分配 Filter 的 Recorder
   列在同一组末尾；下面按 **Stream / Analysis** 两组列出所有实例和单例页面，显示信号数、
