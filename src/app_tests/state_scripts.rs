@@ -195,7 +195,6 @@ fn data_values_hold_still_until_the_text_gate_fires() {
     }
     app.values_windows[0].rows.push(crate::app::ValueRow {
         key: key.clone(),
-        visible: true,
         label: key.name().to_string(),
         ..Default::default()
     });

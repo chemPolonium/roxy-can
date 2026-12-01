@@ -16,7 +16,6 @@ fn csv_exports_match_window_state() {
     }
     app.values_windows[0].rows.push(crate::app::ValueRow {
         key: key.clone(),
-        visible: true,
         label: key.name().to_string(),
         ..Default::default()
     });

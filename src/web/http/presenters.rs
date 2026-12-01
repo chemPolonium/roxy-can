@@ -1494,17 +1494,6 @@ enum WebCommand {
         key: String,
         to: usize,
     },
-    SetValueVisible {
-        #[serde(default)]
-        window: u32,
-        kind: String,
-        ch: u8,
-        id: u32,
-        ext: bool,
-        frame: Option<String>,
-        name: String,
-        visible: bool,
-    },
     AddState {
         #[serde(default)]
         window: u32,

@@ -36,7 +36,7 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   3 秒不再点自动取消）。Trace 按槽位宽度和当前列宽自动隐藏 Dir / Len / Bus / Name 等低
   优先列，优先保住 Values；Messages 在更窄时隐藏 Bus，Messages stats 同理收起 Bus 与
   Min/Max。需要完整列集时用 Focus/Split 或拖宽分隔条；列图标菜单里手动隐藏的列始终优先。
-- **右键**：应用菜单只出现在页签、Trace / Messages / Values / State 行、Graphic lane 与 Panel 编辑画布；其他区域不弹浏览器默认菜单。输入框、下拉与脚本编辑器保留系统右键菜单，方便复制/粘贴。
+- **右键**：页签、Trace / Messages / Values / State 行、Graphic lane 与 Panel 编辑画布各有自己的菜单；槽位空白处打开该槽位的面板/移动菜单；顶栏、状态栏等其余空白区打开全局菜单，可 **Start / Stop measurement**。输入框、下拉与脚本编辑器保留系统右键菜单。
 
 ## 运行模式与测量状态
 
@@ -232,7 +232,7 @@ roxy-can -h                               完整帮助
 - **Values 页**（可从任意页眉菜单放到任意槽位）：同一份订阅列表，每个信号一行，统一使用行布局。选择器与 Graphic 同一棵树（数据库信号 / 派生信号 / 系统变量通吃）。
 - **每行固定显示**：标签 + 值/单位、raw、min/max 与可选 Bar；没有勾选框，也不再计算 avg。页眉 **1 col / 2 col** 切换单列或双列排列。Bar 只有显示/不显示；显示时若该行应用了 BandSet 就用区段颜色，否则按声明量程（缺失时用观察范围）填充；枚举或无范围信号不显示 Bar。
 - 页眉搜索框按信号名、帧、PDU、总线或单位过滤（F2 聚焦、Esc 清空），过滤时显示匹配数；旁边的漏斗打开高级 filter：AND/OR 组、NOT，条件可按 Signal / Label / Bus / Frame / PDU / Unit 做 contains、equals 或否定；空条件忽略，和搜索框同时生效，条件随工程保存。
-- **右键一行**：Show bar（开/关）、Settings…（小数位与 BandSet）、Dim/Show row、Remove。
+- **右键一行**：Show bar（开/关）、Settings…（小数位与 BandSet）、Remove。
 - **Input filter / 断开**：在 **Layout → Pages…** 的 Values/State/Graphic/Trace/Messages 详情里选命名 Filter；Values/State 只显示匹配行，Graphic 只保留匹配的曲线/读数，Trace/Messages 只显示匹配帧/报文。Filter 断开或页面 **Disconnect** 时页面显示 Disconnected 占位。Filter 文本和分配随 workspace 保存。
 - 整行可拖动排序（拖到目标行上半/下半），过滤生效时暂停拖动以免错位。行序、单/双列、Bar、标签、小数位与 BandSet 都随工程保存。垃圾桶图标（Clear）二次确认清空。
 

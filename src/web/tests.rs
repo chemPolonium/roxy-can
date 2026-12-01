@@ -878,9 +878,9 @@ mod tests {
         assert!(state.values[0].rows.is_empty());
     }
 
-    /// Values rows carry their live strings and the visibility toggle.
+    /// Values rows carry their live strings.
     #[test]
-    fn the_state_lists_values_rows_and_visibility() {
+    fn the_state_lists_values_rows() {
         let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
         let mut app = App::headless();
         app.new_values_window();
@@ -891,12 +891,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "EngineSpeed");
         assert_eq!(rows[0].path, "EngineStatus / EngineSpeed");
-        assert!(rows[0].visible);
         assert!((0.0..=1.0).contains(&rows[0].frac));
-
-        app.values_windows[0].rows[0].visible = false;
-        let state = build_state(&app, &VecDeque::new(), 0.0);
-        assert!(!state.values[0].rows[0].visible);
 
         app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, false);
         app.settle();

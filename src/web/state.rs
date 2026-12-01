@@ -668,7 +668,6 @@ struct WebValueRow {
     band_set_id: Option<String>,
     /// `none`, `range` or `bands`.
     bar: String,
-    visible: bool,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -1799,7 +1798,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                             crate::observe::ValueBar::Bands => "bands".to_string(),
                             crate::observe::ValueBar::None => "none".to_string(),
                         },
-                        visible: row.visible,
                     }
                 })
                 .collect();

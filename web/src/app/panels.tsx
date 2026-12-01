@@ -1207,19 +1207,6 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onMoveRow={(key, to) =>
           void run({ type: "move_value_row", window, key, to })
         }
-        onVisible={(row, visible) =>
-          void run({
-            type: "set_value_visible",
-            window,
-            kind: row.kind,
-            ch: row.ch,
-            id: row.id,
-            ext: row.ext,
-            frame: row.frame,
-            name: row.name,
-            visible,
-          })
-        }
         onConfigure={(row) => setValueStyle({ window, row })}
         onBar={(row, bar) =>
           void run({
@@ -1552,6 +1539,10 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         slot={slot}
         maximized={maximizedSlot === slot}
         style={style}
+        dock={dock}
+        instances={panelInstances}
+        onPick={(next) => slotPick(slot, next)}
+        onMove={(to) => slotMove(slot, to)}
         onFocus={() => setFocusedSlot(slot)}
         onDragOver={
           acceptsDrop

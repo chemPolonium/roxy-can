@@ -394,6 +394,9 @@ export function App() {
     savedView.derivedReads ?? [],
   );
   const [toast, setToast] = useState("");
+  const [globalMenu, setGlobalMenu] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const [triggerImportError, setTriggerImportError] = useState("");
   const [panelImportError, setPanelImportError] = useState("");
   useModalFocus();
@@ -2199,9 +2202,9 @@ export function App() {
 
   useEffect(() => {
     // The app owns the right-click surface. Custom menus already call
-    // preventDefault; everything else would otherwise show the browser menu.
-    // Editable fields and the script editor keep the native menu for cut and
-    // paste.
+    // preventDefault; slots add their own chooser, and the remaining app
+    // surface gets the measurement menu. Editable fields and the script editor
+    // keep the native menu for cut and paste.
     const onContextMenu = (event: MouseEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target;
@@ -2214,6 +2217,17 @@ export function App() {
         return;
       }
       event.preventDefault();
+      if (
+        target.closest(
+          ".modal-backdrop, .app-menu, .row-menu, .filter-popover",
+        )
+      ) {
+        return;
+      }
+      setGlobalMenu({
+        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
+        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 90)),
+      });
     };
     document.addEventListener("contextmenu", onContextMenu);
     return () => document.removeEventListener("contextmenu", onContextMenu);
@@ -3030,6 +3044,24 @@ export function App() {
     ).length ?? 0;
   const replaying = state?.runMode === "Replay";
   const runModeLabel = replaying ? "Replay" : "Simulation";
+  const startBlocked = !state || !online
+    ? "Waiting for the bus core"
+    : busy
+      ? "Another command is still running"
+      : needsLog
+        ? "Choose a recording in Setup → Replay setup first"
+        : !replaying && noBuses
+          ? "Add a bus or create a sample project first"
+          : measuring
+            ? "Measurement is already running"
+            : "";
+  const stopBlocked = !state || !online
+    ? "Waiting for the bus core"
+    : busy
+      ? "Another command is still running"
+      : !measuring
+        ? "Measurement is not running"
+        : "";
   const recordActive = Boolean(state?.recording) && measuring;
   const recordArmed = Boolean(state?.recording) && !measuring;
   const dirty = Boolean(state?.dirty) || panelDirty;
@@ -4774,20 +4806,8 @@ export function App() {
             type="button"
             class="primary transport-button icon-btn"
             aria-label="Start measurement"
-            disabled={
-              !canControl || measuring || needsLog || (!replaying && noBuses)
-            }
-            title={
-              !online
-                ? "Waiting for the bus core"
-                : needsLog
-                  ? "Choose a recording in Setup → Replay first"
-                  : !replaying && noBuses
-                    ? "Add a bus or create a sample project first"
-                    : measuring
-                      ? "Measurement is already running"
-                      : "Start measurement"
-            }
+            disabled={Boolean(startBlocked)}
+            title={startBlocked || "Start measurement"}
             onClick={() => void run({ type: "start" })}
           >
             <UiIcon name="play" />
@@ -4796,8 +4816,8 @@ export function App() {
             type="button"
             class="transport-button icon-btn"
             aria-label="Stop measurement"
-            disabled={!canControl || !measuring}
-            title={measuring ? "Stop measurement" : "Measurement is not running"}
+            disabled={Boolean(stopBlocked)}
+            title={stopBlocked || "Stop measurement"}
             onClick={() => void run({ type: "stop" })}
           >
             <UiIcon name="stop" />
@@ -5070,6 +5090,30 @@ export function App() {
           {window.location.host}
         </span>
       </footer>
+
+      {globalMenu && (
+        <ContextMenu
+          x={globalMenu.x}
+          y={globalMenu.y}
+          label="Application actions"
+          zIndex={100}
+          items={[
+            {
+              label: "Start measurement",
+              disabled: Boolean(startBlocked),
+              title: startBlocked || "Start measurement",
+              onSelect: () => void run({ type: "start" }),
+            },
+            {
+              label: "Stop measurement",
+              disabled: Boolean(stopBlocked),
+              title: stopBlocked || "Stop measurement",
+              onSelect: () => void run({ type: "stop" }),
+            },
+          ]}
+          onClose={() => setGlobalMenu(null)}
+        />
+      )}
 
       {triggersOpen && (
         <TriggersModal

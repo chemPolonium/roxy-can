@@ -1078,29 +1078,6 @@ fn app_loop(
                         app.move_values_row(index, &key, to);
                     }
                 }
-                WebCommand::SetValueVisible {
-                    window,
-                    kind,
-                    ch,
-                    id,
-                    ext,
-                    frame,
-                    name,
-                    visible,
-                } => {
-                    let Some(key) = command_key(&app, &kind, ch, id, ext, frame, name) else {
-                        app.fail(format!("unknown signal kind: {kind}"));
-                        continue;
-                    };
-                    if let Some(index) = values_window_index(&app, window)
-                        && let Some(row) = app.values_windows[index]
-                            .rows
-                            .iter_mut()
-                            .find(|row| row.key == key)
-                    {
-                        row.visible = visible;
-                    }
-                }
                 WebCommand::AddState {
                     window,
                     kind,

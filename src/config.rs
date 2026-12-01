@@ -308,9 +308,8 @@ pub struct DataCfg {
     pub signals: Vec<SignalCfg>,
 }
 
-/// One Values row: signal identity, display settings and the old Data
-/// `visible` flag. `layout`: 0 = tile, 1 = row. `bar`: 0 = none, 1 = range,
-/// 2 = banded.
+/// One Values row: signal identity and display settings. `layout`: 0 = tile,
+/// 1 = row. `bar`: 0 = none, 1 = range, 2 = banded.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ValueRowCfg {
     pub ch: u8,
@@ -324,8 +323,6 @@ pub struct ValueRowCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived: Option<String>,
     pub signal: String,
-    #[serde(default = "true_default")]
-    pub visible: bool,
     #[serde(default)]
     pub label: String,
     #[serde(default = "digits_default")]
@@ -1112,7 +1109,6 @@ impl ProjectSettings {
                                 eth_frame,
                                 derived,
                                 signal: r.key.name().to_string(),
-                                visible: r.visible,
                                 label: r.label.clone(),
                                 digits: r.digits,
                                 bands: if r.band_set_id.is_some() {
@@ -1380,7 +1376,6 @@ impl ProjectSettings {
                         .iter()
                         .map(|s| ValueRow {
                             key: sig_key(&maps, s),
-                            visible: s.visible,
                             label: s.signal.clone(),
                             digits: 1,
                             bands: vec![crate::band::Band::final_band(Some(0))],
@@ -1444,7 +1439,6 @@ impl ProjectSettings {
                     } else {
                         first.rows.push(ValueRow {
                             key,
-                            visible: true,
                             label: m.label,
                             digits: m.digits,
                             bands,
@@ -1480,7 +1474,6 @@ impl ProjectSettings {
                             .key(&maps, r.ch, r.id, r.ext);
                             ValueRow {
                                 key,
-                                visible: r.visible,
                                 label: if r.label.is_empty() {
                                     r.signal.clone()
                                 } else {

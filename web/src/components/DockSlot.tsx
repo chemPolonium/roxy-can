@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren, JSX } from "preact";
+import { ContextMenu } from "./ContextMenu";
 import { MenuButton } from "./MenuButton";
 import {
   PANELS,
@@ -150,6 +151,10 @@ interface DockSlotSurfaceProps {
   slot: number;
   maximized: boolean;
   style?: JSX.CSSProperties;
+  dock: DockState;
+  instances?: PanelInstanceInfo[];
+  onPick: (panel: string) => void;
+  onMove: (to: number) => void;
   onFocus: () => void;
   onDragOver?: (event: DragEvent) => void;
   onDrop?: (event: DragEvent) => void;
@@ -165,6 +170,10 @@ export function DockSlotSurface({
   slot,
   maximized,
   style,
+  dock,
+  instances,
+  onPick,
+  onMove,
   onFocus,
   onDragOver,
   onDrop,
@@ -172,6 +181,7 @@ export function DockSlotSurface({
 }: DockSlotSurfaceProps) {
   const ref = useRef<HTMLElement>(null);
   const [narrow, setNarrow] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -193,8 +203,45 @@ export function DockSlotSurface({
       onPointerDownCapture={onFocus}
       onDragOver={onDragOver}
       onDrop={onDrop}
+      onContextMenu={(event) => {
+        if (event.defaultPrevented) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (
+          target.closest(
+            "input, textarea, select, [contenteditable='true'], .cm-editor, a[href]",
+          )
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setMenu({
+          x: Math.max(8, Math.min(event.clientX, window.innerWidth - 260)),
+          y: Math.max(8, Math.min(event.clientY, window.innerHeight - 420)),
+        });
+      }}
     >
       {children}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="Slot actions"
+          className="slot-panel-menu"
+          maxHeight="min(72vh, 420px)"
+          zIndex={100}
+          onClose={() => setMenu(null)}
+        >
+          <SlotMenuContent
+            dock={dock}
+            slot={slot}
+            instances={instances}
+            onPick={onPick}
+            onMove={onMove}
+            onClose={() => setMenu(null)}
+          />
+        </ContextMenu>
+      )}
     </section>
   );
 }
@@ -215,17 +262,25 @@ interface SlotMenuProps {
   onMove: (to: number) => void;
 }
 
-export function SlotMenu({
+interface SlotMenuContentProps {
+  dock: DockState;
+  slot: number;
+  instances?: PanelInstanceInfo[];
+  onPick: (panel: string) => void;
+  onMove: (to: number) => void;
+  onClose: () => void;
+}
+
+function SlotMenuContent({
   dock,
   slot,
-  panel,
   instances = [],
   onPick,
   onMove,
-}: SlotMenuProps) {
+  onClose,
+}: SlotMenuContentProps) {
   const info = layoutInfo(dock.layout);
   const slots = dock.panels[dock.layout];
-  const activeKind = panelRefKind(panel);
   const activeRef = slots[slot];
   const streamEntries = (["trace", "messages", "signals", "values", "state"] as PanelId[]).flatMap(
     (kind) =>
@@ -240,10 +295,7 @@ export function SlotMenu({
   const analysisEntries = PANELS.filter(
     (entry) => !instances.some((instance) => instance.kind === entry.id),
   ).map((entry) => ({ key: entry.id, kind: entry.id, name: entry.label }));
-  const renderEntry = (
-    entry: { key: string; kind: PanelId; name: string },
-    close: () => void,
-  ) => {
+  const renderEntry = (entry: { key: string; kind: PanelId; name: string }) => {
     const firstId = instances.find(
       (candidate) => candidate.kind === entry.kind,
     )?.id;
@@ -264,7 +316,7 @@ export function SlotMenu({
         title={`Show ${entry.name}`}
         onClick={() => {
           onPick(entry.key);
-          close();
+          onClose();
         }}
       >
         <span class="slot-menu-check">{active ? <CheckIcon /> : null}</span>
@@ -276,6 +328,52 @@ export function SlotMenu({
       </button>
     );
   };
+  return (
+    <>
+      <div>
+        <div class="app-menu-group">Stream</div>
+        {streamEntries.map(renderEntry)}
+      </div>
+      <div>
+        <div class="app-menu-group">Analysis</div>
+        {analysisEntries.map(renderEntry)}
+      </div>
+      {slots.length > 1 && (
+        <>
+          <div class="app-menu-sep" />
+          <div class="app-menu-group">Move to</div>
+          {slots.map((other, index) =>
+            index === slot ? null : (
+              <button
+                type="button"
+                key={index}
+                onClick={() => {
+                  onMove(index);
+                  onClose();
+                }}
+              >
+                <span class="slot-menu-check" />
+                <span>{info.slotLabels[index]}</span>
+                <em>{panelLabel(panelRefKind(other))}</em>
+              </button>
+            ),
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+export function SlotMenu({
+  dock,
+  slot,
+  panel,
+  instances = [],
+  onPick,
+  onMove,
+}: SlotMenuProps) {
+  const info = layoutInfo(dock.layout);
+  const activeKind = panelRefKind(panel);
   return (
     <MenuButton
       className="slot-menu-wrap"
@@ -297,38 +395,14 @@ export function SlotMenu({
       }
     >
       {(close) => (
-        <>
-          <div>
-            <div class="app-menu-group">Stream</div>
-            {streamEntries.map((entry) => renderEntry(entry, close))}
-          </div>
-          <div>
-            <div class="app-menu-group">Analysis</div>
-            {analysisEntries.map((entry) => renderEntry(entry, close))}
-          </div>
-          {slots.length > 1 && (
-            <>
-              <div class="app-menu-sep" />
-              <div class="app-menu-group">Move to</div>
-              {slots.map((other, index) =>
-                index === slot ? null : (
-                  <button
-                    type="button"
-                    key={index}
-                    onClick={() => {
-                      onMove(index);
-                      close();
-                    }}
-                  >
-                    <span class="slot-menu-check" />
-                    <span>{info.slotLabels[index]}</span>
-                    <em>{panelLabel(panelRefKind(other))}</em>
-                  </button>
-                ),
-              )}
-            </>
-          )}
-        </>
+        <SlotMenuContent
+          dock={dock}
+          slot={slot}
+          instances={instances}
+          onPick={onPick}
+          onMove={onMove}
+          onClose={close}
+        />
       )}
     </MenuButton>
   );

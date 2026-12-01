@@ -681,12 +681,7 @@ impl App {
         let Some(d) = self.values_windows.get(i) else {
             return;
         };
-        let keys: Vec<crate::observe::SigKey> = d
-            .rows
-            .iter()
-            .filter(|r| r.visible)
-            .map(|r| r.key.clone())
-            .collect();
+        let keys: Vec<crate::observe::SigKey> = d.rows.iter().map(|r| r.key.clone()).collect();
         let mut s = String::from("bus,signal,value,unit,type,label\n");
         for key in &keys {
             let Some(sub) = self.sub_view(key) else {

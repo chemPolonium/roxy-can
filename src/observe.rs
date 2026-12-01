@@ -707,7 +707,6 @@ impl ValueBar {
 /// the label/digits/bands. Both now share one row and one subscription.
 pub struct ValueRow {
     pub key: SigKey,
-    pub visible: bool,
     pub label: String,
     pub digits: usize,
     pub bands: Vec<crate::band::Band>,
@@ -720,7 +719,6 @@ impl Default for ValueRow {
     fn default() -> Self {
         Self {
             key: SigKey::can_in(crate::model::ClusterId(0), 0, false, String::new()),
-            visible: true,
             label: String::new(),
             digits: 1,
             bands: vec![crate::band::Band::final_band(Some(0))],
@@ -894,7 +892,6 @@ impl App {
         let keys: Vec<SigKey> = self.values_windows[i]
             .rows
             .iter()
-            .filter(|s| s.visible)
             .map(|s| s.key.clone())
             .collect();
         if self.values_windows[i].text_keys == keys && !self.text_fresh {

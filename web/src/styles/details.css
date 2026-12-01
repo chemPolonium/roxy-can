@@ -1101,11 +1101,7 @@ button.danger:hover:not(:disabled) {
   border-radius: 4px;
 }
 
-.data-row.hidden {
-  opacity: 0.5;
-}
-
-/* Row drag (Monitor/Data): the whole card is the handle. The accent rule
+/* Row drag (Values): the whole card is the handle. The accent rule
    sits in the gap at the insertion edge, matching the chart's lane marker. */
 .data-row,
 .monitor-row {
@@ -2859,6 +2855,16 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   align-items: flex-start;
 }
 
+/* The same chooser opens at the pointer when a slot is right-clicked. */
+.row-menu.slot-panel-menu button {
+  display: flex;
+  gap: 8px;
+}
+
+.row-menu.slot-panel-menu button.on {
+  background: var(--accent-soft) !important;
+}
+
 .slot-panel-menu .slot-menu-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -3294,10 +3300,6 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
 
 .values-rows.two-col .values-row {
   min-width: 0;
-}
-
-.values-row.hidden {
-  opacity: 0.5;
 }
 
 .values-row .values-bar {

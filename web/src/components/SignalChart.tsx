@@ -1631,11 +1631,11 @@ export function SignalChart({
           }
         }}
         onContextMenu={(event) => {
-          event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
           if (overlay || event.clientX - rect.left >= GUTTER) return;
           const lane = laneAt(event.clientY);
           if (lane === null) return;
+          event.preventDefault();
           setLaneMenu({
             x: event.clientX,
             y: event.clientY,

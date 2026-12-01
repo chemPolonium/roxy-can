@@ -17,7 +17,6 @@ interface Props {
   /// Row drag: the `sig:` key lands before/after the target slot. `to` is the
   /// index in the full, unfiltered list.
   onMoveRow?: (key: string, to: number) => void;
-  onVisible: (row: ValueRow, visible: boolean) => void;
   onConfigure: (row: ValueRow) => void;
   onBar: (row: ValueRow, bar: ValueRow["bar"]) => void;
   onRemove: (row: ValueRow) => void;
@@ -53,7 +52,6 @@ export function ValuesPanel({
   theme,
   empty,
   onMoveRow,
-  onVisible,
   onConfigure,
   onBar,
   onRemove,
@@ -173,7 +171,7 @@ export function ValuesPanel({
         <div class={`data-list values-rows ${columns >= 2 ? "two-col" : ""}`}>
           {rows.map((row) => (
             <div
-              class={`data-row values-row ${row.visible ? "" : "hidden"} ${dragClass(row)}`}
+              class={`data-row values-row ${dragClass(row)}`}
               key={row.key}
               title={`${row.bus}${
                 row.path ? ` · ${rowPathWithoutName(row.path, row.name)}` : ""
@@ -233,14 +231,9 @@ export function ValuesPanel({
                     : "none",
                 ),
             },
-            { label: "settings", separator: true },
             {
               label: "Settings…",
               onSelect: () => onConfigure(menu.row),
-            },
-            {
-              label: menu.row.visible ? "Dim row" : "Show row",
-              onSelect: () => onVisible(menu.row, !menu.row.visible),
             },
             {
               label: "Remove",

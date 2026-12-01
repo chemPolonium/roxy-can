@@ -433,7 +433,6 @@ export interface ValueRow {
   bands: Band[];
   bandSetId?: string | null;
   bar: "none" | "range" | "bands";
-  visible: boolean;
 }
 
 export interface ValuesWindow {
@@ -1018,17 +1017,6 @@ export type Command =
       type: "set_values_columns";
       window?: number;
       columns: number;
-    }
-  | {
-      type: "set_value_visible";
-      window?: number;
-      kind: string;
-      ch: number;
-      id: number;
-      ext: boolean;
-      frame?: string;
-      name: string;
-      visible: boolean;
     }
   | {
       type: "add_state";
