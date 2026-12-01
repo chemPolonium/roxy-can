@@ -1777,13 +1777,12 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     return { physical: true, signals };
   };
 
-  const runPanelAction = (widget: PanelButton) => {
+  const runPanelAction = (widget: PanelButton): string | null => {
     if (widget.action === "send") {
       const frame = widget.frame;
       const data = frame ? parsePanelHex(frame.data) : null;
       if (!frame || data === null) {
-        showToast("This button has no valid message");
-        return;
+        return "This button has no valid message";
       }
       if (frame.protocol === "can") {
         void run({
@@ -1839,17 +1838,17 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
           ...panelPhysical(frame),
         });
       }
-      return;
+      return null;
     }
     if (widget.action === "script") {
       const name = widget.script?.trim() ?? "";
       if (!name) {
-        showToast("This button has no script action");
-        return;
+        return "This button has no script action";
       }
       void run({ type: "run_panel_action", name, value: widget.argument });
-      return;
+      return null;
     }
+    return "This button has no action";
   };
 
   return {

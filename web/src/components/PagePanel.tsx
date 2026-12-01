@@ -164,10 +164,10 @@ export function PagePanel({
   editing: boolean;
   onEditing: (on: boolean) => void;
   onBook: (book: PanelBook) => void;
-  onRun: (widget: PanelButton) => void;
-  onToggle: (widget: PanelToggle, on: boolean) => void;
-  onSetNumber: (widget: PanelSetpoint, value: number) => void;
-  onWrite: (widget: PanelSetpoint, value: number) => void;
+  onRun: (widget: PanelButton) => string | null;
+  onToggle: (widget: PanelToggle, on: boolean) => string | null;
+  onSetNumber: (widget: PanelSetpoint, value: number) => string | null;
+  onWrite: (widget: PanelSetpoint, value: number) => string | null;
   onNotice: (message: string) => void;
 }) {
   const page = activePanelPage(book);
@@ -597,7 +597,11 @@ export function PagePanel({
             disabled={editing || !capability.enabled}
             reason={capability.reason}
             onWrite={(value) => {
-              if (!editing && capability.enabled) onWrite(widget, value);
+              if (!editing && capability.enabled) {
+                const error = onWrite(widget, value);
+                if (error) noticeError(error);
+                else noticeDone("Value written");
+              }
             }}
           />
         );
@@ -619,7 +623,11 @@ export function PagePanel({
           reason={capability.reason}
           title={state ? `${widget.sysvar} · ${state}` : widget.sysvar}
           onCommit={(value) => {
-            if (!editing && capability.enabled) onSetNumber(widget, value);
+            if (!editing && capability.enabled) {
+              const error = onSetNumber(widget, value);
+              if (error) noticeError(error);
+              else noticeDone("Value updated");
+            }
           }}
         />
       );
@@ -649,7 +657,11 @@ export function PagePanel({
               : capability.reason
           }
           onClick={() => {
-            if (!editing && capability.enabled) onToggle(widget, !on);
+            if (!editing && capability.enabled) {
+              const error = onToggle(widget, !on);
+              if (error) noticeError(error);
+              else noticeDone(on ? "Switched off" : "Switched on");
+            }
           }}
         >
           <span class="page-toggle-label">
@@ -770,7 +782,11 @@ export function PagePanel({
         class={`page-button ${capability.enabled ? "" : "disabled"}`}
         title={capability.enabled ? widget.label : capability.reason}
         onClick={() => {
-          if (!editing && capability.enabled) onRun(widget);
+          if (!editing && capability.enabled) {
+            const error = onRun(widget);
+            if (error) noticeError(error);
+            else noticeDone("Action sent");
+          }
         }}
       >
         {widget.label ||

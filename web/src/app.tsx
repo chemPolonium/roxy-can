@@ -4125,11 +4125,13 @@ export function App() {
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [state?.scripts]);
 
-  const togglePageSysVar = (widget: PanelToggle, on: boolean) => {
+  const togglePageSysVar = (
+    widget: PanelToggle,
+    on: boolean,
+  ): string | null => {
     const known = findPanelSysVar(widget.sysvar, pageView);
     if (!known) {
-      showToast(`Undefined sysvar ${widget.sysvar}`);
-      return;
+      return `Undefined sysvar ${widget.sysvar}`;
     }
     void run({
       type: "set_sys_var",
@@ -4137,13 +4139,16 @@ export function App() {
       name: known.name,
       value: on ? 1 : 0,
     });
+    return null;
   };
 
-  const setPageNumber = (widget: PanelSetpoint, value: number) => {
+  const setPageNumber = (
+    widget: PanelSetpoint,
+    value: number,
+  ): string | null => {
     const known = findPanelSysVar(widget.sysvar, pageView);
     if (!known) {
-      showToast(`Undefined sysvar ${widget.sysvar}`);
-      return;
+      return `Undefined sysvar ${widget.sysvar}`;
     }
     const next = clampPanelNumber(value, known.min, known.max);
     if (next !== known.value) {
@@ -4158,18 +4163,22 @@ export function App() {
     if (action) {
       void run({ type: "run_panel_action", name: action, value: next });
     }
+    return null;
   };
 
-  const writePageSignal = (widget: PanelSetpoint, value: number) => {
+  const writePageSignal = (
+    widget: PanelSetpoint,
+    value: number,
+  ): string | null => {
     if (!widget.source) {
-      showToast("This setpoint has no signal");
-      return;
+      return "This setpoint has no signal";
     }
     void run({ type: "panel_write_signal", source: widget.source, value });
     const action = widget.panelAction?.trim();
     if (action) {
       void run({ type: "run_panel_action", name: action, value });
     }
+    return null;
   };
 
   return (
