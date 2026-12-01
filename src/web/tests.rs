@@ -805,7 +805,6 @@ mod tests {
             "values rows carry the frame path"
         );
         assert_eq!(rows[0].digits, 1, "core default");
-        assert_eq!(rows[0].layout, "row", "every row uses the unified layout");
         app.set_values_columns(0, 2);
         let state = build_state(&app, &VecDeque::new(), 0.0);
         assert_eq!(state.values[0].columns, 2);
@@ -826,7 +825,6 @@ mod tests {
                     crate::band::Band::final_band(Some(5)),
                 ]),
                 band_set_id: Some("speed".to_string()),
-                layout: Some(crate::observe::ValueLayout::Row),
                 bar: Some(crate::observe::ValueBar::Bands),
             },
         )
@@ -834,7 +832,6 @@ mod tests {
         let state = build_state(&app, &VecDeque::new(), 0.0);
         let row = &state.values[0].rows[0];
         assert_eq!(row.digits, 2);
-        assert_eq!(row.layout, "row");
         assert_eq!(row.bar, "bands");
         assert_eq!(row.band_set_id.as_deref(), Some("speed"));
         assert_eq!(row.bands[0].upper, Some(87.5));

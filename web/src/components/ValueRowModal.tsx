@@ -50,7 +50,7 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
             Pick a project BandSet for this row's colour, or keep the numeric
             value. Edit sets in Variables → Band sets.
           </p>
-          <div class="monitor-style-row">
+          <div class="values-style-row">
             <span>Bands</span>
             <BandSetPicker
               value={bandSetId}
@@ -66,13 +66,13 @@ export function ValueRowModal({ row, bandSets, onApply, onClose }: Props) {
               onChange={setBandSetId}
             />
           </div>
-          <div class="monitor-style-row">
+          <div class="values-style-row">
             <span>Decimals</span>
             {[0, 1, 2, 3].map((value) => (
               <button
                 key={value}
                 type="button"
-                class={`mini monitor-style-button ${
+                class={`mini values-style-button ${
                   digits === value ? "on" : ""
                 }`}
                 aria-pressed={digits === value}

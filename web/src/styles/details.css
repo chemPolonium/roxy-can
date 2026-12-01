@@ -1059,7 +1059,7 @@ button.danger:hover:not(:disabled) {
   flex: 1;
 }
 
-.monitor-style-row {
+.values-style-row {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1067,7 +1067,7 @@ button.danger:hover:not(:disabled) {
   font-size: 10px;
 }
 
-.monitor-style-button {
+.values-style-button {
   min-width: 26px;
   height: 20px;
   padding: 0 5px;
@@ -1493,65 +1493,6 @@ button.danger:hover:not(:disabled) {
   min-height: 0;
   overflow: auto;
   padding: 6px 10px;
-}
-
-.monitor-list.two-col {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-}
-
-.monitor-list.two-col .monitor-row {
-  min-width: 0;
-}
-
-.monitor-row {
-  flex: 0 0 auto;
-  padding: 5px 8px 5px 10px;
-  background: #121923;
-  border: 1px solid #202a36;
-  border-left: 3px solid #4c9dff;
-  border-radius: 4px;
-}
-
-.monitor-main {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.monitor-label {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  color: #cdd8e4;
-  font-size: 11px;
-}
-
-.monitor-label small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
-.monitor-value {
-  flex: 0 0 auto;
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-
-.monitor-value em {
-  margin-left: 5px;
-  color: var(--muted);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 400;
 }
 
 /* Node scripts: a compact list, the CodeMirror editor and the runtime log. */
@@ -3308,7 +3249,7 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   grid-column: 5;
 }
 
-/* Values: the old Monitor tiles and Data rows in one scrolling column. */
+/* Values: one scrolling row list, optionally arranged in two columns. */
 .values-host {
   display: flex;
   flex: 1 1 auto;
@@ -3317,38 +3258,6 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   min-height: 0;
   overflow: auto;
   padding: 6px 10px;
-}
-
-.values-section > header {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-bottom: 4px;
-  color: var(--muted);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.values-section > header em {
-  color: var(--muted);
-  font-style: normal;
-}
-
-.values-tiles {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.values-tiles.two-col {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-}
-
-.values-tiles.two-col .values-tile {
-  min-width: 0;
 }
 
 .values-rows.data-list {
@@ -3376,7 +3285,6 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   min-width: 0;
 }
 
-.values-tile.hidden,
 .values-row.hidden {
   opacity: 0.5;
 }
@@ -3391,11 +3299,6 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   margin-left: 2px;
   overflow: hidden;
   background: #202a36;
-}
-
-.values-bar.thin {
-  height: 3px;
-  margin-top: 4px;
 }
 
 .values-bar i {

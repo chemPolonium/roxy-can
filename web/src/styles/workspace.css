@@ -1733,7 +1733,7 @@ body.row-resizing {
   ):not(.picker-message-toggle):not(.picker-frame-action):not(
     .picker-name
   ):not(.grouped-select-option):not(.palette-swatch):not(
-    .monitor-style-button
+    .values-style-button
   ):not(.bandset-picker-trigger):not(.bandset-picker-search):not(
     .page-suggest-menu *
   ):not(.gen-line *),

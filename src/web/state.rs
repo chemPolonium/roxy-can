@@ -666,8 +666,6 @@ struct WebValueRow {
     bands: Vec<crate::band::Band>,
     #[serde(skip_serializing_if = "Option::is_none")]
     band_set_id: Option<String>,
-    /// `tile` or `row`.
-    layout: String,
     /// `none`, `range` or `bands`.
     bar: String,
     visible: bool,
@@ -1796,10 +1794,6 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                         frac,
                         bands,
                         band_set_id: row.band_set_id.clone(),
-                        layout: match row.layout {
-                            crate::observe::ValueLayout::Row => "row".to_string(),
-                            crate::observe::ValueLayout::Tile => "tile".to_string(),
-                        },
                         bar: match row.bar {
                             crate::observe::ValueBar::Range => "range".to_string(),
                             crate::observe::ValueBar::Bands => "bands".to_string(),

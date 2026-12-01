@@ -1478,22 +1478,14 @@ enum WebCommand {
         bands: Option<Vec<crate::band::Band>>,
         #[serde(default)]
         band_set_id: Option<String>,
-        /// `tile` or `row`.
-        layout: Option<String>,
         /// `none`, `range` or `bands`.
         bar: Option<String>,
     },
-    /// One or two tile columns per Values window.
+    /// One or two row columns per Values window.
     SetValuesColumns {
         #[serde(default)]
         window: u32,
         columns: u8,
-    },
-    /// Switch every row in a Values window to `tile` or `row`.
-    SetValuesLayout {
-        #[serde(default)]
-        window: u32,
-        layout: String,
     },
     /// Reorder Values rows: the `sig:` key moves to slot `to`.
     MoveValueRow {

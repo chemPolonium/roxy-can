@@ -84,7 +84,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 - **节点的表示**：Web 没有独立的 Network 页。Buses… 的 Nodes chip 是角色开关（模拟/离线），Generator… 按节点分组列出条目与回放块，Scripts… 里绑定节点；三处都读同一份核心节点/角色模型，没有第二份拓扑。
 - **回放块**：一份录制日志 + 过滤器（按发送节点或 id 列表；节点发送表取自模型的 FRAME-PORT 关系，模型是唯一来源），测量启动时装载队列、把时间归一化到首帧记 0，随后与发生器共用仿真时钟按录制间距发送；文件通道到工程的映射按 cluster id 记录，播放时才解析成当前路号。**仅仿真模式生效**——回放模式下日志本身就是信号源，块保持静默。块流量照常进入聚合、负载、规格与触发：它们就是总线流量。装载失败停用块并在状态行报错；新块默认停用。
 - **派生信号**：脚本一行发布"名字 + 本节点算出的值"，脚本语言就是求值器，不另造第二套表达式引擎。发布为合成订阅流，键空间前缀高于真实 id，不会与帧信号的键重复；会话上限约束不同名数量（防脚本循环造名）。
-- **计算通道**：工程级 `DerivedDef` 表达式同样由 core 按步采样，键为 `derived:<id>`；Variables 窗口只负责编辑，曲线/Monitor/Data/State/触发器和脚本共用这条订阅流。编辑器把 `[reference]` 的解析结果存成 `sources`，core 优先使用 pinned key，缺失时才按当前订阅和总线名回退。
+- **计算通道**：工程级 `DerivedDef` 表达式同样由 core 按步采样，键为 `derived:<id>`；Variables 窗口只负责编辑，曲线/Values/State/触发器和脚本共用这条订阅流。编辑器把 `[reference]` 的解析结果存成 `sources`，core 优先使用 pinned key，缺失时才按当前订阅和总线名回退。
 
 ## 触发层与录制
 
@@ -109,7 +109,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 ## Panel 操作页
 
 - **模型**：`panelPage.ts` 的控件注册表声明每类控件的创建、字段、最小/默认尺寸与补丁（Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint）；页面是固定 8px 网格画布，坐标按格保存，多页面 book 随 workspace 走。Setpoint 用 `target` 区分 SysVar 与信号；持久格式只有 `setpoint` 一种可编辑控件，不再读取旧的 Numeric/Setpoint 页面。
-- **绑定与能力**：`panelBinding.ts` 是纯选择器层——解析 source、SysVar、Bands、量程比例、弧线路径、运行中的动作集合与禁用原因；PagePanel 只负责渲染与编辑命令。`bands.ts` / `BandEditor.tsx` 与 `src/band.rs` 是 Monitor、State、Derived、Panel 共用的 `<` / `≤` 上限区段模型；BandSet 由工程库持有，目标只存 `bandSetId`；DBC `VAL_` 只作为文字 fallback，不导入成区段；旧 cut/name/color 与 `legacy:*` 不再迁移。
+- **绑定与能力**：`panelBinding.ts` 是纯选择器层——解析 source、SysVar、Bands、量程比例、弧线路径、运行中的动作集合与禁用原因；PagePanel 只负责渲染与编辑命令。`bands.ts` / `BandEditor.tsx` 与 `src/band.rs` 是 Values、State、Derived、Panel 共用的 `<` / `≤` 上限区段模型；BandSet 由工程库持有，目标只存 `bandSetId`；DBC `VAL_` 只作为文字 fallback，不导入成区段；旧 cut/name/color 与 `legacy:*` 不再迁移。
 - **SOME/IP 字段**：`WebSomeIpMember.fieldDefs` 把 ARXML 的 record/array/enum/string 展开成名称、kind、单位和枚举标签；PagePanel 按 service/method 渲染字段输入，无描述时退回 `name=value`。页面级错误固定显示在页签下方，字段错误留在字段旁。
 - **右键**：Edit 下控件、空白画布与页签各有一套上下文菜单（复制/删除；粘贴/添加/撤销；页面重命名/复制/导出/删除），统一 `role="menu"` 与 ↑/↓/Home/End/Esc，Esc 只关菜单；右键按下不触发拖动。
 - **执行链**：按钮的 **On click** 二选一、互斥——**Send message** 走 `panel_send_frame` / `panel_send_fr_frame` / `panel_send_eth_frame` / `panel_send_someip`，校验总线/地址/长度后发一条报文：CAN 帧排进本步的接收队列，像生成器帧一样计数、解码、录制并进入已连接硬件；FlexRay 帧按槽声明长度补齐后先尝试 `xlFrTransmit` 写可写端口，再注入本会话；Ethernet 按矩阵 VLAN/EtherType 与固定 MAC 从实时口发出，没有口时注入本会话 flow，长度必须与帧声明一致；SOME/IP 按 service/method/client/session/type/payload 构造 UDP 帧，有实时口时从端口发出，否则注入本会话。CAN 已知报文带 `physical` 时改由 `signals` 编码：按目录信号夹取写入、未写信号取声明初始值，载荷宽度用报文 DLC；FR/ETH 的 physical 走同一组 `signals`，宽度用槽/矩阵的声明长度；**Script action** 走 `run_panel_action` → `on panel_action`（可带数值参数）。启动/停止/暂停等仿真控制只保留在顶部工具栏，不再由面板按钮发送 `PanelAction`；组合逻辑由脚本实现；Setpoint 的 SysVar target 写 `set_sys_var`，信号 target 统一走键寻址的 `panel_write_signal`（`SigKey` 的 Can/Fr/Eth/Derived）：CAN 按统一模型夹取、用 `encode_payload` 写进 generator 基载荷、摘掉该信号的波形源并注入一帧；FlexRay 仍用描述决定当前 cycle 的占用帧，信号位置与编码取模型 plan，写可写端口后注入本会话一帧；Ethernet 按模型帧与 plan 编码，用矩阵 VLAN、`ethertype_hint`（缺省 `0x88B5`）和固定本机管理 MAC 注入一个 TX 会话帧，匹配与回读走现有 flow 解码；派生信号直接拒绝。两种 target 提交后都可带值触发同名动作。目录里既没有声明范围（max ≤ min）时按不夹取处理，与后端一致。

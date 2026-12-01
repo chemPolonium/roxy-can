@@ -432,7 +432,6 @@ export interface ValueRow {
   /// Ordered display bands; last band is open-ended.
   bands: Band[];
   bandSetId?: string | null;
-  layout: "tile" | "row";
   bar: "none" | "range" | "bands";
   visible: boolean;
 }
@@ -1013,18 +1012,12 @@ export type Command =
       digits?: number;
       bands?: Band[];
       band_set_id?: string | null;
-      layout?: "tile" | "row";
       bar?: "none" | "range" | "bands";
     }
   | {
       type: "set_values_columns";
       window?: number;
       columns: number;
-    }
-  | {
-      type: "set_values_layout";
-      window?: number;
-      layout: "tile" | "row";
     }
   | {
       type: "set_value_visible";

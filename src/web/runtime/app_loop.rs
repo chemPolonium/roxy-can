@@ -23,15 +23,6 @@ fn state_window_index(app: &App, id: u32) -> Option<usize> {
     }
 }
 
-/// Parse a Values row's layout from the web's string form.
-fn value_layout(text: &str) -> Option<crate::observe::ValueLayout> {
-    match text {
-        "tile" => Some(crate::observe::ValueLayout::Tile),
-        "row" => Some(crate::observe::ValueLayout::Row),
-        _ => None,
-    }
-}
-
 /// Parse a Values row's bar mode from the web's string form.
 fn value_bar(text: &str) -> Option<crate::observe::ValueBar> {
     match text {
@@ -1043,19 +1034,8 @@ fn app_loop(
                     digits,
                     bands,
                     band_set_id,
-                    layout,
                     bar,
                 } => {
-                    let layout = match layout.as_deref() {
-                        Some(text) => match value_layout(text) {
-                            Some(layout) => Some(layout),
-                            None => {
-                                app.fail(format!("unknown values layout: {text}"));
-                                continue;
-                            }
-                        },
-                        None => None,
-                    };
                     let bar = match bar.as_deref() {
                         Some(text) => match value_bar(text) {
                             Some(bar) => Some(bar),
@@ -1078,7 +1058,6 @@ fn app_loop(
                             digits,
                             bands,
                             band_set_id,
-                            layout,
                             bar,
                         },
                     ) {
@@ -1090,17 +1069,6 @@ fn app_loop(
                         app.fail("values columns must be 1 or 2");
                     } else if let Some(index) = values_window_index(&app, window) {
                         app.set_values_columns(index, columns);
-                    }
-                }
-                WebCommand::SetValuesLayout { window, layout } => {
-                    let Some(layout) = value_layout(&layout) else {
-                        app.fail(format!("unknown values layout: {layout}"));
-                        continue;
-                    };
-                    if let Some(index) = values_window_index(&app, window) {
-                        for row in &mut app.values_windows[index].rows {
-                            row.layout = layout;
-                        }
                     }
                 }
                 WebCommand::MoveValueRow { window, key, to } => {

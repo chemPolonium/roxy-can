@@ -477,8 +477,7 @@
   color: #b42318;
 }
 
-[data-theme="light"] .gen-row.on,
-[data-theme="light"] .monitor-row.hot {
+[data-theme="light"] .gen-row.on {
   background: #eef4fb;
 }
 
@@ -526,8 +525,7 @@
 }
 
 [data-theme="light"] .data-row,
-[data-theme="light"] .spec-row,
-[data-theme="light"] .monitor-row {
+[data-theme="light"] .spec-row {
   border-color: #dde4ec;
   background: #f8fafc;
 }
@@ -561,10 +559,6 @@
 
 [data-theme="light"] .sv-error {
   color: #b45309;
-}
-
-[data-theme="light"] .monitor-row {
-  border-left-color: #1f6fd0;
 }
 
 [data-theme="light"] .script-item:hover {

@@ -5455,7 +5455,6 @@ export function App() {
               bands,
               // An empty string clears the binding; null means "keep it".
               band_set_id: bandSetId ?? "",
-              layout: "row",
             });
             const name = state?.bandSets.find((set) => set.id === bandSetId)?.name;
             showToast(name ? `Applied band set ${name}` : "Band set removed from row");

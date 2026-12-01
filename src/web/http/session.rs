@@ -297,7 +297,6 @@ struct ValueEdit {
     digits: Option<usize>,
     bands: Option<Vec<crate::band::Band>>,
     band_set_id: Option<String>,
-    layout: Option<crate::observe::ValueLayout>,
     bar: Option<crate::observe::ValueBar>,
 }
 
@@ -355,9 +354,6 @@ fn edit_value_row(
     }
     if let Some(id) = edit.band_set_id {
         row.band_set_id = (!id.is_empty()).then_some(id);
-    }
-    if let Some(layout) = edit.layout {
-        row.layout = layout;
     }
     if let Some(bar) = edit.bar {
         row.bar = bar;
