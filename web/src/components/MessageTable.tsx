@@ -2,6 +2,7 @@ import { Fragment } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Message } from "../types";
+import { copyText } from "../clipboard";
 import { ContextMenu } from "./ContextMenu";
 import {
   ColumnResizeHandle,
@@ -91,6 +92,18 @@ export function MessageTable({
     y: number;
     message: Message;
   } | null>(null);
+  const [copyNotice, setCopyNotice] = useState("");
+  const copyRow = (message: Message) => {
+    void copyText(
+      [
+        message.busName,
+        message.addr || hexId(message),
+        message.name,
+        message.cycleMs.toFixed(1),
+        message.data,
+      ].join("\t"),
+    ).then((ok) => setCopyNotice(ok ? "Row copied" : "Clipboard unavailable"));
+  };
   const sortKey = sort?.key ?? null;
   const sortDir = sort?.dir ?? "asc";
   const sortedRows = useMemo(() => {
@@ -270,6 +283,11 @@ export function MessageTable({
 
   return (
     <div class="table-scroll" ref={wrapRef}>
+      {copyNotice && (
+        <div class="copy-note message-copy-note" role="status">
+          {copyNotice}
+        </div>
+      )}
       <table class="data-table message-table">
         <colgroup>
           {showBus && <col style={{ width: `${widths.bus}px` }} />}
@@ -430,16 +448,7 @@ export function MessageTable({
             },
             {
               label: "Copy row",
-              onSelect: () =>
-                void navigator.clipboard.writeText(
-                  [
-                    menu.message.busName,
-                    menu.message.addr || hexId(menu.message),
-                    menu.message.name,
-                    menu.message.cycleMs.toFixed(1),
-                    menu.message.data,
-                  ].join("\t"),
-                ),
+              onSelect: () => copyRow(menu.message),
             },
           ]}
           onClose={() => setMenu(null)}

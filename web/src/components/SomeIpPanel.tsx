@@ -4,7 +4,7 @@ import { useMemo, useState } from "preact/hooks";
 import type { SomeIpEvent, SomeIpService, SomeIpSubscription } from "../types";
 import { groupSomeIpServices } from "../someipView";
 import { Tabs } from "./Tabs";
-import { copyText } from "../clipboard";
+import { CopyButton } from "./CopyButton";
 import { sdServiceStatuses } from "../sdView";
 import { EmptyState } from "./EmptyState";
 import { PanelFilterInput } from "./PanelFilterInput";
@@ -506,25 +506,21 @@ export function SomeIpPanel({
                                 ? ` … +${row.payload.length - 32} B`
                                 : ""}
                               {row.payload.length > 0 && (
-                                <button
-                                  type="button"
+                                <CopyButton
                                   class="mini"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void copyText(
-                                      row.payload
-                                        .map((byte) =>
-                                          byte
-                                            .toString(16)
-                                            .padStart(2, "0")
-                                            .toUpperCase(),
-                                        )
-                                        .join(" "),
-                                    );
-                                  }}
+                                  text={row.payload
+                                    .map((byte) =>
+                                      byte
+                                        .toString(16)
+                                        .padStart(2, "0")
+                                        .toUpperCase(),
+                                    )
+                                    .join(" ")}
+                                  title="Copy the full payload as hex bytes"
+                                  ariaLabel="Copy payload"
                                 >
                                   Copy
-                                </button>
+                                </CopyButton>
                               )}
                             </span>
                           </div>

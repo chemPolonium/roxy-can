@@ -121,7 +121,8 @@
   color: #334155;
 }
 
-[data-theme="light"] .error-pill {
+[data-theme="light"] .error-pill,
+[data-theme="light"] .app-error-strip {
   border-color: #e5b4ae;
   background: #fdecec;
   color: #b42318;

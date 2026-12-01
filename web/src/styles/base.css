@@ -931,6 +931,35 @@ select:disabled {
   text-overflow: ellipsis;
 }
 
+/* Import failures stay visible under the page tabs until dismissed. */
+.app-error-strip {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-bottom: 1px solid #5a2a2a;
+  color: #ffb2b2;
+  background: #2a1212;
+  font-size: 11px;
+}
+
+.app-error-strip span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-error-strip button {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+
 .workspace {
   flex: 1 1 auto;
   min-height: 0;

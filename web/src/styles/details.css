@@ -2786,6 +2786,17 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   height: 0;
 }
 
+.copy-note {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.message-copy-note {
+  padding: 3px 8px 0;
+}
+
 .dock-head-actions > input {
   flex: 1 1 90px;
   min-width: 60px;

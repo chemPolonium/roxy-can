@@ -23,6 +23,7 @@ import type {
 interface Props {
   triggers: TriggerEntry[];
   limits: TriggerLimits;
+  importError?: string;
   buses: Bus[];
   txEntries: TxEntry[];
   frEntries: FrTxEntry[];
@@ -1221,6 +1222,7 @@ function TriggerEditor({
 export function TriggersModal({
   triggers,
   limits,
+  importError = "",
   buses,
   txEntries,
   frEntries,
@@ -1571,6 +1573,7 @@ export function TriggersModal({
               onSave={save}
             />
           )}
+          {importError && <p class="modal-error">{importError}</p>}
           {error && <p class="modal-error">{error}</p>}
           {triggers.length === 0 && (
             <div class="empty">

@@ -10,12 +10,6 @@
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
 - **Measurement Setup 数据路径**：Recorder 与全部观测页已支持命名 Filter、连接/断开和保存；真正上游 Filter 节点（多级/树级联）、Ethernet recorder 过滤仍待做。
 
-## 当前改进计划
-
-按优先级推进，先修流程缺陷，再补能力：
-
-1. **剩下的错误提示审计**：观测页、Triggers/Recorder 和 Panel 控件动作已把失败留在原位；剪贴板、Panel/Trigger 导入解析等仍只靠 toast 的失败还要就近展示。
-
 ## 硬件与台架
 
 - **Profile 通道号**：`profiles/*.toml` 的 `[[hw]]` 仍是裸索引，插第二台设备会指错口；改成按设备名匹配，或名字 + 编号双校验、错配整份拒绝。

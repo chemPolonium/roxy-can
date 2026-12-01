@@ -394,6 +394,8 @@ export function App() {
     savedView.derivedReads ?? [],
   );
   const [toast, setToast] = useState("");
+  const [triggerImportError, setTriggerImportError] = useState("");
+  const [panelImportError, setPanelImportError] = useState("");
   useModalFocus();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [timeJumpOpen, setTimeJumpOpen] = useState(false);
@@ -1808,14 +1810,18 @@ export function App() {
         try {
           raw = JSON.parse(await file.text());
         } catch {
-          showToast("That Panel file is not valid JSON");
+          const message = "That Panel file is not valid JSON";
+          setPanelImportError(message);
+          showToast(message);
           return;
         }
         const result = importPanelFile(raw);
         if ("error" in result) {
+          setPanelImportError(result.error);
           showToast(result.error);
           return;
         }
+        setPanelImportError("");
         const added = addPanelPageFromFile(panelBook, result.page);
         updatePanelBook(added.book);
         setShellMode("panel");
@@ -2832,11 +2838,14 @@ export function App() {
     try {
       raw = JSON.parse(text);
     } catch {
-      showToast("That file is not valid JSON");
+      const message = "That file is not valid JSON";
+      setTriggerImportError(message);
+      showToast(message);
       return;
     }
     const parsed = parseTriggerFile(raw);
     if ("error" in parsed) {
+      setTriggerImportError(parsed.error);
       showToast(parsed.error);
       return;
     }
@@ -2845,9 +2854,12 @@ export function App() {
       state?.buses ?? [],
     );
     if (resolved.rules.length === 0) {
-      showToast(resolved.skipped[0] ?? "No rules could be imported");
+      const message = resolved.skipped[0] ?? "No rules could be imported";
+      setTriggerImportError(message);
+      showToast(message);
       return;
     }
+    setTriggerImportError("");
     const base = state?.triggers.length ?? 0;
     for (let i = 0; i < resolved.rules.length; i += 1) {
       const rule = resolved.rules[i];
@@ -3920,6 +3932,7 @@ export function App() {
     setShellMode,
     setPanelEditing,
     updatePanelBook,
+    onPanelImportError: setPanelImportError,
     panelBook,
     activePage,
     setPageConfirmDelete,
@@ -4785,6 +4798,20 @@ export function App() {
           </button>
         </div>
       </header>
+      {panelImportError && (
+        <div class="app-error-strip" role="alert">
+          <span title={panelImportError}>{panelImportError}</span>
+          <button
+            type="button"
+            class="mini"
+            title="Dismiss this message"
+            aria-label="Dismiss Panel import error"
+            onClick={() => setPanelImportError("")}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <input
         ref={pageImportInput}
         type="file"
@@ -5025,6 +5052,7 @@ export function App() {
       {triggersOpen && (
         <TriggersModal
           triggers={state?.triggers ?? []}
+          importError={triggerImportError}
           limits={
             state?.triggerLimits ?? {
               preFrames: 0,
@@ -5051,7 +5079,10 @@ export function App() {
           onLimits={setTriggerLimits}
           onExport={exportTriggers}
           onImport={(text) => void importTriggers(text)}
-          onClose={() => setTriggersOpen(false)}
+          onClose={() => {
+            setTriggersOpen(false);
+            setTriggerImportError("");
+          }}
         />
       )}
 

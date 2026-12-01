@@ -243,6 +243,7 @@ export function TraceTable({
   const [viewport, setViewport] = useState(480);
   const [available, setAvailable] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [copyNotice, setCopyNotice] = useState("");
   const [cursorA, setCursorA] = useState<Mark | null>(null);
   const [cursorB, setCursorB] = useState<Mark | null>(null);
   const [menu, setMenu] = useState<{
@@ -569,6 +570,11 @@ export function TraceTable({
       return null;
     });
   };
+  const copyRow = (frame: Frame) => {
+    void copyText(rowText(frame)).then((ok) =>
+      setCopyNotice(ok ? "Row copied" : "Clipboard unavailable"),
+    );
+  };
   const sortButton = (label: string, key: SortKey) => (
     <button
       type="button"
@@ -676,6 +682,11 @@ export function TraceTable({
             </button>
           )}
           <span class="spacer" />
+          {copyNotice && (
+            <span class="copy-note" role="status">
+              {copyNotice}
+            </span>
+          )}
           <button
             type="button"
             class="trace-help"
@@ -701,7 +712,7 @@ export function TraceTable({
             selectedFrame
           ) {
             event.preventDefault();
-            copyText(rowText(selectedFrame));
+            copyRow(selectedFrame);
           }
         }}
         onScroll={(event) => {
@@ -845,7 +856,7 @@ export function TraceTable({
             },
             {
               label: "Copy row",
-              onSelect: () => copyText(rowText(menu.frame)),
+              onSelect: () => copyRow(menu.frame),
             },
           ]}
           onClose={() => setMenu(null)}

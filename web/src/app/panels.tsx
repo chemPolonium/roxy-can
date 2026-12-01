@@ -34,6 +34,7 @@ import { CursorAnalysis } from "../components/CursorAnalysis";
 import { ColumnsMenu } from "../components/ColumnsMenu";
 import { DbcExplorer } from "../components/DbcExplorer";
 import { EmptyState } from "../components/EmptyState";
+import { CopyButton } from "../components/CopyButton";
 import { ValuesPanel } from "../components/ValuesPanel";
 import { MessageTable } from "../components/MessageTable";
 import { PanelFilterInput } from "../components/PanelFilterInput";
@@ -271,6 +272,7 @@ export interface PanelRenderContext {
   setShellMode: (value: StateUpdater<ShellMode>) => void;
   setPanelEditing: (value: StateUpdater<boolean>) => void;
   updatePanelBook: (book: PanelBook) => void;
+  onPanelImportError: (message: string) => void;
   panelBook: PanelBook;
   activePage: PanelPage;
   setPageConfirmDelete: (value: StateUpdater<string | null>) => void;
@@ -439,6 +441,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setShellMode,
     setPanelEditing,
     updatePanelBook,
+    onPanelImportError,
     panelBook,
     activePage,
     setPageConfirmDelete,
@@ -769,33 +772,23 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               savedFilters={filterLibrary}
               onSavedFilters={setFilterLibrary}
             />
-            <button
-              type="button"
-              class="mini icon-btn"
+            <CopyButton
+              text={messages
+                .map(
+                  (message) =>
+                    `${message.busName}\t${message.addr || `0x${message.id.toString(16).toUpperCase()}`}\t${message.name}\t${message.cycleMs.toFixed(1)}\t${message.data}`,
+                )
+                .join("\n")}
               disabled={messages.length === 0}
               title={
                 messages.length === 0
                   ? "No visible messages to copy"
                   : "Copy the visible messages as tab-separated rows"
               }
-              aria-label="Copy messages"
-              onClick={() => {
-                const text = messages
-                  .map(
-                    (message) =>
-                      `${message.busName}\t${message.addr || `0x${message.id.toString(16).toUpperCase()}`}\t${message.name}\t${message.cycleMs.toFixed(1)}\t${message.data}`,
-                  )
-                  .join("\n");
-                void navigator.clipboard
-                  .writeText(text)
-                  .then(() =>
-                    showToast(`Copied ${messages.length} messages`),
-                  )
-                  .catch(() => showToast("Clipboard is unavailable"));
-              }}
+              ariaLabel="Copy messages"
             >
               <UiIcon name="clipboard" />
-            </button>
+            </CopyButton>
             <ArmedClearButton
               className="message-clear"
               disabled={messages.length === 0}
@@ -1741,14 +1734,18 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     try {
       raw = JSON.parse(await file.text());
     } catch {
-      showToast("That Panel file is not valid JSON");
+      const message = "That Panel file is not valid JSON";
+      onPanelImportError(message);
+      showToast(message);
       return;
     }
     const result = importPanelFile(raw);
     if ("error" in result) {
+      onPanelImportError(result.error);
       showToast(result.error);
       return;
     }
+    onPanelImportError("");
     const added = addPanelPageFromFile(panelBook, result.page);
     updatePanelBook(added.book);
     setShellMode("panel");
