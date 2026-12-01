@@ -2761,6 +2761,16 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   padding: 3px 8px;
 }
 
+/* Panel-header buttons center their label; menus opened from that header keep
+   their rows left-aligned so the check column and names line up. */
+.panel-head .app-menu button {
+  justify-content: flex-start;
+}
+
+.columns-menu-panel {
+  min-width: 0;
+}
+
 .dock-head-spacer {
   flex: 1 1 auto;
   min-width: 0;

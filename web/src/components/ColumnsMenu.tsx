@@ -19,12 +19,13 @@ export function ColumnsMenu({
   return (
     <MenuButton
       className="columns-menu"
+      menuClass="columns-menu-panel"
       buttonClass={`mini icon-btn ${columns.hidden.length > 0 ? "on" : ""}`}
       ariaLabel="Trace columns"
       title="Show or hide Trace columns"
       menuLabel="Trace columns"
       fixed
-      fixedWidth={150}
+      fixedWidth={120}
       label={
         <>
           <UiIcon name="columns" /> <span aria-hidden="true">▾</span>
