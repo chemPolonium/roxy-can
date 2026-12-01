@@ -36,6 +36,7 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   3 秒不再点自动取消）。Trace 按槽位宽度和当前列宽自动隐藏 Dir / Len / Bus / Name 等低
   优先列，优先保住 Values；Messages 在更窄时隐藏 Bus，Messages stats 同理收起 Bus 与
   Min/Max。需要完整列集时用 Focus/Split 或拖宽分隔条；列图标菜单里手动隐藏的列始终优先。
+- **右键**：应用菜单只出现在页签、Trace / Messages / Values / State 行、Graphic lane 与 Panel 编辑画布；其他区域不弹浏览器默认菜单。输入框、下拉与脚本编辑器保留系统右键菜单，方便复制/粘贴。
 
 ## 运行模式与测量状态
 

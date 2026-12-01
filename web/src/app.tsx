@@ -2198,6 +2198,28 @@ export function App() {
   };
 
   useEffect(() => {
+    // The app owns the right-click surface. Custom menus already call
+    // preventDefault; everything else would otherwise show the browser menu.
+    // Editable fields and the script editor keep the native menu for cut and
+    // paste.
+    const onContextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (
+        target.closest(
+          "input, textarea, select, [contenteditable='true'], .cm-editor, a[href]",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       const target = event.target as HTMLElement | null;
