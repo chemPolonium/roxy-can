@@ -39,7 +39,7 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
 
 ## 运行模式与测量状态
 
-- **Run mode**（顶栏，Start ▶ 左侧）：**Simulation** 运行生成器并分析总线/硬件流量；**Replay** 播放 Setup → Replay 选中的录制。它决定“这一趟数据从哪来”。
+- **Run mode**（顶栏，Start ▶ 左侧）：**Simulation** 运行生成器并分析总线/硬件流量；**Replay** 播放 **Setup → Replay setup** 选中的录制。它决定“这一趟数据从哪来”。
 - **测量状态**（状态栏左侧）：**STOPPED / MEASURING / PAUSED**。顶栏的 ▶ / ■ / ⏸ 只改变测量状态，不改变 Run mode。
 - 状态栏第二段写 `Simulation · <project/log>` 或 `Replay · <log>`，把运行模式和当前数据来源放在一起，避免把两者混成一个“模式”。
 - 顶栏下的统计条一格一项：Frames / Frame rate / Trace ring / Sim time / **Record** / Bus。Run mode 只在顶栏显示，不在这里重复；**Record** 汇总所有 Recorder 模块的状态（`Off / Armed / REC`）。
@@ -63,9 +63,9 @@ roxy-can --export-csv <log> --out <csv>   无窗口导出信号 CSV（--dbc / --
 roxy-can -h                               完整帮助
 ```
 
-- `**--replay**`：`--speed <n>` 倍速（默认 1.0）、`--duration <s>` 到时即停、`--stats <csv>` 结束后导出消息统计。日志自带的 id 会让同名发生器条目不发送，不会让两个来源混在一起。
-- `**--project**`：按工程里保存的条目开关与角色启动，必须配 `--duration`（仿真没有天然终点）。
-- `**--profile <名>**`：叠加 `profiles/<名>.toml` 的角色覆盖与硬件映射，需配合 `--project`。工程自己保存的 CAN 挂载先恢复，档案的 `[[hw]]` 再整体替换它；档案没列出的总线会断开。写了不存在的总线 / 节点 / 角色词则整份拒绝，中止在任何发送之前。硬件打不开只进状态行，不中止（角色覆盖独立成立）。
+- `--replay`：`--speed <n>` 倍速（默认 1.0）、`--duration <s>` 到时即停、`--stats <csv>` 结束后导出消息统计。日志自带的 id 会让同名发生器条目不发送，不会让两个来源混在一起。
+- `--project`：按工程里保存的条目开关与角色启动，必须配 `--duration`（仿真没有天然终点）。
+- `--profile <名>`：叠加 `profiles/<名>.toml` 的角色覆盖与硬件映射，需配合 `--project`。工程自己保存的 CAN 挂载先恢复，档案的 `[[hw]]` 再整体替换它；档案没列出的总线会断开。写了不存在的总线 / 节点 / 角色词则整份拒绝，中止在任何发送之前。硬件打不开只进状态行，不中止（角色覆盖独立成立）。
   ```toml
   # profiles/bench.toml —— 被测件是真硬件，其余全模拟
   description = "bench rig"
@@ -80,13 +80,13 @@ roxy-can -h                               完整帮助
   driver = "Vector"   # 或 Kvaser，缺省 Kvaser
   channel = 0
   ```
-- `**--check-script**`：编译脚本，全部通过退出码 0，任一失败非 0 并列出 `line N:M`。通过时顺带打印静态收发集合与响应映射。配 `--dbc`（可重复）与 `--node` 时，GUI 启动节点那套装配检查照跑（信号引用、发送集对照、漏实现、`set_sig` 范围）。
+- `--check-script`：编译脚本，全部通过退出码 0，任一失败非 0 并列出 `line N:M`。通过时顺带打印静态收发集合与响应映射。配 `--dbc`（可重复）与 `--node` 时，GUI 启动节点那套装配检查照跑（信号引用、发送集对照、漏实现、`set_sig` 范围）。
 - 回放模式不能录制（录回放只是复刻日志）。
 - release 版是控制台程序：双击会保留一个终端窗口，服务地址、启动失败原因都打印在那里。不带参数启动只在普通交互终端里自动打开默认浏览器；以管理员身份运行、或输出被重定向（脚本/代理运行、`cargo run > log`）时不自动打开（前者会启动管理员浏览器，后者会打断浏览器单实例握手，都会弹权限提示），按打印的地址手动打开，`ROXY_WEB_NO_OPEN=1` 可关闭自动打开。
 
 ## 仿真节点（脚本编辑器）
 
-- 在 **Setup → Scripts…** 里 **+ New script** 新建，再在 **Bind to** 里选 DBC 节点（总线跟随节点，也可保持 unbound）。编辑器在同一个窗口里打开。
+- 在 **Setup → Scripts** 里 **+ New script** 新建，再在 **Bind to** 里选 DBC 节点（总线跟随节点，也可保持 unbound）。编辑器在同一个窗口里打开。
 - **角色是开关**：所属节点不是"模拟"时脚本不会发送（`on start`、定时器、事件发帧全部被禁止）。未绑定脚本保持未绑定，不会被自动归到某个 DBC 节点。
 - 每个节点脚本的源码都存在独立的 `.rxcan` 文件里，`.rxproj` 只保存工程相对路径；源码不写进工程 JSON。**Load…** 链接已有文件，**Save As…** 另存并链接，**Save** 写回已链接文件；三者都只动文件，不会把源码应用到节点。未链接文件的节点不能 Apply，保存工程也会拒绝并说明原因；文件丢失时工程照常打开，节点停用并在编辑器里显示带路径的错误。
 - **Check** 只编译并列出静态收发事实与装配层诊断；**Apply** 才把检查通过的源码应用到节点（测量中即时重编译重启该节点）。**Enabled** 是单独的运行时开关，不随保存或检查变化。状态行常驻显示文件/检查/应用三种状态，按钮禁用原因写在附近。
@@ -110,20 +110,20 @@ roxy-can -h                               完整帮助
 - **DBC 自动重载**：每 2 秒比对校验和，外部修改自动生效（测量停止时同样比对）；库里新增的发送报文会出现为生成器条目，但**不自动发送**。
 - 数据库列表随工程保存（相对工程目录）。
 - **节点角色**：每个 DBC 节点是 Buses 里的 chip——勾选 = **Simulated**（本工具以它名义发送），取消 = **Offline**（缺省；真实节点的流量经 Real bus 或回放进来）。切换角色不改写生成器条目的开关。
-- 通道编号映射在 **Setup → Replay… 的 Channel map**：把日志里的通道编号指到本工程的哪一路；回放过或存过映射的通道会出现在这里（详见「回放与录制」）。
+- 通道编号映射在 **Setup → Replay setup 的 Channel map**：把日志里的通道编号指到本工程的哪一路；回放过或存过映射的通道会出现在这里（详见「回放与录制」）。
 
 ## 回放块
 
-- 把某节点录制日志里它的报文重新发到仿真总线上，按录制间距发送。在 **Setup → Generator…** 底部的 **Replay blocks** 新建与编辑：选日志、可选 DBC 节点、可选 hex id 过滤（如 `100, 3F4x`；后缀 `x` 表示扩展帧，留空 = 全部）。行上的 **Edit** 可改名称、总线、节点、日志和 id 过滤，Save 提交，非法 id 会就地提示。行上的 **Copy** 复制出同名 `… copy` 的停用副本（同一日志、同过滤），改 id 过滤做变体最省。
+- 把某节点录制日志里它的报文重新发到仿真总线上，按录制间距发送。在 **Setup → Generator** 底部的 **Replay blocks** 新建与编辑：选日志、可选 DBC 节点、可选 hex id 过滤（如 `100, 3F4x`；后缀 `x` 表示扩展帧，留空 = 全部）。行上的 **Edit** 可改名称、总线、节点、日志和 id 过滤，Save 提交，非法 id 会就地提示。行上的 **Copy** 复制出同名 `… copy` 的停用副本（同一日志、同过滤），改 id 过滤做变体最省。
 - **只在仿真模式下生效**：回放模式下整份日志本来就是信号源，块保持静默。
 - 载入失败（路径无效、过滤后无帧、节点不在库中）会**停用该块并就地写明原因**。新块默认停用。
 - 声明随工程保存，打开工程时坏路径就会暴露。
 
 ## 交互式生成器
 
-- **节点是编辑单元**：**Buses** 里把 DBC 节点设为 **Simulated**；**Setup → Generator…** 按总线列出各节点的条目（每路有 **All on / All off**）（On / 周期 / FD / BRS / 信号拖拽 / 激励 / 静态物理值）、Add 与回放块，行上标出所属节点。展开 Sources 后可直接给未挂激励的信号填 **Static values**，Enter/失焦即编码进 base payload。BRS 只在 FD 勾选后可用，让数据段跑总线的 FD 数据速率；Trace 的标记显示为 `FD·B`。脚本在 `on stop` 里用 `test("name", condition)` 记录断言，停止后 Scripts 的 Tests 面板与 Write 里给出通过/失败结论。
+- **节点是编辑单元**：**Buses** 里把 DBC 节点设为 **Simulated**；**Setup → Generator** 按总线列出各节点的条目（每路有 **All on / All off**）（On / 周期 / FD / BRS / 信号拖拽 / 激励 / 静态物理值）、Add 与回放块，行上标出所属节点。展开 Sources 后可直接给未挂激励的信号填 **Static values**，Enter/失焦即编码进 base payload。BRS 只在 FD 勾选后可用，让数据段跑总线的 FD 数据速率；Trace 的标记显示为 `FD·B`。脚本在 `on stop` 里用 `test("name", condition)` 记录断言，停止后 Scripts 的 Tests 面板与 Write 里给出通过/失败结论。
 - **实际发送需要同时满足**：测量运行中、节点角色为模拟、条目 On、周期非 0。角色切换**不改写**条目开关；新建条目默认关。不发送的原因在行上看得见（行上的状态词显示"角色"或"MUTE"）。
-- **FlexRay 槽条目**在 **Setup → Generator…** 的 FlexRay 区按总线编辑，不另开窗口。下拉只列**描述把这路里哪些帧绑给它发送**的槽；描述没说的槽就没有条目可加（状态行会点明缺的是哪一条：没加载描述 / 没调度这个槽 / 没说这帧由谁发）。本工具不推断归属，所以也没有"手工输入任意槽号"的入口。
+- **FlexRay 槽条目**在 **Setup → Generator** 的 FlexRay 区按总线编辑，不另开窗口。下拉只列**描述把这路里哪些帧绑给它发送**的槽；描述没说的槽就没有条目可加（状态行会点明缺的是哪一条：没加载描述 / 没调度这个槽 / 没说这帧由谁发）。本工具不推断归属，所以也没有"手工输入任意槽号"的入口。
 - **FlexRay 的周期按通信周期数计，不按毫秒**：静态槽在调度表排给它的那个周期发送，能改的只有"每几个周期"，弹窗实时显示它等于多少 ms。`0 = 事件触发`在 FlexRay 不存在（填 0 会被拒绝，要它不发用 On 勾选框）。这一路没有描述（或没声明周期时间）时退回按 ms 编辑，行上的悬停说明原因。改周期数不是改调度表——槽号、相位、载荷宽度仍归描述文件。
 - **载荷宽度归描述**：hex 框接受该槽声明的字节数，填少了补 0、填多了**整笔拒绝**并说明差多少（不静默截断）。
 - **FlexRay 发送**：生成器条目、脚本、触发器和 Panel 的帧在 Real bus 且端口可写时经硬件发出，同时保留在本会话；端口只拿到接收权或驱动拒绝时，第一次失败写进 Write，后续帧仍可在本会话观察。单口设备不能把发出的帧收回，真实回环需要第二个 FlexRay 节点/接口。面板标题与行上 chip 不再写“仅接收”。FlexRay 侧没有 DBC 节点，所以也没有角色开关，条目只有 On 与 MUTE 两态。
@@ -143,7 +143,7 @@ roxy-can -h                               完整帮助
 - **仅接收降级**：优先申请收发；通道被别的程序占着时自动降级仅接收并标注。物理适配器的仅接收句柄写不进去（帧仍进内部总线，视图不丢）。
 - **发送被线路拒绝会留下记录**：第一次写入 Write 窗口并带上驱动给的原因，之后只累计次数，Buses 行标红 `发送被拒 ×N`（悬停读原因）。两种失败走同一句话：驱动当场拒绝写入；以及帧被接受、总线上没有节点应答（后者只出现在事件流里，行里带上驱动回报的 tag 号）。
 - **与其他工具共存**：驱动的仲裁是通道级的——本工具连接期间别的程序可能起不了同一通道，反之亦然。换工具先在这边 **Detach**。
-- 挂载的驱动与通道随工程保存，打开工程时自动重连（适配器不在时状态行报错，工程其余部分照常打开）。需要按环境切换整套硬件时，仍可用 `profiles/<名>.toml` 的 `[[hw]]` 做全量覆盖，再用 `--profile` 启动。
+- CAN 挂载的驱动与通道随工程保存，打开工程时自动重连（适配器不在时状态行报错，工程其余部分照常打开）；FlexRay 的端口与监听不写工程，每次启动后重新 Attach。需要按环境切换整套硬件时，仍可用 `profiles/<名>.toml` 的 `[[hw]]` 做全量覆盖，再用 `--profile` 启动。
 - **FlexRay 监听**：Buses 的 FlexRay 区与 CAN 那张表同形（一路一行，Name / 描述 / 速率 / 硬件 / 移除）。
   - **硬件自检**：VN7640 的 FlexRay 口（ch0）已验证枚举、按 FIBEX/ARXML 配置打开、`xlFrTransmit` 单发被驱动接受，以及 App 内 attach / start / stop；空载口 2 秒 drain 为 0 帧。实际收帧、槽/cycle 和 A/B 通道偏移仍需第二个节点或真实流量后验收。
   - `+ FlexRay` = 挑一份集群描述（FIBEX 2.x/3.x 与 AUTOSAR ARXML 都读，GBK 编码无碍），落在第一个没有描述的路索引上；取消则什么都不加。行集合 = 已描述 ∪ 已监听 ∪ 正在回放的日志里真有其流量；最后那种行会灰字标"日志里有这路流量"，`Open...` 就在它自己那一行。
@@ -155,10 +155,10 @@ roxy-can -h                               完整帮助
 
 ## FlexRay 在视图里
 
-- **Trace**：与 CAN 帧按时间交错混排——Bus 列写这一路的名字（未改名即 `FR{n}`，知道通道时带  `A`/ `B`），ID 列是 `slot.cycle`，Name 列是该路描述里的帧名。勾 **"FR 信号"** 展开解码后的信号子行（含枚举标签）。
+- **Trace**：与 CAN / Ethernet 帧按时间交错混排——Bus 列写这一路的名字（未改名即 `FR{n}`），ID 列是 `slot N`，Name 列是该路描述里的帧名。勾 **"FR 信号"** 展开解码后的信号子行（含枚举标签）。
 - **Messages** 每 **(路, 槽, 帧)** 一行：计数、周期均值 ± 抖动、末帧载荷、帧名。一个静态槽按周期相位可排多帧，所以按槽统计会让帧名每来一帧变一次；解不出帧的到达自成一"无名"行。行首 `▸` 展开后按描述顺序列出信号子行：**信号名缩进在 Name 列、物理值放在 Cycle 列、单位与枚举标签放在 Data 列**，原始值在悬停提示里；只有展开的行才解码，收起不付代价。信号超过 16 个时展开行里出现过滤框，按名称、枚举标签或单位匹配，Esc 清空；长帧先画 50 行，用 **Show all N signals** / **Show first 50** 切换。CAN 与 Ethernet 报文同样可展开。顶部的总线选择与搜索框按 bus / name / id 收窄当前 Messages；搜索框旁的漏斗使用与 Values/Graphic 相同的高级 filter（AND/OR/NOT，字段 Name / ID / Kind / Data，contains/equals 与否定），条件随工程保存；总线选择与 Trace 共用，切换视图不会丢过滤。垃圾桶图标（Clear）清逐报文计数（二次确认：第一次变成红对勾）；展开/收起图标一次展开或收起所有可解码行，剪贴板图标把当前可见行复制为 TSV，复制结果显示在图标旁。Bus / ID / Name / Cycle 的列宽可拖表头边界调整（表头列边界有竖向分隔线，悬停变蓝；双击分隔线恢复默认宽度；随工程保存）；点表头可按这四列排序（点击时拍快照，新到达的行排在最上面；▲ 升序、▼ 降序、第三次恢复原顺序）。报文行右键可 **Show in Trace**、把整帧解码信号加入 Graphic/Values、**Trigger on this message** 或复制行；CAN / FlexRay / Ethernet 都走同一入口。
 - **E2E**：受保护的 CAN/FlexRay/Ethernet 行显示 `E2E Pn`；当 ARXML/DBC 给出 profile、Data ID 和 CRC 位置时，同时校验 CRC（Profile 1/2/4/5/7/11/22/44，Profile 4/5/7/44 需显式 CRC 位置），失败标红并写 `✗`；没有 CRC 位置时只保留计数连续性与 Data ID。
-- **Messages stats**：FR 槽位与 CAN 报文并列（计数、间隔 min/avg/max、占比）。页眉 FilterBar 支持 Label / Bus / Count / Avg cycle / Jitter / Length（数值条件），条件随工程保存；列宽可拖、双击分隔线恢复默认、随工程保存；点表头按该列排序（点击时拍快照，新行仍在最上面）；页宽不够时 Bus（<480px）与 Min/Max（<700px）自动收起，和 Messages 用同一套按槽位宽度的规则。
+- **Messages stats**：FR 槽位与 CAN 报文、Ethernet flow 并列（计数、间隔 min/avg/max、占比）。页眉 FilterBar 支持 Label / Bus / Count / Avg cycle / Jitter / Length（数值条件），条件随工程保存；列宽可拖、双击分隔线恢复默认、随工程保存；点表头按该列排序（点击时拍快照，新行仍在最上面）；页宽不够时 Bus（<480px）与 Min/Max（<700px）自动收起，和 Messages 用同一套按槽位宽度的规则。
 - **作用域**下拉有 `FlexRay: <路名>` 一档（与 `Bus: CAN{n}` 分列，因为两套编号不互解）：只看这一路，占比也算这一路的。**Manual 手动勾选的集合**同样能勾槽，与 CAN 报文共用同一份勾选集合。
 - **信号可订阅**：Graphic / Values / State 都能选 FlexRay 信号，身份就是 `(路, 槽, 信号名)`。
 - **录与放对称**：CANoe 录的 BLF 与 ASC 里的 FlexRay 收帧一并读入；本工具自己录的文件也写同类对象/行，录完再放回来是同一批帧。`--convert` 与 Trace 的 ASC 导出保留 FlexRay 流量。
@@ -186,7 +186,7 @@ roxy-can -h                               完整帮助
 - **每条规则自己的节流与录制上下文**：**Cooldown ms** 限制两次触发的最小间隔，**Max fires** 到数后不再触发（0 = 不限）；**Pre frames / Post frames** 留空继承全局，填写后只影响这条规则启动/停止的录制；行上的 **Re-arm** 只复位这一条的锁存与计数，表头的 **Re-arm latched** 仍管全部。
 - **触发可见、可跳**：每次执行动作都会在 Write 里留一行（规则、条件、动作、结果），并进入回放条的 **←/→**（Prev / Next trigger，悬停有名称）；**Insert marker** 仍额外在曲线画琥珀色虚线。动作失败（缺发生器条目、未知变量、未测量等）标成 Warning，不会静默。
 - **就地建规则**：Trace 行右键 **Trigger on this frame**、曲线 lane 右键 **Trigger on this signal**，用当前地址/信号预填一条新规则，再在 Triggers 里改阈值与动作。CAN / FlexRay / Ethernet flow 与 SOME/IP 帧都可以就地建；`sig:eth:`、`derived:`、`sysvar:` 信号分别落到 EthFlow / Derived / SysVar 条件。
-- **触发启动的录制**自动带预触发上下文（默认事件前 256 帧）；**触发停止的录制**再滚 32 帧才闭文件，只关闭动作指定的 Recorder。手动录制立即开始/停止。顶部可调预触发 / post / 标记上限，随工程保存。
+- **触发启动的录制**自动带预触发上下文（默认事件前 256 帧）；**触发停止的录制**再滚 32 帧才闭文件，只关闭动作指定的 Recorder。手动录制用 Pages → Measurement Setup 里对应 Recorder 行的 **Start / Stop**，立即开始/停止。顶部可调预触发 / post / 标记上限，随工程保存。
 - **锁存**：ID 出现 / 错误帧 / FlexRay 帧到达这类"出现"条件每次运行只锁一次。**Re-arm latched** 手动重置；**清空 Trace** 的动作也会顺带重置所有出现类锁存。信号越阈与周期超时的电平不受影响。
 - 触发器随工程保存；运行态电平与计数不写入文件。
 - **导出 / 导入**：Triggers 窗口的 **Export** 把当前全部规则写成 `.rxtriggers`（JSON，带版本）；**Import** 追加到当前工程，按 cluster 名称重新映射总线，逐条校验；解析失败和跳过原因留在 Triggers 窗口里，重试或关闭前都能看到。引用不存在或重名的总线不会被静默猜一个。
@@ -234,7 +234,6 @@ roxy-can -h                               完整帮助
 - **右键一行**：Show bar（开/关）、Settings…（小数位与 BandSet）、Dim/Show row、Remove。
 - **Input filter / 断开**：在 **Layout → Pages…** 的 Values/State/Graphic/Trace/Messages 详情里选命名 Filter；Values/State 只显示匹配行，Graphic 只保留匹配的曲线/读数，Trace/Messages 只显示匹配帧/报文。Filter 断开或页面 **Disconnect** 时页面显示 Disconnected 占位。Filter 文本和分配随 workspace 保存。
 - 整行可拖动排序（拖到目标行上半/下半），过滤生效时暂停拖动以免错位。行序、单/双列、Bar、标签、小数位与 BandSet 都随工程保存。垃圾桶图标（Clear）二次确认清空。
-- 旧工程打开时，原 Monitor 行与 Data 行都按同一行布局显示；同一信号两边都有时只留一行，保留 Monitor 的标签/BandSet 和 Data 的详情。
 
 ## 过滤器
 
@@ -245,8 +244,8 @@ roxy-can -h                               完整帮助
 
 ## 系统变量
 
-- **Setup → Variables…**：CANoe 式命名空间变量。表里列 namespace、name、实时值（行内可改）、Init、Min、Max、单位/备注。定义随工程保存。
-- **Bands**：工程可维护多套命名 BandSet，变量和控件通过 id 引用，每段是一个 `<` 或 `≤` 的上限，最后一段无上限；每段可选 `text`、`color` 或两者都有。例如 `Status` 给“正常 / 部件出错”，`Color` 只给调色板颜色。Variables 的 **Band sets** 页统一增删改，并可按名称/id 过滤；所有选择 BandSet 的下拉也支持输入过滤，系统变量默认、Values、State 和 Panel 属性栏共用同一个选择器。Panel 的 Value / Toggle / Setpoint / Bar / Gauge / Lamp 在属性栏 **Bands** 里选一套；**Default** 跟随变量的默认 BandSet，**No bands (override)** 显式关掉区段，变量没有默认 BandSet 时只保留一个 **No bands**。文字缺失时先回退 DBC `VAL_` 标签，再回退数字；颜色缺失时回退默认色；脚本、触发器、曲线和统计继续使用数值。旧工程的 cut/color、cut/name 和 legacy Bands 不再迁移；打开旧工程后请在 Band sets 中重新选择。
+- **Setup → Variables**：CANoe 式命名空间变量。表里列 namespace、name、实时值（行内可改）、Init、Min、Max、单位/备注。定义随工程保存。
+- **Bands**：工程可维护多套命名 BandSet，变量和控件通过 id 引用，每段是一个 `<` 或 `≤` 的上限，最后一段无上限；每段可选 `text`、`color` 或两者都有。例如 `Status` 给“正常 / 部件出错”，`Color` 只给调色板颜色。Variables 的 **Band sets** 页统一增删改，并可按名称/id 过滤；所有选择 BandSet 的下拉也支持输入过滤，系统变量默认、Values、State 和 Panel 属性栏共用同一个选择器。Panel 的 Value / Toggle / Setpoint / Bar / Gauge / Lamp 在属性栏 **Bands** 里选一套；**Default** 跟随变量的默认 BandSet，**No bands (override)** 显式关掉区段，变量没有默认 BandSet 时只保留一个 **No bands**。文字缺失时先回退 DBC `VAL_` 标签，再回退数字；颜色缺失时回退默认色；脚本、触发器、曲线和统计继续使用数值。旧 Values/Monitor 的 cut/color 会转成区段；旧的 `legacy:*` BandSet 引用会清空，打开后请在 Band sets 中重新选择；系统变量的旧内联 labels/bands 不再迁移。
 - 脚本用 `sys_get("ns::name")` / `sys_set("ns::name", v)` 读写系统变量；信号用 `报文名.信号名`（非标识符名字用 `报文名["信号 名"]`）读取。写入被夹在界限内；引用未定义的变量/报文/信号在节点启动时报出来。
 - 每个变量发布为一条可观测流，信号树里按 namespace 分组。
 - 每次开始测量所有变量回到声明的初值。值为数值型；改名 = 删旧 + 建新，脚本引用不会自动跟随。
@@ -263,7 +262,7 @@ roxy-can -h                               完整帮助
 
 - **Busload** 按线上一帧占时算：经典帧 `47+8·len` 位、扩展帧 `67+8·len` 位、FD 的载荷与 CRC 走数据段速率（位数为无填充近似）。1 秒滚动窗，**窗口只由新帧推进**——总线静默时读数冻结，不归零。错误帧单独计数并计入占时。
 - **FlexRay 的静态段占用**单位是槽不是长度：一帧占用的介质时间 = 该路描述的 `静态槽长 × 宏 tick`（载荷 24 字节还是 254 字节都一样）。两点边界：动态段不计入；没有加载描述或没声明槽时长时**只数帧、不报占用率**（显示 `-`，而不是无依据的 0 %）。
-- **垃圾桶图标（Clear）**（Messages stats）清的是逐报文计数，两种总线一起清；测量照常，负载与规格记忆不受影响，过滤器不重置。
+- **垃圾桶图标（Clear）**（Messages stats）清的是逐报文计数，CAN、FlexRay 与 Ethernet 一起清；测量照常，负载与规格记忆不受影响，过滤器不重置。
 - **规格监视**用逐步区间判定周期（不是运行平均，也不受单帧毛刺影响）。四类判定：**Unknown**（库里没这个 ID / 这路描述排不出这一帧）、**Dlc**（长度不符）、**Cycle**（周期漂移超容差）、**Missing**（静默超过宽限）。同一报文持续违规只加深计数，不重复开行；Export 的 CSV 头部带判定前提。
 - **FlexRay 走同一套判据，前提换成调度表**：Unknown = 到达的槽/相位在这路描述里排不出帧；Dlc = 实到载荷**短于**声明长度（长于不算，槽载荷定长，帧名之外的填充不是错）；Cycle = 实测间隔偏离"**周期重复数 × 这一路的通信周期**"（那个 ms 数就在 Buses 行上）超容差；Missing = 原本在到的帧静默超过宽限。
 - 扩展帧在表与 CSV 的 id 列带 `ext` 后缀。
@@ -271,39 +270,38 @@ roxy-can -h                               完整帮助
 ## 回放与录制
 
 - 回放按时间戳顺序调度，**不提供进度条随机跳转**（CANoe 的录制模式同样如此）：进度条只跟随不回跳，要向后赶用 **Fast**（一次读到日志末尾）。倍速可增减可直选；暂停/恢复的边沿不产生重复帧。
-- **SOME/IP**：回放 PCAP/PCAPNG 或 BLF 时，IPv4/IPv6 的 SOME/IP 消息会解码到 **SOME/IP** 页，分 **Events / Services / Availability / Database**：Database 是不需要流量的 ARXML 视图，可按 service/instance/eventgroup/endpoint 过滤，instance 显示 endpoint，并在下方列出远端订阅者；Events 默认只列时间、service、method、type 和字段摘要，点一行展开 L4/方向、client/session、return、endpoint、SD 与完整 payload，不靠横向滚动；Services 按 service 汇总消息数、method 列表、类型、SD offer 给出的 endpoint、平均周期、抖动和时间跨度；Availability 按 service/instance 给出 Offered / Stopped / Expired、TTL、endpoint 与订阅数（按抓包最后一帧判断 TTL 过期）。UDP 要求长度字段与 datagram 严格一致；TCP 按方向做顺序重组；IPv4/IPv6 分片按 offset/more 重组；IPv6 的 Hop-by-Hop / Routing / Destination / Fragment / AH 扩展头会逐跳跳过。Service Discovery 解析 entry 类型、service/instance、版本、TTL、IPv4/IPv6 endpoint、eventgroup 与 configuration option（按 SD 头里的 entry/option 长度读取，不猜布局）。SOME/IP-TP 按 offset / more-segments 重组为一条消息；ARXML 固定/动态数组（发送可写 `name.$count`）、record、FIELD notifier、service instance/eventgroup、application→implementation 映射、TEXTTABLE 枚举、string/union 已能展开，string/union/struct/array 的长度字段与 alignment 由 SOMEIP-TRANSFORMATION-PROPS 驱动。ARXML 解出的 SOME/IP 字段会以 `SOMEIP 0x1234/0x8001` 这样的合成 Ethernet 帧出现在 Signals 选择器里，record/array 展开为 `Details.Speed`、`Wheel[0]` 等叶子，枚举保留数值供曲线使用，单位与量程从 `UNIT-REF`/`DATA-CONSTR` 读取，可像普通信号一样 Plot/Read、进 Monitor/Data/State。Events 详情可复制 payload；缺 ARXML、方法/事件未定义或 payload 短于布局时会就地显示原因。本地 Offer 收到 `type=0x00` method 请求时，按 ARXML output 字段自动回 `0x80` 响应（字段填 0）。Panel/Trigger 以 `type=0x00` 发请求、`session=0` 自动编号时，核心会把同 service/method/client/session 的 `0x80` 响应记到 Write；5 秒内没有响应会写超时告警。
-string/union 的 length-field 宽度与 alignment 会读取 SOMEIP-TRANSFORMATION-PROPS，struct/array 的 length field 也按 props 宽度读取。
+- **SOME/IP**：回放 PCAP/PCAPNG 或 BLF 时，IPv4/IPv6 的 SOME/IP 消息会解码到 **SOME/IP** 页，分 **Events / Services / Availability / Database**：Database 是不需要流量的 ARXML 视图，可按 service/instance/eventgroup/endpoint 过滤，instance 显示 endpoint，并在下方列出远端订阅者；Events 默认只列时间、service、method、type 和字段摘要，点一行展开 L4/方向、client/session、return、endpoint、SD 与完整 payload，不靠横向滚动；Services 按 service 汇总消息数、method 列表、类型、SD offer 给出的 endpoint、平均周期、抖动和时间跨度；Availability 按 service/instance 给出 Offered / Stopped / Expired、TTL、endpoint 与订阅数（按抓包最后一帧判断 TTL 过期）。UDP 要求长度字段与 datagram 严格一致；TCP 按方向做顺序重组；IPv4/IPv6 分片按 offset/more 重组；IPv6 的 Hop-by-Hop / Routing / Destination / Fragment / AH 扩展头会逐跳跳过。Service Discovery 解析 entry 类型、service/instance、版本、TTL、IPv4/IPv6 endpoint、eventgroup 与 configuration option（按 SD 头里的 entry/option 长度读取，不猜布局）。SOME/IP-TP 按 offset / more-segments 重组为一条消息；ARXML 固定/动态数组（发送可写 `name.$count`）、record、FIELD notifier、service instance/eventgroup、application→implementation 映射、TEXTTABLE 枚举、string/union 已能展开，string/union/struct/array 的长度字段与 alignment 由 SOMEIP-TRANSFORMATION-PROPS 驱动。ARXML 解出的 SOME/IP 字段会以 `SOMEIP 0x1234/0x8001` 这样的合成 Ethernet 帧出现在 Signals 选择器里，record/array 展开为 `Details.Speed`、`Wheel[0]` 等叶子，枚举保留数值供曲线使用，单位与量程从 `UNIT-REF`/`DATA-CONSTR` 读取，可像普通信号一样 Plot/Read、进 Values/State。Events 详情可复制 payload；缺 ARXML、方法/事件未定义或 payload 短于布局时会就地显示原因。本地 Offer 收到 `type=0x00` method 请求时，按 ARXML output 字段自动回 `0x80` 响应（字段填 0）。Panel/Trigger 以 `type=0x00` 发请求、`session=0` 自动编号时，核心会把同 service/method/client/session 的 `0x80` 响应记到 Write；5 秒内没有响应会写超时告警。
 - **以太网抓包回放**：`.pcap`、`.pcapng` 与 BLF Ethernet 对象可直接作为回放源（经典 PCAP / PCAPNG / BLF 类型 71/120/121）。抓包的绝对时间戳会重基到第一帧，帧进入 Trace/Messages stats 并参与解码；PCAPNG 多接口按接口编号作为文件里的 ETH 路号，可由 Channel map 指到本工程的路。非 Ethernet 链路类型的包会被跳过，不阻止整个文件打开。
 - **前向导航**：Replay 行可设步长（10 ms–5 s）并按回放条的 **Step** 图标（`→|`，悬停有名称）立即前进；**Play for** 选时长、按钮直接显示 `Play N s`，从当前位置播放该时长后自动暂停；**To** 输入绝对日志时间（秒）并 **Go**，播放到该时刻后暂停。三种都走正常回放步进，统计/观察器与连续播放一致；目标在播放头之前会被拒绝（向前有效）。
-- **别人的日志靠编号对上**：日志里每条帧只带一个通道**编号**，那是录它的那个人工程里的编号，文件里没有总线名可对照。**Setup → Replay…** 里的 **Channel map** 列出当前录制里有哪几路、各带多少条（CAN、FlexRay、以太网各一组），每行下拉指到本工程的某一路，或选 **No replay**。**As-is** 表示"文件里的编号就当本工程的路号"，表里不留条目；编号在工程里落不到任何一路时，行上直接写 **not replayed**。改动立即生效（已经进 Trace 的帧不动），随工程保存。回放条上的 **Channels** 按钮打开同一张表，有帧被丢掉时直接标出来。
-- 编号在本工程对不上任何一路的 CAN 通道**不再冒充第 n 路**：以前它以 `CAN3` 的名义出现在 Trace 里又解不了码，看着像总线对上了。现在它先被挡在门外，状态行说一句（每个通道只说一次，同时进 Write 窗口），Channel map 把它的条数照列，等你指过去。FlexRay 一侧照旧——没有描述的 cluster 号也照常进 Trace，Buses 的行上标"日志里有这路流量"。
+- **别人的日志靠编号对上**：日志里每条帧只带一个通道**编号**，那是录它的那个人工程里的编号，文件里没有总线名可对照。**Setup → Replay setup** 里的 **Channel map** 列出当前录制里有哪几路、各带多少条（CAN、FlexRay、以太网各一组），每行下拉指到本工程的某一路，或选 **No replay**。**As-is** 表示"文件里的编号就当本工程的路号"，表里不留条目；编号在工程里落不到任何一路时，行上直接写 **not replayed**。改动立即生效（已经进 Trace 的帧不动），随工程保存。回放条上的 **Channels** 按钮打开同一张表，有帧被丢掉时直接标出来。
+- 编号在本工程对不上任何一路的 CAN 通道不会冒充第 n 路：它先被挡在门外，状态行说一句（每个通道只说一次，同时进 Write 窗口），Channel map 把它的条数照列，等你指过去。FlexRay 一侧不同——没有描述的 cluster 号也照常进 Trace，Buses 的行上标"日志里有这路流量"。
 - 回放中发生器照常可注入（落在日志时基上；日志静默段注入随之冻结）。回放期间不录制，注入帧不写入文件。
 - **录制后端随扩展名**：`.asc` 写 Vector ASC v8 文本（CAN / CAN FD / FlexRay / Ethernet；Ethernet 用 CANoe 的 `ETH <ch> <dir> <len>:<L2 hex>` 行），`.blf` 写 Vector 二进制容器（经典 / FD / 远程 / 错误帧、FlexRay 收帧与 Ethernet 类型 71 都在主文件里）；有以太网帧时才生成 `.eth.pcap` sidecar（纯 CAN/FlexRay 不留空文件，sidecar 给 Wireshark/回放）。`.pcap` 只写 Ethernet PCAP。
 - **边录边写**：ASC/BLF 与以太网 PCAP 都在录制过程中增长，不用等停止；进程被中止也不会把整段丢掉。以太网 sidecar 与主文件同目录，可直接作为回放源加入 Replay。
-- **多 Recorder 模块**：**Layout → Pages… → Measurement Setup** 里的 Recorder 全部独立；每个有自己的名称、文件、CAN/FR 过滤和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。没有主 Recorder，也没有顶栏 Record 按钮；每行可 **Disconnect**，断开后不再写入，但配置保留。
+- **多 Recorder 模块**：**Layout → Pages… → Measurement Setup** 里的 Recorder 全部独立；每个有自己的名称、文件、**Input filter** 和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。没有主 Recorder，也没有顶栏 Record 按钮；每行可 **Disconnect**，断开后不再写入，但配置保留。
 - **命名 Filter 模块**：Pages 的 **Measurement Setup** 里可建可复用过滤（如 `CAN1:100`、`FR0:13`），Recorder 详情里选 **Input filter** 应用；改 filter 文本会同步到所有已分配 Recorder，**Disconnected** 会停掉所有下游 Recorder。Filter 只作用于文件，Trace/统计/规格仍看全总线；当前 Ethernet 录制还不会按 flow/domain 过滤。
 - Recorder 模块、filter 文本、连接状态与分派关系都随工程/workspace 保存；旧工程没有 Recorder 列表时恢复一个默认 Record 1。所有 Recorder 平等，最后一个不可删除；Filter 可接到 Recorder 或观测窗口。
 - **录制位置**：Recorder 的 **File** 框填**文件名或路径**（默认 `record`，自动加日期后缀），相对路径存到打开工程的 `Record/` 下；填绝对路径则按它保存；没开工程时落到程序工作目录。**Field codes…** 可插入 `{date}`、`{time}`、`{index}`，开录时展开为日期、时间和会话内序号；开录时状态行显示完整路径。
-- **录制过滤**同时认两套编号：CAN 写 hex id 列表（`100, 3F4x`，`x` 为扩展帧；`CAN1:100` 只收第 1 路，裸 id 表示任意路），FlexRay 写 `FR<路>:<槽>`（如 `FR0:13`，路号是行末那个 `#n`，改了名也照旧用编号）。这个框列的是"要留什么"，不是"关掉哪条总线"，只写写了槽号不会让 CAN 一侧停止发送。过滤器只管文件，Trace / 统计 / 负载 / 规格仍看全总线。留空 = 全录。错误帧没有 id，过滤开启时不落文件。
+- **录制过滤**同时认两套编号：CAN 写 hex id 列表（`100, 3F4x`，`x` 为扩展帧；`CAN1:100` 只收第 1 路，裸 id 表示任意路），FlexRay 写 `FR<路>:<槽>`（如 `FR0:13`，路号是行末那个 `#n`，改了名也照旧用编号）。这个框列的是"要留什么"，不是"关掉哪条总线"，只写槽号不会让 CAN 一侧停止发送。过滤器只管文件，Trace / 统计 / 负载 / 规格仍看全总线。留空 = 全录。错误帧没有 id，过滤开启时不落文件。
 - **BLF→ASC 转存**：`--convert <in> <out.asc>` 纯流式转码，时间戳 / 帧类 / 载荷原样保留。
 
 ## Trace 窗口
 
-- **虚拟滚动**：几十万行也能流畅滚动与排序。容量下拉 50k–2M 帧（随工程保存），**上限按帧行计**——展开的信号子行不占额度，所以展开与否看得见同样多的历史帧。超出容量时最旧的帧写入临时归档（不丢），窗口顶部提示"已归档 N 帧"，**Export Trace 会先回放归档再写热环**，导出的 ASC 覆盖整段运行；文件名选 `.pcap` 时导出以太网热环（以太网没有归档）。页眉最右的 **↑**（Back to top）回到最新一行（新行在上），已经在顶部时置灰；滚离顶部后按钮上会标出新帧数。列宽可拖表头边界调整、双击分隔线恢复默认宽度（随工程保存）；排序是点击时的快照，新帧仍排在最上面。
+- **虚拟滚动**：几十万行也能流畅滚动与排序。Trace 环容量随工程保存，**上限按帧行计**——展开的信号子行不占额度，所以展开与否看得见同样多的历史帧。超出容量时最旧的帧写入临时归档（不丢），窗口顶部提示"已归档 N 帧"，**Export Trace 会先回放归档再写热环**，导出的 ASC 覆盖整段运行；文件名选 `.pcap` 时导出以太网热环（以太网没有归档）。页眉最右的 **↑**（Back to top）回到最新一行（新行在上），已经在顶部时置灰；滚离顶部后按钮上会标出新帧数。列宽可拖表头边界调整、双击分隔线恢复默认宽度（随工程保存）；排序是点击时的快照，新帧仍排在最上面。
 - **过滤**：总线范围 / 快速查询（`id:`、`name:`、`data:`、`dir:`、`bus:`、`addr:`、`kind:`，前缀 `-` 排除）/ 同一套高级 filter（AND/OR/NOT；字段 Direction (Rx/Tx)、Name、ID、Data、Kind、Decoded (yes/no)、Time (s)；时间段支持 ≥ / ≤ / > / <）。空条件忽略，和快速查询、总线范围同时生效。只管这个窗口的显示。
 - **Filter 漏斗**：角标是当前生效的条件数；弹层里可加 Rule / Group、切 AND/OR/NOT。高级 filter 随工程保存（快速查询仍是会话状态）；点 Apply 才生效，Cancel 丢弃草稿。
 - **精确地址**：普通文本是子串搜索（`13` 同时命中槽 113、槽 130 和名字里带 13 的帧）。只要这一个地址就写前缀：`id:1AB`。两套编号不互解。行右键 **Filter this ID** 写的就是精确形式。**输入不完整时不猜测**：`id:` 后不是 hex 时，整串按普通子串处理（表里通常就空了，改一个字符即恢复）。
-- **点一行就是"这一行"**：左键点任一行，该行亮蓝底（与错误行、游标底色互不遮挡，同一行可以同时是"选中的"和"被标记的"）。表头提示 `已选中一行 · ↑/↓ 换行 · Ctrl+C 复制该行`。↑/↓ 按屏幕行序走（新行在上，所以 ↓ 往旧的方向），一个展开的 FlexRay 帧算一步（子行跟着父行一起亮、一起跳），到底就停住，不会把选中清掉；选中的行因过滤或裁剪不在了，下一次按键从当前最新一行重新落地。Ctrl+C 复制该行，八列与表格一致，复制结果留在选中行提示旁。两个键只在指针停在本窗口、没有输入框在打字时接管。
-- **表里的两条游标 A/B**：行右键 → **Set cursor A / B** 把游标落在这一行的时刻（两种总线都放，一次右键只动一条），被标的行带底色（A 琥珀、B 青蓝，与 Signals 曲线同两色），表头读 `A … B … Δt +221.433 ms`（时刻给到微秒）。垃圾桶图标（Clear cursors）只在有东西可清时出现。
+- **点一行就是"这一行"**：左键点任一行，该行亮蓝底（与游标底色互不遮挡，同一行可以同时是"选中的"和"被标记的"）。表头提示 `已选中一行 · ↑/↓ 换行 · Ctrl+C 复制该行`。↑/↓ 按屏幕行序走（新行在上，所以 ↓ 往旧的方向），一个展开的 FlexRay 帧算一步（子行跟着父行一起亮、一起跳），到底就停住，不会把选中清掉；选中的行因过滤或裁剪不在了，下一次按键从当前最新一行重新落地。Ctrl+C 复制该行，七列与表格一致，复制结果留在选中行提示旁。两个键只在指针停在本窗口、没有输入框在打字时接管。
+- **表里的两条游标 A/B**：行右键 → **Set cursor A / B** 把游标落在这一行的时刻（CAN / FlexRay / Ethernet 行都能放，一次右键只动一条），被标的行带底色（A 琥珀、B 青蓝，与 Signals 曲线同两色），表头读 `A … B … Δt +221.433 ms`（时刻给到微秒）。垃圾桶图标（Clear cursors）只在有东西可清时出现。
 - **垃圾桶图标（Clear）** 清空显示与归档，测量照常进行（录制与逐报文计数都不动），过滤器不重置。
-- FR 子行是否展开是会话状态；Trace 选中行、Trace 光标位置与高级 filter 随工程保存。
+- FR 子行是否展开、Trace 选中行与 A/B 游标是会话状态；高级 filter 与列宽随工程保存。
 - **快捷键**：全局 F9 启动/停止，F10 暂停/继续，F2 聚焦当前过滤框（Esc 清空），Alt+1…4 切布局（Standard），Alt+Shift+1…2 在聚焦槽位显示 Trace / Messages，Alt+Shift+P 切 Standard / Panel 模式（避开浏览器占用的 Ctrl+1…3）；Ctrl+K 命令面板、Ctrl+O 打开工程、Ctrl+S 保存工程、Ctrl+Shift+S 另存、Ctrl+E 导出、Ctrl+G 跳时间、Ctrl+Q 退出确认，**?** 打开完整快捷键列表。**弹窗或菜单打开时全局快捷键暂停**；脚本编辑器内 F9 是断点、Ctrl+S 保存 `.rxcan`，与全局含义不同。
 - **拖放**：DBC Explorer 的信号可拖到 Graphic / Values 页；目标页当前是哪个面板就加到哪个观察器。工程、ASC/BLF/PCAP/PCAPNG 与 `.rxpanel` 可直接拖进窗口；DBC/ARXML/FIBEX 拖到 Buses 弹窗。
 
 ## 工程文件
 
-- 工程（`.rxproj`）单文件 JSON，DBC 路径相对工程目录。
-- 只保留当前格式：旧版本工程里已删除的字段不会再被迁移（例如 ImGui 时代的 desktop dock 状态、`sim_nodes`、单 FIBEX 路径）；未知字段按 serde 规则忽略。
+- 工程（`.rxproj`）单文件 JSON，DBC / ARXML / FIBEX 等描述文件路径相对工程目录。
+- 只写当前格式；打开旧工程时，旧 Data/Monitor 订阅会合并进 Values，旧 Bands 引用清空后由用户重新选择，其余未知字段按 serde 规则忽略。
 - 新会话的 Standard 默认是 **Main + side**（Messages / Rate / Messages stats）；四个布局各自保存页面分配与分隔比例。打开工程时布局、Graphic 曲线配置与 Panel 页按文件恢复。
 - 未保存的工程在项目名旁显示 **Save**（也可 Ctrl+S）；Panel 页的改动同样算未保存，关闭或刷新页面时浏览器会提示，避免直接丢掉改动。浏览器标签页标题跟随当前工程，未保存时带 `*`。
 - 坏库容错：复用报文的 mux 条件引用了不存在的开关时按"无条件"处理（显示数据而不是空解码）。

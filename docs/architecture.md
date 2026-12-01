@@ -61,7 +61,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 - **DBC**：`CM_` 报文/信号注释、`VFrameFormat`（DLC ≤ 8 的 CAN FD 帧）、`SIG_VALTYPE_`、`SG_MUL_VAL_`、周期属性都进目录；注释与帧类在 DBC explorer 的悬停/标签里显示。
 - **ARXML**：CAN 的 `SW-BASE-TYPE/BASE-TYPE-ENCODING`（`2C`、`IEEE754`）决定符号与浮点，类型名只作缺省回退；FlexRay 的 `COMPU-METHOD` 限值按 factor/offset 换算成物理量程（负 factor 交换上下界），没有可用范围时目录保持 0..0，写 Setpoint 按不夹取处理。
-- **范围的下游**：目录量程同时驱动图表/Data 的刻度和 Setpoint 的夹取；未声明范围的信号不再被误夹成 0。
+- **范围的下游**：目录量程同时驱动图表/Values 的刻度和 Setpoint 的夹取；未声明范围的信号不再被误夹成 0。
 
 ## 帧键：标准/扩展分家
 
@@ -81,10 +81,10 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 ## 实体表与三类驱动
 
-- **节点的表示**：Web 没有独立的 Network 页。Buses… 的 Nodes chip 是角色开关（模拟/离线），Generator… 按节点分组列出条目与回放块，Scripts… 里绑定节点；三处都读同一份核心节点/角色模型，没有第二份拓扑。
+- **节点的表示**：Web 没有独立的 Network 页。Buses 的 Nodes chip 是角色开关（模拟/离线），Setup → Generator 按节点分组列出条目与回放块，Setup → Scripts 里绑定节点；三处都读同一份核心节点/角色模型，没有第二份拓扑。
 - **回放块**：一份录制日志 + 过滤器（按发送节点或 id 列表；节点发送表取自模型的 FRAME-PORT 关系，模型是唯一来源），测量启动时装载队列、把时间归一化到首帧记 0，随后与发生器共用仿真时钟按录制间距发送；文件通道到工程的映射按 cluster id 记录，播放时才解析成当前路号。**仅仿真模式生效**——回放模式下日志本身就是信号源，块保持静默。块流量照常进入聚合、负载、规格与触发：它们就是总线流量。装载失败停用块并在状态行报错；新块默认停用。
 - **派生信号**：脚本一行发布"名字 + 本节点算出的值"，脚本语言就是求值器，不另造第二套表达式引擎。发布为合成订阅流，键空间前缀高于真实 id，不会与帧信号的键重复；会话上限约束不同名数量（防脚本循环造名）。
-- **计算通道**：工程级 `DerivedDef` 表达式同样由 core 按步采样，键为 `derived:<id>`；Variables 窗口只负责编辑，曲线/Values/State/触发器和脚本共用这条订阅流。编辑器把 `[reference]` 的解析结果存成 `sources`，core 优先使用 pinned key，缺失时才按当前订阅和总线名回退。
+- **计算通道**：工程级 `DerivedDef` 表达式同样由 core 按步采样，键为 `derived:<id>`；Variables → Computed channels 页只负责编辑，曲线/Values/State/触发器和脚本共用这条订阅流。编辑器把 `[reference]` 的解析结果存成 `sources`，core 优先使用 pinned key，缺失时才按当前订阅和总线名回退。
 
 ## 触发层与录制
 
@@ -95,7 +95,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 ## 工程持久化约定
 
 - 工程是单文件 JSON，DBC 与描述文件路径相对工程目录，可整体移动。
-- **格式只有当前版本**：新增字段带默认值，未知枚举码只丢该条不炸全局；不保留旧版本工程字段的迁移。
+- **只写当前格式**：新增字段带默认值，未知枚举码只丢该条不炸全局；打开旧工程时保留少量读兼容（如旧 Data/Monitor 合并进 Values、旧 Bands 引用清空），不做版本链迁移。
 - **恢复不发送**：生成器条目与仿真节点恢复后静默，回放块默认停用，由用户显式开启（CLI 无头仿真是唯一例外，按文件里的 active 位武装）。
 - **会话状态与工程状态**：CAN 硬件挂载（驱动 + 通道）随工程保存，打开工程时重连；Trace 行选中、Trace 光标位置等属于这一轮会话，不写入工程。
 
@@ -103,14 +103,14 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 - **单进程本地服务**：axum 只监听本机（默认 `127.0.0.1:2010`）。`GET /api/state` 返回 DTO 快照；`POST /api/command` 把 `WebCommand` 翻成 `BusCommand`——默认值、合法性、总线写入都留在 core。catalog / scripts / nodes / debug / recording 等按需端点只是同一份状态的投影。
 - **快照只读、写入集中**：前端轮询状态（10 Hz，表格/曲线走 `epoch/seq` 增量），从不改写后端数据；用户动作都通过 `Command`，由 `app.tsx` 的 `run()` 发出。新增命令要同时落到 `WebCommand`、TypeScript `Command` 与调用点，并补一条无头测试。
-- **前端状态分层**：跨会话的布局（四种 preset、每个槽位的页面与分隔比例）/曲线 A/B 游标/列宽存 localStorage 与工程 `web` 段；**Panel book 属于工程文件**，打开/新建工程时整体替换，不从 localStorage 继承；组件本地只放草稿、弹窗与选中态。布局模型在 `web/src/dockLayout.ts`，只做纯数据操作并单测；`app.tsx` 只负责把面板渲染到槽位。Trace 用手写固定行高虚拟化，曲线用 canvas 抽稀，没有表格/图表组件库。
+- **前端状态分层**：跨会话的布局（四种 preset、每个槽位的页面与分隔比例）、各 Graphic 实例的 A/B 游标与列宽存 localStorage 与工程 `web` 段；**Panel book 属于工程文件**，打开/新建工程时整体替换，不从 localStorage 继承；组件本地只放草稿、弹窗与选中态。布局模型在 `web/src/dockLayout.ts`，只做纯数据操作并单测；`app.tsx` 只负责把面板渲染到槽位。Trace 用手写固定行高虚拟化，曲线用 canvas 抽稀，没有表格/图表组件库。
 - **文件交换**：浏览器上传经 `/api/upload` 落到 per-user 数据目录，导出经 `/api/download` 取回；不提供任意主机路径读取。`.rxpanel` 与脚本文本在前端序列化，不经过后端。
 
 ## Panel 操作页
 
-- **模型**：`panelPage.ts` 的控件注册表声明每类控件的创建、字段、最小/默认尺寸与补丁（Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint）；页面是固定 8px 网格画布，坐标按格保存，多页面 book 随 workspace 走。Setpoint 用 `target` 区分 SysVar 与信号；持久格式只有 `setpoint` 一种可编辑控件，不再读取旧的 Numeric/Setpoint 页面。
-- **绑定与能力**：`panelBinding.ts` 是纯选择器层——解析 source、SysVar、Bands、量程比例、弧线路径、运行中的动作集合与禁用原因；PagePanel 只负责渲染与编辑命令。`bands.ts` / `BandEditor.tsx` 与 `src/band.rs` 是 Values、State、Derived、Panel 共用的 `<` / `≤` 上限区段模型；BandSet 由工程库持有，目标只存 `bandSetId`；DBC `VAL_` 只作为文字 fallback，不导入成区段；旧 cut/name/color 与 `legacy:*` 不再迁移。
-- **SOME/IP 字段**：`WebSomeIpMember.fieldDefs` 把 ARXML 的 record/array/enum/string 展开成名称、kind、单位和枚举标签；PagePanel 按 service/method 渲染字段输入，无描述时退回 `name=value`。页面级错误固定显示在页签下方，字段错误留在字段旁。
+- **模型**：`panelPage.ts` 的控件注册表声明每类控件的创建、字段、最小/默认尺寸与补丁（Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint）；页面是固定 8px 网格画布，坐标按格保存，多页面 book 随工程保存。Setpoint 用 `target` 区分 SysVar 与信号；持久格式只有 `setpoint` 一种可编辑控件，不再读取旧的 Numeric/Setpoint 页面。
+- **绑定与能力**：`panelBinding.ts` 是纯选择器层——解析 source、SysVar、Bands、量程比例、弧线路径、运行中的动作集合与禁用原因；PagePanel 只负责渲染与编辑命令。`bands.ts` / `BandEditor.tsx` 与 `src/band.rs` 是 Values、State、派生通道、Panel 共用的 `<` / `≤` 上限区段模型；BandSet 由工程库持有，目标只存 `bandSetId`；DBC `VAL_` 只作为文字 fallback，不导入成区段；旧 Values/Monitor 的 cut/color 会转成区段，`legacy:*` BandSet 引用清空，系统变量的旧内联 labels/bands 不迁移。
+- **SOME/IP 字段**：`WebSomeIpMember.fieldDefs` 把 ARXML 的 record/array/enum/string 展开成名称、kind、单位和枚举标签；PagePanel 按 service/method 渲染字段输入，无描述时退回 `name=value`。页面文件导入错误固定在页签下方，控件动作错误显示在页面提示条里，字段错误留在字段旁。
 - **右键**：Edit 下控件、空白画布与页签各有一套上下文菜单（复制/删除；粘贴/添加/撤销；页面重命名/复制/导出/删除），统一 `role="menu"` 与 ↑/↓/Home/End/Esc，Esc 只关菜单；右键按下不触发拖动。
 - **执行链**：按钮的 **On click** 二选一、互斥——**Send message** 走 `panel_send_frame` / `panel_send_fr_frame` / `panel_send_eth_frame` / `panel_send_someip`，校验总线/地址/长度后发一条报文：CAN 帧排进本步的接收队列，像生成器帧一样计数、解码、录制并进入已连接硬件；FlexRay 帧按槽声明长度补齐后先尝试 `xlFrTransmit` 写可写端口，再注入本会话；Ethernet 按矩阵 VLAN/EtherType 与固定 MAC 从实时口发出，没有口时注入本会话 flow，长度必须与帧声明一致；SOME/IP 按 service/method/client/session/type/payload 构造 UDP 帧，有实时口时从端口发出，否则注入本会话。CAN 已知报文带 `physical` 时改由 `signals` 编码：按目录信号夹取写入、未写信号取声明初始值，载荷宽度用报文 DLC；FR/ETH 的 physical 走同一组 `signals`，宽度用槽/矩阵的声明长度；**Script action** 走 `run_panel_action` → `on panel_action`（可带数值参数）。启动/停止/暂停等仿真控制只保留在顶部工具栏，不再由面板按钮发送 `PanelAction`；组合逻辑由脚本实现；Setpoint 的 SysVar target 写 `set_sys_var`，信号 target 统一走键寻址的 `panel_write_signal`（`SigKey` 的 Can/Fr/Eth/Derived）：CAN 按统一模型夹取、用 `encode_payload` 写进 generator 基载荷、摘掉该信号的波形源并注入一帧；FlexRay 仍用描述决定当前 cycle 的占用帧，信号位置与编码取模型 plan，写可写端口后注入本会话一帧；Ethernet 按模型帧与 plan 编码，用矩阵 VLAN、`ethertype_hint`（缺省 `0x88B5`）和固定本机管理 MAC 注入一个 TX 会话帧，匹配与回读走现有 flow 解码；派生信号直接拒绝。两种 target 提交后都可带值触发同名动作。目录里既没有声明范围（max ≤ min）时按不夹取处理，与后端一致。
 - **回读**：Setpoint 把目标信号按 Read 订阅（`select_signal read=true`），用同一份序列显示总线实际值；前端记录自己添加的 key，控件改绑/删除时只回收这些订阅，用户手动 Plot/Read 的信号不动。这就是面板唯一自动订阅的入口。

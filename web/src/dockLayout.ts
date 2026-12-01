@@ -75,7 +75,7 @@ export const PANELS: PanelInfo[] = [
   { id: "messages", label: "Messages", group: "Stream", hint: "Per-ID counts, cycle and payload" },
   { id: "rate", label: "Rate", group: "Live", hint: "Frame rate and bus load, last 12 s" },
   { id: "signals", label: "Graphic", group: "Live", hint: "Signal curves and cursor readout" },
-  { id: "values", label: "Values", group: "Live", hint: "Tiles or rows with raw, min/avg/max and bars" },
+  { id: "values", label: "Values", group: "Live", hint: "Rows with raw, min/max and bars" },
   { id: "state", label: "State", group: "Live", hint: "Signal history as state bands" },
   { id: "statistics", label: "Messages stats", group: "Analysis", hint: "Cycle, jitter and share per message" },
   { id: "bus", label: "Bus load", group: "Analysis", hint: "Cumulative bus counters and burst data" },

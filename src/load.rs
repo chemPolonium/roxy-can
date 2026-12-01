@@ -264,7 +264,7 @@ pub struct BusLoad {
 pub const WINDOW_US: u64 = 1_000_000;
 /// Sparkline resolution.
 pub const BUCKET_US: u64 = 100_000;
-/// How many buckets the history keeps: 60 x 100 ms = the last minute.
+/// How many buckets the history keeps: 60 x 100 ms = the last 6 seconds.
 pub const HISTORY_BUCKETS: usize = 60;
 
 /// Debug names the headline numbers; the rolling internals stay unnamed.

@@ -10,7 +10,7 @@ export interface SignalRowFilter {
   label?: string;
 }
 
-/// Monitor and Data share one filter: every visible identity field counts,
+/// Values rows share one filter: every visible identity field counts,
 /// including the ARXML frame/PDU path; the advanced tree is ANDed on top.
 export function filterSignalRows<T extends SignalRowFilter>(
   rows: T[],

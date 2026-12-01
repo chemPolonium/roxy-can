@@ -420,7 +420,7 @@ export interface ValueRow {
   path?: string;
   value: number;
   hasValue: boolean;
-  /// Enum label or formatted number; tiles and rows both render this.
+  /// Enum label or formatted number shown in the Values row.
   valueText: string;
   unit: string;
   digits: number;
@@ -439,7 +439,7 @@ export interface ValueRow {
 export interface ValuesWindow {
   id: number;
   name: string;
-  /// One or two tile columns; rows always take the full width.
+  /// One or two Values row columns.
   columns: number;
   rows: ValueRow[];
 }

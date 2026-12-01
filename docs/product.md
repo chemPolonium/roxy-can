@@ -65,7 +65,7 @@ roxy-can 是一个免费的、轻量的 CAN / FlexRay / 车载以太网**监测�
 
 1. **真实语料**：以太网/SOME/IP 仍缺一份真实 CANoe 语料回归；新增解析规则前先补样本，不靠合成 fixture 自证。
 
-Panel 字段校验已就近保留；SOME/IP 发送已有 service/method 字段列表；service instance/eventgroup 已用于 Database 过滤；Trace/Messages 会按槽位宽度自动减列。
+字段校验、禁用原因、剪贴板结果与导入失败都已就近保留；SOME/IP 发送已有 service/method 字段列表；service instance/eventgroup 已用于 Database 过滤；Trace/Messages 会按槽位宽度自动减列。
 
 ## 5. 改界面的验收清单
 
