@@ -70,11 +70,7 @@ export function ValuesPanel({
 
   const openMenu = (event: MouseEvent, row: ValueRow) => {
     event.preventDefault();
-    setMenu({
-      row,
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 190 - 8)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 380 - 8)),
-    });
+    setMenu({ row, x: event.clientX, y: event.clientY });
   };
 
   const sideAt = (event: DragEvent, element: HTMLElement) => {

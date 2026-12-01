@@ -215,10 +215,7 @@ export function DockSlotSurface({
           return;
         }
         event.preventDefault();
-        setMenu({
-          x: Math.max(8, Math.min(event.clientX, window.innerWidth - 260)),
-          y: Math.max(8, Math.min(event.clientY, window.innerHeight - 420)),
-        });
+        setMenu({ x: event.clientX, y: event.clientY });
       }}
     >
       {children}

@@ -2224,10 +2224,7 @@ export function App() {
       ) {
         return;
       }
-      setGlobalMenu({
-        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
-        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 90)),
-      });
+      setGlobalMenu({ x: event.clientX, y: event.clientY });
     };
     document.addEventListener("contextmenu", onContextMenu);
     return () => document.removeEventListener("contextmenu", onContextMenu);

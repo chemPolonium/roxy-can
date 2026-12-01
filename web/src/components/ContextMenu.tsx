@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 export interface ContextMenuItem {
   label: string;
@@ -41,6 +41,20 @@ export function ContextMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const [at, setAt] = useState({ x, y });
+
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    setAt({
+      x: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
+      y:
+        y + rect.height <= window.innerHeight - 8
+          ? Math.max(8, y)
+          : Math.max(8, y - rect.height),
+    });
+  }, [x, y]);
 
   useEffect(() => {
     const close = () => closeRef.current();
@@ -50,7 +64,20 @@ export function ContextMenu({
       ) ?? [])];
     enabled()[0]?.focus();
     const outside = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) close();
+      const element = menuRef.current;
+      if (!element) return;
+      if (element.contains(event.target as Node)) return;
+      // Scrollbar presses can target a shadow node rather than the menu div.
+      const rect = element.getBoundingClientRect();
+      if (
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
+      ) {
+        return;
+      }
+      close();
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -89,7 +116,10 @@ export function ContextMenu({
                 : (active - 1 + list.length) % list.length;
       list[index]?.focus();
     };
-    const scroll = () => close();
+    const scroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      close();
+    };
     document.addEventListener("mousedown", outside);
     document.addEventListener("keydown", key);
     window.addEventListener("scroll", scroll, true);
@@ -107,8 +137,8 @@ export function ContextMenu({
       role="menu"
       aria-label={label}
       style={{
-        top: `${y}px`,
-        left: `${x}px`,
+        top: `${at.y}px`,
+        left: `${at.x}px`,
         maxHeight,
         overflowY: maxHeight ? "auto" : undefined,
         zIndex,
