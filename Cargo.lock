@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "roxy-can"
-version = "0.45.1"
+version = "0.46.0"
 dependencies = [
  "axum",
  "can-dbc",
