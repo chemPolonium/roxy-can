@@ -698,6 +698,8 @@ fn blank_sub() -> Subscription {
         n: 0,
         last_update_us: 0,
         last_sample_us: 0,
+        consecutive_changes: 0,
+        last_change_us: 0,
         history: SampleCache::default(),
         published: std::sync::Arc::new(SampleCache::default()),
         history_dirty: false,
@@ -718,6 +720,38 @@ fn the_head_of_the_curve_survives_past_the_old_point_cap() {
         sub.history.first().unwrap().0,
         0,
         "the head must still be there mid-run"
+    );
+}
+
+/// A 100 Hz signal whose value changes on every frame must still fit an
+/// hour at the coarse 50 ms stride. The old "every change is immediate"
+/// rule filled the one-hour buffer in twelve minutes, so the left half of a
+/// one-hour chart was simply gone.
+#[test]
+fn a_100_hz_changing_signal_keeps_an_hour_at_the_coarse_stride() {
+    let mut sub = blank_sub();
+    for i in 0..360_000u64 {
+        // A 10 s sine at 100 Hz: adjacent frames repeat near the peaks, so
+        // this also exercises the short stable runs that must not reset the
+        // continuous-change counter.
+        let value =
+            2000.0 + 1000.0 * ((i as f64) * std::f64::consts::TAU / 1000.0).sin();
+        sub.push_sample(i * 10_000, value.round(), SAMPLE_INTERVAL_US);
+    }
+    assert!(
+        sub.history.len() <= 72_100,
+        "100 Hz must obey the 50 ms stride: {} points",
+        sub.history.len()
+    );
+    assert!(
+        sub.history.len() >= 70_000,
+        "the whole hour should be retained: {} points",
+        sub.history.len()
+    );
+    let span = sub.history.iter().last().unwrap().0 - sub.history.first().unwrap().0;
+    assert!(
+        span >= HISTORY_SPAN_US - SAMPLE_INTERVAL_US,
+        "retained span {span} us is not an hour"
     );
 }
 

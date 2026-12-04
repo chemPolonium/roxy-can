@@ -2288,14 +2288,51 @@ mod tests {
         assert!(!should_open_browser(false, false, true));
     }
 
+    /// A 100 Hz signal that changes on every frame must still reach the
+    /// browser as an hour-long series. The core history is the first gate;
+    /// this checks the web store's 72k cap does not truncate the span.
+    #[test]
+    fn a_100_hz_signal_keeps_an_hour_of_chart_points() {
+        let mut app = App::headless();
+        app.start_virtual();
+        let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
+        app.subscribe_signal(key.clone());
+        let sub = app.subs.get_mut(&key).expect("subscribed");
+        for i in 0..360_000u64 {
+            sub.push_sample(i * 10_000, (i % 1_000) as f64, crate::app::SAMPLE_INTERVAL_US);
+        }
+        app.tick(3_600_000_000);
+        app.refresh_snapshot();
+
+        let mut store = SignalStore::default();
+        store.select_key(&app, key);
+        store.sync(&app);
+        let points = &store.buffers[0].points;
+        assert!(
+            points.len() <= 72_000,
+            "the web cap must hold: {} points",
+            points.len()
+        );
+        assert!(
+            points.len() >= 70_000,
+            "the hour should survive the cap: {} points",
+            points.len()
+        );
+        let span = points.back().unwrap().0 - points.front().unwrap().0;
+        assert!(
+            span >= crate::app::HISTORY_SPAN_US - crate::app::SAMPLE_INTERVAL_US,
+            "retained span {span} us is not an hour"
+        );
+        app.stop();
+    }
+
     /// Measures the web trace store's catch-up cost after a Fast replay
     /// lap advances the ring by a full window. Not a pass/fail test:
     ///
     /// `cargo test --release perf_trace_store_sync -- --ignored --nocapture`
     #[test]
     #[ignore = "measurement probe"]
-    fn perf_trace_store_sync() {
-        let mut app = App::headless();
+    fn perf_trace_store_sync() {        let mut app = App::headless();
         app.start_virtual();
         let mut store = TraceStore::default();
         let mut t = 0u64;

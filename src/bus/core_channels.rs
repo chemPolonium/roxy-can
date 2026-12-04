@@ -374,6 +374,8 @@ impl BusCore {
                     n: 0,
                     last_update_us: 0,
                     last_sample_us: 0,
+                    consecutive_changes: 0,
+                    last_change_us: 0,
                     history: crate::observe::SampleCache::default(),
                     published: std::sync::Arc::new(crate::observe::SampleCache::default()),
                     history_dirty: false,

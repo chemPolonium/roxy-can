@@ -319,6 +319,13 @@ pub struct Subscription {
     pub(crate) n: u64,
     pub last_update_us: u64,
     pub last_sample_us: u64,
+    /// Consecutive value changes since the signal was last stable for a full
+    /// sampling stride. A one-off step (button, mode change) is recorded
+    /// immediately; a continuous 100 Hz waveform then obeys the stride so an
+    /// hour of history does not fill the buffer in twelve minutes.
+    pub(crate) consecutive_changes: u32,
+    /// Time of the last seen value change, whether or not it became a sample.
+    pub(crate) last_change_us: u64,
     pub history: SampleCache,
     /// The published view of `history`, shared with the frontend by Arc
     /// and rebuilt only when sampling actually changed the cache -- the
@@ -334,15 +341,33 @@ impl Subscription {
     /// began -- recomputing them every time the oldest point is trimmed would
     /// cost an O(n) rescan per sample.
     pub(crate) fn push_sample(&mut self, t_us: u64, v: f64, min_gap: u64) {
-        // A value change is real bus data even when it lands inside the
-        // downsampling stride. Keeping only the periodic frame makes a
-        // Button-triggered message disappear when a generator runs fast.
-        // Same-value redelivery still obeys the stride.
+        // A one-off value change is real bus data even when it lands inside
+        // the downsampling stride; keeping only the periodic frame makes a
+        // Button-triggered message disappear. But a signal that changes on
+        // every 100 Hz frame is continuous: recording each change would fill
+        // an hour of history in twelve minutes. Record the first two changes
+        // of a run (a pulse has two edges), then let the stride take over
+        // until the value has been stable for a full stride again.
         let changed = self
             .history
             .last_value()
             .is_none_or(|previous| (previous - v).abs() > f64::EPSILON);
-        let gap = if changed { min_gap.min(1_000) } else { min_gap };
+        if changed {
+            self.consecutive_changes = self.consecutive_changes.saturating_add(1);
+            self.last_change_us = t_us;
+        } else if t_us.saturating_sub(self.last_change_us) >= min_gap.max(500_000) {
+            // Half a second of a constant value is a real settle, not the
+            // flat top of a fast waveform. Resetting on a 100 Hz sine's
+            // peak would inject two extra points every cycle and push the
+            // oldest part of a one-hour chart out of the web buffer.
+            self.consecutive_changes = 0;
+        }
+        let immediate = changed && self.consecutive_changes <= 2;
+        let gap = if immediate {
+            min_gap.min(1_000)
+        } else {
+            min_gap
+        };
         if self.history.merge(&[(t_us, v)], gap).is_empty() {
             return;
         }
