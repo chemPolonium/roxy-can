@@ -1591,6 +1591,11 @@ pub struct BusCore {
     pub(crate) log_ids_file: std::collections::HashSet<(u8, u32)>,
     /// The same, for FlexRay slots.
     pub(crate) log_fr_ids_file: std::collections::HashSet<(u8, u16)>,
+    /// Background ID scan for the current replay. Playback starts as soon as
+    /// the stream opens; this result only releases generator entries whose
+    /// traffic the log does not cover.
+    pub(crate) replay_scan: Option<std::sync::mpsc::Receiver<Option<LogIds>>>,
+    pub(crate) replay_scan_pending: bool,
     /// 日志里的通道编号 → 本工程的第几路。别人的日志记的是他工程的编号，
     /// 而文件里根本没有总线名可对照。
     pub(crate) replay_map: crate::replay_map::ReplayMap,

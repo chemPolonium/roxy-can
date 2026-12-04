@@ -15,6 +15,8 @@ impl BusCore {
             replay_fr_ids: std::collections::HashSet::new(),
             log_ids_file: std::collections::HashSet::new(),
             log_fr_ids_file: std::collections::HashSet::new(),
+            replay_scan: None,
+            replay_scan_pending: false,
             replay_map: crate::replay_map::ReplayMap::default(),
             log_census: crate::replay_map::LogCensus::default(),
             drop_news_done: std::collections::HashSet::new(),

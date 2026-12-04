@@ -140,9 +140,30 @@ impl BusCore {
         self.replay_fr_ids = fr;
     }
 
-    /// Opens `path` and starts replaying it. File open and the silence-set
-    /// scan are the two deliberate blocking costs of a replay start; they
-    /// run once per start, never per frame.
+    /// Applies a finished background ID scan. Playback does not wait for it:
+    /// generators stay muted until the set is known, then release normally.
+    pub(super) fn poll_replay_scan(&mut self) {
+        let Some(result) = self.replay_scan.as_ref().map(|rx| rx.try_recv()) else {
+            return;
+        };
+        match result {
+            Ok(Some((ids, fr_ids))) => {
+                self.log_ids_file = ids;
+                self.log_fr_ids_file = fr_ids;
+                self.remap_log_ids();
+                self.replay_scan = None;
+                self.replay_scan_pending = false;
+            }
+            Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.replay_scan = None;
+                self.replay_scan_pending = false;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Opens `path` and starts replaying it. File open is the deliberate
+    /// blocking cost of a replay start; the ID scan runs in the background.
     pub(super) fn start_replay(&mut self, path: &str, speed: f64, status: &mut String) {
         let stream = match crate::log::open_stream(std::path::Path::new(path)) {
             Ok(stream) => stream,
@@ -151,14 +172,31 @@ impl BusCore {
                 return;
             }
         };
-        // Collect the log's ids once at open, from a temporary second
-        // stream, so the generators can stand down for the traffic the replay
-        // itself covers. Draining here, never per frame.
-        let (ids, fr_ids) = scan_log_ids(std::path::Path::new(path)).unwrap_or_default();
-        // 两份集合存的是**文件自己的**编号；喂给生成器静音的那两份按当前映射
-        // 推导，于是中途改映射只重算集合，不必把整个文件再读一遍。
-        self.log_ids_file = ids;
-        self.log_fr_ids_file = fr_ids;
+        // Small logs are cheap to index inline. A large recording indexes in
+        // the background so playback starts immediately; until that scan
+        // lands, every generator entry is held back so the replay cannot race
+        // traffic the log covers.
+        const SYNC_ID_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+        let sync_scan = std::fs::metadata(path)
+            .map(|meta| meta.len() <= SYNC_ID_SCAN_BYTES)
+            .unwrap_or(true);
+        self.replay_scan = None;
+        self.replay_scan_pending = false;
+        self.log_ids_file.clear();
+        self.log_fr_ids_file.clear();
+        if sync_scan {
+            let (ids, fr_ids) = scan_log_ids(std::path::Path::new(path)).unwrap_or_default();
+            self.log_ids_file = ids;
+            self.log_fr_ids_file = fr_ids;
+        } else {
+            let scan_path = std::path::PathBuf::from(path);
+            let (scan_tx, scan_rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = scan_tx.send(scan_log_ids(&scan_path));
+            });
+            self.replay_scan = Some(scan_rx);
+            self.replay_scan_pending = true;
+        }
         self.remap_log_ids();
         let info = stream.describe();
         for recorder in self.recorders_mut() {

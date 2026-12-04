@@ -466,7 +466,8 @@ impl BusCore {
                         sent_text: crate::generator::hex_text(&sent_data, sent_len),
                         srcs: t.srcs.clone(),
                         muted: matches!(self.mode, Mode::Replay)
-                            && self.replay_ids.contains(&(t.channel, t.id)),
+                            && (self.replay_scan_pending
+                                || self.replay_ids.contains(&(t.channel, t.id))),
                     }
                 })
                 .collect(),
@@ -492,7 +493,8 @@ impl BusCore {
                         sent_text: crate::generator::hex_of(sent),
                         srcs: t.srcs.clone(),
                         muted: matches!(self.mode, Mode::Replay)
-                            && self.replay_fr_ids.contains(&(t.bus, t.slot)),
+                            && (self.replay_scan_pending
+                                || self.replay_fr_ids.contains(&(t.bus, t.slot))),
                         undescribed: !self
                             .fr_dbs
                             .get(&t.bus)

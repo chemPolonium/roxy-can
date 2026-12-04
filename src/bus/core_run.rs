@@ -435,6 +435,7 @@ impl BusCore {
         self.last_stride_us = stride;
         self.last_tol_pct = tol_pct;
         self.last_grace = grace;
+        self.poll_replay_scan();
         // Every step moves the clock, so the load windows drain and resample
         // whether or not a frame arrived; publish the rollups after it.
         self.loads_dirty = true;
@@ -601,8 +602,8 @@ impl BusCore {
                 // dated the epoch.
                 tx.next_t_us = sim;
             }
-            let muted =
-                matches!(self.mode, Mode::Replay) && self.replay_ids.contains(&(tx.channel, tx.id));
+            let muted = matches!(self.mode, Mode::Replay)
+                && (self.replay_scan_pending || self.replay_ids.contains(&(tx.channel, tx.id)));
             // 角色开关：绑定到 DBC 节点的条目只有在节点角色为「模拟」时才
             // 发送；未分配条目（无 node 戳）不受角色开关约束。开关关闭时发送循环不运行、
             // next_t_us 冻结，切回模拟由 set_node_role 锚定排程。
@@ -743,7 +744,8 @@ impl BusCore {
                 // the playhead rather than emitting one frame dated the epoch.
                 tx.next_t_us = sim;
             }
-            let muted = replaying && self.replay_fr_ids.contains(&(tx.bus, tx.slot));
+            let muted = replaying
+                && (self.replay_scan_pending || self.replay_fr_ids.contains(&(tx.bus, tx.slot)));
             let mut budget = MAX_TX_CATCHUP;
             while budget > 0 && tx.active && !muted && tx.cycle_us != 0 && tx.next_t_us <= sim {
                 budget -= 1;

@@ -112,7 +112,15 @@ impl FrameSource for ReplaySource {
     }
 
     fn set_speed(&mut self, s: f64) {
-        self.speed = s.max(0.01);
+        // The web client cannot put infinity in JSON, so its "fastest" entry
+        // arrives as a huge finite multiplier. Treat that sentinel as the
+        // infinite clock: otherwise a few wall seconds pile up an absurd
+        // playhead and the transport reports tens of billions of seconds.
+        self.speed = if !s.is_finite() || s >= 1e8 {
+            f64::INFINITY
+        } else {
+            s.max(0.01)
+        };
     }
 
     fn step_forward(&mut self, us: u64) {
@@ -334,6 +342,15 @@ mod tests {
             src.position(),
             Some(200_000),
             "position clamps to the log end, not u64::MAX"
+        );
+
+        let mut fast = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
+        fast.set_speed(1e9);
+        fast.poll(1_000_000, &mut out);
+        assert_eq!(
+            fast.position(),
+            Some(200_000),
+            "the web's finite fastest sentinel reports the log end too"
         );
     }
 
