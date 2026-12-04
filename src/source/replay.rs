@@ -105,6 +105,13 @@ impl FrameSource for ReplaySource {
         if !self.fast {
             let prev = self.last.unwrap_or(now_us);
             self.pos_us += now_us.saturating_sub(prev) as f64 * self.speed;
+            // A delayed host lap may ask for far more log time than the
+            // pending target allows. Clamp the pacing clock at the limit so
+            // the stop check and the displayed cursor both land exactly on
+            // the requested endpoint, not one lap past it.
+            if let Some(limit) = self.limit {
+                self.pos_us = self.pos_us.min(limit as f64);
+            }
             self.cursor_us = self.pos_us as u64;
         }
         self.last = Some(now_us);
@@ -213,7 +220,10 @@ impl FrameSource for ReplaySource {
         {
             return Some(duration.max(self.delivered_us.unwrap_or(0)));
         }
-        Some(self.cursor_us)
+        Some(
+            self.limit
+                .map_or(self.cursor_us, |limit| self.cursor_us.min(limit)),
+        )
     }
 
     fn poll_fr(&mut self, _now_us: u64, out: &mut Vec<crate::trace::FrRow>) {
@@ -453,9 +463,30 @@ mod tests {
 
         src.set_poll_limit(None);
         out.clear();
-        src.poll(11_000_000, &mut out);
+        src.poll(11_100_000, &mut out);
         assert_eq!(out.len(), 1, "releasing the limit delivers the rest");
         assert!(src.is_done());
+    }
+
+    /// A delayed lap can ask for more log time than the play-for target
+    /// allows. The pacing clock and cursor must stop on the target, not one
+    /// lap past it; the reader may only deliver frames inside the window.
+    #[test]
+    fn a_poll_limit_clamps_the_pacing_cursor() {
+        let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
+        src.set_poll_limit(Some(100_000));
+        let mut out = Vec::new();
+        src.poll(1_000_000, &mut out); // anchors, delivers t=0
+        out.clear();
+        src.poll(2_000_000, &mut out); // a one-second lap, target is 100 ms
+        assert_eq!(out.len(), 1, "only the 100 ms frame is inside the window");
+        assert_eq!(out[0].t_us, 100_000);
+        assert_eq!(
+            src.position(),
+            Some(100_000),
+            "the cursor stops on the target"
+        );
+        assert!(src.poll_limit_reached(100_000));
     }
 
     /// A length estimate that lags the traffic must not cap the playhead.

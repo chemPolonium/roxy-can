@@ -85,9 +85,10 @@
 3. 计算 permission；
 4. 读取器按序消费 `next_t <= permission` 的事件，直到预算用完或窗口读完；
 5. 若预算用完且仍有 `next_t <= permission` 的到期事件，执行严格数据优先回拉；
-6. 更新 cursor；
-7. 检查停止条件；
-8. 按节拍或状态变化发布快照。
+6. 有限倍速带 `until` 时，pacing clock 也夹在 `until`，延迟的宿主节拍不会让停止位置越界；
+7. 更新 cursor；
+8. 检查停止条件；
+9. 按节拍或状态变化发布快照。
 
 ## 5. 严格数据优先
 
@@ -150,6 +151,7 @@ Fast 是模式，不是无穷大：
 - Fast：Play for 覆盖完整窗口，不因帧数上限提前停；
 - Fast + until：静默窗口在 until 停，位置显示 until；
 - Play for / Play to：窗口读完才停，不按时钟数字猜；
+- 延迟宿主节拍：pacing clock 夹在 `until`，暂停位置等于目标，不越界；
 - EOF：停在末尾，不空转；
 - FR/ETH：与 CAN 共用 permission；
 - 发生器/触发器：不能在日志被挡住时自行前进。
