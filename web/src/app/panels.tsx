@@ -142,7 +142,10 @@ export interface PanelRenderContext {
   traceTopRef: MutableRef<(() => void) | null>;
   placeChartCursor: (tUs: number) => void;
   setChartCursorAt: (slot: "A" | "B", tUs: number) => void;
-  addFrameSignals: (frame: Frame, target: "chart" | "values") => Promise<void>;
+  addFrameSignals: (
+    frame: Frame,
+    target: "chart" | "values" | "state",
+  ) => Promise<void>;
   goToTimeUs: (tUs: number, explainBehind?: boolean) => void;
   triggerFromTrace: (frame: Frame) => void;
   setTraceAtTop: (value: StateUpdater<boolean>) => void;

@@ -1490,12 +1490,12 @@ export function App() {
     frame: Frame,
     message: CatalogMessage,
     name: string,
-    target: "chart" | "values",
+    target: "chart" | "values" | "state",
     window = 0,
   ): Command => {
-    if (target === "values") {
+    if (target === "values" || target === "state") {
       return {
-        type: "add_value",
+        type: target === "values" ? "add_value" : "add_state",
         window,
         kind: frame.kind,
         ch: frame.bus,
@@ -1534,7 +1534,7 @@ export function App() {
   /// the user reopen the catalog and hunt for each signal.
   const addFrameSignals = async (
     frame: Frame,
-    target: "chart" | "values",
+    target: "chart" | "values" | "state",
   ) => {
     setBusy(true);
     try {
@@ -1555,7 +1555,9 @@ export function App() {
       const existing = new Set(
         target === "chart"
           ? chartKeysFor(graphicWindow)
-          : valueRowsFor(activeValuesId).map((row) => row.key),
+          : target === "state"
+            ? stateRowsFor(activeStateId).map((row) => row.key)
+            : valueRowsFor(activeValuesId).map((row) => row.key),
       );
       const pending = message.signals.filter(
         (signal) => !existing.has(signal.key),
@@ -1564,7 +1566,7 @@ export function App() {
         showToast(
           target === "chart"
             ? "This message is already on the chart"
-            : "This message is already in Values",
+            : `This message is already in ${target === "state" ? "State" : "Values"}`,
         );
         return;
       }
@@ -1576,7 +1578,11 @@ export function App() {
               message,
               signal.name,
               target,
-              target === "values" ? activeValuesId : 0,
+              target === "values"
+                ? activeValuesId
+                : target === "state"
+                  ? activeStateId
+                  : 0,
             ),
           ),
         ),
@@ -1589,9 +1595,17 @@ export function App() {
           "chart",
         );
       }
-      announceHidden(target === "chart" ? "signals" : "values");
+      announceHidden(
+        target === "chart" ? "signals" : target === "state" ? "state" : "values",
+      );
       showToast(
-        `${pending.length} signal(s) added to ${target === "chart" ? "the chart" : "Values"}`,
+        `${pending.length} signal(s) added to ${
+          target === "chart"
+            ? "the chart"
+            : target === "state"
+              ? "State"
+              : "Values"
+        }`,
       );
     } catch (e) {
       const text = describeError(e);
@@ -3303,6 +3317,13 @@ export function App() {
     focusedRef?.kind === "values"
       ? focusedRef.window || firstValuesId
       : (valuesOnScreen[0] ?? firstValuesId);
+  const statesOnScreen = slotRefs
+    .filter((ref) => ref?.kind === "state")
+    .map((ref) => ref?.window || firstStateId);
+  const activeStateId =
+    focusedRef?.kind === "state"
+      ? focusedRef.window || firstStateId
+      : (statesOnScreen[0] ?? firstStateId);
 
   const valueRowsFor = (window: number) => {
     const found =

@@ -63,7 +63,10 @@ export function MessageTable({
   onExpand?: (key: string, on: boolean) => void;
   empty?: ComponentChildren;
   onShowInTrace?: (message: Message) => void;
-  onAddSignals?: (message: Message, target: "chart" | "values") => void;
+  onAddSignals?: (
+    message: Message,
+    target: "chart" | "values" | "state",
+  ) => void;
   onTriggerMessage?: (message: Message) => void;
   /// Widths from the project workspace; localStorage is only the fallback.
   columnWidths?: unknown;
@@ -433,13 +436,18 @@ export function MessageTable({
             },
             {
               label: "Add signals to chart",
-              disabled: !onAddSignals || (menu.message.signals?.length ?? 0) === 0,
+              disabled: !onAddSignals || menu.message.signalCount === 0,
               onSelect: () => onAddSignals?.(menu.message, "chart"),
             },
             {
               label: "Add signals to Values",
-              disabled: !onAddSignals || (menu.message.signals?.length ?? 0) === 0,
+              disabled: !onAddSignals || menu.message.signalCount === 0,
               onSelect: () => onAddSignals?.(menu.message, "values"),
+            },
+            {
+              label: "Add signals to State",
+              disabled: !onAddSignals || menu.message.signalCount === 0,
+              onSelect: () => onAddSignals?.(menu.message, "state"),
             },
             {
               label: "Trigger on this message",
