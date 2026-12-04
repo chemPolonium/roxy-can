@@ -333,6 +333,7 @@ struct ApiState {
     hardware: Arc<Mutex<HardwareCache>>,
     scripts: Arc<Mutex<Vec<WebScript>>>,
     commands: Sender<WebCommand>,
+    ranges: Sender<RangeRequest>,
 }
 
 async fn catalog_handler(State(api): State<ApiState>) -> Json<WebCatalog> {
@@ -1784,6 +1785,48 @@ enum WebCommand {
     SetDerived {
         defs: Vec<crate::derived::DerivedDef>,
     },
+}
+
+async fn signal_range_handler(
+    State(api): State<ApiState>,
+    Json(query): Json<RangeQuery>,
+) -> Result<Json<Vec<RangeSeries>>, StatusCode> {
+    let from_us = (query.from.max(0.0) * 1e6) as u64;
+    let to_us = (query.to.max(0.0) * 1e6) as u64;
+    if to_us <= from_us {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let max_points = (query.max as usize).clamp(1, 100_000);
+    let (reply, wait) = std::sync::mpsc::channel();
+    api.ranges
+        .send(RangeRequest {
+            keys: query.keys,
+            from_us,
+            to_us,
+            max_points,
+            reply,
+        })
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let series = tokio::task::spawn_blocking(move || {
+        wait.recv_timeout(std::time::Duration::from_secs(5))
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
+    Ok(Json(series))
+}
+
+#[derive(serde::Deserialize)]
+struct RangeQuery {
+    keys: Vec<String>,
+    from: f64,
+    to: f64,
+    #[serde(default = "range_max_default")]
+    max: u32,
+}
+
+fn range_max_default() -> u32 {
+    4_000
 }
 
 async fn command(State(api): State<ApiState>, Json(cmd): Json<WebCommand>) -> StatusCode {

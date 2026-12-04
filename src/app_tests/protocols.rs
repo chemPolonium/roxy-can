@@ -657,24 +657,23 @@ fn a_plot_stride_override_ignores_the_graphics_windows() {
 }
 
 /// The CANoe Graphics behaviour: zooming into a small window must reveal
-/// every signal update. A 100 Hz signal watched through a 0.1 s window
-/// samples every frame at the tightened stride, where the old fixed 50 ms
-/// stride kept only two points per window.
+/// every signal update. The default 10 s window keeps the 10 ms / 100 Hz
+/// stride; a 0.1 s window tightens it to 500 µs, so even 1 kHz frames land.
 #[test]
 fn a_small_graphics_window_pulls_the_sample_stride_down() {
     let mut app = quiet_app();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
     app.subscribe(key.clone());
 
-    // The default 10 s window keeps the coarse stride: 21 frames at 100 Hz
-    // yield at most one point per 50 ms.
+    // The default 10 s window keeps the 10 ms stride: 21 frames at 1 kHz
+    // yield only a few points.
     app.graphics[0].time_window_s = 10.0;
     let frames: Vec<CanFrame> = (0..21u64)
-        .map(|i| rx_frame(i * 10_000, 0x100, 2, FrameFlags::NONE))
+        .map(|i| rx_frame(i * 1_000, 0x100, 2, FrameFlags::NONE))
         .collect();
     receive(&mut app, 200_000, frames.clone());
     let coarse = app.subs.get(&key).unwrap().history.len();
-    assert!(coarse <= 6, "coarse stride decimates: {coarse} points");
+    assert!(coarse <= 6, "10 ms stride decimates 1 kHz: {coarse} points");
 
     // Zoom to 0.1 s: the stride drops to 500 µs and every frame lands.
     app.graphics[0].time_window_s = 0.1;
@@ -682,7 +681,7 @@ fn a_small_graphics_window_pulls_the_sample_stride_down() {
         &mut app,
         400_000,
         (21..41u64)
-            .map(|i| rx_frame(i * 10_000, 0x100, 2, FrameFlags::NONE))
+            .map(|i| rx_frame(i * 1_000, 0x100, 2, FrameFlags::NONE))
             .collect(),
     );
     let fine = app.subs.get(&key).unwrap().history.len();

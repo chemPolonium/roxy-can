@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SignalSeries } from "../types";
+import { fetchSignalRange } from "../api";
 import {
   chartYRange,
   extendYMemory,
@@ -17,6 +18,9 @@ const AXIS_H = 18;
 const TOP = 14;
 /// Right margin holding the per-lane value ticks; overlay has no value axis.
 const Y_AXIS_W = 52;
+/// Points requested per lane for a visible-range query. Four per screen
+/// pixel is already more than the renderer draws.
+const RANGE_POINTS = 4_000;
 
 /// A split pane keeps its width: only reserve the axis margin when the lanes
 /// are tall enough to carry readable labels.
@@ -460,7 +464,7 @@ export function prevSampleTime(
 /// pixel columns, so a 12k-point series costs one vertical span per column
 /// instead of one line segment per sample.
 export function SignalChart({
-  series,
+  series: liveSeries,
   markers = [],
   theme,
   onReorder,
@@ -552,6 +556,109 @@ export function SignalChart({
   const binCacheRef = useRef(new Map<string, BinCache>());
   const yMemoryRef = useRef(new Map<string, YMemory>());
   const truncatedRef = useRef(new Set<string>());
+  const liveBounds =
+    liveSeries.length > 0
+      ? bounds(liveSeries)
+      : (readRange ?? bounds(liveSeries));
+  const keysSig = liveSeries.map((signal) => signal.key).join("|");
+  const wantEnd = view.endS ?? liveBounds.last;
+  const wantFrom = Math.max(0, wantEnd - view.windowS);
+  const [range, setRange] = useState<{
+    keys: string;
+    from: number;
+    to: number;
+    byKey: Record<string, [number, number][]>;
+  } | null>(null);
+  const rangeRef = useRef({
+    keys: liveSeries.map((signal) => signal.key),
+    keysSig,
+    from: wantFrom,
+    to: wantEnd,
+    hold: view.endS !== null,
+  });
+  rangeRef.current = {
+    keys: liveSeries.map((signal) => signal.key),
+    keysSig,
+    from: wantFrom,
+    to: wantEnd,
+    hold: view.endS !== null,
+  };
+  const rangeRequest = useRef(0);
+  // Ask the core only when a visible range can be denser than the global
+  // display series. A long window is already best served by the thinned
+  // global copy; a short zoom is where the range query restores detail.
+  const lanePoints = liveSeries.reduce(
+    (n, signal) => Math.max(n, signal.points.length),
+    0,
+  );
+  const liveSpan = Math.max(1, liveBounds.last - liveBounds.first);
+  const rangeWanted =
+    view.windowS <= MAX_CHART_WINDOW_S &&
+    RANGE_POINTS / view.windowS > (lanePoints / liveSpan) * 1.5;
+
+  // A wide window's global series is thinned; zooming must get detail back
+  // from the core. HOLD asks once per view change, LIVE refreshes the recent
+  // window and the merge below appends the newest live points.
+  useEffect(() => {
+    if (!rangeWanted) {
+      setRange(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | undefined;
+    const load = async () => {
+      const { keys, keysSig, from, to } = rangeRef.current;
+      if (keys.length === 0 || to <= from) {
+        setRange(null);
+        return;
+      }
+      const id = rangeRequest.current + 1;
+      rangeRequest.current = id;
+      try {
+        const byKey = await fetchSignalRange(keys, from, to, RANGE_POINTS);
+        if (!cancelled && rangeRequest.current === id) {
+          setRange({ keys: keysSig, from, to, byKey });
+        }
+      } catch {
+        if (!cancelled && rangeRequest.current === id) setRange(null);
+      }
+    };
+    void load();
+    if (view.endS === null) {
+      timer = window.setInterval(() => {
+        void load();
+      }, 500);
+    }
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [keysSig, view.windowS, view.endS, rangeWanted]);
+
+  /// Draw the queried range when it covers the view; in LIVE, append the live
+  /// samples newer than the query so the right edge still follows the bus.
+  const series = useMemo(() => {
+    if (!range || range.keys !== keysSig) return liveSeries;
+    if (view.endS !== null && Math.abs(range.to - wantEnd) > 1e-6) {
+      return liveSeries;
+    }
+    if (range.from > wantFrom + 1e-6 || range.to < wantFrom) return liveSeries;
+    return liveSeries.map((signal) => {
+      const points = range.byKey[signal.key];
+      if (!points) return signal;
+      if (view.endS !== null) return { ...signal, points };
+      const last = points.length > 0 ? points[points.length - 1][0] : -Infinity;
+      let lo = 0;
+      let hi = signal.points.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (signal.points[mid][0] <= last) lo = mid + 1;
+        else hi = mid;
+      }
+      const tail = lo < signal.points.length ? signal.points.slice(lo) : [];
+      return { ...signal, points: tail.length ? [...points, ...tail] : points };
+    });
+  }, [liveSeries, range, keysSig, view.endS, wantFrom, wantEnd]);
   const timeBounds =
     series.length > 0 ? bounds(series) : (readRange ?? bounds(series));
   const liveEnd = view.endS ?? timeBounds.last;

@@ -35,6 +35,62 @@ fn push_thin_bucket(out: &mut Vec<(u64, f64)>, lo: (u64, f64), hi: (u64, f64)) {
     }
 }
 
+/// Thins any ascending point iterator to at most `cap` points, keeping each
+/// bucket's min/max and the newest point. `total` is the iterator length.
+fn thin_iter<'a, I>(mut iter: I, total: usize, cap: usize) -> Vec<(u64, f64)>
+where
+    I: Iterator<Item = &'a (u64, f64)>,
+{
+    if total <= cap {
+        return iter.copied().collect();
+    }
+    // A seed that is only a little over the display budget should lose the
+    // oldest few points, not jump to a coarser bucket size.
+    if total <= cap.saturating_add(1_024) {
+        let skip = total.saturating_sub(cap);
+        return iter.skip(skip).copied().collect();
+    }
+    let buckets = (cap / 2).max(1);
+    let per = total.div_ceil(buckets).max(1);
+    let mut out = Vec::with_capacity(cap + 2);
+    let mut count = 0usize;
+    let mut min: Option<(u64, f64)> = None;
+    let mut max: Option<(u64, f64)> = None;
+    let mut last: Option<(u64, f64)> = None;
+    for &p in iter.by_ref() {
+        last = Some(p);
+        min = Some(match min {
+            Some(m) if m.1 <= p.1 => m,
+            _ => p,
+        });
+        max = Some(match max {
+            Some(m) if m.1 >= p.1 => m,
+            _ => p,
+        });
+        count += 1;
+        if count == per {
+            push_thin_bucket(
+                &mut out,
+                min.take().expect("one point"),
+                max.take().expect("one point"),
+            );
+            count = 0;
+        }
+    }
+    if let (Some(lo), Some(hi)) = (min, max) {
+        push_thin_bucket(&mut out, lo, hi);
+    }
+    if let Some(last) = last
+        && out.last().map(|p| p.0) != Some(last.0)
+    {
+        out.push(last);
+    }
+    if out.len() > cap {
+        out.drain(..out.len() - cap);
+    }
+    out
+}
+
 /// Live points are promoted into an immutable shared chunk once the tail
 /// reaches this size, bounding every publish's copy to one tail.
 pub(crate) const SEAL_POINTS: usize = 512;
@@ -287,52 +343,15 @@ impl SampleCache {
     /// spike survives while the duration is preserved. The newest point is
     /// always kept.
     pub fn thin_points(&self, cap: usize) -> Vec<(u64, f64)> {
-        if self.total <= cap {
-            return self.iter().copied().collect();
-        }
-        // A seed that is only a little over the display budget should lose
-        // the oldest few points, not jump to a coarser bucket size.
-        if self.total <= cap.saturating_add(1_024) {
-            let skip = self.total.saturating_sub(cap);
-            return self.iter().skip(skip).copied().collect();
-        }
-        let buckets = (cap / 2).max(1);
-        let per = self.total.div_ceil(buckets).max(1);
-        let mut out = Vec::with_capacity(cap + 2);
-        let mut count = 0usize;
-        let mut min: Option<(u64, f64)> = None;
-        let mut max: Option<(u64, f64)> = None;
-        for &p in self.iter() {
-            min = Some(match min {
-                Some(m) if m.1 <= p.1 => m,
-                _ => p,
-            });
-            max = Some(match max {
-                Some(m) if m.1 >= p.1 => m,
-                _ => p,
-            });
-            count += 1;
-            if count == per {
-                push_thin_bucket(
-                    &mut out,
-                    min.take().expect("one point"),
-                    max.take().expect("one point"),
-                );
-                count = 0;
-            }
-        }
-        if let (Some(lo), Some(hi)) = (min, max) {
-            push_thin_bucket(&mut out, lo, hi);
-        }
-        if let (Some(t), Some(value)) = (self.last_t(), self.last_value())
-            && out.last().map(|p| p.0) != Some(t)
-        {
-            out.push((t, value));
-        }
-        if out.len() > cap {
-            out.drain(..out.len() - cap);
-        }
-        out
+        thin_iter(self.iter(), self.total, cap)
+    }
+
+    /// The same display thinning for one visible time range. The web range
+    /// query uses this so zooming asks the core for only the window it shows.
+    pub fn range_thin(&self, from_us: u64, to_us: u64, cap: usize) -> Vec<(u64, f64)> {
+        let range = self.range(from_us, to_us);
+        let total = range.len();
+        thin_iter(range, total, cap)
     }
 
     /// Drops the oldest samples until what remains fits inside `span_us` of the
@@ -1095,6 +1114,40 @@ impl App {
     /// reads of subscription state go through here, never the live map.
     pub(crate) fn sub_view(&self, key: &SigKey) -> Option<&crate::bus::SubView> {
         self.snap.subs.iter().find(|s| &s.key == key)
+    }
+
+    /// Thinned points for the visible range of one or more signals. The web
+    /// chart calls this on zoom/pan; it reads the live history, not the
+    /// already-thinned browser copy, so detail removed from the display cache
+    /// can come back when the window is small enough.
+    pub(crate) fn signal_range(
+        &self,
+        keys: &[SigKey],
+        from_us: u64,
+        to_us: u64,
+        max_points: usize,
+    ) -> Vec<(SigKey, Vec<(u64, f64)>)> {
+        keys.iter()
+            .filter_map(|key| {
+                // A derived key's text carries only its id; the live
+                // subscription also carries the display name, so match it by
+                // id before looking up the history.
+                let key = match key {
+                    SigKey::Derived { id, .. } => self
+                        .snap
+                        .subs
+                        .iter()
+                        .find(|sub| {
+                            matches!(&sub.key, SigKey::Derived { id: live, .. } if live == id)
+                        })
+                        .map(|sub| sub.key.clone())?,
+                    _ => key.clone(),
+                };
+                let sub = self.sub_view(&key)?;
+                let points = sub.history.range_thin(from_us, to_us, max_points);
+                Some((key, points))
+            })
+            .collect()
     }
 
     /// Drops the subscription if no Graphics/Values window or State Tracker

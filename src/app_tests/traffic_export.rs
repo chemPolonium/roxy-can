@@ -723,12 +723,11 @@ fn the_head_of_the_curve_survives_past_the_old_point_cap() {
     );
 }
 
-/// A 100 Hz signal whose value changes on every frame must still fit an
-/// hour at the coarse 50 ms stride. The old "every change is immediate"
-/// rule filled the one-hour buffer in twelve minutes, so the left half of a
-/// one-hour chart was simply gone.
+/// A 100 Hz signal whose value changes on every frame must keep every frame
+/// for an hour at the 100 Hz core stride. The web display then thins its own
+/// copy; the core history is what a zoomed range query reads back.
 #[test]
-fn a_100_hz_changing_signal_keeps_an_hour_at_the_coarse_stride() {
+fn a_100_hz_changing_signal_keeps_every_frame_for_an_hour() {
     let mut sub = blank_sub();
     for i in 0..360_000u64 {
         // A 10 s sine at 100 Hz: adjacent frames repeat near the peaks, so
@@ -739,13 +738,13 @@ fn a_100_hz_changing_signal_keeps_an_hour_at_the_coarse_stride() {
         sub.push_sample(i * 10_000, value.round(), SAMPLE_INTERVAL_US);
     }
     assert!(
-        sub.history.len() <= 72_100,
-        "100 Hz must obey the 50 ms stride: {} points",
+        sub.history.len() >= 359_000,
+        "100 Hz should keep every frame: {} points",
         sub.history.len()
     );
     assert!(
-        sub.history.len() >= 70_000,
-        "the whole hour should be retained: {} points",
+        sub.history.len() <= 360_100,
+        "the hour should be complete, not duplicated: {} points",
         sub.history.len()
     );
     let span = sub.history.iter().last().unwrap().0 - sub.history.first().unwrap().0;
@@ -792,6 +791,25 @@ fn thinning_a_long_series_keeps_its_span_and_edges() {
         out.windows(2).all(|pair| pair[0].0 <= pair[1].0),
         "thinned samples stay ascending"
     );
+}
+
+#[test]
+fn a_range_query_reads_only_the_visible_window() {
+    let mut app = App::headless();
+    let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
+    app.subscribe_signal(key.clone());
+    let sub = app.subs.get_mut(&key).expect("subscribed");
+    for i in 0..10_000u64 {
+        sub.push_sample(i * 1_000, 1.0, 1_000);
+    }
+    app.tick(10_000_000);
+    app.refresh_snapshot();
+    let series = app.signal_range(&[key], 2_000_000, 4_000_000, 100);
+    let points = &series[0].1;
+    assert!(points.len() <= 100, "the query cap is respected");
+    assert!(points.len() > 1, "the visible window has samples");
+    assert!(points[0].0 >= 2_000_000, "nothing before the window");
+    assert!(points[points.len() - 1].0 <= 4_000_000, "nothing after it");
 }
 
 /// Records `iters` frames of generator traffic to an ASC, then returns an

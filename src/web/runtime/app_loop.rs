@@ -35,6 +35,7 @@ fn value_bar(text: &str) -> Option<crate::observe::ValueBar> {
 
 fn app_loop(
     inbox: Receiver<WebCommand>,
+    ranges: Receiver<RangeRequest>,
     stores: SharedStores,
     project: Option<String>,
     replay: Option<String>,
@@ -67,8 +68,8 @@ fn app_loop(
         seed_chart_selection(&mut app, &mut store);
     }
     // Let the core choose the history stride from the open Graphic windows.
-    // A fixed 5 ms stride filled the sample cap in one minute; the window can
-    // now use the full hour.
+    // A fixed 5 ms stride filled the sample cap in one minute; the history now
+    // follows the whole measurement up to its memory budget.
     app.plot_stride_us = None;
     let mut catalog_sig = String::new();
     refresh_catalog(&app, &catalog, &mut catalog_sig);
@@ -79,6 +80,12 @@ fn app_loop(
     let mut scripts_sig = u64::MAX;
 
     loop {
+        // Visible-range queries use the live core history, not the thinned
+        // browser copy. They are rare (zoom/pan) and answered before the next
+        // step so the chart gets its detail back promptly.
+        while let Ok(req) = ranges.try_recv() {
+            answer_range(&app, req);
+        }
         while let Ok(cmd) = inbox.try_recv() {
             match cmd {
                 WebCommand::Shutdown => {

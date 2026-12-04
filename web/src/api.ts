@@ -52,6 +52,35 @@ export async function fetchState(
   return (await response.json()) as Snapshot;
 }
 
+export interface SignalRangeSeries {
+  key: string;
+  points: [number, number][];
+}
+
+/// Thinned points for one visible window. The chart calls this on zoom/pan
+/// so detail removed from the global display cache comes back from the core
+/// history when the window is small enough.
+export async function fetchSignalRange(
+  keys: string[],
+  from: number,
+  to: number,
+  max = 4_000,
+  signal?: AbortSignal,
+): Promise<Record<string, [number, number][]>> {
+  const response = await fetch("/api/signal-range", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ keys, from, to, max }),
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(`signal range: ${response.status}`);
+  }
+  const rows = (await response.json()) as SignalRangeSeries[];
+  return Object.fromEntries(rows.map((row) => [row.key, row.points]));
+}
+
 export async function fetchCatalog(): Promise<Catalog> {
   const response = await fetch("/api/catalog", { cache: "no-store" });
   if (!response.ok) {

@@ -215,6 +215,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
     }
 
     let (tx, rx) = std::sync::mpsc::channel();
+    let (range_tx, range_rx) = std::sync::mpsc::channel();
     let shutdown = ShutdownSignal::default();
     let shared = Arc::new(Mutex::new(WebState::default()));
     let trace = Arc::new(Mutex::new(TraceStore::default()));
@@ -234,6 +235,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
             .spawn(move || {
                 app_loop(
                     rx,
+                    range_rx,
                     SharedStores {
                         shared,
                         trace,
@@ -270,6 +272,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
                 get(debug_view_handler).post(debug_command_handler),
             )
             .route("/command", post(command))
+            .route("/signal-range", post(signal_range_handler))
             .route(
                 "/upload",
                 post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
@@ -284,6 +287,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
                 hardware,
                 scripts,
                 commands: tx,
+                ranges: range_tx,
             });
         let app = Router::new().nest("/api", api).fallback(static_file);
         let http_shutdown = shutdown.clone();

@@ -16,11 +16,11 @@ pub const TRACE_LIMIT: usize = 50_000;
 pub(crate) const HISTORY_BUDGET_BYTES: usize = 1_000_000_000;
 pub(crate) const HISTORY_POINT_BUDGET: usize =
     HISTORY_BUDGET_BYTES / std::mem::size_of::<(u64, f64)>();
-pub(crate) const SAMPLE_INTERVAL_US: u64 = 50_000;
+pub(crate) const SAMPLE_INTERVAL_US: u64 = 10_000;
 /// Live sampling aims for this many points across the smallest open
 /// Graphics window, then clamps into `[MIN_STRIDE_US .. SAMPLE_INTERVAL_US]`:
 /// a 0.1 s window samples every 500 µs (CANoe-style -- zooming in reveals
-/// every update), while a wide window keeps the 50 ms resolution.
+/// every update), while a wide window keeps the 10 ms / 100 Hz resolution.
 pub(crate) const STRIDE_POINTS_PER_WINDOW: u64 = 200;
 pub(crate) const MIN_STRIDE_US: u64 = 1_000;
 /// Row cache cap of one Trace window (R1 virtual scrolling): the newest

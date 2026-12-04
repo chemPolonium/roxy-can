@@ -12,6 +12,7 @@ mod tests {
         assert!(matches!(cmd, WebCommand::Shutdown));
 
         let (tx, rx) = std::sync::mpsc::channel();
+        let (_range_tx, range_rx) = std::sync::mpsc::channel();
         let stores = SharedStores {
             shared: Arc::new(Mutex::new(WebState::default())),
             trace: Arc::new(Mutex::new(TraceStore::default())),
@@ -24,7 +25,7 @@ mod tests {
         tx.send(cmd).expect("command channel open");
         let core = std::thread::Builder::new()
             .name("roxy-shutdown-test".to_string())
-            .spawn(move || app_loop(rx, stores, None, None, None, shutdown))
+            .spawn(move || app_loop(rx, range_rx, stores, None, None, None, shutdown))
             .expect("core thread");
         core.join().expect("the core loop exits on shutdown");
         assert!(observed.requested(), "the HTTP server is woken too");
