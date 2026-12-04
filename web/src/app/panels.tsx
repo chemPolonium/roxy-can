@@ -146,6 +146,11 @@ export interface PanelRenderContext {
     frame: Frame,
     target: "chart" | "values" | "state",
   ) => Promise<void>;
+  addFrameSignal: (
+    frame: Frame,
+    name: string,
+    target: "chart" | "values" | "state",
+  ) => Promise<void>;
   goToTimeUs: (tUs: number, explainBehind?: boolean) => void;
   triggerFromTrace: (frame: Frame) => void;
   setTraceAtTop: (value: StateUpdater<boolean>) => void;
@@ -329,6 +334,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     placeChartCursor,
     setChartCursorAt,
     addFrameSignals,
+    addFrameSignal,
     goToTimeUs,
     triggerFromTrace,
     setTraceAtTop,
@@ -868,6 +874,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onShowInTrace={showMessageInTrace}
         onAddSignals={(message, target) =>
           void addFrameSignals(messageAsFrame(message), target)
+        }
+        onAddSignal={(message, signal, target) =>
+          void addFrameSignal(messageAsFrame(message), signal.name, target)
         }
         onTriggerMessage={(message) =>
           triggerFromTrace(messageAsFrame(message))

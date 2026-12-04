@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { Message } from "../types";
+import type { Message, MessageSignal } from "../types";
 import { copyText } from "../clipboard";
 import { ContextMenu } from "./ContextMenu";
 import {
@@ -56,6 +56,7 @@ export function MessageTable({
   onColumnWidthsChange,
   onShowInTrace,
   onAddSignals,
+  onAddSignal,
   onTriggerMessage,
 }: {
   rows: Message[];
@@ -65,6 +66,11 @@ export function MessageTable({
   onShowInTrace?: (message: Message) => void;
   onAddSignals?: (
     message: Message,
+    target: "chart" | "values" | "state",
+  ) => void;
+  onAddSignal?: (
+    message: Message,
+    signal: MessageSignal,
     target: "chart" | "values" | "state",
   ) => void;
   onTriggerMessage?: (message: Message) => void;
@@ -94,6 +100,12 @@ export function MessageTable({
     x: number;
     y: number;
     message: Message;
+  } | null>(null);
+  const [signalMenu, setSignalMenu] = useState<{
+    x: number;
+    y: number;
+    message: Message;
+    signal: MessageSignal;
   } | null>(null);
   const [copyNotice, setCopyNotice] = useState("");
   const copyRow = (message: Message) => {
@@ -259,8 +271,20 @@ export function MessageTable({
         ) : (
           view.visible.map((signal, index) => (
             <tr
-              class="message-signal-row"
+              class="message-signal-row message-signal-value-row"
               key={`${message.key}:${signal.name}:${index}`}
+              title="Right-click to add this signal to the chart, Values or State"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setMenu(null);
+                setSignalMenu({
+                  x: Math.min(event.clientX, window.innerWidth - 220),
+                  y: Math.min(event.clientY, window.innerHeight - 180),
+                  message,
+                  signal,
+                });
+              }}
             >
               {showBus && <td />}
               <td />
@@ -348,6 +372,7 @@ export function MessageTable({
                   onClick={() => toggle(message)}
                   onContextMenu={(event) => {
                     event.preventDefault();
+                    setSignalMenu(null);
                     setMenu({
                       x: Math.min(event.clientX, window.innerWidth - 200),
                       y: Math.min(event.clientY, window.innerHeight - 220),
@@ -460,6 +485,34 @@ export function MessageTable({
             },
           ]}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {signalMenu && (
+        <ContextMenu
+          x={signalMenu.x}
+          y={signalMenu.y}
+          label={`Signal actions for ${signalMenu.signal.name}`}
+          items={[
+            {
+              label: "Add to chart",
+              disabled: !onAddSignal,
+              onSelect: () =>
+                onAddSignal?.(signalMenu.message, signalMenu.signal, "chart"),
+            },
+            {
+              label: "Add to Values",
+              disabled: !onAddSignal,
+              onSelect: () =>
+                onAddSignal?.(signalMenu.message, signalMenu.signal, "values"),
+            },
+            {
+              label: "Add to State",
+              disabled: !onAddSignal,
+              onSelect: () =>
+                onAddSignal?.(signalMenu.message, signalMenu.signal, "state"),
+            },
+          ]}
+          onClose={() => setSignalMenu(null)}
         />
       )}
     </div>

@@ -1195,6 +1195,14 @@ td.name:has(.e2e-tag) .msg-name {
   color: #93a4b8;
 }
 
+.message-signal-value-row {
+  cursor: context-menu;
+}
+
+.message-signal-value-row:hover td {
+  background: #101923;
+}
+
 .message-signal-name {
   padding-left: 20px;
   color: #aebccd;

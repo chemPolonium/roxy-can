@@ -1531,9 +1531,10 @@ export function App() {
 
   /// The Trace right-click path: decode the whole message instead of making
   /// the user reopen the catalog and hunt for each signal.
-  const addFrameSignals = async (
+  const addFrameSignalsTo = async (
     frame: Frame,
     target: "chart" | "values" | "state",
+    onlyName?: string,
   ) => {
     setBusy(true);
     try {
@@ -1550,6 +1551,13 @@ export function App() {
         showToast("No decoded signals in this frame");
         return;
       }
+      const selected = onlyName
+        ? message.signals.filter((signal) => signal.name === onlyName)
+        : message.signals;
+      if (selected.length === 0) {
+        showToast(`No catalog signal named "${onlyName}"`);
+        return;
+      }
       const graphicWindow = activeGraphicWindow();
       const existing = new Set(
         target === "chart"
@@ -1558,14 +1566,14 @@ export function App() {
             ? stateRowsFor(activeStateId).map((row) => row.key)
             : valueRowsFor(activeValuesId).map((row) => row.key),
       );
-      const pending = message.signals.filter(
-        (signal) => !existing.has(signal.key),
-      );
+      const pending = selected.filter((signal) => !existing.has(signal.key));
       if (pending.length === 0) {
+        const place =
+          target === "chart" ? "on the chart" : `in ${target === "state" ? "State" : "Values"}`;
         showToast(
-          target === "chart"
-            ? "This message is already on the chart"
-            : `This message is already in ${target === "state" ? "State" : "Values"}`,
+          onlyName
+            ? `Signal "${onlyName}" is already ${place}`
+            : `This message is already ${place}`,
         );
         return;
       }
@@ -1614,6 +1622,17 @@ export function App() {
       setBusy(false);
     }
   };
+
+  const addFrameSignals = (
+    frame: Frame,
+    target: "chart" | "values" | "state",
+  ) => addFrameSignalsTo(frame, target);
+
+  const addFrameSignal = (
+    frame: Frame,
+    name: string,
+    target: "chart" | "values" | "state",
+  ) => addFrameSignalsTo(frame, target, name);
 
   const viewTimeUs = (tUs: number): number => {
     const latest = traceRows[0]?.tUs ?? 0;
@@ -3882,6 +3901,7 @@ export function App() {
     placeChartCursor,
     setChartCursorAt,
     addFrameSignals,
+    addFrameSignal,
     goToTimeUs,
     triggerFromTrace,
     setTraceAtTop,
