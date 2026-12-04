@@ -640,7 +640,7 @@ export function SignalChart({
       }
     };
     void load();
-    if (view.endS === null) {
+    if (view.endS === null && measuring && !paused) {
       timer = window.setInterval(() => {
         void load();
       }, 500);
@@ -650,7 +650,7 @@ export function SignalChart({
       controller?.abort();
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [keysSig, view.windowS, view.endS, rangeWanted]);
+  }, [keysSig, view.windowS, view.endS, rangeWanted, measuring, paused]);
 
   /// Draw the queried range when it covers the view; in LIVE, append the live
   /// samples newer than the query so the right edge still follows the bus.
