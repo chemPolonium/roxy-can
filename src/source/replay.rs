@@ -11,24 +11,30 @@ const MAX_POLL_FRAMES: usize = 8_192;
 pub struct ReplaySource {
     stream: Box<dyn FrameStream>,
     /// Wall-clock time of the last poll; gaps (pauses) are skipped via
-    /// `shift_time` so they never advance the virtual clock.
+    /// `shift_time` so they never advance the pacing clock.
     last: Option<u64>,
-    /// Accumulated virtual (log) time in microseconds.
+    /// Pacing clock in log microseconds. At finite speed it is the permission
+    /// horizon; `end_step` rebases it on delivered data when a step is cut
+    /// short, so it never runs ahead of due but undelivered events.
     pos_us: f64,
+    /// Finite playback multiplier. Fast is a separate mode, never infinity.
     speed: f64,
-    /// Log time of the freshest frame handed to the bus. The transport shows
-    /// this instead of the free-running clock, so a sparse log does not report
-    /// time beyond its last delivered data.
+    /// Fast drains the log without wall pacing, in budgeted batches.
+    fast: bool,
+    /// Log time of the freshest event handed to the bus.
     delivered_us: Option<u64>,
+    /// Transport/anchor position: the permission boundary actually reached.
+    /// At finite speed it follows `pos_us`; in Fast it follows delivered data
+    /// and parks on `limit` once that window is fully read.
+    cursor_us: u64,
     /// Latched when the underlying stream reports EOF via `peek_t`. Held as
     /// a flag because `is_done(&self)` cannot call the `&mut self` peek.
     done: bool,
-    /// The log time of the next undelivered frame, cached so the event
+    /// The log time of the next undelivered event, cached so the event
     /// loop's `next_deadline` can read it without `&mut` access to the
     /// stream. Refreshed everywhere the playhead moves.
     next_t: Option<u64>,
-    /// Play-to target: frames past this log time are held back, even on an
-    /// infinite-speed burst that moved the playhead much further.
+    /// Play-to / Play-for target: events past this log time are held back.
     limit: Option<u64>,
 }
 
@@ -39,7 +45,9 @@ impl ReplaySource {
             last: None,
             pos_us: 0.0,
             speed: 1.0,
+            fast: false,
             delivered_us: None,
+            cursor_us: 0,
             done: false,
             next_t: None,
             limit: None,
@@ -63,28 +71,47 @@ impl ReplaySource {
         self.next_t = [can, fr, eth].into_iter().flatten().min();
     }
 
-    /// The playhead, capped by a pending Play-to target.
-    fn target(&self) -> u64 {
-        (self.pos_us as u64).min(self.limit.unwrap_or(u64::MAX))
+    /// The log time this step may read up to. Fast has no wall-paced horizon,
+    /// only the hard target (or EOF); finite playback is capped by both.
+    fn permission(&self) -> u64 {
+        if self.fast {
+            self.limit.unwrap_or(u64::MAX)
+        } else {
+            (self.pos_us as u64).min(self.limit.unwrap_or(u64::MAX))
+        }
+    }
+
+    /// A Fast cursor follows delivered data, but must also park on a hard
+    /// target once that window has no events left. This is what makes
+    /// Play-for at Fast report the requested endpoint even in a silent tail.
+    fn settle_fast_cursor(&mut self) {
+        // `delivered_us` is the newest event across CAN/FR/ETH. A budget cut
+        // in one stream may leave an earlier event pending in another, so the
+        // cursor must not pass `next_t`.
+        if let Some(delivered) = self.delivered_us {
+            let safe = self.next_t.map_or(delivered, |next| delivered.min(next));
+            self.cursor_us = self.cursor_us.max(safe);
+        }
+        if let Some(limit) = self.limit
+            && self.next_t.is_none_or(|next| next > limit)
+        {
+            self.cursor_us = self.cursor_us.max(limit);
+        }
     }
 }
 
 impl FrameSource for ReplaySource {
     fn poll(&mut self, now_us: u64, out: &mut Vec<CanFrame>) {
-        // "As fast as possible" (infinite speed): the playhead jumps to
-        // the end of the log at once. A plain `delta * inf` would turn
-        // the first poll's zero delta into NaN, so the jump is explicit.
-        if self.speed.is_infinite() {
-            self.pos_us = f64::INFINITY;
-        } else {
+        if !self.fast {
             let prev = self.last.unwrap_or(now_us);
             self.pos_us += now_us.saturating_sub(prev) as f64 * self.speed;
+            self.cursor_us = self.pos_us as u64;
         }
         self.last = Some(now_us);
-        let target = self.target();
+        let permission = self.permission();
         while out.len() < MAX_POLL_FRAMES {
             match self.stream.peek_t() {
-                Some(t) if t <= target => match self.stream.next_frame() {
+                Some(t) if t <= permission => match self.stream.next_frame() {
                     Some(f) => {
                         self.delivered_us = Some(f.t_us);
                         out.push(f);
@@ -107,6 +134,32 @@ impl FrameSource for ReplaySource {
             self.done = true;
         }
         self.refresh_next();
+        if self.fast {
+            self.settle_fast_cursor();
+        }
+    }
+
+    fn end_step(&mut self, now_us: u64) {
+        // Strict data priority: if this step stopped with due events still
+        // inside the permission window, it was cut short by the per-step
+        // budget. Rebase the pacing clock on delivered data; do not carry a
+        // lead into the next step. Silence never triggers this because the
+        // next event lies beyond the permission.
+        let permission = self.permission();
+        if self.next_t.is_some_and(|next| next <= permission) {
+            if let Some(delivered) = self.delivered_us {
+                // Another event kind may have been drained further than the
+                // earliest still-pending one; stop the cursor at `next_t` so
+                // it never claims a timestamp that was not delivered.
+                let base = self.next_t.map_or(delivered, |next| delivered.min(next));
+                self.pos_us = base as f64;
+                self.cursor_us = base;
+            }
+            self.last = Some(now_us);
+        }
+        if self.fast {
+            self.settle_fast_cursor();
+        }
     }
 
     fn is_done(&self) -> bool {
@@ -121,31 +174,33 @@ impl FrameSource for ReplaySource {
 
     fn set_speed(&mut self, s: f64) {
         // The web client cannot put infinity in JSON, so its "fastest" entry
-        // arrives as a huge finite multiplier. Treat that sentinel as the
-        // infinite clock: otherwise a few wall seconds pile up an absurd
-        // playhead and the transport reports tens of billions of seconds.
-        let next = if !s.is_finite() || s >= 1e8 {
-            f64::INFINITY
-        } else {
-            s.max(0.01)
-        };
-        // An infinite playhead is parked at infinity. Switching back to a
-        // finite speed must restart from delivered data, or every later
-        // finite poll still adds to infinity and drains the file instantly.
-        // `delivered_us`, not `position()`: the display clamps a finished
-        // stream to the header duration, but the pacing clock must not jump
-        // ahead of the frames the bus actually saw.
-        if self.speed.is_infinite() && next.is_finite() {
-            self.pos_us = self.delivered_us.unwrap_or(0) as f64;
+        // arrives as a huge finite multiplier. Fast is a mode: it must not
+        // enter the clock arithmetic, or target/position checks lose meaning.
+        let fast = !s.is_finite() || s >= 1e8;
+        if fast {
+            self.fast = true;
+            self.last = None;
+            return;
+        }
+        if self.fast {
+            // Leaving Fast continues from the cursor, not from an earlier
+            // data frame: a Fast play-for may have parked on a silent target.
+            self.pos_us = self.cursor_us as f64;
             self.last = None;
         }
-        self.speed = next;
+        self.fast = false;
+        self.speed = s.max(0.01);
     }
 
     fn step_forward(&mut self, us: u64) {
-        if self.pos_us.is_finite() {
-            self.pos_us += us as f64;
+        if self.fast {
+            // A step is a finite-time command; leave Fast so the new
+            // position is meaningful.
+            self.fast = false;
+            self.pos_us = self.cursor_us as f64;
         }
+        self.pos_us += us as f64;
+        self.cursor_us = self.pos_us as u64;
         // The next poll must not add the wall time between the click and
         // the poll: the step itself moved the playhead. `last = None`
         // makes `poll` treat that call as a zero-delta lap.
@@ -158,56 +213,44 @@ impl FrameSource for ReplaySource {
     }
 
     fn poll_limit_reached(&self, target: u64) -> bool {
-        if self.pos_us.is_finite() {
-            return self.pos_us as u64 >= target;
+        if self.fast {
+            // Fast has no meaningful pacing clock to compare. The next
+            // undelivered event is the proof: once it lies past the target,
+            // or nothing is left, every event inside the window was read.
+            return self.next_t.is_none_or(|next| next > target);
         }
-        // Fast parks the clock at infinity, so the clock cannot tell a
-        // finished window from one only partially drained. The next
-        // undelivered frame is the proof: once it lies past the target, or
-        // nothing is left, every frame inside the target was delivered.
-        self.next_t.is_none_or(|next| next > target)
+        self.pos_us as u64 >= target
     }
 
     fn position(&self) -> Option<u64> {
-        // The transport follows delivered data, not the free-running pacing
-        // clock. If the playhead is in a quiet stretch, showing the previous
-        // frame's stamp is truthful; once the source is exhausted, report the
-        // header's duration so "fastest" still parks at the end.
-        if let Some(delivered) = self.delivered_us {
-            if self.done
-                && let Some(duration) = self.stream.duration_us()
-            {
-                return Some(duration.max(delivered));
-            }
-            return Some(delivered);
+        // The cursor is the permission boundary actually reached. At finite
+        // speed it advances through silence; on a budget cut `end_step`
+        // rebases it on delivered data. So it never claims unread events.
+        if self.done
+            && let Some(duration) = self.stream.duration_us()
+        {
+            return Some(duration.max(self.delivered_us.unwrap_or(0)));
         }
-        self.clock_position()
+        Some(self.cursor_us)
     }
 
     fn clock_position(&self) -> Option<u64> {
-        let pos = self.pos_us as u64;
-        if self.pos_us.is_finite() {
-            return Some(pos);
-        }
-        match self.stream.duration_us() {
-            Some(d) => Some(pos.min(d)),
-            None => Some(pos),
-        }
+        Some(self.cursor_us)
     }
 
     fn poll_fr(&mut self, _now_us: u64, out: &mut Vec<crate::trace::FrRow>) {
         // The playhead is the same one the CAN loop paced against, so
         // FR rows stream in log order interleaved with the CAN frames.
-        let target = self.target();
-        self.stream.poll_fr_rows(target, out);
+        let permission = self.permission();
+        self.stream.poll_fr_rows(permission, out);
         if let Some(row) = out.last() {
             self.delivered_us = Some(row.t_us);
         }
     }
 
     fn poll_eth(&mut self, _now_us: u64, out: &mut Vec<crate::eth::EthFrame>) {
-        let target = self.target();
-        self.stream.poll_eth_frames(target, out);
+        let permission = self.permission();
+        self.stream.poll_eth_frames(permission, out);
         if let Some(frame) = out.last() {
             self.delivered_us = Some(frame.t_us);
         }
@@ -222,8 +265,14 @@ impl FrameSource for ReplaySource {
             return None;
         }
         let next_log = self.next_t?;
+        if self.fast {
+            // Fast has no wall pacing; keep reading in budgeted batches
+            // while events remain inside the hard target.
+            let permission = self.limit.unwrap_or(u64::MAX);
+            return (next_log <= permission).then_some(now_us);
+        }
         // Log time accrues at `speed` wall microseconds per log microsecond:
-        // the wall wait for the next frame is the remaining log span, scaled.
+        // the wall wait for the next event is the remaining log span, scaled.
         let remaining = ((next_log as f64 - self.pos_us).max(0.0)) / self.speed;
         Some(self.last.unwrap_or(now_us) + remaining as u64)
     }
@@ -311,6 +360,91 @@ mod tests {
         assert_eq!(out[0].t_us, 200_000);
     }
 
+    /// Strict data priority: when a step stops on the frame budget, the
+    /// pacing clock is rebased on delivered data instead of carrying the
+    /// wall-time lead into the next step.
+    #[test]
+    fn strict_data_priority_rebases_after_a_budget_cut() {
+        let frames: Vec<CanFrame> = (0..(MAX_POLL_FRAMES as u64 + 100))
+            .map(|i| frame(i * 1_000))
+            .collect();
+        let mut src = ReplaySource::from_frames(frames);
+        let mut out = Vec::new();
+        src.poll(1_000_000, &mut out); // anchors the clock, delivers t=0
+        out.clear();
+        src.poll(11_000_000, &mut out); // 10 s of log, but only 8192 frames
+        assert_eq!(out.len(), MAX_POLL_FRAMES, "one step is budgeted");
+        assert_eq!(src.next_t, Some(8_193_000), "the next frame is still due");
+        src.end_step(11_000_000);
+        assert_eq!(
+            src.position(),
+            Some(8_192_000),
+            "the cursor rebased on the last delivered frame"
+        );
+
+        out.clear();
+        src.poll(11_005_000, &mut out);
+        src.end_step(11_005_000);
+        assert_eq!(
+            out.first().map(|f| f.t_us),
+            Some(8_193_000),
+            "the next step continues at the pending frame, not from the wall lead"
+        );
+        assert_eq!(src.position(), Some(8_197_000));
+    }
+
+    /// Silence is not backlog: the cursor may cross it, and no data-priority
+    /// rebase happens until a due event is actually left behind.
+    #[test]
+    fn silence_advances_the_cursor_without_a_rebase() {
+        let mut src = ReplaySource::from_frames(vec![frame(200_000)]);
+        let mut out = Vec::new();
+        src.poll(1_000_000, &mut out);
+        src.end_step(1_000_000);
+        assert!(out.is_empty());
+        assert_eq!(src.position(), Some(0));
+
+        src.poll(1_100_000, &mut out);
+        src.end_step(1_100_000);
+        assert_eq!(
+            src.position(),
+            Some(100_000),
+            "the cursor crosses the silent gap"
+        );
+
+        src.poll(1_300_000, &mut out);
+        src.end_step(1_300_000);
+        assert_eq!(out.len(), 1);
+        assert_eq!(src.delivered_us, Some(200_000));
+    }
+
+    /// A Fast play-for may stop in a silent stretch. The cursor must park on
+    /// the requested endpoint, not snap back to the last delivered event when
+    /// the pause clears the poll limit.
+    #[test]
+    fn fast_play_for_parks_on_a_silent_target() {
+        let mut src = ReplaySource::from_frames(vec![frame(253_000_000)]);
+        src.set_speed(f64::INFINITY);
+        src.set_poll_limit(Some(10_000_000));
+        let mut out = Vec::new();
+        src.poll(1_000_000, &mut out);
+        src.end_step(1_000_000);
+        assert!(out.is_empty(), "the first event sits past the target");
+        assert_eq!(
+            src.position(),
+            Some(10_000_000),
+            "the cursor parks on the target"
+        );
+        assert!(src.poll_limit_reached(10_000_000));
+
+        src.set_poll_limit(None);
+        assert_eq!(
+            src.position(),
+            Some(10_000_000),
+            "clearing the limit keeps the reached cursor"
+        );
+    }
+
     #[test]
     fn exposes_position_and_duration() {
         let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
@@ -320,8 +454,8 @@ mod tests {
         src.poll(1_050_000, &mut Vec::new());
         assert_eq!(
             src.position(),
-            Some(0),
-            "position follows the last delivered frame, not the free clock"
+            Some(50_000),
+            "the cursor advances through silence; no frame was due yet"
         );
     }
 

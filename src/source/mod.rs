@@ -60,6 +60,12 @@ pub trait FrameStream: Send {
 pub trait FrameSource: Send {
     fn poll(&mut self, now_us: u64, out: &mut Vec<CanFrame>);
 
+    /// Called once after the CAN, FlexRay and Ethernet polls of a step, before
+    /// the replay stop check. A replay source uses it to rebase its pacing
+    /// clock on delivered data when the per-step budget cut the window short;
+    /// other sources have no clock to settle.
+    fn end_step(&mut self, _now_us: u64) {}
+
     fn is_done(&self) -> bool {
         false
     }

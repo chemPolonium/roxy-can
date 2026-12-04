@@ -465,6 +465,11 @@ impl BusCore {
         self.source.poll_fr(now_us, &mut fr_replay);
         let mut eth_replay: Vec<crate::eth::EthFrame> = Vec::new();
         self.source.poll_eth(now_us, &mut eth_replay);
+        // Strict data priority is settled once per step, after every event
+        // kind has had its poll: if the budget stopped the read with due
+        // events still inside the permission window, the source rebases its
+        // pacing clock on delivered data before the stop check runs.
+        self.source.end_step(now_us);
         // 日志的每条帧只带一个通道**编号**，那是录它的那个人工程里的编号，
         // 文件里没有总线名可对照。所以在进环之前换成本工程的第几路，让解码、
         // 负载、Trace、聚合看见的都是自己这几条路；对不上任何一路的不回放
