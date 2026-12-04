@@ -606,21 +606,37 @@ export function SignalChart({
     }
     let cancelled = false;
     let timer: number | undefined;
+    let inFlight = false;
+    let controller: AbortController | null = null;
     const load = async () => {
+      if (inFlight) return;
       const { keys, keysSig, from, to } = rangeRef.current;
       if (keys.length === 0 || to <= from) {
         setRange(null);
         return;
       }
+      inFlight = true;
+      const current = new AbortController();
+      controller = current;
       const id = rangeRequest.current + 1;
       rangeRequest.current = id;
       try {
-        const byKey = await fetchSignalRange(keys, from, to, RANGE_POINTS);
+        const byKey = await fetchSignalRange(
+          keys,
+          from,
+          to,
+          RANGE_POINTS,
+          current.signal,
+        );
         if (!cancelled && rangeRequest.current === id) {
           setRange({ keys: keysSig, from, to, byKey });
         }
       } catch {
-        if (!cancelled && rangeRequest.current === id) setRange(null);
+        if (!current.signal.aborted && !cancelled && rangeRequest.current === id) {
+          setRange(null);
+        }
+      } finally {
+        inFlight = false;
       }
     };
     void load();
@@ -631,6 +647,7 @@ export function SignalChart({
     }
     return () => {
       cancelled = true;
+      controller?.abort();
       if (timer !== undefined) window.clearInterval(timer);
     };
   }, [keysSig, view.windowS, view.endS, rangeWanted]);
@@ -643,6 +660,10 @@ export function SignalChart({
       return liveSeries;
     }
     if (range.from > wantFrom + 1e-6 || range.to < wantFrom) return liveSeries;
+    const anyPoints = liveSeries.some(
+      (signal) => (range.byKey[signal.key]?.length ?? 0) > 0,
+    );
+    if (!anyPoints) return liveSeries;
     return liveSeries.map((signal) => {
       const points = range.byKey[signal.key];
       if (!points) return signal;
@@ -659,8 +680,7 @@ export function SignalChart({
       return { ...signal, points: tail.length ? [...points, ...tail] : points };
     });
   }, [liveSeries, range, keysSig, view.endS, wantFrom, wantEnd]);
-  const timeBounds =
-    series.length > 0 ? bounds(series) : (readRange ?? bounds(series));
+  const timeBounds = liveBounds;
   const liveEnd = view.endS ?? timeBounds.last;
 
   /// Hands the page header a one-click "save this view as a PNG". The

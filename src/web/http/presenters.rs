@@ -1797,10 +1797,11 @@ async fn signal_range_handler(
         return Err(StatusCode::BAD_REQUEST);
     }
     let max_points = (query.max as usize).clamp(1, 100_000);
+    let keys = query.keys.into_iter().take(64).collect();
     let (reply, wait) = std::sync::mpsc::channel();
     api.ranges
         .send(RangeRequest {
-            keys: query.keys,
+            keys,
             from_us,
             to_us,
             max_points,
