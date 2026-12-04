@@ -224,6 +224,7 @@ impl BusCore {
         &mut self,
         path: &str,
         speed: f64,
+        fast: bool,
         generators: bool,
         status: &mut String,
     ) {
@@ -267,7 +268,7 @@ impl BusCore {
             recorder.recording = false;
         }
         let mut source = crate::source::replay::ReplaySource::new(stream);
-        source.set_speed(speed);
+        source.set_speed(speed, fast);
         self.source = Box::new(source);
         self.mode = Mode::Replay;
         self.run_mode = Mode::Replay;
@@ -279,6 +280,10 @@ impl BusCore {
         } else {
             format!(" [{info}]")
         };
-        *status = format!("replaying{tag} at {speed}x");
+        *status = if fast {
+            format!("replaying{tag} at Fast")
+        } else {
+            format!("replaying{tag} at {speed}x")
+        };
     }
 }

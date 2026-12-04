@@ -148,7 +148,6 @@ impl BusCore {
                 self.replay_stop_at = None;
                 self.source.set_poll_limit(None);
             }
-            BusCommand::ReplayStep { delta_us } => self.replay_step(delta_us, status),
             BusCommand::ReplayPlayTo { target_us } => self.replay_play_to(target_us, status),
             BusCommand::ReplayPlayFor { duration_us } => self.replay_play_for(duration_us, status),
             BusCommand::ToggleRecord => self.toggle_record(status),
@@ -702,7 +701,7 @@ impl BusCore {
                     .collect();
                 self.nodes_dirty = true;
             }
-            BusCommand::SetReplaySpeed(speed) => self.source.set_speed(speed),
+            BusCommand::SetReplaySpeed { speed, fast } => self.source.set_speed(speed, fast),
             BusCommand::SetFrDbs { dbs, sources } => {
                 self.fr_dbs = dbs;
                 self.fr_sources = sources;
@@ -927,8 +926,9 @@ impl BusCore {
             BusCommand::StartReplay {
                 path,
                 speed,
+                fast,
                 generators,
-            } => self.start_replay(&path, speed, generators, status),
+            } => self.start_replay(&path, speed, fast, generators, status),
             BusCommand::AnalyzeReplay { path } => self.prepare_replay(&path, status),
             BusCommand::SetReplayGenerators { on } => self.set_replay_generators(on, status),
             BusCommand::SetReplayMap(map) => {

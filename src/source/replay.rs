@@ -32,7 +32,7 @@ pub struct ReplaySource {
     done: bool,
     /// The log time of the next undelivered event, cached so the event
     /// loop's `next_deadline` can read it without `&mut` access to the
-    /// stream. Refreshed everywhere the playhead moves.
+    /// stream. Refreshed everywhere the pacing advances.
     next_t: Option<u64>,
     /// Play-to / Play-for target: events past this log time are held back.
     limit: Option<u64>,
@@ -172,11 +172,9 @@ impl FrameSource for ReplaySource {
         }
     }
 
-    fn set_speed(&mut self, s: f64) {
-        // The web client cannot put infinity in JSON, so its "fastest" entry
-        // arrives as a huge finite multiplier. Fast is a mode: it must not
-        // enter the clock arithmetic, or target/position checks lose meaning.
-        let fast = !s.is_finite() || s >= 1e8;
+    fn set_speed(&mut self, s: f64, fast: bool) {
+        // Fast is a mode: it must not enter the clock arithmetic, or
+        // target/position checks lose meaning.
         if fast {
             self.fast = true;
             self.last = None;
@@ -190,22 +188,6 @@ impl FrameSource for ReplaySource {
         }
         self.fast = false;
         self.speed = s.max(0.01);
-    }
-
-    fn step_forward(&mut self, us: u64) {
-        if self.fast {
-            // A step is a finite-time command; leave Fast so the new
-            // position is meaningful.
-            self.fast = false;
-            self.pos_us = self.cursor_us as f64;
-        }
-        self.pos_us += us as f64;
-        self.cursor_us = self.pos_us as u64;
-        // The next poll must not add the wall time between the click and
-        // the poll: the step itself moved the playhead. `last = None`
-        // makes `poll` treat that call as a zero-delta lap.
-        self.last = None;
-        self.refresh_next();
     }
 
     fn set_poll_limit(&mut self, limit: Option<u64>) {
@@ -234,12 +216,8 @@ impl FrameSource for ReplaySource {
         Some(self.cursor_us)
     }
 
-    fn clock_position(&self) -> Option<u64> {
-        Some(self.cursor_us)
-    }
-
     fn poll_fr(&mut self, _now_us: u64, out: &mut Vec<crate::trace::FrRow>) {
-        // The playhead is the same one the CAN loop paced against, so
+        // The permission is the same one the CAN loop paced against, so
         // FR rows stream in log order interleaved with the CAN frames.
         let permission = self.permission();
         self.stream.poll_fr_rows(permission, out);
@@ -313,7 +291,7 @@ mod tests {
     #[test]
     fn speed_scales_the_virtual_clock() {
         let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
-        src.set_speed(2.0);
+        src.set_speed(2.0, false);
         let mut out = Vec::new();
         src.poll(1_000_000, &mut out);
         assert_eq!(out.len(), 1, "first frame at t=0");
@@ -326,7 +304,7 @@ mod tests {
             "2x speed emits the 100ms frame twice as early"
         );
         out.clear();
-        src.set_speed(0.5);
+        src.set_speed(0.5, false);
         src.poll(1_150_000, &mut out);
         // 100ms wall at 0.5x adds 50ms: pos=150ms, nothing new.
         assert!(out.is_empty(), "slowing down mid-replay is continuous");
@@ -342,14 +320,14 @@ mod tests {
             frame(200_000),
             frame(300_000),
         ]);
-        src.set_speed(f64::INFINITY);
+        src.set_speed(1.0, true);
         src.set_poll_limit(Some(100_000));
         let mut out = Vec::new();
         src.poll(1_000_000, &mut out);
         assert_eq!(out.len(), 2, "fast burst stops at the poll limit");
 
         src.set_poll_limit(None);
-        src.set_speed(2.0);
+        src.set_speed(2.0, false);
         out.clear();
         // The first finite poll only re-anchors the wall clock; the next one
         // advances 50 ms of wall time, which at 2x is the 100 ms still owed.
@@ -424,7 +402,7 @@ mod tests {
     #[test]
     fn fast_play_for_parks_on_a_silent_target() {
         let mut src = ReplaySource::from_frames(vec![frame(253_000_000)]);
-        src.set_speed(f64::INFINITY);
+        src.set_speed(1.0, true);
         src.set_poll_limit(Some(10_000_000));
         let mut out = Vec::new();
         src.poll(1_000_000, &mut out);
@@ -459,43 +437,23 @@ mod tests {
         );
     }
 
-    /// A forward step moves the log clock without waiting for wall time;
-    /// the next poll delivers exactly the frames the step covered.
-    #[test]
-    fn step_forward_emits_the_frames_the_step_covers() {
-        let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
-        src.step_forward(100_000);
-        let mut out = Vec::new();
-        src.poll(1_000_000, &mut out);
-        assert_eq!(out.len(), 2, "t=0 and t=100ms are due");
-        assert_eq!(src.position(), Some(100_000));
-
-        out.clear();
-        src.step_forward(100_000);
-        src.poll(1_000_000, &mut out);
-        assert_eq!(out.len(), 1, "the 200ms frame becomes due");
-        out.clear();
-        src.step_forward(100_000);
-        src.poll(1_000_000, &mut out);
-        assert!(out.is_empty(), "nothing past the log end");
-        assert!(src.is_done());
-    }
-
-    /// An as-fast-as-possible burst can move the playhead far past a
-    /// play-to target; the poll limit must hold the later frames back.
+    /// A wall-time lap may run far past a play-to target; the poll limit
+    /// must hold the later frames back.
     #[test]
     fn a_poll_limit_holds_frames_past_the_target() {
         let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
         src.set_poll_limit(Some(100_000));
-        src.step_forward(500_000);
         let mut out = Vec::new();
-        src.poll(0, &mut out);
-        assert_eq!(out.len(), 2, "0 and 100 ms only; 200 ms is held back");
+        src.poll(1_000_000, &mut out); // anchors the clock, delivers t=0
+        out.clear();
+        src.poll(11_000_000, &mut out); // 10 s lap, limit holds at 100 ms
+        assert_eq!(out.len(), 1, "100 ms only; 200 ms is held back");
+        assert_eq!(out[0].t_us, 100_000);
         assert!(!src.is_done());
 
         src.set_poll_limit(None);
         out.clear();
-        src.poll(0, &mut out);
+        src.poll(11_000_000, &mut out);
         assert_eq!(out.len(), 1, "releasing the limit delivers the rest");
         assert!(src.is_done());
     }
@@ -534,27 +492,17 @@ mod tests {
 
     #[test]
     fn as_fast_as_possible_reports_the_log_end() {
-        // Infinite speed parks the playhead at infinity to drain the whole log
-        // in one lap. position() must clamp to the last frame, not saturate to
-        // u64::MAX -- which sent the plot windows' "now" ~1.8e13 s past data.
+        // Fast is a mode: it drains in budgeted batches and parks the cursor
+        // on the log end instead of using an infinite clock.
         let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
-        src.set_speed(f64::INFINITY);
+        src.set_speed(1.0, true);
         let mut out = Vec::new();
         src.poll(1_000_000, &mut out);
         assert_eq!(out.len(), 3, "one lap drains the whole log");
         assert_eq!(
             src.position(),
             Some(200_000),
-            "position clamps to the log end, not u64::MAX"
-        );
-
-        let mut fast = ReplaySource::from_frames(vec![frame(0), frame(100_000), frame(200_000)]);
-        fast.set_speed(1e9);
-        fast.poll(1_000_000, &mut out);
-        assert_eq!(
-            fast.position(),
-            Some(200_000),
-            "the web's finite fastest sentinel reports the log end too"
+            "the cursor parks on the log end"
         );
     }
 
@@ -612,7 +560,7 @@ mod tests {
     #[test]
     fn next_deadline_scales_with_speed() {
         let mut src = ReplaySource::from_frames(vec![frame(0), frame(100_000)]);
-        src.set_speed(2.0);
+        src.set_speed(2.0, false);
         let mut out = Vec::new();
         src.poll(1_000_000, &mut out);
         // 100 ms of log time at 2x: half the wall wait.

@@ -74,19 +74,14 @@ pub trait FrameSource: Send {
     /// time spent paused so playback resumes where it stopped.
     fn shift_time(&mut self, _us: u64) {}
 
-    /// Playback speed multiplier (1.0 = real time); only sources with a
-    /// replay clock honor this.
-    fn set_speed(&mut self, _speed: f64) {}
+    /// Replay pacing: a finite multiplier (1.0 = real time), or Fast as a
+    /// separate mode that drains without a wall-paced horizon.
+    fn set_speed(&mut self, _speed: f64, _fast: bool) {}
 
-    /// Move a replay's playhead forward by `us` of log time. The next
-    /// `poll` delivers the frames that became due. Forward-only on
-    /// purpose: the observers and aggregates are rebuilt by the normal
-    /// step, not by a second seek path.
-    fn step_forward(&mut self, _us: u64) {}
-
-    /// Stop delivering frames past this absolute log time, even when the
-    /// playhead (an as-fast-as-possible burst) is already beyond it. Used
-    /// by Play-to so the target frame is the last one ingested.
+    /// Stop delivering frames past this absolute log time, even when a Fast
+    /// batch or a delayed wall-clock lap has already moved the pacing clock
+    /// beyond it. Used by Play-to so the target frame is the last one
+    /// ingested.
     fn set_poll_limit(&mut self, _limit: Option<u64>) {}
 
     /// True once every frame at or before `target` has been delivered, so a
@@ -94,18 +89,12 @@ pub trait FrameSource: Send {
     /// clock sits can answer this directly; a burst source whose clock jumps
     /// past the limit must check what it actually handed over.
     fn poll_limit_reached(&self, target: u64) -> bool {
-        self.clock_position().is_some_and(|pos| pos >= target)
+        self.position().is_some_and(|pos| pos >= target)
     }
 
     /// Current position on the source's clock, in microseconds.
     fn position(&self) -> Option<u64> {
         None
-    }
-
-    /// Internal timeline for forward-only targets. Display may follow the
-    /// last delivered frame, but Play-to must advance between sparse frames.
-    fn clock_position(&self) -> Option<u64> {
-        self.position()
     }
 
     /// Total length of the source's timeline, in microseconds.

@@ -140,28 +140,6 @@ impl BusCore {
         self.refresh_sub_histories();
     }
 
-    /// One immediate forward step on the replay clock. Runs a normal bus
-    /// step at the last wall-clock anchor, so trace, aggregates, spec and
-    /// observers all see the frames exactly as a played lap would.
-    pub(super) fn replay_step(&mut self, delta_us: u64, status: &mut String) {
-        if !matches!(self.mode, Mode::Replay) || !self.measuring {
-            *status = "start Replay before stepping".to_string();
-            return;
-        }
-        // A manual step abandons a pending timed play.
-        self.replay_stop_at = None;
-        self.source.set_poll_limit(None);
-        self.source.step_forward(delta_us);
-        let now = self.sim_prev_us;
-        self.step(
-            now,
-            self.last_stride_us,
-            self.last_tol_pct,
-            self.last_grace,
-            status,
-        );
-    }
-
     /// Arms a forward-only stop target and resumes the replay clock. The
     /// target is absolute log time; a value behind the playhead is refused
     /// rather than silently ignored.
@@ -170,7 +148,7 @@ impl BusCore {
             *status = "start Replay before setting a play target".to_string();
             return;
         }
-        let pos = self.source.clock_position().unwrap_or(0);
+        let pos = self.source.position().unwrap_or(0);
         if target_us <= pos {
             *status = format!(
                 "play target {:.3}s is behind the playhead {:.3}s (forward only)",
@@ -190,18 +168,14 @@ impl BusCore {
             *status = "start Replay before setting a play duration".to_string();
             return;
         }
-        // Anchor on the pacing clock so the requested span is real log time.
-        // Only Fast parks that clock at the file end; there the delivered
-        // frame is the honest starting point, otherwise the target would sit
-        // beyond the log and the pause would never be requested correctly.
-        let clock = self.source.clock_position().unwrap_or(0);
-        let duration = self.source.duration().unwrap_or(0);
-        let anchor = if duration > 0 && clock >= duration {
-            self.source.position().unwrap_or(clock)
-        } else {
-            clock
-        };
-        let target = anchor.saturating_add(duration_us);
+        // The cursor is the position actually reached: the pacing clock at
+        // finite speed, or the delivered/until cursor in Fast. Anchoring on
+        // it keeps the requested span on the log's own time base.
+        let target = self
+            .source
+            .position()
+            .unwrap_or(0)
+            .saturating_add(duration_us);
         self.replay_stop_at = Some(target);
         self.source.set_poll_limit(Some(target));
         self.trace_paused = false;

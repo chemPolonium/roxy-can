@@ -808,12 +808,11 @@ fn loading_log_does_not_start_replay() {
     std::fs::remove_file(&first).ok();
 }
 
-/// Replay navigation is forward-only and reuses the normal step: a step
-/// delivers the frames the step covers, play-to resumes and pauses at the
+/// Replay navigation is forward-only: play-to resumes and pauses at the
 /// target, and a target behind the playhead is refused instead of silently
 /// rewinding.
 #[test]
-fn replay_step_and_play_to_advance_forward() {
+fn replay_play_to_advances_forward() {
     use std::time::{Duration, Instant};
     let path = std::env::temp_dir().join(format!("roxy_replay_nav_{}.asc", std::process::id()));
     std::fs::write(
@@ -830,21 +829,9 @@ fn replay_step_and_play_to_advance_forward() {
     app.replay();
     app.update();
     assert!(app.measuring);
-    let before_step = app.snap.frame_counter;
 
     app.send(crate::bus::BusCommand::SetTracePaused(true));
     app.update();
-    app.send(crate::bus::BusCommand::ReplayStep { delta_us: 150_000 });
-    let stepped = app.replay_position().expect("a replay timeline").0;
-    assert!(
-        stepped >= 0.100,
-        "step delivered the 100 ms frame, position {stepped}s"
-    );
-    assert!(
-        app.snap.frame_counter > before_step,
-        "the 100 ms frame was delivered by the step"
-    );
-
     app.send(crate::bus::BusCommand::ReplayPlayTo { target_us: 200_000 });
     assert!(!app.snap.trace_paused, "play-to resumes the replay");
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -879,7 +866,7 @@ fn fast_replay_play_for_still_pauses_at_the_requested_duration() {
     app.update();
     app.send(crate::bus::BusCommand::SetTracePaused(true));
     app.update();
-    app.set_replay_speed(f64::INFINITY);
+    app.set_replay_fast(true);
     app.send(crate::bus::BusCommand::ReplayPlayFor {
         duration_us: 200_000,
     });
@@ -936,7 +923,7 @@ fn fast_play_for_covers_the_whole_requested_span() {
     app.update();
     app.send(crate::bus::BusCommand::SetTracePaused(true));
     app.update();
-    app.set_replay_speed(f64::INFINITY);
+    app.set_replay_fast(true);
     app.send(crate::bus::BusCommand::ReplayPlayFor {
         duration_us: 10_000_000,
     });

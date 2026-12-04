@@ -105,9 +105,6 @@ fn app_loop(
                     // resume turn the frozen interval into a false sample.
                     rate_window.clear();
                 }
-                WebCommand::ReplayStep { delta_us } => {
-                    app.send(BusCommand::ReplayStep { delta_us });
-                }
                 WebCommand::ReplayPlayTo { target_us } => {
                     app.send(BusCommand::ReplayPlayTo { target_us });
                 }
@@ -115,15 +112,15 @@ fn app_loop(
                     app.send(BusCommand::ReplayPlayFor { duration_us });
                 }
                 WebCommand::SetReplaySpeed { speed, fast } => {
-                    let speed = if fast {
-                        f64::INFINITY
-                    } else if speed.is_finite() && speed > 0.0 {
-                        speed
+                    if fast {
+                        app.set_replay_fast(true);
                     } else {
-                        1.0
-                    };
-                    app.replay_speed = speed;
-                    app.send(BusCommand::SetReplaySpeed(speed));
+                        app.set_replay_speed(if speed.is_finite() && speed > 0.0 {
+                            speed
+                        } else {
+                            1.0
+                        });
+                    }
                 }
                 WebCommand::SetReplayGenerators { on } => {
                     if app.snap.measuring && app.snap.run_mode == Mode::Replay {

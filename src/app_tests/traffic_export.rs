@@ -532,7 +532,7 @@ fn play_after_a_finished_run_restarts_from_the_top() {
     app.settle();
     // Run the log out the far end without touching Stop: the infinite speed
     // drains it in two laps.
-    app.set_replay_speed(f64::INFINITY);
+    app.set_replay_fast(true);
     app.replay();
     app.update();
     app.update();
@@ -573,7 +573,7 @@ fn stop_makes_the_next_play_restart_from_zero() {
     app.load_log(&path.to_string_lossy());
     // Park the playhead deep in the log, then Stop explicitly -- the gesture
     // that used to leave a resume-in-place option open.
-    app.set_replay_speed(f64::INFINITY);
+    app.set_replay_fast(true);
     app.replay();
     app.update();
     app.update();
@@ -601,7 +601,7 @@ fn the_plot_clock_follows_the_replay_playhead() {
         "the Graphics axis must ride the playhead, got {advanced}"
     );
     // A faster clock moves the axis with it rather than lagging on wall time.
-    app.set_replay_speed(f64::INFINITY);
+    app.set_replay_fast(true);
     app.update();
     let (pos, dur) = app.replay_position().unwrap();
     assert!(
@@ -1010,26 +1010,6 @@ fn replay_injection_lands_on_the_log_timeline() {
 }
 
 #[test]
-fn replay_speed_steps_along_the_ladder() {
-    let mut app = App::headless();
-    assert_eq!(app.replay_speed, 1.0);
-    app.step_replay_speed(1);
-    assert_eq!(app.replay_speed, 2.0, "one notch faster");
-    app.step_replay_speed(-1);
-    app.step_replay_speed(-1);
-    assert_eq!(app.replay_speed, 0.5, "two notches slower");
-    app.step_replay_speed(-1);
-    assert_eq!(app.replay_speed, 0.5, "clamped at the slow end");
-    app.step_replay_speed(99);
-    assert!(
-        app.replay_speed.is_infinite(),
-        "the fast end is as-fast-as-possible"
-    );
-    app.step_replay_speed(-1);
-    assert_eq!(app.replay_speed, 4.0, "one notch back from infinity");
-}
-
-#[test]
 fn starting_clears_the_previous_pause() {
     let mut app = App::headless();
     app.start_virtual();
@@ -1205,6 +1185,7 @@ fn a_command_status_rides_the_next_snapshot() {
     app.send(crate::bus::BusCommand::StartReplay {
         path: "no/such/log.asc".to_string(),
         speed: 1.0,
+        fast: false,
         generators: false,
     });
     assert!(

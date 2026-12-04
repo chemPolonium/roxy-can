@@ -32,11 +32,6 @@ pub(crate) const MAX_CACHED_ROWS: usize = 200_000;
 /// can never collide with a frame's own signals.
 pub const EMITTED_ID_BASE: u32 = 0x8000_0000;
 
-/// The replay speed ladder. The last entry is "as fast as possible":
-/// infinity makes the replay clock jump to the end immediately while the
-/// UI keeps stepping between polls, so every observer updates in chunks.
-#[cfg(test)]
-pub const REPLAY_SPEEDS: [f64; 5] = [0.5, 1.0, 2.0, 4.0, f64::INFINITY];
 /// Cycle a new generator entry gets when its DBC declares none. A declared
 /// value always wins; this is only the invention we fall back to.
 pub(crate) const DEFAULT_TX_CYCLE_US: u64 = 100_000;
@@ -235,6 +230,9 @@ pub struct App {
     /// compared against the live config to decide if anything changed.
     pub(crate) baseline: String,
     pub replay_speed: f64,
+    /// Fast is a replay mode, not a speed; `replay_speed` keeps the last
+    /// finite choice so leaving Fast can restore it.
+    pub replay_fast: bool,
     /// Replay plays only the log unless this is explicitly enabled.
     pub replay_generators: bool,
     /// Which Write categories the text export carries.
@@ -451,6 +449,7 @@ impl App {
             last_pnp_poll: Instant::now(),
             baseline: String::new(),
             replay_speed: 1.0,
+            replay_fast: false,
             replay_generators: false,
             write_filter: [true; 4],
             spec_tol_pct: TOLERANCE_PERCENT,
@@ -1097,6 +1096,7 @@ impl App {
         self.send(crate::bus::BusCommand::StartReplay {
             path,
             speed: self.replay_speed,
+            fast: self.replay_fast,
             generators: self.replay_generators,
         });
     }
@@ -1107,19 +1107,18 @@ impl App {
     /// rate belongs to the bus's source.
     pub fn set_replay_speed(&mut self, speed: f64) {
         self.replay_speed = speed;
-        self.send(crate::bus::BusCommand::SetReplaySpeed(speed));
+        self.replay_fast = false;
+        self.send(crate::bus::BusCommand::SetReplaySpeed { speed, fast: false });
     }
 
-    /// Moves one notch along REPLAY_SPEEDS; negative slows down, positive
-    /// speeds up, the ends clamp.
-    #[cfg(test)]
-    pub fn step_replay_speed(&mut self, delta: i32) {
-        let idx = REPLAY_SPEEDS
-            .iter()
-            .position(|s| *s == self.replay_speed || (*s - self.replay_speed).abs() < 1e-9)
-            .unwrap_or(1);
-        let next = (idx as i32 + delta).clamp(0, REPLAY_SPEEDS.len() as i32 - 1) as usize;
-        self.set_replay_speed(REPLAY_SPEEDS[next]);
+    /// Switches the running replay (and the next one) between finite pacing
+    /// and Fast. The finite speed choice is kept for leaving Fast.
+    pub fn set_replay_fast(&mut self, fast: bool) {
+        self.replay_fast = fast;
+        self.send(crate::bus::BusCommand::SetReplaySpeed {
+            speed: self.replay_speed,
+            fast,
+        });
     }
 
     /// Play/pause as a single action, shared by the toolbar button, Space and

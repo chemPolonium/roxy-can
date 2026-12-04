@@ -2214,12 +2214,8 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         },
         replay_pos_us: snap.replay.map(|(pos, _)| pos),
         replay_total_us: snap.replay.map(|(_, total)| total),
-        replay_speed: if app.replay_speed.is_finite() {
-            app.replay_speed
-        } else {
-            1.0
-        },
-        replay_fast: !app.replay_speed.is_finite(),
+        replay_speed: app.replay_speed,
+        replay_fast: app.replay_fast,
         replay_generators: app.replay_generators,
         replay_analysis: snap.replay_analysis.as_ref().map(|analysis| WebReplayAnalysis {
             path: analysis.path.clone(),

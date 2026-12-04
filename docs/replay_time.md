@@ -148,7 +148,6 @@ Fast 是模式，不是无穷大：
 - Fast：Play for 覆盖完整窗口，不因帧数上限提前停；
 - Fast + until：静默窗口在 until 停，位置显示 until；
 - Play for / Play to：窗口读完才停，不按时钟数字猜；
-- Step：精确放行指定日志时间；
 - EOF：停在末尾，不空转；
 - FR/ETH：与 CAN 共用 permission；
 - 发生器/触发器：不能在日志被挡住时自行前进。
@@ -157,7 +156,7 @@ Fast 是模式，不是无穷大：
 
 - `ReplaySource`：持有锚点、speed、fast、until、cursor；
 - `ReplaySource::end_step`：严格数据优先回拉；
-- `position()` / `clock_position()`：返回 cursor；
+- `position()`：返回 cursor；
 - `BusCore::step`：轮询 CAN/FR/ETH 后调用 `end_step`，再做停止判断；
 - 停止判断使用“窗口是否读完”，不使用时钟大小；
 - Web 状态直接发布 cursor，不做二次换算。

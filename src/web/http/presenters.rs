@@ -1057,9 +1057,6 @@ enum WebCommand {
     Pause {
         on: bool,
     },
-    ReplayStep {
-        delta_us: u64,
-    },
     ReplayPlayTo {
         target_us: u64,
     },

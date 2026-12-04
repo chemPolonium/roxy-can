@@ -679,11 +679,11 @@ pub struct ProjectSettings {
     /// cap). Absent fields load at the defaults the constants carried.
     #[serde(default)]
     pub limits: LimitsCfg,
-    /// 回放倍速。`∞`（as-fast-as-possible）在 JSON 里写不出一个数，所以那一档
-    /// 记在 `replay_fastest` 上，这个数只在有限倍速时有意义。
+    /// 回放倍速。Fast 是独立模式，记在 `replay_fastest`；这个数只记最后一次
+    /// 有限倍速，离开 Fast 时恢复它。
     #[serde(default = "one_default")]
     pub replay_speed: f64,
-    /// 上一档的"是不是 ∞"。缺省 false。
+    /// Fast 模式。缺省 false。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay_fastest: bool,
     /// Allow generator injection while replaying. Missing means false: a
@@ -1009,13 +1009,9 @@ impl Default for ProjectSettings {
 impl ProjectSettings {
     pub fn from_app(app: &App, base: Option<&Path>) -> Self {
         ProjectSettings {
-            // ∞ 存不成数，所以那一档走 `replay_fastest`，数本身留一个中性值。
-            replay_fastest: !app.replay_speed.is_finite(),
-            replay_speed: if app.replay_speed.is_finite() {
-                app.replay_speed
-            } else {
-                1.0
-            },
+            // Fast 是模式，单独存；数只记最后一次有限倍速。
+            replay_fastest: app.replay_fast,
+            replay_speed: app.replay_speed,
             replay_generators: app.replay_generators,
             text_rate_hz: app.text_rate_hz,
             trace_limit: app.trace_limit,
@@ -1652,11 +1648,8 @@ impl ProjectSettings {
         });
         app.spec_tol_pct = self.spec.tolerance_percent;
         app.spec_grace = self.spec.grace_cycles.max(1);
-        app.replay_speed = if self.replay_fastest {
-            f64::INFINITY
-        } else {
-            self.replay_speed.clamp(0.01, 100.0)
-        };
+        app.replay_speed = self.replay_speed.clamp(0.01, 100.0);
+        app.replay_fast = self.replay_fastest;
         app.replay_generators = self.replay_generators;
         app.set_window_counters(self.counters);
         app.recent_dbc = self.recent_dbc;
@@ -2647,9 +2640,10 @@ mod tests {
     #[test]
     fn as_fast_as_possible_survives_a_project_round_trip() {
         let mut app = App::headless();
-        app.replay_speed = f64::INFINITY;
+        app.replay_speed = 2.0;
+        app.replay_fast = true;
         let cfg = ProjectV2::from_app(&app, None);
-        assert!(cfg.settings.replay_fastest, "∞ 记在开关上，不记在数上");
+        assert!(cfg.settings.replay_fastest, "Fast 单独记在开关上");
         let json = serde_json::to_string(&cfg).unwrap();
         assert!(json.contains("\"replayFastest\":true"));
 
@@ -2657,18 +2651,21 @@ mod tests {
         serde_json::from_str::<ProjectV2>(&json)
             .expect("a project carrying the flag loads")
             .apply(&mut restored);
-        assert_eq!(restored.replay_speed, f64::INFINITY);
+        assert!(restored.replay_fast);
+        assert_eq!(restored.replay_speed, 2.0, "离开 Fast 仍回到上次有限倍速");
 
         // 正常倍速不受牵连，也不该多出这一项。
         let mut finite = App::headless();
         finite.replay_speed = 4.0;
+        finite.replay_fast = false;
         let json = serde_json::to_string(&ProjectV2::from_app(&finite, None)).unwrap();
-        assert!(!json.contains("replayFastest"), "没到 ∞ 就不写这一项");
+        assert!(!json.contains("replayFastest"), "没开 Fast 就不写这一项");
         let mut back = App::headless();
         serde_json::from_str::<ProjectV2>(&json)
             .unwrap()
             .apply(&mut back);
         assert_eq!(back.replay_speed, 4.0);
+        assert!(!back.replay_fast);
     }
 }
 

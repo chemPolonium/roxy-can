@@ -143,11 +143,6 @@ pub enum BusCommand {
     /// Freeze or unfreeze the trace views; frozen arrivals stamp at the
     /// freeze instant.
     SetTracePaused(bool),
-    /// Advance a replay by this much log time in one immediate step.
-    /// Forward only; the observers see the frames through the normal step.
-    ReplayStep {
-        delta_us: u64,
-    },
     /// Play forward until the playhead reaches this absolute log time,
     /// then pause. A target behind the playhead is refused.
     ReplayPlayTo {
@@ -250,9 +245,13 @@ pub enum BusCommand {
         node: String,
         role: crate::app::NodeRole,
     },
-    /// Replay-speed multiplier applied to the log source. (The remembered
-    /// choice for the next run and the combo's display stay frontend.)
-    SetReplaySpeed(f64),
+    /// Replay pacing: a finite multiplier, or Fast as its own mode. (The
+    /// remembered choice for the next run and the combo's display stay
+    /// frontend.)
+    SetReplaySpeed {
+        speed: f64,
+        fast: bool,
+    },
     /// Replaces the FlexRay descriptions the core decodes arriving frames
     /// against, one per bus, with the source file each came from. The whole
     /// map moves at once so the core's view can never hold a bus the frontend
@@ -426,6 +425,7 @@ pub enum BusCommand {
     StartReplay {
         path: String,
         speed: f64,
+        fast: bool,
         generators: bool,
     },
     /// Analyze a selected recording: duration, frame count, channels and the
