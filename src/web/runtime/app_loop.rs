@@ -66,9 +66,10 @@ fn app_loop(
     if let Ok(mut store) = signals.lock() {
         seed_chart_selection(&mut app, &mut store);
     }
-    // The web plot is independent of observer zoom. Ask the core for the
-    // 5 ms stress stride directly instead of mutating project config.
-    app.plot_stride_us = Some(5_000);
+    // Let the core choose the history stride from the open Graphic windows.
+    // A fixed 5 ms stride filled the sample cap in one minute; the window can
+    // now use the full hour.
+    app.plot_stride_us = None;
     let mut catalog_sig = String::new();
     refresh_catalog(&app, &catalog, &mut catalog_sig);
     let mut series: VecDeque<WebSeriesPoint> = VecDeque::with_capacity(SERIES_POINTS);

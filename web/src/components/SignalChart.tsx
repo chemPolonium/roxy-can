@@ -6,6 +6,7 @@ import {
   type ChartYMode,
   type YMemory,
 } from "../chartScale";
+import { MAX_CHART_WINDOW_S } from "../chartWindow";
 import { palette, type Theme } from "../theme";
 import { triggerDownload } from "../download";
 import { ContextMenu } from "./ContextMenu";
@@ -1454,7 +1455,7 @@ export function SignalChart({
           const nextWindow = clamp(
             view.windowS * Math.exp(event.deltaY * 0.0015),
             1,
-            120,
+            MAX_CHART_WINDOW_S,
           );
           const end = liveEnd;
           const at = end - view.windowS + frac * view.windowS;

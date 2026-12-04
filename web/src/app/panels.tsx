@@ -48,6 +48,7 @@ import {
 } from "../components/SignalChart";
 import { SpecPanel } from "../components/SpecPanel";
 import { SomeIpPanel } from "../components/SomeIpPanel";
+import { chartSpanS } from "../chartWindow";
 import type { ChartYMode } from "../chartScale";
 import { StatePanel } from "../components/StatePanel";
 import { StatsTable } from "../components/StatsTable";
@@ -989,6 +990,31 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                 onClick={() => setSignalOverlay((value) => !value)}
               >
                 <UiIcon name="layers" />
+              </button>
+              <button
+                type="button"
+                class="mini icon-btn"
+                disabled={chartLanes.length === 0 && readLanes.length === 0}
+                title="Fit the window to the longest plotted time span"
+                aria-label="Fit chart window"
+                onClick={() => {
+                  const span = chartSpanS([
+                    ...chartLanes,
+                    ...readLanes,
+                    ...cursorLanes,
+                  ]);
+                  const runSpan = state
+                    ? (state.runMode === "Replay"
+                        ? (state.replayTotalUs ?? 0)
+                        : state.simTimeUs) / 1e6
+                    : 0;
+                  updateGraphicView(window, {
+                    windowS: Math.max(1, span ?? runSpan),
+                    endS: null,
+                  });
+                }}
+              >
+                <UiIcon name="fit" />
               </button>
               <button
                 type="button"

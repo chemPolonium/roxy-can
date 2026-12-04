@@ -62,7 +62,7 @@ describe("graphic instances in a saved view", () => {
       },
     } as unknown as Parameters<typeof normalizeView>[0]);
     expect(view.graphicViews).toEqual({
-      2: { windowS: 120, endS: 12.5 },
+      2: { windowS: 500, endS: 12.5 },
       3: { windowS: 30, endS: null },
     });
     expect(view.graphicCursors).toEqual({

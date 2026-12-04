@@ -2,6 +2,7 @@
 //! storage access, small formatters and the UI-FPS hook.
 
 import { useEffect, useState } from "preact/hooks";
+import { MAX_CHART_WINDOW_S } from "../chartWindow";
 import type { MeasurementFilter, SignalSeries } from "../types";
 import { normalizeFilter } from "../filterTree";
 import type {
@@ -28,7 +29,8 @@ export type DockDrag = "x" | "y" | null;
 export const LAYOUT_KEY = "roxy-can-web.layout";
 export const VIEW_KEY = "roxy-can-web.view";
 export const TRACE_CAP = 50_000;
-export const SIGNAL_CAP = 12_000;
+/// One hour at the 50 ms history stride; the chart's fullest window.
+export const SIGNAL_CAP = 72_000;
 
 /// App-wide shortcuts stay out of typing fields and overlays. The script
 /// editor and dialogs then own their own keymaps (F9 breakpoint, Ctrl+S file).
@@ -148,7 +150,7 @@ export function normalizeView(
     chartTab: raw.chartTab,
     layout: raw.layout ?? legacyLayout,
   });
-  const windowS = clamp(Number(raw.signalView?.windowS) || 30, 1, 120);
+  const windowS = clamp(Number(raw.signalView?.windowS) || 30, 1, MAX_CHART_WINDOW_S);
   const rawEnd = raw.signalView?.endS;
   const endS =
     typeof rawEnd === "number" && Number.isFinite(rawEnd) ? rawEnd : null;
@@ -354,7 +356,7 @@ export function normalizeView(
         value && typeof value === "object"
           ? (value as Record<string, unknown>)
           : {};
-      const windowS = clamp(Number(source.windowS) || 30, 1, 120);
+      const windowS = clamp(Number(source.windowS) || 30, 1, MAX_CHART_WINDOW_S);
       const rawEnd = source.endS;
       const endS =
         typeof rawEnd === "number" && Number.isFinite(rawEnd) ? rawEnd : null;

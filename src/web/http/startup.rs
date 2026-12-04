@@ -61,9 +61,10 @@ const SERIES_POINTS: usize = 120;
 /// Rows the web frontend keeps. This matches the source ring's 50k limit
 /// and CANoe's ~100k default order of magnitude.
 const TRACE_LOG_CAP: usize = 50_000;
-/// Samples kept per plotted signal. At the 5 ms stress stride this is a
-/// one-minute window; the renderer decimates to pixels.
-const SIGNAL_CAP: usize = 12_000;
+/// Samples kept per plotted signal. Signal history is retained for an hour
+/// and sampled at up to 50 ms once the window is wide, so this covers the
+/// full retention span; the renderer decimates to pixels.
+const SIGNAL_CAP: usize = 72_000;
 /// Sample generator period; `ROXY_WEB_CYCLE_US` can shorten it for stress runs.
 const SAMPLE_CYCLE_US: u64 = 50_000;
 /// Browser uploads are buffered in memory before landing in the temp folder.
