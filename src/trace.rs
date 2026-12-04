@@ -276,7 +276,8 @@ const RECORD_LEN: usize = 8 + 1 + 4 + 1 + 1 + 1 + 4 + 64;
 /// limit is exceeded -- and everything trimmed lands in the spill
 /// archive instead of vanishing. Head trims are accounted either way:
 /// the dropped count and the first trimmed frame's timestamp surface in
-/// the Trace window.
+/// the Trace window. The limit is soft by at most one trim batch so a
+/// full ring trims chunks in bulk instead of one frame per arrival.
 #[derive(Debug, Default)]
 pub struct TraceRing {
     chunks: Vec<Arc<Vec<CanFrame>>>,
@@ -307,6 +308,15 @@ impl TraceRing {
     /// chunks first, then the head chunk trimmed in place (COW, so a
     /// published view keeps reading the chunk it holds).
     pub fn enforce_limit(&mut self, limit: usize) {
+        // Trimming one frame per arrival makes both the head-chunk drain and
+        // the spill append O(chunk) or one syscall per frame once the ring is
+        // full. Let the ring overshoot by at most one small batch, then trim
+        // back to exactly the limit: the archive gets one multi-frame write
+        // instead of millions of tiny ones.
+        let batch = (limit / 8).clamp(1, 64);
+        if self.total <= limit.saturating_add(batch) {
+            return;
+        }
         let mut overflow = self.total.saturating_sub(limit);
         while overflow > 0 {
             let Some(head_len) = self.chunks.first().map(|c| c.len()) else {
@@ -473,8 +483,8 @@ impl SpillFile {
         })
     }
 
-    /// Appends frames as fixed-stride records, one buffered write per
-    /// call. A failed write keeps the frames counted as dropped but ends
+    /// Appends frames as fixed-stride records, one buffered write per trim
+    /// batch. A failed write keeps the frames counted as dropped but ends
     /// the archive's growth -- partial records never reach the file.
     fn append(&mut self, frames: &[CanFrame]) {
         use std::io::Write;

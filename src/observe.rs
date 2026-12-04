@@ -118,6 +118,17 @@ impl SampleCache {
         if batch.is_empty() {
             return Vec::new();
         }
+        // The common live/replay case is one point that arrives inside the
+        // stride. Reject it before the overlap path: flattening the whole
+        // cache to discover that a single point cannot be inserted made a
+        // long replay quadratic in its own history.
+        if batch.len() == 1
+            && let Some(last) = self.last_t()
+            && batch[0].0 > last
+            && batch[0].0 < last.saturating_add(gap)
+        {
+            return Vec::new();
+        }
         // Fast path: the batch starts beyond everything held, so nothing can
         // collide except its own first element. This is the live sampling
         // path -- append-only, no existing point is touched.

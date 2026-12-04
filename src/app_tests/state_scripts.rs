@@ -2439,15 +2439,18 @@ fn the_trace_ring_wraps_and_keeps_the_newest_limit_frames() {
         .map(|i| frame_at(i * 1_000, 0x100, 2, Direction::Rx))
         .collect();
     receive(&mut app, total * 1_000, frames);
-    assert_eq!(
-        app.trace.len(),
-        crate::app::TRACE_LIMIT,
-        "the ring is capped"
+    // The ring trims in small batches after the limit, so it may sit up to
+    // one batch above the configured cap but never more.
+    assert!(
+        app.trace.len() >= crate::app::TRACE_LIMIT && app.trace.len() <= crate::app::TRACE_LIMIT + 64,
+        "the ring stays within one trim batch of the cap, got {}",
+        app.trace.len()
     );
+    let dropped = total - app.trace.len() as u64;
     assert_eq!(
         app.trace.iter().next().unwrap().t_us,
-        extra * 1_000,
-        "the frames beyond the cap are dropped from the front"
+        dropped * 1_000,
+        "the frames beyond the retained window are dropped from the front"
     );
     assert_eq!(app.trace.back().unwrap().t_us, (total - 1) * 1_000);
     // Chunked storage must not break reverse iteration of the view.

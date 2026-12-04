@@ -111,8 +111,70 @@ impl BusCore {
     /// Model-side signal values for a CAN frame, in the shape the tables
     /// consume. `None` means the channel has no model or the model does not
     /// know the frame.
-    pub(crate) fn model_can_values(&self, f: &CanFrame) -> Option<Vec<crate::dbc::DecodedSignal>> {
-        self.model_can_decoded(f, true)
+    /// Decode only the signals this run subscribes to. The old path decoded
+    /// every signal in the frame and then built a key per signal just to
+    /// filter; a 200 MB replay with one or two watched signals spent most of
+    /// its time on signals nobody asked for.
+    pub(crate) fn model_can_subscribed(
+        &self,
+        f: &CanFrame,
+    ) -> Option<Vec<(SigKey, crate::dbc::DecodedSignal)>> {
+        let comm = self
+            .model_comms
+            .get(f.channel as usize)
+            .and_then(|entry| entry.as_ref())?;
+        let plans = self
+            .model_plans
+            .get(f.channel as usize)
+            .and_then(|entry| entry.as_ref())?;
+        let cluster = *self.can_cluster_ids.get(f.channel as usize)?;
+        let frame = comm.frames_in_cluster(cluster).find(|frame| {
+            matches!(
+                frame.address,
+                crate::model::FrameAddress::Can {
+                    id,
+                    extended,
+                    ..
+                } if id == f.id && extended == f.extended
+            )
+        })?;
+        let plan = plans.get(frame.id)?;
+        let mut wanted = std::collections::HashSet::new();
+        for key in self.subs.keys() {
+            if let SigKey::Can {
+                cluster: key_cluster,
+                id,
+                ext,
+                name,
+            } = key
+                && *key_cluster == cluster
+                && *id == f.id
+                && *ext == f.extended
+            {
+                for signal in comm.signal_by_name(frame, name) {
+                    wanted.insert(signal.id);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return Some(Vec::new());
+        }
+        let payload = &f.data[..f.len as usize];
+        let decoded = crate::model::decode_payload_only(comm, plan, payload, &wanted);
+        let mut out = Vec::with_capacity(decoded.len());
+        for value in decoded {
+            let Some(signal) = comm.signals.get(&value.signal) else {
+                continue;
+            };
+            let key = self.can_key(f.channel, f.id, f.extended, signal.name.clone());
+            if !self.subs.contains_key(&key) {
+                continue;
+            }
+            if let Some(decoded) = Self::model_signal_decoded(comm, value) {
+                out.push((key, decoded));
+            }
+        }
+        Some(out)
     }
 
     /// Every signal the plan decodes, regardless of subscriptions: used by

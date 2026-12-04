@@ -41,7 +41,9 @@ pub use import::{import_eth_db, import_eth_db_obj, import_fibex, import_fr_db};
 #[allow(unused_imports)]
 pub use plan::{PlanCache, build_decode_plan};
 #[allow(unused_imports)]
-pub use runtime::{DecodedSignal, E2eReading, decode_e2e, decode_payload, encode_payload};
+pub use runtime::{
+    DecodedSignal, E2eReading, decode_e2e, decode_payload, decode_payload_only, encode_payload,
+};
 #[allow(unused_imports)]
 pub use schema::{
     CanCfg, ClusterCfg, EtherCfg, FlexRayCfg, FrameOverrideCfg, GeneratorCfg, HwCfg, IdAliasCfg,

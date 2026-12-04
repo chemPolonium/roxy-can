@@ -953,7 +953,8 @@ fn can_signal_subscriptions_use_the_unified_decode_plan() {
     frame.data[0] = 0x80;
     frame.data[1] = 0x3E;
     assert!(
-        core.model_can_values(&frame).is_some(),
+        core.model_can_subscribed(&frame)
+            .is_some_and(|values| !values.is_empty()),
         "ordinary DBC frames take the model path"
     );
     core.ingest(frame, 1_000);

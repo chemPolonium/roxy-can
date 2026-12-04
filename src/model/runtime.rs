@@ -192,8 +192,71 @@ fn container_allows(payload: &[u8], gate: &ContainerGate, end_bit: u64) -> bool 
     end_bit <= header_bits + length * 8
 }
 
+/// Decode one read once the caller has decided it is present (mux ranges
+/// already checked). Kept separate so the common no-mux plan can decode in a
+/// single pass without building the selector map.
+fn decode_read(read: &SignalRead, payload: &[u8], total_bits: u64) -> Option<DecodedSignal> {
+    if let Some(gate) = &read.container
+        && !container_allows(payload, gate, read.bit_offset as u64 + read.bit_len as u64)
+    {
+        return None;
+    }
+    if let Some(bit) = read.update_bit
+        && (u64::from(bit) >= total_bits || payload[bit as usize / 8] & (1 << (bit % 8)) == 0)
+    {
+        // The sender did not mark this signal as updated in this frame, so it
+        // carries no new value even though its bits are readable.
+        return None;
+    }
+    let fits = read.bit_offset as u64 + read.bit_len as u64 <= total_bits;
+    let raw = if fits {
+        extract_raw(
+            payload,
+            read.bit_offset as u64,
+            read.bit_len as u64,
+            read.byte_order == ByteOrder::BigEndian,
+        )
+    } else {
+        0
+    };
+    let physical = if !fits {
+        None
+    } else if read.float {
+        // Float payloads keep their bit pattern; a transformation still maps
+        // the value the frame carries into the application's units.
+        let value = match read.bit_len {
+            32 => Some(f32::from_bits(raw as u32) as f64),
+            64 => Some(f64::from_bits(raw)),
+            _ => None,
+        };
+        value.map(|v| read.transform.map_or(v, |t| t.decode(v)))
+    } else {
+        let value = to_physical(
+            raw,
+            read.bit_len as u64,
+            read.signed,
+            read.factor,
+            read.offset,
+        );
+        Some(read.transform.map_or(value, |t| t.decode(value)))
+    };
+    Some(DecodedSignal {
+        signal: read.signal,
+        raw,
+        physical,
+    })
+}
+
 pub fn decode_payload(_comm: &Comm, plan: &DecodePlan, payload: &[u8]) -> Vec<DecodedSignal> {
     let total_bits = (payload.len() as u64) * 8;
+    if plan.reads.iter().all(|read| read.mux.is_empty()) {
+        // No multiplexer: one extraction per read, no selector map.
+        return plan
+            .reads
+            .iter()
+            .filter_map(|read| decode_read(read, payload, total_bits))
+            .collect();
+    }
     let mut selector_values: std::collections::BTreeMap<SignalId, u64> =
         std::collections::BTreeMap::new();
     for read in &plan.reads {
@@ -237,11 +300,6 @@ pub fn decode_payload(_comm: &Comm, plan: &DecodePlan, payload: &[u8]) -> Vec<De
     };
     let mut out = Vec::with_capacity(plan.reads.len());
     for read in &plan.reads {
-        if let Some(gate) = &read.container
-            && !container_allows(payload, gate, read.bit_offset as u64 + read.bit_len as u64)
-        {
-            continue;
-        }
         if !read.mux.is_empty() {
             let mut present = true;
             for condition in &read.mux {
@@ -262,52 +320,36 @@ pub fn decode_payload(_comm: &Comm, plan: &DecodePlan, payload: &[u8]) -> Vec<De
                 continue;
             }
         }
-        if let Some(bit) = read.update_bit
-            && (u64::from(bit) >= total_bits || payload[bit as usize / 8] & (1 << (bit % 8)) == 0)
-        {
-            // The sender did not mark this signal as updated in this frame, so
-            // it carries no new value even though its bits are readable.
-            continue;
+        if let Some(decoded) = decode_read(read, payload, total_bits) {
+            out.push(decoded);
         }
-        let fits = read.bit_offset as u64 + read.bit_len as u64 <= total_bits;
-        let raw = if fits {
-            extract_raw(
-                payload,
-                read.bit_offset as u64,
-                read.bit_len as u64,
-                read.byte_order == ByteOrder::BigEndian,
-            )
-        } else {
-            0
-        };
-        let physical = if !fits {
-            None
-        } else if read.float {
-            // Float payloads keep their bit pattern; a transformation still
-            // maps the value the frame carries into the application's units.
-            let value = match read.bit_len {
-                32 => Some(f32::from_bits(raw as u32) as f64),
-                64 => Some(f64::from_bits(raw)),
-                _ => None,
-            };
-            value.map(|v| read.transform.map_or(v, |t| t.decode(v)))
-        } else {
-            let value = to_physical(
-                raw,
-                read.bit_len as u64,
-                read.signed,
-                read.factor,
-                read.offset,
-            );
-            Some(read.transform.map_or(value, |t| t.decode(value)))
-        };
-        out.push(DecodedSignal {
-            signal: read.signal,
-            raw,
-            physical,
-        });
     }
     out
+}
+
+/// Decode only the requested signals. A plan with multiplexers still takes
+/// the full pass because selector signals may not be in `wanted`; the common
+/// no-mux DBC plan skips every other read.
+pub fn decode_payload_only(
+    comm: &Comm,
+    plan: &DecodePlan,
+    payload: &[u8],
+    wanted: &std::collections::HashSet<SignalId>,
+) -> Vec<DecodedSignal> {
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    if plan.reads.iter().any(|read| !read.mux.is_empty()) {
+        let mut out = decode_payload(comm, plan, payload);
+        out.retain(|decoded| wanted.contains(&decoded.signal));
+        return out;
+    }
+    let total_bits = (payload.len() as u64) * 8;
+    plan.reads
+        .iter()
+        .filter(|read| wanted.contains(&read.signal))
+        .filter_map(|read| decode_read(read, payload, total_bits))
+        .collect()
 }
 
 /// Writes the physical values into `payload`. Returns how many signals were

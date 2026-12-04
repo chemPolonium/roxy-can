@@ -781,6 +781,23 @@ fn app_with_replayable_recording(
 }
 
 #[test]
+fn a_single_sample_inside_the_gap_is_rejected_without_a_rewrite() {
+    let mut c = SampleCache::default();
+    c.merge(&[(0, 1.0), (10_000, 2.0)], 1_000);
+    let before = c.len();
+    assert!(
+        c.merge(&[(14_000, 3.0)], 5_000).is_empty(),
+        "inside the unchanged-value stride, the point is dropped"
+    );
+    assert_eq!(c.len(), before, "the history was not flattened or rewritten");
+    assert_eq!(
+        c.merge(&[(15_000, 3.0)], 5_000),
+        vec![3.0],
+        "the point exactly on the stride boundary is accepted"
+    );
+}
+
+#[test]
 fn the_published_cache_view_stays_still_while_the_run_goes_on() {
     let mut c = SampleCache::default();
     c.merge(

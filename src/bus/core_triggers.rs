@@ -110,14 +110,10 @@ impl BusCore {
     /// The frames a frame carries for signals this run subscribes to, from
     /// the model's plan for the channel.
     pub(crate) fn subscribed_values(&self, f: &CanFrame) -> Vec<(SigKey, DecodedSignal)> {
-        self.model_can_values(f)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| {
-                let key = self.can_key(f.channel, f.id, f.extended, d.name.clone());
-                (key, d)
-            })
-            .collect()
+        if self.subs.is_empty() {
+            return Vec::new();
+        }
+        self.model_can_subscribed(f).unwrap_or_default()
     }
 
     /// The FlexRay side of [`BusCore::eval_triggers`]: a row folds into the
