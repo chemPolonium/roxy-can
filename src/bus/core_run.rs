@@ -186,8 +186,19 @@ impl BusCore {
     }
 
     pub(super) fn replay_play_for(&mut self, duration_us: u64, status: &mut String) {
-        let pos = self.source.clock_position().unwrap_or(0);
-        self.replay_play_to(pos.saturating_add(duration_us), status);
+        if !matches!(self.mode, Mode::Replay) || !self.measuring {
+            *status = "start Replay before setting a play duration".to_string();
+            return;
+        }
+        // Anchor on delivered data, not the free-running clock: at Fast the
+        // clock is already parked at the file end, and adding the duration to
+        // that made the stop target unreachable.
+        let pos = self.source.position().unwrap_or(0);
+        let target = pos.saturating_add(duration_us);
+        self.replay_stop_at = Some(target);
+        self.source.set_poll_limit(Some(target));
+        self.trace_paused = false;
+        *status = format!("replaying for {:.3}s", duration_us as f64 / 1e6);
     }
 
     pub(super) fn stop_bus(&mut self, status: &mut String) {

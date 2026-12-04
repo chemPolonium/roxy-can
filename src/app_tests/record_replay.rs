@@ -871,6 +871,36 @@ fn replay_step_and_play_to_advance_forward() {
 }
 
 #[test]
+fn fast_replay_play_for_still_pauses_at_the_requested_duration() {
+    let path = write_timed_asc("roxy_fast_play_for.asc", 101, 10_000);
+    let mut app = App::headless();
+    app.load_log(&path.to_string_lossy());
+    app.replay();
+    app.update();
+    app.send(crate::bus::BusCommand::SetTracePaused(true));
+    app.update();
+    app.set_replay_speed(f64::INFINITY);
+    app.send(crate::bus::BusCommand::ReplayPlayFor {
+        duration_us: 200_000,
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline && !app.snap.trace_paused {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.update();
+    }
+    assert!(app.snap.trace_paused, "Fast playback pauses at 200 ms");
+    assert!(app.measuring, "pause is not a finish");
+    assert!(
+        app.replay_position().expect("timeline").0 <= 0.25,
+        "the pause target did not ride to the file end"
+    );
+    app.stop();
+    drop(app);
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
 fn loading_blf_does_not_start_replay() {
     let mut app = App::headless();
     let path = std::env::temp_dir().join("roxy_can_load_blf_test.blf");
