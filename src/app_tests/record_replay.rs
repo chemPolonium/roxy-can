@@ -895,6 +895,29 @@ fn fast_replay_play_for_still_pauses_at_the_requested_duration() {
         app.replay_position().expect("timeline").0 <= 0.25,
         "the pause target did not ride to the file end"
     );
+
+    // Leaving Fast after a paused play-for must resume at the picked rate.
+    // The infinite playhead used to survive the switch, so every later
+    // finite lap still drained the rest of the log in one burst.
+    app.set_replay_speed(2.0);
+    app.send(crate::bus::BusCommand::SetTracePaused(false));
+    let resumed = app.replay_position().expect("timeline").0;
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(120);
+    while std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.update();
+    }
+    assert!(
+        app.measuring,
+        "2x continues from the pause instead of racing to the end"
+    );
+    let now = app.replay_position().expect("timeline").0;
+    assert!(now > resumed, "2x advances from the paused position");
+    assert!(
+        now < 0.85,
+        "2x covered wall time at a finite pace, position {now}s"
+    );
+
     app.stop();
     drop(app);
     std::fs::remove_file(&path).ok();

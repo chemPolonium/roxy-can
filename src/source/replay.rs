@@ -124,11 +124,22 @@ impl FrameSource for ReplaySource {
         // arrives as a huge finite multiplier. Treat that sentinel as the
         // infinite clock: otherwise a few wall seconds pile up an absurd
         // playhead and the transport reports tens of billions of seconds.
-        self.speed = if !s.is_finite() || s >= 1e8 {
+        let next = if !s.is_finite() || s >= 1e8 {
             f64::INFINITY
         } else {
             s.max(0.01)
         };
+        // An infinite playhead is parked at infinity. Switching back to a
+        // finite speed must restart from delivered data, or every later
+        // finite poll still adds to infinity and drains the file instantly.
+        // `delivered_us`, not `position()`: the display clamps a finished
+        // stream to the header duration, but the pacing clock must not jump
+        // ahead of the frames the bus actually saw.
+        if self.speed.is_infinite() && next.is_finite() {
+            self.pos_us = self.delivered_us.unwrap_or(0) as f64;
+            self.last = None;
+        }
+        self.speed = next;
     }
 
     fn step_forward(&mut self, us: u64) {
@@ -261,6 +272,32 @@ mod tests {
         assert!(out.is_empty(), "slowing down mid-replay is continuous");
         src.poll(1_250_000, &mut out);
         assert_eq!(out.len(), 1, "final frame once pos reaches 200ms");
+    }
+
+    #[test]
+    fn leaving_fast_restarts_from_delivered_data() {
+        let mut src = ReplaySource::from_frames(vec![
+            frame(0),
+            frame(100_000),
+            frame(200_000),
+            frame(300_000),
+        ]);
+        src.set_speed(f64::INFINITY);
+        src.set_poll_limit(Some(100_000));
+        let mut out = Vec::new();
+        src.poll(1_000_000, &mut out);
+        assert_eq!(out.len(), 2, "fast burst stops at the poll limit");
+
+        src.set_poll_limit(None);
+        src.set_speed(2.0);
+        out.clear();
+        // The first finite poll only re-anchors the wall clock; the next one
+        // advances 50 ms of wall time, which at 2x is the 100 ms still owed.
+        src.poll(1_000_000, &mut out);
+        assert!(out.is_empty(), "the new speed starts from delivered data");
+        src.poll(1_050_000, &mut out);
+        assert_eq!(out.len(), 1, "2x resumes at a finite pace");
+        assert_eq!(out[0].t_us, 200_000);
     }
 
     #[test]
