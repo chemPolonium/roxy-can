@@ -77,7 +77,7 @@ cargo test
 1. 品牌菜单 **Open project…**（Ctrl+O）打开工程，或 **Sample project** 生成示例（带两条 DBC、一条会周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个有控件的 Panel 页）；在 **Buses** 里加总线、加载 DBC 或 ARXML/FIBEX
 2. 顶栏 **Run mode** 选 **Simulation** 或 **Replay** 后点 **▶**；Replay 先在 **Setup → Replay setup** 选录制
 3. **Buses** 里把 DBC 节点切到 **Simulated**，在 **Setup → Generator** 里逐条打开发送的报文、调数值、加激励
-4. 要录制时在 **Layout → Pages… → Measurement Setup** 里给 Recorder 选文件与 **Input filter**，用该行的 **Start / Stop** 单独控制；项目名旁的 **Save**（或 Ctrl+S）保存工程
+4. 要录制时在 **Layout → Pages… → Measurement Setup** 里给 Recorder 选文件与 **Input filter**，用该行的 **Start / Stop** 单独控制；按 **Ctrl+S** 保存工程
 5. **Spec** 页看实测流量与数据库声明的对账结果
 
 ## 命令行

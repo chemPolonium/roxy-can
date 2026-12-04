@@ -4452,20 +4452,6 @@ export function App() {
                       `${state.channels.length} buses · ${state.channels.map((c) => c.name).join(", ")}`
                   : "connecting to the bus core"}
               </span>
-              {dirty && (
-                <button
-                  type="button"
-                  class="brand-save"
-                  title="Unsaved changes · save the project (Ctrl+S)"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (state?.projectPath) void saveProject(null);
-                    else void saveProjectAs();
-                  }}
-                >
-                  Save
-                </button>
-              )}
             </div>
           </div>
         </div>
