@@ -15,7 +15,7 @@
 
 - 交付事件的日志时间单调不减；
 - 只有 `event.t_us <= permission` 的事件才会被消费；
-- 数据优先回拉之后，cursor 不超过最后已交付事件（静默段除外，静默段没有到期事件）；
+- 有未交付的到期事件时，cursor 不越过它们；静默段没有到期事件，cursor 可以前进；
 - 暂停不推进时间，恢复不补暂停期间的时长；
 - `until` 只负责停止，不改变读取顺序；
 - 所有事件源共享同一个 permission。
@@ -66,15 +66,16 @@
 - 有限倍速：`permission = min(anchor_log + (now - anchor_wall) * speed, until)`；
 - Fast：`permission = until`，没有 until 时读到 EOF；
 - 暂停：不推进锚点；
-- 调速：重设锚点，新速度只影响之后；
+- 调速：改变速率；进入/离开 Fast 时重设墙钟锚点，有限倍速之间沿用当前锚点（最多一个宿主节拍误差）；
 - `until` 与速度无关，只限制最大读取时间；
 - Fast 是模式，不参与无穷大时钟运算。
 
 ### 3.3 Host（宿主）
 
-- 每 5 ms 最多醒一次；可以用命令队列的超时实现；
+- Web 宿主当前用 `App::headless` 手摇：`TICK_EVERY = 5 ms`，每步排空命令、推进时钟；
+- 线程路径（`App::new`）睡到 `next_deadline`，与手摇路径共用同一套命令/快照边界；
 - 命令（暂停、调速、改目标、停止）在片边界处理；
-- 发布快照约 10 Hz，不跟读取热路径绑定；
+- Web 快照约 10 Hz（`PUBLISH_EVERY = 100 ms`），线程路径约 10 ms；发布不跟读取热路径绑定；
 - 不追求抢占读取器；单次读取有界即可。
 
 ## 4. 每步规则
@@ -93,6 +94,7 @@
 定义：
 
 - 一片结束时，如果还有 `next_t <= permission` 的到期事件没读完，就把锚点重置到最后已交付位置；
+- 若 CAN/FR/ETH 混排，另一路还有更早的待交付事件，锚点以 `next_t` 为上界，不越过它；
 - 不保留任何领先量，不跨片累积欠账；
 - 下一片从数据位置重新开始。
 
@@ -154,11 +156,15 @@ Fast 是模式，不是无穷大：
 
 ## 10. 与当前实现的对应
 
-- `ReplaySource`：持有锚点、speed、fast、until、cursor；
-- `ReplaySource::end_step`：严格数据优先回拉；
+- `ReplaySource`：一个类型同时承担 Reader 与 Valve；持有锚点、有限 `speed`、`fast`、`until`、cursor，不再使用 `f64::INFINITY`；
+- `set_speed(speed, fast)`：Fast 作为显式 bool，从 Fast 回到有限倍速时从 cursor 继续；
+- `ReplaySource::end_step`：严格数据优先回拉；CAN/FR/ETH 混排时以 `next_t` 为上界；
 - `position()`：返回 cursor；
 - `BusCore::step`：轮询 CAN/FR/ETH 后调用 `end_step`，再做停止判断；
+- `poll_limit_reached(target)`：有限倍速看 cursor，Fast 看下一条未交付事件；
 - 停止判断使用“窗口是否读完”，不使用时钟大小；
+- `BusCommand` / `WebCommand`：Step 链路已删除，只剩 Play for / Play to；
+- `App::replay_fast` 与 Web 状态的 `replayFast` 是端到端的显式模式；工程里用 `replayFastest` 保存，`replaySpeed` 只记最后一次有限倍速；
 - Web 状态直接发布 cursor，不做二次换算。
 
 后续可补：
