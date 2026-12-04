@@ -2287,4 +2287,51 @@ mod tests {
         assert!(!should_open_browser(true, false, false));
         assert!(!should_open_browser(false, false, true));
     }
+
+    /// Measures the web trace store's catch-up cost after a Fast replay
+    /// lap advances the ring by a full window. Not a pass/fail test:
+    ///
+    /// `cargo test --release perf_trace_store_sync -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement probe"]
+    fn perf_trace_store_sync() {
+        let mut app = App::headless();
+        app.start_virtual();
+        let mut store = TraceStore::default();
+        let mut t = 0u64;
+        let add_window = |app: &mut App, t: &mut u64| {
+            for i in 0..crate::app::TRACE_LIMIT {
+                let mut f = crate::can::frame::CanFrame {
+                    t_us: *t,
+                    channel: 0,
+                    id: 0x100 + (i % 4) as u32,
+                    extended: false,
+                    len: 8,
+                    data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                    dir: crate::can::frame::Direction::Rx,
+                    flags: crate::can::frame::FrameFlags::NONE,
+                };
+                f.data[..8].copy_from_slice(&t.to_le_bytes());
+                app.trace.push(f);
+                *t += 100;
+            }
+            app.trace.enforce_limit(crate::app::TRACE_LIMIT);
+            app.refresh_snapshot();
+        };
+
+        add_window(&mut app, &mut t);
+        store.sync(&app);
+
+        for round in 0..8 {
+            add_window(&mut app, &mut t);
+            let start = std::time::Instant::now();
+            store.sync(&app);
+            eprintln!(
+                "window {round}: {:6.1} ms to convert {} new rows",
+                start.elapsed().as_secs_f64() * 1e3,
+                crate::app::TRACE_LIMIT
+            );
+        }
+        app.stop();
+    }
 }

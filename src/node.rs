@@ -119,6 +119,10 @@ fn panel_action_names(handlers: &[Handler]) -> Vec<String> {
 struct NodeRuntime {
     vm: Vm,
     handlers: Vec<Handler>,
+    /// Any handler wakes on a CAN frame (`on message`, `on errorFrame`,
+    /// `on message *`). Frame arrivals still feed the `expect_*` history
+    /// when this is false, but the bus can skip host inputs entirely.
+    has_frame_handlers: bool,
     /// DBC-named handlers resolved to `(id, extended)`. Kept separate from the
     /// handler kind so a database reload can re-point a name without rebuilding
     /// the compiled script.

@@ -2217,3 +2217,100 @@ fn panel_setpoints_write_an_ethernet_signal() {
     );
     app.stop();
 }
+
+/// Measures how fast a Fast replay reads frames through the core, with and
+/// without the three script shapes that used to rebuild host inputs. Not a
+/// pass/fail test -- run it and read the numbers:
+///
+/// `cargo test --release perf_replay_reading_throughput -- --ignored --nocapture`
+#[test]
+#[ignore = "measurement probe"]
+fn perf_replay_reading_throughput() {
+    const FRAMES: usize = 600_000;
+    let name = format!("roxy_can_perf_replay_{}.asc", std::process::id());
+    let path = write_test_log(&name, FRAMES, 100);
+    let path_text = path.to_string_lossy().to_string();
+
+    let run = |label: &str, source: Option<&str>, wall: u8| {
+        let mut app = App::headless();
+        if let Some(source) = source {
+            app.send(crate::bus::BusCommand::AddNode {
+                name: "probe".to_string(),
+                channel: 0,
+                attached: None,
+            });
+            let id = app.snap.nodes[0].id;
+            app.send(crate::bus::BusCommand::SetNodeSource {
+                id,
+                source: source.to_string(),
+            });
+        }
+        let load = std::time::Instant::now();
+        app.load_log(&path_text);
+        let load_s = load.elapsed().as_secs_f64();
+        app.set_replay_fast(true);
+        app.replay();
+        let start = std::time::Instant::now();
+        if wall == 1 {
+            // The web host's finite-replay cadence: one update per 5 ms lap.
+            while app.snap.measuring && start.elapsed().as_secs() < 120 {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        } else if wall == 2 {
+            // The web host's Fast cadence: yield between updates.
+            while app.snap.measuring && start.elapsed().as_secs() < 120 {
+                app.update();
+                std::thread::yield_now();
+            }
+        } else {
+            let mut now = 0u64;
+            for _ in 0..100_000 {
+                if !app.snap.measuring {
+                    break;
+                }
+                now += 5_000;
+                app.tick(now);
+            }
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        eprintln!(
+            "{label:12}: {:8.0} frames/s | {:6.2} s replay | {:5.2} s load | {} at {:?}",
+            FRAMES as f64 / elapsed.max(1e-9),
+            elapsed,
+            load_s,
+            app.snap.trace.len(),
+            app.status
+        );
+        app.stop();
+    };
+
+    run("no script", None, 0);
+    run(
+        "timer",
+        Some("let ticks = 0; on timer 200 { ticks = ticks + 1; }"),
+        0,
+    );
+    run(
+        "message",
+        Some("let v = 0; on message 0x100 { v = sig(0x100, \"EngineSpeed\"); }"),
+        0,
+    );
+    run(
+        "signal",
+        Some("let v = 0; on signal \"EngineStatus.EngineSpeed\" { v = v + 1; }"),
+        0,
+    );
+    run(
+        "timer sleep",
+        Some("let ticks = 0; on timer 200 { ticks = ticks + 1; }"),
+        1,
+    );
+    run(
+        "timer yield",
+        Some("let ticks = 0; on timer 200 { ticks = ticks + 1; }"),
+        2,
+    );
+
+    std::fs::remove_file(&path).ok();
+}

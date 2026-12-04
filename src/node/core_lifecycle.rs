@@ -336,6 +336,16 @@ impl ScriptNode {
             .collect();
         let mut rt = NodeRuntime {
             vm,
+            has_frame_handlers: handlers.iter().any(|h| {
+                matches!(
+                    &h.kind,
+                    HandlerKind::Message { .. }
+                        | HandlerKind::NamedMessage { .. }
+                        | HandlerKind::ExtendedMessage { .. }
+                        | HandlerKind::AnyMessage
+                        | HandlerKind::ErrorFrame
+                )
+            }),
             handlers,
             named_handler_ids,
             emitted: Vec::new(),

@@ -174,7 +174,10 @@ pub struct Vm {
     /// Bounded sample windows for `moving_avg`.
     pub windows: std::collections::HashMap<String, std::collections::VecDeque<f64>>,
     /// Bounded `(id, time)` frame arrivals, used by the `expect_*` helpers.
-    pub frame_events: Vec<(u32, f64)>,
+    /// A deque, not a Vec: dropping the oldest arrival is the common case
+    /// once the window is full, and shifting a thousand entries per frame
+    /// made a long replay quadratic in the window size.
+    pub frame_events: std::collections::VecDeque<(u32, f64)>,
 }
 
 impl Vm {
@@ -227,7 +230,7 @@ impl Vm {
             marks: std::collections::HashMap::new(),
             edge_counts: std::collections::HashMap::new(),
             windows: std::collections::HashMap::new(),
-            frame_events: Vec::new(),
+            frame_events: std::collections::VecDeque::new(),
         }
     }
 

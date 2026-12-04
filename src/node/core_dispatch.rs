@@ -27,18 +27,7 @@ impl ScriptNode {
         if !self.enabled || self.errored || channel != self.channel {
             return out;
         }
-        rt.vm.frame_bytes = data.to_vec();
-        rt.vm.frame_id = id;
-        rt.vm.frame_bus = channel;
-        rt.vm.frame_present = true;
-        rt.vm.frame_events.push((id, input.now_s));
-        if rt.vm.frame_events.len() > 1024 {
-            rt.vm.frame_events.remove(0);
-        }
-        rt.vm.frame_is_fr = false;
-        // A CAN frame has no cycle; clearing it keeps `fr_cycle()` and
-        // `this.cycle` from reporting the previous FlexRay arrival.
-        rt.vm.fr_cycle = 0;
+        Self::record_frame(rt, channel, id, data, input.now_s);
         // Leftover ops from `on start` arm here if no tick ran first.
         let now_us = (input.now_s.max(0.0) * 1e6) as u64;
         let pending: Vec<crate::script::TimerOp> = std::mem::take(&mut rt.vm.timer_ops);
@@ -51,6 +40,9 @@ impl ScriptNode {
                     warn,
                 );
             }
+        }
+        if !rt.has_frame_handlers {
+            return out;
         }
         let named = &rt.named_handler_ids;
         let matches: Vec<u16> = rt
@@ -95,6 +87,51 @@ impl ScriptNode {
             }
         }
         out
+    }
+
+    /// Records one CAN arrival for `expect_frame` / `expect_count` and the
+    /// frame context builtins, without running handlers. The bus calls this
+    /// when no node on the channel waits for a frame, so a timer-only script
+    /// does not pay for host inputs on every arrival.
+    pub fn note_frame(&mut self, channel: u8, id: u32, data: &[u8], now_s: f64) {
+        let Some(rt) = self.runtime.as_mut() else {
+            return;
+        };
+        if !self.enabled || self.errored || channel != self.channel {
+            return;
+        }
+        Self::record_frame(rt, channel, id, data, now_s);
+    }
+
+    /// Shared arrival bookkeeping: the context `frame_byte()`/`this` read
+    /// and the bounded `expect_*` history. The payload buffer is reused
+    /// rather than reallocated for every frame.
+    fn record_frame(rt: &mut NodeRuntime, channel: u8, id: u32, data: &[u8], now_s: f64) {
+        rt.vm.frame_bytes.clear();
+        rt.vm.frame_bytes.extend_from_slice(data);
+        rt.vm.frame_id = id;
+        rt.vm.frame_bus = channel;
+        rt.vm.frame_present = true;
+        rt.vm.frame_events.push_back((id, now_s));
+        if rt.vm.frame_events.len() > 1024 {
+            rt.vm.frame_events.pop_front();
+        }
+        rt.vm.frame_is_fr = false;
+        // A CAN frame has no cycle; clearing it keeps `fr_cycle()` and
+        // `this.cycle` from reporting the previous FlexRay arrival.
+        rt.vm.fr_cycle = 0;
+    }
+
+    /// Does this node listen for any CAN arrival? Frames still feed the
+    /// `expect_*` history either way; this says whether a host-input build
+    /// and handler walk can be skipped.
+    pub fn waits_on_can_frame(&self) -> bool {
+        self.enabled
+            && !self.errored
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|rt| rt.has_frame_handlers)
     }
 
     /// Runs every `on someip <service>.<method>` handler. Called by the core
@@ -252,7 +289,8 @@ impl ScriptNode {
         if !self.enabled || self.errored {
             return out;
         }
-        rt.vm.frame_bytes = payload.to_vec();
+        rt.vm.frame_bytes.clear();
+        rt.vm.frame_bytes.extend_from_slice(payload);
         rt.vm.frame_id = u32::from(slot);
         rt.vm.frame_bus = bus;
         rt.vm.frame_present = true;

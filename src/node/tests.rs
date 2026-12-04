@@ -308,6 +308,32 @@ fn sys_set_from_a_handler_reaches_the_drain() {
     );
 }
 
+/// A timer-only script still sees arrivals through `expect_frame`: the bus
+/// skips the host-input build and handler walk, but not the bounded history.
+#[test]
+fn a_timer_only_node_records_frames_for_expect_frame() {
+    let mut n = node(r#"on timer 10 { expect_frame("seen", 0x100, 1000); }"#);
+    n.start(None);
+    assert!(
+        !n.waits_on_can_frame(),
+        "this script has no CAN frame handler"
+    );
+    n.note_frame(0, 0x100, &[7], 1.0);
+    let input = HostInput {
+        now_s: 1.0,
+        ..Default::default()
+    };
+    n.run_timers(0, &input);
+    let input = HostInput {
+        now_s: 1.01,
+        ..Default::default()
+    };
+    n.run_timers(10_000, &input);
+    n.stop_with(&input);
+    assert_eq!(n.tests.len(), 1, "the timer ran the check");
+    assert_eq!(n.tests[0].failures, 0, "the arrival was recorded");
+}
+
 #[test]
 fn start_message_and_timers_drive_the_log_and_outbox() {
     let mut n = node(

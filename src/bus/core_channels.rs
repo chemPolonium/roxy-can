@@ -380,6 +380,7 @@ impl BusCore {
                 },
             );
         }
+        self.rebuild_sub_index();
     }
 
     /// The display type the database declares for a subscribed signal, used

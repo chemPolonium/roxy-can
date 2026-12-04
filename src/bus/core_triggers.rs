@@ -108,7 +108,9 @@ impl BusCore {
     }
 
     /// The frames a frame carries for signals this run subscribes to, from
-    /// the model's plan for the channel.
+    /// the model's plan for the channel. The per-message index built at step
+    /// start keeps this a lookup plus the wanted reads, not a scan of every
+    /// subscription on every frame.
     pub(crate) fn subscribed_values(&self, f: &CanFrame) -> Vec<(SigKey, DecodedSignal)> {
         if self.subs.is_empty() {
             return Vec::new();

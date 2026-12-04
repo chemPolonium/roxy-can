@@ -821,6 +821,7 @@ impl BusCore {
         let (def, v) = &mut self.sysvars[i];
         *v = def.clamp(value);
         let (ns, name, val) = (def.namespace.clone(), def.name.clone(), *v);
+        self.sysvar_rev = self.sysvar_rev.wrapping_add(1);
         self.ingest_sysvar(&ns, &name, val);
         true
     }
@@ -891,11 +892,46 @@ impl BusCore {
         entry.push_sample(t_us, v, stride);
     }
 
+    /// Folds one freshly ingested frame into the step's host inputs. The
+    /// rest of the map is still valid: only this message's aggregates
+    /// changed, and only the channel it arrived on can read it.
+    pub(super) fn update_node_inputs(&self, inputs: &mut HashMap<u8, HostInput>, f: &CanFrame) {
+        let Some(input) = inputs.get_mut(&f.channel) else {
+            return;
+        };
+        let Some(decoded) = self.model_can_decoded(f, false) else {
+            return;
+        };
+        for d in decoded {
+            input.signals.insert((f.id, d.name), d.phys);
+        }
+    }
+
+    /// Refreshes only the system-variable half of the step's host inputs.
+    /// Handlers run before the frame walk can write sysvars; frame handlers
+    /// must see those values without rebuilding every signal map.
+    pub(super) fn refresh_input_sysvars(&self, inputs: &mut HashMap<u8, HostInput>) {
+        if inputs.is_empty() {
+            return;
+        }
+        let sysmap: HashMap<String, f64> = self
+            .sysvars
+            .iter()
+            .map(|(def, value)| (def.key(), *value))
+            .collect();
+        for input in inputs.values_mut() {
+            input.sysvars = sysmap.clone();
+        }
+    }
+
     /// Builds one [`HostInput`] per channel that has nodes: the bus clock
     /// in seconds plus every decoded signal value seen on that channel
     /// (from the aggregates, so it covers replay and live alike).
     pub(super) fn build_node_inputs(&self, now_us: u64) -> HashMap<u8, HostInput> {
         let mut inputs: HashMap<u8, HostInput> = HashMap::new();
+        if self.nodes.is_empty() {
+            return inputs;
+        }
         for node in &self.nodes {
             inputs.entry(node.channel).or_insert_with(|| HostInput {
                 now_s: now_us as f64 / 1e6,

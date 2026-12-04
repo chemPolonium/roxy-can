@@ -8,6 +8,12 @@ use crate::source::{FrameSource, FrameStream};
 /// dense stretch of the log; anything left over fires on the next poll.
 const MAX_POLL_FRAMES: usize = 8_192;
 
+/// Fast is a bulk drain, not a paced view: a larger batch amortizes the
+/// per-step work (host inputs, trace publish, load rollups) over more
+/// frames. Still bounded, so commands and the 10 Hz state publish get a
+/// turn between batches.
+const FAST_POLL_FRAMES: usize = 32_768;
+
 pub struct ReplaySource {
     stream: Box<dyn FrameStream>,
     /// Wall-clock time of the last poll; gaps (pauses) are skipped via
@@ -116,7 +122,12 @@ impl FrameSource for ReplaySource {
         }
         self.last = Some(now_us);
         let permission = self.permission();
-        while out.len() < MAX_POLL_FRAMES {
+        let budget = if self.fast {
+            FAST_POLL_FRAMES
+        } else {
+            MAX_POLL_FRAMES
+        };
+        while out.len() < budget {
             match self.stream.peek_t() {
                 Some(t) if t <= permission => match self.stream.next_frame() {
                     Some(f) => {

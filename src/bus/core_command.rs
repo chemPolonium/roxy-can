@@ -92,6 +92,8 @@ impl BusCore {
             published_fr_loads: Arc::new(Default::default()),
             loads_dirty: false,
             subs: HashMap::new(),
+            sub_index: HashMap::new(),
+            sysvar_rev: 0,
             derived: Vec::new(),
             markers: Vec::new(),
             pre_buffer: std::collections::VecDeque::new(),
@@ -922,6 +924,7 @@ impl BusCore {
             BusCommand::LogStatus { kind, text } => self.write_push(kind, text),
             BusCommand::Unsubscribe { key } => {
                 self.subs.remove(&key);
+                self.rebuild_sub_index();
             }
             BusCommand::StartReplay {
                 path,
@@ -1239,6 +1242,7 @@ impl BusCore {
                 self.can_sums.clear();
                 self.tx_list.clear();
                 self.subs.clear();
+                self.sub_index.clear();
                 for runtime in &mut self.derived {
                     runtime.last_t_us = None;
                 }

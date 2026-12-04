@@ -1867,6 +1867,17 @@ pub struct BusCore {
     pub(crate) loads_dirty: bool,
     /// Subscribed signals: latest value, min/max/avg, sampled history.
     pub(crate) subs: HashMap<SigKey, Subscription>,
+    /// Signal ids per CAN message, rebuilt at each step start and after a
+    /// subscription edit. The per-frame decoder looks up this small index
+    /// instead of scanning every subscription for every arrival.
+    pub(crate) sub_index: HashMap<
+        (crate::model::ClusterId, u32, bool),
+        std::collections::HashSet<crate::model::SignalId>,
+    >,
+    /// Bumped on every successful system-variable write. Frame handlers read
+    /// a host-input snapshot built once per step; this lets the step refresh
+    /// just the sysvar half when a trigger or an earlier handler writes one.
+    pub(crate) sysvar_rev: u64,
     /// Derived-channel definitions and their compiled expressions. The core
     /// samples them once per step from their source subscriptions, so the
     /// observers, exports and the chart read one series type.

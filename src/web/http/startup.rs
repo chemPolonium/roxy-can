@@ -187,6 +187,11 @@ const SAMPLE_SIGNALS: [SignalSpec; 8] = [
     },
 ];
 const PUBLISH_EVERY: Duration = Duration::from_millis(100);
+/// Fast replay turns the ring over much faster than a screen can show.
+/// Converting the newest 50k frames to web DTOs ten times a second is pure
+/// overhead during the drain; 4 Hz keeps the Trace view alive and still
+/// catches up as soon as the run stops.
+const FAST_TRACE_SYNC_EVERY: Duration = Duration::from_millis(250);
 const TICK_EVERY: Duration = Duration::from_millis(5);
 
 /// Serve the web UI until the process is killed. `--port <n>` overrides the

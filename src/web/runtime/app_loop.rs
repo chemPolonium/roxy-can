@@ -75,6 +75,7 @@ fn app_loop(
     let mut series: VecDeque<WebSeriesPoint> = VecDeque::with_capacity(SERIES_POINTS);
     let mut rate_window: VecDeque<(Instant, u64)> = VecDeque::new();
     let mut last_publish = Instant::now() - PUBLISH_EVERY;
+    let mut last_trace_sync = Instant::now() - PUBLISH_EVERY;
     let mut scripts_sig = u64::MAX;
 
     loop {
@@ -1813,8 +1814,16 @@ fn app_loop(
                     }
                 }
             }
-            if let Ok(mut store) = trace.lock() {
+            if app.replay_fast && app.snap.measuring && !app.snap.trace_paused {
+                if last_trace_sync.elapsed() >= FAST_TRACE_SYNC_EVERY
+                    && let Ok(mut store) = trace.lock()
+                {
+                    store.sync(&app);
+                    last_trace_sync = now;
+                }
+            } else if let Ok(mut store) = trace.lock() {
                 store.sync(&app);
+                last_trace_sync = now;
             }
             if let Ok(mut store) = signals.lock() {
                 store.sync(&app);
@@ -1833,7 +1842,16 @@ fn app_loop(
             }
             last_publish = now;
         }
-        std::thread::sleep(TICK_EVERY);
+        // Fast replay is a bulk drain: the 5 ms UI cadence would leave the
+        // core idle between batches and halve the read rate. Yield instead
+        // (other threads still run) while a Fast replay is actually moving.
+        // Finite playback keeps the sleep so its clock and frame flow stay
+        // smooth on screen.
+        if app.replay_fast && app.snap.measuring && !app.snap.trace_paused {
+            std::thread::yield_now();
+        } else {
+            std::thread::sleep(TICK_EVERY);
+        }
     }
 }
 

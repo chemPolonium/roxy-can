@@ -108,9 +108,47 @@ impl BusCore {
         );
     }
 
-    /// Model-side signal values for a CAN frame, in the shape the tables
-    /// consume. `None` means the channel has no model or the model does not
-    /// know the frame.
+    /// Rebuilds the CAN subscription index: for each subscribed signal, the
+    /// `(cluster, id, class)` tuple of its message and the model's signal id.
+    /// Called once per step and after a subscription edit, so the hot decode
+    /// path can look up the few ids it wants instead of scanning all subs.
+    pub(super) fn rebuild_sub_index(&mut self) {
+        self.sub_index.clear();
+        for key in self.subs.keys() {
+            let SigKey::Can {
+                cluster,
+                id,
+                ext,
+                name,
+            } = key
+            else {
+                continue;
+            };
+            let Some(ch) = self.can_cluster_ids.iter().position(|c| c == cluster) else {
+                continue;
+            };
+            let Some(comm) = self.model_comms.get(ch).and_then(|c| c.as_ref()) else {
+                continue;
+            };
+            let Some(frame) = comm.frames_in_cluster(*cluster).find(|frame| {
+                matches!(
+                    frame.address,
+                    crate::model::FrameAddress::Can {
+                        id: fid,
+                        extended,
+                        ..
+                    } if fid == *id && extended == *ext
+                )
+            }) else {
+                continue;
+            };
+            let entry = self.sub_index.entry((*cluster, *id, *ext)).or_default();
+            for signal in comm.signal_by_name(frame, name) {
+                entry.insert(signal.id);
+            }
+        }
+    }
+
     /// Decode only the signals this run subscribes to. The old path decoded
     /// every signal in the frame and then built a key per signal just to
     /// filter; a 200 MB replay with one or two watched signals spent most of
@@ -139,28 +177,12 @@ impl BusCore {
             )
         })?;
         let plan = plans.get(frame.id)?;
-        let mut wanted = std::collections::HashSet::new();
-        for key in self.subs.keys() {
-            if let SigKey::Can {
-                cluster: key_cluster,
-                id,
-                ext,
-                name,
-            } = key
-                && *key_cluster == cluster
-                && *id == f.id
-                && *ext == f.extended
-            {
-                for signal in comm.signal_by_name(frame, name) {
-                    wanted.insert(signal.id);
-                }
-            }
-        }
+        let wanted = self.sub_index.get(&(cluster, f.id, f.extended))?;
         if wanted.is_empty() {
             return Some(Vec::new());
         }
         let payload = &f.data[..f.len as usize];
-        let decoded = crate::model::decode_payload_only(comm, plan, payload, &wanted);
+        let decoded = crate::model::decode_payload_only(comm, plan, payload, wanted);
         let mut out = Vec::with_capacity(decoded.len());
         for value in decoded {
             let Some(signal) = comm.signals.get(&value.signal) else {
@@ -613,6 +635,7 @@ impl BusCore {
         for key in dead {
             self.subs.remove(&key);
         }
+        self.rebuild_sub_index();
         self.spec.drop_channel(ch as u8);
         self.tx_list.retain(|t| t.channel as usize != ch);
         for t in &mut self.tx_list {

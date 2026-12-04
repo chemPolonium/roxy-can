@@ -427,6 +427,9 @@ impl BusCore {
         self.last_stride_us = stride;
         self.last_tol_pct = tol_pct;
         self.last_grace = grace;
+        // Subscription edits can land between steps; refresh the per-message
+        // decode index once here rather than on every frame in the walk.
+        self.rebuild_sub_index();
         self.poll_replay_scan();
         // Every step moves the clock, so the load windows drain and resample
         // whether or not a frame arrived; publish the rollups after it.
@@ -891,9 +894,20 @@ impl BusCore {
         // Node timers fire before the ingest walk so the frames they
         // queue join this same step. Their clock is the step's wall
         // clock: periodic node behaviour keeps its cadence in replay too.
-        let node_inputs = self.build_node_inputs(now_us);
+        // One host-input build serves the whole step: the per-frame path
+        // below only folds in the message that just arrived.
+        let mut node_inputs = if self.nodes.is_empty() {
+            HashMap::new()
+        } else {
+            self.build_node_inputs(now_us)
+        };
+        let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
         self.run_node_timers(now_us, &node_inputs);
         self.run_panel_actions(&node_inputs, status);
+        // Timer / Panel handlers may have written system variables; frame
+        // handlers later in this same step should read the new values.
+        self.refresh_input_sysvars(&mut node_inputs);
+        let mut input_sysvar_rev = self.sysvar_rev;
 
         let replay_done =
             matches!(self.mode, Mode::Replay) && source_empty && self.source.is_done();
@@ -913,6 +927,12 @@ impl BusCore {
             // so a trigger that starts a recording captures the very
             // frame that fired it.
             self.eval_triggers(&f, status);
+            // A trigger action can write a system variable before this
+            // frame's handlers run; refresh only that half of the inputs.
+            if self.sysvar_rev != input_sysvar_rev {
+                self.refresh_input_sysvars(&mut node_inputs);
+                input_sysvar_rev = self.sysvar_rev;
+            }
             // The record filter gates only what lands in the file. Trace,
             // aggregates, and the spec always see the whole bus.
             if self.recorder.recording && self.recorder.enabled && self.recorder.admits(&f) {
@@ -950,28 +970,43 @@ impl BusCore {
             // Ingest first, then dispatch to nodes: `sig()` in node
             // handlers reads the freshly-updated aggregates.
             self.ingest(f, stride);
-            // Build fresh inputs after ingest so `sig()` reads current
-            // values, not stale ones from before the frame arrived.
-            let node_inputs = self.build_node_inputs(now_us);
-            let input = node_inputs.get(&f.channel).cloned().unwrap_or_default();
-            let queued = self.dispatch_node_frame(&f, &input);
-            for (id, ext, data, flags) in queued {
-                if node_reactions >= MAX_NODE_REACTIONS_PER_STEP {
-                    if !reaction_limit_noted {
-                        reaction_limit_noted = true;
-                        self.write_push(
-                            WriteKind::Warning,
-                            format!(
-                                "node reaction limit ({MAX_NODE_REACTIONS_PER_STEP}/step) reached; \
-                                 extra frames were dropped — a handler is probably sending the frame it receives"
-                            ),
-                        );
+            // Only the message that just arrived changed since the step's
+            // host inputs were built; folding it in is O(its signals), not
+            // O(every aggregate the project has seen).
+            if frame_nodes {
+                self.update_node_inputs(&mut node_inputs, &f);
+                if let Some(input) = node_inputs.get(&f.channel) {
+                    let queued = self.dispatch_node_frame(&f, input);
+                    if self.sysvar_rev != input_sysvar_rev {
+                        self.refresh_input_sysvars(&mut node_inputs);
+                        input_sysvar_rev = self.sysvar_rev;
                     }
-                    continue;
+                    for (id, ext, data, flags) in queued {
+                        if node_reactions >= MAX_NODE_REACTIONS_PER_STEP {
+                            if !reaction_limit_noted {
+                                reaction_limit_noted = true;
+                                self.write_push(
+                                    WriteKind::Warning,
+                                    format!(
+                                        "node reaction limit ({MAX_NODE_REACTIONS_PER_STEP}/step) reached; \
+                                         extra frames were dropped — a handler is probably sending the frame it receives"
+                                    ),
+                                );
+                            }
+                            continue;
+                        }
+                        node_reactions += 1;
+                        self.buf
+                            .push(Self::node_frame(f.channel, id, ext, &data, flags, f.t_us));
+                    }
                 }
-                node_reactions += 1;
-                self.buf
-                    .push(Self::node_frame(f.channel, id, ext, &data, flags, f.t_us));
+            } else if !self.nodes.is_empty() {
+                // No node runs on an arrival, but `expect_frame` still needs
+                // the bounded arrival history and the frame context.
+                let now_s = now_us as f64 / 1e6;
+                for node in &mut self.nodes {
+                    node.note_frame(f.channel, f.id, &f.data[..f.len as usize], now_s);
+                }
             }
         }
         if i > 0 || fr_landed || eth_landed {

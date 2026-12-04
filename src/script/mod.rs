@@ -1449,7 +1449,7 @@ mod tests {
         .unwrap();
         let mut vm = Vm::new(script);
         vm.host_input.now_s = 1.0;
-        vm.frame_events.push((0x100, 0.5));
+        vm.frame_events.push_back((0x100, 0.5));
         vm.run().unwrap();
         assert_eq!(vm.tests.len(), 2);
         assert!(vm.tests.iter().all(|t| t.failures == 0));
