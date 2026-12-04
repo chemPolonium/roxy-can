@@ -32,8 +32,8 @@ fn wall_stamp(us: u64) -> String {
 impl App {
     /// Exports the frames and FlexRay rows that pass the given Trace window's
     /// filter as ASC; an Ethernet capture goes to PCAP instead, chosen by the
-    /// file extension. Frames the ring archived to disk (the ones the live view
-    /// already trimmed) come first, in trim order -- the export covers
+    /// file extension. Frames the ring kept in its memory archive (the ones the
+    /// live view already trimmed) come first, in trim order -- the export covers
     /// the whole run, not just the hot ring's window. FlexRay and Ethernet rows
     /// have no archive, so the export covers the ring for them.
     pub fn export_trace(&mut self, win: usize, path: &str) {
@@ -64,19 +64,16 @@ impl App {
             self.status = "export: trace is empty".to_string();
             return;
         }
-        // The archive leads: its frames are strictly older than anything
-        // in the hot ring.
-        let (archived, archived_total): (Vec<CanFrame>, u64) = match self.snap.trace.archive() {
-            Some((archive_path, total)) => (
-                crate::trace::SpillFile::read_all(archive_path)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|f| self.trace_match_lens(&flt, f) && within(f.t_us))
-                    .collect(),
-                total,
-            ),
-            None => (Vec::new(), 0),
-        };
+        // The memory archive leads: its frames are strictly older than
+        // anything in the hot ring, and it stops where this snapshot's ring
+        // starts so a one-lap stale view cannot export frames twice.
+        let dropped_then = self.snap.trace.head_loss().0;
+        let archive = self.trace_archive_frames(dropped_then);
+        let archived_total = archive.len() as u64;
+        let archived: Vec<CanFrame> = archive
+            .into_iter()
+            .filter(|f| self.trace_match_lens(&flt, f) && within(f.t_us))
+            .collect();
         let frames: Vec<CanFrame> = archived
             .into_iter()
             .chain(

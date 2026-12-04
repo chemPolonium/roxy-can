@@ -1135,6 +1135,19 @@ impl App {
         }
     }
 
+    /// Trimmed Trace frames retained in memory for export, up to the point a
+    /// published view has already seen. The threaded drive has no direct core
+    /// access from this shell; the manual web/CLI drive owns the archive.
+    pub(crate) fn trace_archive_frames(
+        &self,
+        through_dropped: u64,
+    ) -> Vec<crate::can::frame::CanFrame> {
+        match &self.drive {
+            CoreDrive::Manual(lane) => lane.core.trace.archive_frames(through_dropped),
+            CoreDrive::Threaded => Vec::new(),
+        }
+    }
+
     /// Current replay position and total duration in seconds (None when
     /// the active source has no timeline). Reads this frame's snapshot.
     pub fn replay_position(&self) -> Option<(f64, f64)> {

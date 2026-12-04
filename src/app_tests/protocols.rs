@@ -3600,9 +3600,9 @@ fn removing_a_bus_remaps_state_trackers() {
     );
 }
 
-/// The disk-backed trace: frames the ring trimmed are archived to a temp
-/// file, and Export Trace replays the archive ahead of the hot ring --
-/// the exported ASC covers the whole run, head included.
+/// The memory-backed trace: frames the ring trimmed stay in RAM, and Export
+/// Trace replays the archive ahead of the hot ring -- the exported ASC covers
+/// the whole run, head included, without opening a temporary file.
 #[test]
 fn the_trace_export_includes_archived_head_frames() {
     let mut app = App::headless();
@@ -3632,7 +3632,7 @@ fn the_trace_export_includes_archived_head_frames() {
     // The hot ring is capped; the overflow sits in the archive.
     let (dropped, _) = app.snap.trace.head_loss();
     assert!(dropped >= 100, "the limit trimmed the head: {dropped}");
-    let (_, archived_n) = app.snap.trace.archive().expect("archive exists");
+    let archived_n = app.trace_archive_frames(u64::MAX).len();
     assert!(archived_n >= 100, "the trim was archived, not lost");
 
     let out = std::env::temp_dir().join("roxy_can_export_archived.asc");
