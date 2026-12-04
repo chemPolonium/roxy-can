@@ -965,6 +965,7 @@ fn replay_injection_lands_on_the_log_timeline() {
     app.tx_list[0].data = [0xDE; MAX_CAN_FD_LEN];
     // 角色开关允许发送：条目 node 戳仍是 EngineECU。
     app.set_node_role(tx_ch, "EngineECU", NodeRole::Simulated);
+    app.replay_generators = true;
     app.replay();
     // Drive the replay by hand: 50 ms wall steps release the log frames at
     // 0 / 100 / 200 ms. Injection at 40 ms into a quiet stretch must wait
@@ -1204,6 +1205,7 @@ fn a_command_status_rides_the_next_snapshot() {
     app.send(crate::bus::BusCommand::StartReplay {
         path: "no/such/log.asc".to_string(),
         speed: 1.0,
+        generators: false,
     });
     assert!(
         app.status.contains("replay failed"),

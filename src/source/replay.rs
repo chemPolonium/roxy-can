@@ -16,6 +16,10 @@ pub struct ReplaySource {
     /// Accumulated virtual (log) time in microseconds.
     pos_us: f64,
     speed: f64,
+    /// Log time of the freshest frame handed to the bus. The transport shows
+    /// this instead of the free-running clock, so a sparse log does not report
+    /// time beyond its last delivered data.
+    delivered_us: Option<u64>,
     /// Latched when the underlying stream reports EOF via `peek_t`. Held as
     /// a flag because `is_done(&self)` cannot call the `&mut self` peek.
     done: bool,
@@ -35,6 +39,7 @@ impl ReplaySource {
             last: None,
             pos_us: 0.0,
             speed: 1.0,
+            delivered_us: None,
             done: false,
             next_t: None,
             limit: None,
@@ -80,7 +85,10 @@ impl FrameSource for ReplaySource {
         while out.len() < MAX_POLL_FRAMES {
             match self.stream.peek_t() {
                 Some(t) if t <= target => match self.stream.next_frame() {
-                    Some(f) => out.push(f),
+                    Some(f) => {
+                        self.delivered_us = Some(f.t_us);
+                        out.push(f);
+                    }
                     // peek_t promised a frame; treat a miss as EOF but let
                     // the FlexRay side below decide `done`.
                     None => break,
@@ -139,18 +147,26 @@ impl FrameSource for ReplaySource {
     }
 
     fn position(&self) -> Option<u64> {
+        // The transport follows delivered data, not the free-running pacing
+        // clock. If the playhead is in a quiet stretch, showing the previous
+        // frame's stamp is truthful; once the source is exhausted, report the
+        // header's duration so "fastest" still parks at the end.
+        if let Some(delivered) = self.delivered_us {
+            if self.done
+                && let Some(duration) = self.stream.duration_us()
+            {
+                return Some(duration.max(delivered));
+            }
+            return Some(delivered);
+        }
+        self.clock_position()
+    }
+
+    fn clock_position(&self) -> Option<u64> {
         let pos = self.pos_us as u64;
         if self.pos_us.is_finite() {
             return Some(pos);
         }
-        // "As fast as possible" parks `pos_us` at infinity so the drain emits
-        // every remaining frame in one lap; report the log's end instead of the
-        // saturated `u64::MAX` that cast yields, so the plot windows -- which
-        // read this as "now" -- stay on the data. The clamp belongs to the
-        // infinite case only: a stream's duration estimate can lag the playhead
-        // (`BlfStream` falls back to the last timestamp it has read when the
-        // header states no length), and capping a finite playhead by that
-        // estimate freezes the plot clock behind the traffic it should follow.
         match self.stream.duration_us() {
             Some(d) => Some(pos.min(d)),
             None => Some(pos),
@@ -162,11 +178,17 @@ impl FrameSource for ReplaySource {
         // FR rows stream in log order interleaved with the CAN frames.
         let target = self.target();
         self.stream.poll_fr_rows(target, out);
+        if let Some(row) = out.last() {
+            self.delivered_us = Some(row.t_us);
+        }
     }
 
     fn poll_eth(&mut self, _now_us: u64, out: &mut Vec<crate::eth::EthFrame>) {
         let target = self.target();
         self.stream.poll_eth_frames(target, out);
+        if let Some(frame) = out.last() {
+            self.delivered_us = Some(frame.t_us);
+        }
     }
 
     fn duration(&self) -> Option<u64> {
@@ -250,8 +272,8 @@ mod tests {
         src.poll(1_050_000, &mut Vec::new());
         assert_eq!(
             src.position(),
-            Some(50_000),
-            "position tracks the virtual clock"
+            Some(0),
+            "position follows the last delivered frame, not the free clock"
         );
     }
 

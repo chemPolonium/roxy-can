@@ -1068,6 +1068,11 @@ enum WebCommand {
     },
     SetReplaySpeed {
         speed: f64,
+        #[serde(default)]
+        fast: bool,
+    },
+    SetReplayGenerators {
+        on: bool,
     },
     SetReplayChannel {
         kind: String,

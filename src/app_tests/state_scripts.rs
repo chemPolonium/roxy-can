@@ -2348,6 +2348,7 @@ fn a_log_id_stays_silent_during_replay_and_returns_in_simulation() {
         tx.active = true;
     }
     app.load_log(&path.to_string_lossy());
+    app.replay_generators = true;
     app.replay();
     assert!(matches!(app.mode, Mode::Replay), "the replay is running");
     assert!(

@@ -86,7 +86,7 @@ export interface ReplayBarProps {
   replayTo: string;
   prevTriggerUs: number | null;
   nextTriggerUs: number | null;
-  onSpeed: (speed: number) => void;
+  onSpeed: (speed: number, fast: boolean) => void;
   onStepChange: (ms: number) => void;
   onForChange: (seconds: number) => void;
   onStepForward: () => void;
@@ -138,10 +138,10 @@ export function ReplayBar({
         <label>
           Speed
           <select
-            value={state.replaySpeed >= 1e8 ? "fast" : String(state.replaySpeed)}
+            value={state.replayFast ? "fast" : String(state.replaySpeed)}
             onChange={(event) => {
               const value = (event.target as HTMLSelectElement).value;
-              onSpeed(value === "fast" ? 1e9 : Number(value));
+              onSpeed(value === "fast" ? 1 : Number(value), value === "fast");
             }}
           >
             {[0.5, 1, 2, 4].map((speed) => (

@@ -88,6 +88,12 @@ pub trait FrameSource: Send {
         None
     }
 
+    /// Internal timeline for forward-only targets. Display may follow the
+    /// last delivered frame, but Play-to must advance between sparse frames.
+    fn clock_position(&self) -> Option<u64> {
+        self.position()
+    }
+
     /// Total length of the source's timeline, in microseconds.
     fn duration(&self) -> Option<u64> {
         None

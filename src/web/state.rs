@@ -150,6 +150,8 @@ struct WebState {
     replay_pos_us: Option<u64>,
     replay_total_us: Option<u64>,
     replay_speed: f64,
+    replay_fast: bool,
+    replay_generators: bool,
     recent_projects: Vec<String>,
     recent_logs: Vec<String>,
     replay_folders: Vec<String>,
@@ -2202,8 +2204,10 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         replay_speed: if app.replay_speed.is_finite() {
             app.replay_speed
         } else {
-            1e9
+            1.0
         },
+        replay_fast: !app.replay_speed.is_finite(),
+        replay_generators: app.replay_generators,
         recent_projects: app.recent_projects.clone(),
         recent_logs: app.recent_log.clone(),
         replay_folders: app.replay_folders.clone(),

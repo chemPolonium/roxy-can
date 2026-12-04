@@ -170,7 +170,7 @@ impl BusCore {
             *status = "start Replay before setting a play target".to_string();
             return;
         }
-        let pos = self.source.position().unwrap_or(0);
+        let pos = self.source.clock_position().unwrap_or(0);
         if target_us <= pos {
             *status = format!(
                 "play target {:.3}s is behind the playhead {:.3}s (forward only)",
@@ -186,7 +186,7 @@ impl BusCore {
     }
 
     pub(super) fn replay_play_for(&mut self, duration_us: u64, status: &mut String) {
-        let pos = self.source.position().unwrap_or(0);
+        let pos = self.source.clock_position().unwrap_or(0);
         self.replay_play_to(pos.saturating_add(duration_us), status);
     }
 
@@ -603,7 +603,9 @@ impl BusCore {
                 tx.next_t_us = sim;
             }
             let muted = matches!(self.mode, Mode::Replay)
-                && (self.replay_scan_pending || self.replay_ids.contains(&(tx.channel, tx.id)));
+                && (!self.replay_generators
+                    || self.replay_scan_pending
+                    || self.replay_ids.contains(&(tx.channel, tx.id)));
             // 角色开关：绑定到 DBC 节点的条目只有在节点角色为「模拟」时才
             // 发送；未分配条目（无 node 戳）不受角色开关约束。开关关闭时发送循环不运行、
             // next_t_us 冻结，切回模拟由 set_node_role 锚定排程。
@@ -745,7 +747,9 @@ impl BusCore {
                 tx.next_t_us = sim;
             }
             let muted = replaying
-                && (self.replay_scan_pending || self.replay_fr_ids.contains(&(tx.bus, tx.slot)));
+                && (!self.replay_generators
+                    || self.replay_scan_pending
+                    || self.replay_fr_ids.contains(&(tx.bus, tx.slot)));
             let mut budget = MAX_TX_CATCHUP;
             while budget > 0 && tx.active && !muted && tx.cycle_us != 0 && tx.next_t_us <= sim {
                 budget -= 1;
@@ -1031,7 +1035,10 @@ impl BusCore {
             && matches!(self.mode, Mode::Replay)
             && !self.trace_paused
             && let Some(target) = self.replay_stop_at
-            && self.source.position().is_some_and(|pos| pos >= target)
+            && self
+                .source
+                .clock_position()
+                .is_some_and(|pos| pos >= target)
         {
             self.replay_stop_at = None;
             self.source.set_poll_limit(None);

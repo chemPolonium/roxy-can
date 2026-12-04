@@ -836,7 +836,10 @@ fn replay_step_and_play_to_advance_forward() {
     app.update();
     app.send(crate::bus::BusCommand::ReplayStep { delta_us: 150_000 });
     let stepped = app.replay_position().expect("a replay timeline").0;
-    assert!(stepped >= 0.150, "step moved the playhead to {stepped}s");
+    assert!(
+        stepped >= 0.100,
+        "step delivered the 100 ms frame, position {stepped}s"
+    );
     assert!(
         app.snap.frame_counter > before_step,
         "the 100 ms frame was delivered by the step"

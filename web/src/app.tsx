@@ -5014,7 +5014,9 @@ export function App() {
           replayTo={replayTo}
           prevTriggerUs={prevTriggerUs}
           nextTriggerUs={nextTriggerUs}
-          onSpeed={(speed) => void run({ type: "set_replay_speed", speed })}
+          onSpeed={(speed, fast) =>
+            void run({ type: "set_replay_speed", speed, fast })
+          }
           onStepChange={setReplayStepMs}
           onForChange={setReplayForS}
           onStepForward={() =>
@@ -6022,6 +6024,27 @@ export function App() {
                         })
                       )}
                     </div>
+                    <label class="replay-option">
+                      <input
+                        type="checkbox"
+                        checked={state?.replayGenerators ?? false}
+                        disabled={measuring}
+                        onChange={(event) =>
+                          void run({
+                            type: "set_replay_generators",
+                            on: event.currentTarget.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <strong>Run generators during replay</strong>
+                        <small>
+                          {measuring
+                            ? "Stop the replay to change this."
+                            : "Off by default. Entries whose IDs the log carries stay muted."}
+                        </small>
+                      </span>
+                    </label>
                     <span class="task-state">
                       {state?.log
                         ? `Active recording: ${baseName(state.log)} · Start plays it`

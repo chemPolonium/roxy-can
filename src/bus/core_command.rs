@@ -15,7 +15,11 @@ impl BusCore {
             replay_fr_ids: std::collections::HashSet::new(),
             log_ids_file: std::collections::HashSet::new(),
             log_fr_ids_file: std::collections::HashSet::new(),
+            replay_generators: false,
+            replay_path: String::new(),
+            replay_cache: None,
             replay_scan: None,
+            replay_scan_path: String::new(),
             replay_scan_pending: false,
             replay_map: crate::replay_map::ReplayMap::default(),
             log_census: crate::replay_map::LogCensus::default(),
@@ -920,7 +924,13 @@ impl BusCore {
             BusCommand::Unsubscribe { key } => {
                 self.subs.remove(&key);
             }
-            BusCommand::StartReplay { path, speed } => self.start_replay(&path, speed, status),
+            BusCommand::StartReplay {
+                path,
+                speed,
+                generators,
+            } => self.start_replay(&path, speed, generators, status),
+            BusCommand::PrepareReplay { path } => self.prepare_replay(&path),
+            BusCommand::SetReplayGenerators { on } => self.set_replay_generators(on, status),
             BusCommand::SetReplayMap(map) => {
                 self.replay_map = map;
                 self.remap_log_ids();

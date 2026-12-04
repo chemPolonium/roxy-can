@@ -686,6 +686,10 @@ pub struct ProjectSettings {
     /// 上一档的"是不是 ∞"。缺省 false。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay_fastest: bool,
+    /// Allow generator injection while replaying. Missing means false: a
+    /// replay plays the log, and nothing else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_generators: bool,
     /// Throttled text refresh for number readouts, in Hz; 0 follows the
     /// frame rate.
     #[serde(default = "ten_default")]
@@ -971,6 +975,7 @@ impl Default for ProjectSettings {
         Self {
             replay_speed: 1.0,
             replay_fastest: false,
+            replay_generators: false,
             text_rate_hz: 10,
             trace_limit: crate::app::TRACE_LIMIT,
             trace_windows: Vec::new(),
@@ -1011,6 +1016,7 @@ impl ProjectSettings {
             } else {
                 1.0
             },
+            replay_generators: app.replay_generators,
             text_rate_hz: app.text_rate_hz,
             trace_limit: app.trace_limit,
             limits: app.limits,
@@ -1651,6 +1657,7 @@ impl ProjectSettings {
         } else {
             self.replay_speed.clamp(0.01, 100.0)
         };
+        app.replay_generators = self.replay_generators;
         app.set_window_counters(self.counters);
         app.recent_dbc = self.recent_dbc;
         app.recent_log = self.recent_log;

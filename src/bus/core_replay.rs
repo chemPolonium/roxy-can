@@ -140,31 +140,88 @@ impl BusCore {
         self.replay_fr_ids = fr;
     }
 
-    /// Applies a finished background ID scan. Playback does not wait for it:
-    /// generators stay muted until the set is known, then release normally.
+    /// Applies a finished ID scan. The result is cached even when it arrives
+    /// before Start; the current replay applies it immediately when it is the
+    /// same file.
     pub(super) fn poll_replay_scan(&mut self) {
         let Some(result) = self.replay_scan.as_ref().map(|rx| rx.try_recv()) else {
             return;
         };
         match result {
-            Ok(Some((ids, fr_ids))) => {
-                self.log_ids_file = ids;
-                self.log_fr_ids_file = fr_ids;
-                self.remap_log_ids();
+            Ok(Some(index)) => {
+                if index.path == self.replay_path {
+                    self.log_ids_file = index.ids.0.clone();
+                    self.log_fr_ids_file = index.ids.1.clone();
+                    self.remap_log_ids();
+                    self.replay_scan_pending = false;
+                }
+                self.replay_cache = Some(index);
                 self.replay_scan = None;
-                self.replay_scan_pending = false;
+                self.replay_scan_path.clear();
             }
             Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.replay_scan = None;
+                self.replay_scan_path.clear();
                 self.replay_scan_pending = false;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 
+    /// Warm the ID index while the recording is only selected, never played.
+    pub(super) fn prepare_replay(&mut self, path: &str) {
+        self.ensure_replay_index(path);
+    }
+
+    fn ensure_replay_index(&mut self, path: &str) {
+        self.poll_replay_scan();
+        if self
+            .replay_cache
+            .as_ref()
+            .is_some_and(|index| index.matches(path))
+        {
+            return;
+        }
+        if self.replay_scan_path == path {
+            return;
+        }
+        // Small logs are cheap to index inline. A large recording indexes in
+        // the background so selection and Start stay responsive.
+        const SYNC_ID_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+        let sync_scan = std::fs::metadata(path)
+            .map(|meta| meta.len() <= SYNC_ID_SCAN_BYTES)
+            .unwrap_or(true);
+        if sync_scan {
+            self.replay_cache = ReplayIndex::read(path);
+        } else {
+            let scan_path = path.to_string();
+            let (scan_tx, scan_rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = scan_tx.send(ReplayIndex::read(&scan_path));
+            });
+            self.replay_scan = Some(scan_rx);
+            self.replay_scan_path = path.to_string();
+        }
+    }
+
+    pub(super) fn set_replay_generators(&mut self, on: bool, status: &mut String) {
+        if self.measuring && matches!(self.mode, Mode::Replay) {
+            *status = "stop the replay before changing generator injection".to_string();
+            return;
+        }
+        self.replay_generators = on;
+    }
+
     /// Opens `path` and starts replaying it. File open is the deliberate
-    /// blocking cost of a replay start; the ID scan runs in the background.
-    pub(super) fn start_replay(&mut self, path: &str, speed: f64, status: &mut String) {
+    /// blocking cost of a replay start; the ID index is normally warmed when
+    /// the log is selected, and otherwise scans in the background.
+    pub(super) fn start_replay(
+        &mut self,
+        path: &str,
+        speed: f64,
+        generators: bool,
+        status: &mut String,
+    ) {
         let stream = match crate::log::open_stream(std::path::Path::new(path)) {
             Ok(stream) => stream,
             Err(e) => {
@@ -172,30 +229,21 @@ impl BusCore {
                 return;
             }
         };
-        // Small logs are cheap to index inline. A large recording indexes in
-        // the background so playback starts immediately; until that scan
-        // lands, every generator entry is held back so the replay cannot race
-        // traffic the log covers.
-        const SYNC_ID_SCAN_BYTES: u64 = 16 * 1024 * 1024;
-        let sync_scan = std::fs::metadata(path)
-            .map(|meta| meta.len() <= SYNC_ID_SCAN_BYTES)
-            .unwrap_or(true);
-        self.replay_scan = None;
-        self.replay_scan_pending = false;
+        self.replay_generators = generators;
+        self.replay_path = path.to_string();
+        self.ensure_replay_index(path);
         self.log_ids_file.clear();
         self.log_fr_ids_file.clear();
-        if sync_scan {
-            let (ids, fr_ids) = scan_log_ids(std::path::Path::new(path)).unwrap_or_default();
-            self.log_ids_file = ids;
-            self.log_fr_ids_file = fr_ids;
-        } else {
-            let scan_path = std::path::PathBuf::from(path);
-            let (scan_tx, scan_rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = scan_tx.send(scan_log_ids(&scan_path));
-            });
-            self.replay_scan = Some(scan_rx);
-            self.replay_scan_pending = true;
+        self.replay_scan_pending = false;
+        if let Some(index) = self
+            .replay_cache
+            .as_ref()
+            .filter(|index| index.matches(path))
+        {
+            self.log_ids_file = index.ids.0.clone();
+            self.log_fr_ids_file = index.ids.1.clone();
+        } else if self.replay_scan_path == path {
+            self.replay_scan_pending = self.replay_generators;
         }
         self.remap_log_ids();
         let info = stream.describe();

@@ -235,6 +235,8 @@ pub struct App {
     /// compared against the live config to decide if anything changed.
     pub(crate) baseline: String,
     pub replay_speed: f64,
+    /// Replay plays only the log unless this is explicitly enabled.
+    pub replay_generators: bool,
     /// Which Write categories the text export carries.
     pub write_filter: [bool; 4],
     /// How far an observed period may stray from the declared one, in percent.
@@ -449,6 +451,7 @@ impl App {
             last_pnp_poll: Instant::now(),
             baseline: String::new(),
             replay_speed: 1.0,
+            replay_generators: false,
             write_filter: [true; 4],
             spec_tol_pct: TOLERANCE_PERCENT,
             spec_grace: GRACE_CYCLES,
@@ -961,6 +964,9 @@ impl App {
                 };
                 self.push_recent_log(path.to_string());
                 self.refresh_replay_sources();
+                self.send(crate::bus::BusCommand::PrepareReplay {
+                    path: path.to_string(),
+                });
             }
             Err(e) => self.fail(format!("log load failed [{path}]: {e}")),
         }
@@ -1094,6 +1100,7 @@ impl App {
         self.send(crate::bus::BusCommand::StartReplay {
             path,
             speed: self.replay_speed,
+            generators: self.replay_generators,
         });
     }
 

@@ -46,7 +46,7 @@ impl LogFormat {
 /// Below this size we keep the classic `read_to_string → parse_asc` path:
 /// a single syscall is cheaper than an mmap, and the existing tests already
 /// exercise that branch. Above it, [`AscStream`] pages the file lazily.
-const ASC_MMAP_THRESHOLD: u64 = 100 * 1024 * 1024;
+const ASC_MMAP_THRESHOLD: u64 = 16 * 1024 * 1024;
 
 /// Opens a log file and returns a stream over its frames. Dispatch is by
 /// extension so adding MF4 later means one match arm, nothing at call sites.

@@ -426,6 +426,17 @@ pub enum BusCommand {
     StartReplay {
         path: String,
         speed: f64,
+        generators: bool,
+    },
+    /// Warm the replay ID index when a log is selected, so Start does not
+    /// have to scan a large file for generator muting.
+    PrepareReplay {
+        path: String,
+    },
+    /// Allow generator entries to inject while a log is replayed. Off by
+    /// default; changing it during a replay is rejected.
+    SetReplayGenerators {
+        on: bool,
     },
     /// 整张回放通道映射：日志里的通道编号 → 本工程的第几路（`None` = 那一路
     /// 不回放）。一次给全表而不是给一行，是为了让"工程文件说什么就恢复什么"
@@ -1419,6 +1430,36 @@ type LogIds = (
     std::collections::HashSet<(u8, u16)>,
 );
 
+/// A log's generator-mute IDs plus the file identity they were read from.
+/// Loading a recording warms this cache once; starting a replay only reuses it.
+pub(crate) struct ReplayIndex {
+    path: String,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    ids: LogIds,
+}
+
+impl ReplayIndex {
+    fn read(path: &str) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        let ids = scan_log_ids(std::path::Path::new(path))?;
+        Some(Self {
+            path: path.to_string(),
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            ids,
+        })
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        if self.path != path {
+            return false;
+        }
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.len() == self.len && meta.modified().ok() == self.modified)
+    }
+}
+
 fn scan_log_ids(path: &std::path::Path) -> Option<LogIds> {
     let mut stream = crate::log::open_stream(path).ok()?;
     let mut ids = std::collections::HashSet::new();
@@ -1591,10 +1632,17 @@ pub struct BusCore {
     pub(crate) log_ids_file: std::collections::HashSet<(u8, u32)>,
     /// The same, for FlexRay slots.
     pub(crate) log_fr_ids_file: std::collections::HashSet<(u8, u16)>,
-    /// Background ID scan for the current replay. Playback starts as soon as
-    /// the stream opens; this result only releases generator entries whose
-    /// traffic the log does not cover.
-    pub(crate) replay_scan: Option<std::sync::mpsc::Receiver<Option<LogIds>>>,
+    /// Replay runs generators only when explicitly enabled; the default is
+    /// the CANoe-style "play the log, nothing else".
+    pub(crate) replay_generators: bool,
+    /// Path of the current replay, for matching a background index result.
+    pub(crate) replay_path: String,
+    /// Last successful load-time ID index; reused while the file identity
+    /// (path, size, mtime) is unchanged.
+    pub(crate) replay_cache: Option<ReplayIndex>,
+    /// Background index scan for a loaded or starting log.
+    pub(crate) replay_scan: Option<std::sync::mpsc::Receiver<Option<ReplayIndex>>>,
+    pub(crate) replay_scan_path: String,
     pub(crate) replay_scan_pending: bool,
     /// 日志里的通道编号 → 本工程的第几路。别人的日志记的是他工程的编号，
     /// 而文件里根本没有总线名可对照。

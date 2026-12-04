@@ -244,6 +244,35 @@
   font-size: 10px;
 }
 
+.replay-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.replay-option input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.replay-option span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.replay-option strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.replay-option small {
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+
 .replay-sources {
   display: flex;
   flex-wrap: wrap;

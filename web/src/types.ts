@@ -54,6 +54,8 @@ export interface State {
   replayPosUs: number | null;
   replayTotalUs: number | null;
   replaySpeed: number;
+  replayFast: boolean;
+  replayGenerators: boolean;
   recentProjects: string[];
   recentLogs: string[];
   replayFolders: string[];
@@ -845,7 +847,8 @@ export type Command =
   | { type: "replay_step"; delta_us: number }
   | { type: "replay_play_to"; target_us: number }
   | { type: "replay_play_for"; duration_us: number }
-  | { type: "set_replay_speed"; speed: number }
+  | { type: "set_replay_speed"; speed: number; fast?: boolean }
+  | { type: "set_replay_generators"; on: boolean }
   | {
       type: "set_replay_channel";
       kind: string;

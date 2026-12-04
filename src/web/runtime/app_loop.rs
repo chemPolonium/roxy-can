@@ -114,14 +114,24 @@ fn app_loop(
                 WebCommand::ReplayPlayFor { duration_us } => {
                     app.send(BusCommand::ReplayPlayFor { duration_us });
                 }
-                WebCommand::SetReplaySpeed { speed } => {
-                    let speed = if speed.is_finite() && speed > 0.0 {
+                WebCommand::SetReplaySpeed { speed, fast } => {
+                    let speed = if fast {
+                        f64::INFINITY
+                    } else if speed.is_finite() && speed > 0.0 {
                         speed
                     } else {
                         1.0
                     };
                     app.replay_speed = speed;
                     app.send(BusCommand::SetReplaySpeed(speed));
+                }
+                WebCommand::SetReplayGenerators { on } => {
+                    if app.snap.measuring && app.snap.run_mode == Mode::Replay {
+                        app.fail("stop the replay before changing generator injection");
+                    } else {
+                        app.replay_generators = on;
+                        app.send(BusCommand::SetReplayGenerators { on });
+                    }
                 }
                 WebCommand::SetReplayChannel { kind, raw, target } => {
                     let Some(kind) = crate::replay_map::LogBusKind::parse(&kind) else {
