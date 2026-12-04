@@ -83,6 +83,14 @@ pub trait FrameSource: Send {
     /// by Play-to so the target frame is the last one ingested.
     fn set_poll_limit(&mut self, _limit: Option<u64>) {}
 
+    /// True once every frame at or before `target` has been delivered, so a
+    /// pending timed play can pause. A source that only reports where its
+    /// clock sits can answer this directly; a burst source whose clock jumps
+    /// past the limit must check what it actually handed over.
+    fn poll_limit_reached(&self, target: u64) -> bool {
+        self.clock_position().is_some_and(|pos| pos >= target)
+    }
+
     /// Current position on the source's clock, in microseconds.
     fn position(&self) -> Option<u64> {
         None

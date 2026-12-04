@@ -157,6 +157,17 @@ impl FrameSource for ReplaySource {
         self.limit = limit;
     }
 
+    fn poll_limit_reached(&self, target: u64) -> bool {
+        if self.pos_us.is_finite() {
+            return self.pos_us as u64 >= target;
+        }
+        // Fast parks the clock at infinity, so the clock cannot tell a
+        // finished window from one only partially drained. The next
+        // undelivered frame is the proof: once it lies past the target, or
+        // nothing is left, every frame inside the target was delivered.
+        self.next_t.is_none_or(|next| next > target)
+    }
+
     fn position(&self) -> Option<u64> {
         // The transport follows delivered data, not the free-running pacing
         // clock. If the playhead is in a quiet stretch, showing the previous

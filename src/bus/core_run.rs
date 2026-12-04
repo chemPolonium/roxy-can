@@ -1053,10 +1053,7 @@ impl BusCore {
             && matches!(self.mode, Mode::Replay)
             && !self.trace_paused
             && let Some(target) = self.replay_stop_at
-            && self
-                .source
-                .clock_position()
-                .is_some_and(|pos| pos >= target)
+            && self.source.poll_limit_reached(target)
         {
             self.replay_stop_at = None;
             self.source.set_poll_limit(None);

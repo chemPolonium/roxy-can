@@ -923,6 +923,42 @@ fn fast_replay_play_for_still_pauses_at_the_requested_duration() {
     std::fs::remove_file(&path).ok();
 }
 
+/// Fast delivers at most `MAX_POLL_FRAMES` per lap. A Play-for target must
+/// keep the burst going over several laps instead of treating the first
+/// lap's partially delivered window as "target reached": a dense log would
+/// otherwise stop after 8192 frames, several seconds short of the request.
+#[test]
+fn fast_play_for_covers_the_whole_requested_span() {
+    let path = write_timed_asc("roxy_fast_play_for_dense.asc", 12_000, 1_000);
+    let mut app = App::headless();
+    app.load_log(&path.to_string_lossy());
+    app.replay();
+    app.update();
+    app.send(crate::bus::BusCommand::SetTracePaused(true));
+    app.update();
+    app.set_replay_speed(f64::INFINITY);
+    app.send(crate::bus::BusCommand::ReplayPlayFor {
+        duration_us: 10_000_000,
+    });
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline && !app.snap.trace_paused {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.update();
+    }
+    assert!(app.snap.trace_paused, "Fast playback pauses at 10 s");
+    assert!(app.measuring, "pause is not a finish");
+    let pos = app.replay_position().expect("timeline").0;
+    assert!(
+        (9.99..=10.02).contains(&pos),
+        "Fast covered the requested 10 s, position {pos}s"
+    );
+
+    app.stop();
+    drop(app);
+    std::fs::remove_file(&path).ok();
+}
+
 #[test]
 fn loading_blf_does_not_start_replay() {
     let mut app = App::headless();
