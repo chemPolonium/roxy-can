@@ -428,9 +428,9 @@ pub enum BusCommand {
         speed: f64,
         generators: bool,
     },
-    /// Warm the replay ID index when a log is selected, so Start does not
-    /// have to scan a large file for generator muting.
-    PrepareReplay {
+    /// Analyze a selected recording: duration, frame count, channels and the
+    /// generator-mute IDs. This is manual; loading a file does not scan it.
+    AnalyzeReplay {
         path: String,
     },
     /// Allow generator entries to inject while a log is replayed. Off by
@@ -1037,6 +1037,9 @@ pub struct Snapshot {
     /// Replay playhead and log length in µs, when a log with a known
     /// position is loaded.
     pub replay: Option<(u64, u64)>,
+    /// Latest manual analysis of a selected recording.
+    pub replay_analysis: Option<ReplayAnalysisView>,
+    pub replay_analyzing: bool,
     /// 当前生效的回放通道映射：日志里的通道编号 → 本工程的第几路。
     pub replay_map: crate::replay_map::ReplayMap,
     /// 本次回放见过的文件 CAN 通道与各自的条数，按**文件里的**编号升序。
@@ -1430,24 +1433,77 @@ type LogIds = (
     std::collections::HashSet<(u8, u16)>,
 );
 
-/// A log's generator-mute IDs plus the file identity they were read from.
-/// Loading a recording warms this cache once; starting a replay only reuses it.
+/// A recording's generator-mute IDs and the metadata the Replay page reports:
+/// duration, frame count and the file's own channel numbers.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReplayAnalysisView {
+    pub path: String,
+    pub duration_us: Option<u64>,
+    pub frames: u64,
+    pub can: Vec<(u8, u64)>,
+    pub fr: Vec<(u8, u64)>,
+    pub eth: Vec<(u8, u64)>,
+}
+
 pub(crate) struct ReplayIndex {
     path: String,
     len: u64,
     modified: Option<std::time::SystemTime>,
     ids: LogIds,
+    duration_us: Option<u64>,
+    frames: u64,
+    can: [u64; 256],
+    fr: [u64; 256],
+    eth: [u64; 256],
 }
 
 impl ReplayIndex {
     fn read(path: &str) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
-        let ids = scan_log_ids(std::path::Path::new(path))?;
+        let mut stream = crate::log::open_stream(std::path::Path::new(path)).ok()?;
+        let mut ids = std::collections::HashSet::new();
+        let mut fr_ids = std::collections::HashSet::new();
+        let mut can = [0u64; 256];
+        let mut fr = [0u64; 256];
+        let mut eth = [0u64; 256];
+        let mut frames = 0u64;
+        loop {
+            let mut got = false;
+            while let Some(frame) = stream.next_frame() {
+                ids.insert((frame.channel, frame.id));
+                can[frame.channel as usize] += 1;
+                frames += 1;
+                got = true;
+            }
+            let mut rows = Vec::new();
+            stream.poll_fr_rows(u64::MAX, &mut rows);
+            for row in rows {
+                fr_ids.insert((row.bus, row.slot));
+                fr[row.bus as usize] += 1;
+                frames += 1;
+                got = true;
+            }
+            let mut eth_frames = Vec::new();
+            stream.poll_eth_frames(u64::MAX, &mut eth_frames);
+            for frame in eth_frames {
+                eth[frame.bus as usize] += 1;
+                frames += 1;
+                got = true;
+            }
+            if !got {
+                break;
+            }
+        }
         Some(Self {
             path: path.to_string(),
             len: meta.len(),
             modified: meta.modified().ok(),
-            ids,
+            ids: (ids, fr_ids),
+            duration_us: stream.duration_us(),
+            frames,
+            can,
+            fr,
+            eth,
         })
     }
 
@@ -1458,30 +1514,14 @@ impl ReplayIndex {
         std::fs::metadata(path)
             .is_ok_and(|meta| meta.len() == self.len && meta.modified().ok() == self.modified)
     }
-}
 
-fn scan_log_ids(path: &std::path::Path) -> Option<LogIds> {
-    let mut stream = crate::log::open_stream(path).ok()?;
-    let mut ids = std::collections::HashSet::new();
-    let mut fr_ids = std::collections::HashSet::new();
-    let mut rows = Vec::new();
-    let mut take_rows = |stream: &mut dyn crate::source::FrameStream, rows: &mut Vec<_>| {
-        stream.poll_fr_rows(u64::MAX, rows);
-        for r in rows.drain(..) {
-            fr_ids.insert((r.bus, r.slot));
-        }
-    };
-    while let Some(f) = stream.next_frame() {
-        ids.insert((f.channel, f.id));
-        // Drained as the walk goes rather than once at the end: a FlexRay-heavy
-        // log would otherwise pile every row into memory beside the ring the
-        // replay itself is already holding.
-        if rows.len() >= 4_096 {
-            take_rows(&mut *stream, &mut rows);
-        }
+    fn channel_rows(counts: &[u64; 256]) -> Vec<(u8, u64)> {
+        counts
+            .iter()
+            .enumerate()
+            .filter_map(|(channel, count)| (*count > 0).then_some((channel as u8, *count)))
+            .collect()
     }
-    take_rows(&mut *stream, &mut rows);
-    Some((ids, fr_ids))
 }
 
 /// Status-line note about the FD state of a fresh hardware attach: active

@@ -344,7 +344,6 @@ export function App() {
     loadLocalRecentProjects,
   );
   const [allMessagesExpanded, setAllMessagesExpanded] = useState(false);
-  const [replayStepMs, setReplayStepMs] = useState(100);
   const [replayForS, setReplayForS] = useState(5);
   const [replayTo, setReplayTo] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
@@ -5009,7 +5008,6 @@ export function App() {
           state={state}
           replayText={replayText}
           replayDropped={replayDropped}
-          replayStepMs={replayStepMs}
           replayForS={replayForS}
           replayTo={replayTo}
           prevTriggerUs={prevTriggerUs}
@@ -5017,15 +5015,11 @@ export function App() {
           onSpeed={(speed, fast) =>
             void run({ type: "set_replay_speed", speed, fast })
           }
-          onStepChange={setReplayStepMs}
           onForChange={setReplayForS}
-          onStepForward={() =>
-            void run({ type: "replay_step", delta_us: replayStepMs * 1000 })
-          }
           onPlayFor={() =>
             void run({
               type: "replay_play_for",
-              duration_us: replayForS * 1_000_000,
+              duration_us: Math.round(replayForS * 1_000_000),
             })
           }
           onPlayTo={(secs) =>
@@ -5895,6 +5889,28 @@ export function App() {
                       >
                         Refresh
                       </button>
+                      <button
+                        type="button"
+                        class="mini"
+                        disabled={!state?.log || Boolean(state?.replayAnalyzing)}
+                        title={
+                          !state?.log
+                            ? "Select a recording first"
+                            : state?.replayAnalyzing
+                              ? "The selected recording is being analyzed"
+                              : "Read channel count, duration and frame count from the recording"
+                        }
+                        onClick={() => {
+                          if (state?.log) {
+                            void run({
+                              type: "analyze_replay",
+                              path: state.log,
+                            });
+                          }
+                        }}
+                      >
+                        {state?.replayAnalyzing ? "Analyzing…" : "Analyze"}
+                      </button>
                       <span class="meta">
                         {state?.replayRecordings.length ?? 0} recording(s)
                       </span>
@@ -6050,6 +6066,21 @@ export function App() {
                         ? `Active recording: ${baseName(state.log)} · Start plays it`
                         : "Check a recording, then Start"}
                     </span>
+                    {state?.replayAnalysis &&
+                      state.log &&
+                      state.replayAnalysis.path === state.log && (
+                        <span class="task-state replay-analysis">
+                          {state.replayAnalysis.durationUs != null
+                            ? `${(state.replayAnalysis.durationUs / 1e6).toFixed(2)} s`
+                            : "duration unknown"}
+                          {" · "}
+                          {state.replayAnalysis.frames.toLocaleString()} frames
+                          {" · "}
+                          {state.replayAnalysis.can.length} CAN /{" "}
+                          {state.replayAnalysis.fr.length} FR /{" "}
+                          {state.replayAnalysis.eth.length} ETH channel(s)
+                        </span>
+                      )}
                   </section>
 
                   <p class="hint">

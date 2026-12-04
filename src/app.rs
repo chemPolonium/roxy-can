@@ -964,9 +964,6 @@ impl App {
                 };
                 self.push_recent_log(path.to_string());
                 self.refresh_replay_sources();
-                self.send(crate::bus::BusCommand::PrepareReplay {
-                    path: path.to_string(),
-                });
             }
             Err(e) => self.fail(format!("log load failed [{path}]: {e}")),
         }

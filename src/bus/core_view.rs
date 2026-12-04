@@ -228,6 +228,14 @@ impl BusCore {
             (Some(p), Some(d)) => Some((p, d)),
             _ => None,
         };
+        let replay_analysis = self.replay_cache.as_ref().map(|index| ReplayAnalysisView {
+            path: index.path.clone(),
+            duration_us: index.duration_us,
+            frames: index.frames,
+            can: ReplayIndex::channel_rows(&index.can),
+            fr: ReplayIndex::channel_rows(&index.fr),
+            eth: ReplayIndex::channel_rows(&index.eth),
+        });
         Snapshot {
             frame_counter: self.frame_counter,
             #[cfg(test)]
@@ -277,6 +285,8 @@ impl BusCore {
             #[cfg(test)]
             sub_count: self.subs.len(),
             replay,
+            replay_analysis,
+            replay_analyzing: self.replay_scan.is_some(),
             replay_map: self.replay_map.clone(),
             replay_census_can: self.log_census.rows(crate::replay_map::LogBusKind::Can),
             replay_census_fr: self.log_census.rows(crate::replay_map::LogBusKind::Fr),

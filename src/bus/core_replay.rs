@@ -168,8 +168,13 @@ impl BusCore {
         }
     }
 
-    /// Warm the ID index while the recording is only selected, never played.
-    pub(super) fn prepare_replay(&mut self, path: &str) {
+    /// Analyze the recording on demand: duration, frame count, channel
+    /// numbers and the generator-mute IDs.
+    pub(super) fn prepare_replay(&mut self, path: &str, status: &mut String) {
+        if !std::path::Path::new(path).is_file() {
+            *status = format!("analyze failed: {path} is not a file");
+            return;
+        }
         self.ensure_replay_index(path);
     }
 
@@ -231,19 +236,29 @@ impl BusCore {
         };
         self.replay_generators = generators;
         self.replay_path = path.to_string();
-        self.ensure_replay_index(path);
         self.log_ids_file.clear();
         self.log_fr_ids_file.clear();
         self.replay_scan_pending = false;
-        if let Some(index) = self
+        if self
             .replay_cache
             .as_ref()
-            .filter(|index| index.matches(path))
+            .is_some_and(|index| index.matches(path))
         {
+            let index = self.replay_cache.as_ref().expect("checked");
             self.log_ids_file = index.ids.0.clone();
             self.log_fr_ids_file = index.ids.1.clone();
-        } else if self.replay_scan_path == path {
-            self.replay_scan_pending = self.replay_generators;
+        } else if self.replay_generators {
+            self.ensure_replay_index(path);
+            if let Some(index) = self
+                .replay_cache
+                .as_ref()
+                .filter(|index| index.matches(path))
+            {
+                self.log_ids_file = index.ids.0.clone();
+                self.log_fr_ids_file = index.ids.1.clone();
+            } else if self.replay_scan_path == path {
+                self.replay_scan_pending = true;
+            }
         }
         self.remap_log_ids();
         let info = stream.describe();

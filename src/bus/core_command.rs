@@ -929,7 +929,7 @@ impl BusCore {
                 speed,
                 generators,
             } => self.start_replay(&path, speed, generators, status),
-            BusCommand::PrepareReplay { path } => self.prepare_replay(&path),
+            BusCommand::AnalyzeReplay { path } => self.prepare_replay(&path, status),
             BusCommand::SetReplayGenerators { on } => self.set_replay_generators(on, status),
             BusCommand::SetReplayMap(map) => {
                 self.replay_map = map;

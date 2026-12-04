@@ -1074,6 +1074,9 @@ enum WebCommand {
     SetReplayGenerators {
         on: bool,
     },
+    AnalyzeReplay {
+        path: String,
+    },
     SetReplayChannel {
         kind: String,
         raw: u8,

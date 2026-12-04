@@ -56,6 +56,15 @@ export interface State {
   replaySpeed: number;
   replayFast: boolean;
   replayGenerators: boolean;
+  replayAnalysis: {
+    path: string;
+    durationUs?: number | null;
+    frames: number;
+    can: [number, number][];
+    fr: [number, number][];
+    eth: [number, number][];
+  } | null;
+  replayAnalyzing: boolean;
   recentProjects: string[];
   recentLogs: string[];
   replayFolders: string[];
@@ -844,11 +853,11 @@ export type Command =
   | { type: "start" }
   | { type: "stop" }
   | { type: "pause"; on: boolean }
-  | { type: "replay_step"; delta_us: number }
-  | { type: "replay_play_to"; target_us: number }
+    | { type: "replay_play_to"; target_us: number }
   | { type: "replay_play_for"; duration_us: number }
   | { type: "set_replay_speed"; speed: number; fast?: boolean }
   | { type: "set_replay_generators"; on: boolean }
+  | { type: "analyze_replay"; path: string }
   | {
       type: "set_replay_channel";
       kind: string;

@@ -81,15 +81,12 @@ export interface ReplayBarProps {
   state: State;
   replayText: string;
   replayDropped: number;
-  replayStepMs: number;
   replayForS: number;
   replayTo: string;
   prevTriggerUs: number | null;
   nextTriggerUs: number | null;
   onSpeed: (speed: number, fast: boolean) => void;
-  onStepChange: (ms: number) => void;
   onForChange: (seconds: number) => void;
-  onStepForward: () => void;
   onPlayFor: () => void;
   onPlayTo: (seconds: number) => void;
   onToChange: (text: string) => void;
@@ -102,15 +99,12 @@ export function ReplayBar({
   state,
   replayText,
   replayDropped,
-  replayStepMs,
   replayForS,
   replayTo,
   prevTriggerUs,
   nextTriggerUs,
   onSpeed,
-  onStepChange,
   onForChange,
-  onStepForward,
   onPlayFor,
   onPlayTo,
   onToChange,
@@ -152,31 +146,6 @@ export function ReplayBar({
             <option value="fast">Fast</option>
           </select>
         </label>
-        <label>
-          Step
-          <select
-            value={replayStepMs}
-            onChange={(event) =>
-              onStepChange(Number((event.target as HTMLSelectElement).value))
-            }
-          >
-            {[10, 50, 100, 500, 1000, 5000].map((ms) => (
-              <option key={ms} value={ms}>
-                {ms >= 1000 ? `${ms / 1000} s` : `${ms} ms`}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          class="icon-btn"
-          disabled={!state.measuring}
-          title="Advance the replay by the step size (forward only)"
-          aria-label="Advance one step"
-          onClick={onStepForward}
-        >
-          <UiIcon name="step-forward" />
-        </button>
         {state.markers.length > 0 && (
           <>
             <button
@@ -209,9 +178,9 @@ export function ReplayBar({
               onForChange(Number((event.target as HTMLSelectElement).value))
             }
           >
-            {[1, 5, 10, 30, 60].map((s) => (
+            {[0.01, 0.05, 0.1, 0.5, 1, 5, 10, 30, 60].map((s) => (
               <option key={s} value={s}>
-                {s} s
+                {s >= 1 ? `${s} s` : `${Math.round(s * 1000)} ms`}
               </option>
             ))}
           </select>
@@ -219,10 +188,11 @@ export function ReplayBar({
         <button
           type="button"
           disabled={!state.measuring}
-          title={`Play ${replayForS} s, then pause`}
+          title={`Play ${replayForS >= 1 ? `${replayForS} s` : `${Math.round(replayForS * 1000)} ms`}, then pause`}
           onClick={onPlayFor}
         >
-          Play {replayForS} s
+          Play{" "}
+          {replayForS >= 1 ? `${replayForS} s` : `${Math.round(replayForS * 1000)} ms`}
         </button>
         <form
           class="replay-to"

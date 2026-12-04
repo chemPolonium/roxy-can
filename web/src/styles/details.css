@@ -273,6 +273,11 @@
   line-height: 1.35;
 }
 
+.session-task .replay-analysis {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
 .replay-sources {
   display: flex;
   flex-wrap: wrap;

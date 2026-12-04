@@ -133,6 +133,9 @@ fn app_loop(
                         app.send(BusCommand::SetReplayGenerators { on });
                     }
                 }
+                WebCommand::AnalyzeReplay { path } => {
+                    app.send(BusCommand::AnalyzeReplay { path });
+                }
                 WebCommand::SetReplayChannel { kind, raw, target } => {
                     let Some(kind) = crate::replay_map::LogBusKind::parse(&kind) else {
                         app.fail(format!("unknown replay bus kind: {kind}"));

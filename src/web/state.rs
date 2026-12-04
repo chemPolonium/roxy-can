@@ -123,6 +123,17 @@ struct WebReplaySource {
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct WebReplayAnalysis {
+    path: String,
+    duration_us: Option<u64>,
+    frames: u64,
+    can: Vec<(u8, u64)>,
+    fr: Vec<(u8, u64)>,
+    eth: Vec<(u8, u64)>,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct WebState {
     measuring: bool,
     trace_paused: bool,
@@ -152,6 +163,8 @@ struct WebState {
     replay_speed: f64,
     replay_fast: bool,
     replay_generators: bool,
+    replay_analysis: Option<WebReplayAnalysis>,
+    replay_analyzing: bool,
     recent_projects: Vec<String>,
     recent_logs: Vec<String>,
     replay_folders: Vec<String>,
@@ -2208,6 +2221,15 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         },
         replay_fast: !app.replay_speed.is_finite(),
         replay_generators: app.replay_generators,
+        replay_analysis: snap.replay_analysis.as_ref().map(|analysis| WebReplayAnalysis {
+            path: analysis.path.clone(),
+            duration_us: analysis.duration_us,
+            frames: analysis.frames,
+            can: analysis.can.clone(),
+            fr: analysis.fr.clone(),
+            eth: analysis.eth.clone(),
+        }),
+        replay_analyzing: snap.replay_analyzing,
         recent_projects: app.recent_projects.clone(),
         recent_logs: app.recent_log.clone(),
         replay_folders: app.replay_folders.clone(),
