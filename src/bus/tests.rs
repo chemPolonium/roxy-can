@@ -962,6 +962,32 @@ fn can_signal_subscriptions_use_the_unified_decode_plan() {
     assert!((latest - 4000.0).abs() < 1e-9, "{latest}");
 }
 
+#[test]
+fn the_history_budget_is_shared_across_subscriptions() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_channel(&mut status);
+    let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
+    let b = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "ThrottlePos");
+    core.subscribe_signal(a.clone());
+    core.subscribe_signal(b.clone());
+    for key in [&a, &b] {
+        let sub = core.subs.get_mut(key).expect("subscribed");
+        for i in 0..1_000u64 {
+            sub.push_sample(i * 50_000, 1.0, 50_000);
+        }
+    }
+    core.history_point_budget = 100;
+    core.enforce_history_budget();
+    let total: usize = core.subs.values().map(|sub| sub.history.len()).sum();
+    assert!(total <= 100, "the shared budget is respected: {total}");
+    for key in [&a, &b] {
+        let len = core.subs.get(key).unwrap().history.len();
+        assert!(len <= 50, "each signal gets its share: {len}");
+        assert!(len > 0, "the newest points stay");
+    }
+}
+
 /// FR and Ethernet Panel physical sends use the same unified encoder.
 #[test]
 fn fr_and_eth_panel_payloads_use_the_unified_encoder() {

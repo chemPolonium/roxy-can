@@ -157,7 +157,7 @@ import {
 } from "./panelBinding";
 
 import {
-  SIGNAL_CAP,
+  thinSignalPoints,
   TRACE_CAP,
   VIEW_KEY,
   baseName,
@@ -1197,7 +1197,7 @@ export function App() {
           for (const delta of next.signalsDelta) {
             const previous = byKey.get(delta.key);
             const points = previous
-              ? [...previous.points, ...delta.points].slice(-SIGNAL_CAP)
+              ? thinSignalPoints([...previous.points, ...delta.points])
               : delta.points;
             byKey.set(delta.key, { ...delta, points });
           }

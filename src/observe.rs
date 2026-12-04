@@ -2,7 +2,7 @@
 //! statistics that fold samples into min/avg/max, and the Graphics/Data
 //! window signal lists that pick what to observe.
 
-use crate::app::{HISTORY_SPAN_US, MIN_STRIDE_US, SAMPLE_INTERVAL_US, STRIDE_POINTS_PER_WINDOW};
+use crate::app::{MIN_STRIDE_US, SAMPLE_INTERVAL_US, STRIDE_POINTS_PER_WINDOW};
 use crate::model::ClusterId;
 use std::sync::Arc;
 
@@ -19,6 +19,20 @@ pub struct SampleCache {
     chunks: Vec<std::sync::Arc<Vec<(u64, f64)>>>,
     tail: Vec<(u64, f64)>,
     total: usize,
+}
+
+/// Appends a bucket's min and max in time order, so a thinned series keeps
+/// both edges of a spike.
+fn push_thin_bucket(out: &mut Vec<(u64, f64)>, lo: (u64, f64), hi: (u64, f64)) {
+    if lo.0 <= hi.0 {
+        out.push(lo);
+        if hi.0 != lo.0 {
+            out.push(hi);
+        }
+    } else {
+        out.push(hi);
+        out.push(lo);
+    }
 }
 
 /// Live points are promoted into an immutable shared chunk once the tail
@@ -240,8 +254,90 @@ impl SampleCache {
         self.chunks.last().and_then(|c| c.last()).map(|p| p.1)
     }
 
+    /// Drops the oldest samples until at most `cap` remain. Used by the
+    /// whole-measurement history budget: the newest data is kept, and the
+    /// first part of the run is forgotten only when the memory cap is hit.
+    pub fn trim_to(&mut self, cap: usize) {
+        let mut excess = self.total.saturating_sub(cap);
+        if excess == 0 {
+            return;
+        }
+        while excess > 0 {
+            let Some(head_len) = self.chunks.first().map(|c| c.len()) else {
+                let stale = excess.min(self.tail.len());
+                self.tail.drain(..stale);
+                self.total -= stale;
+                return;
+            };
+            if head_len <= excess {
+                let dropped = self.chunks.remove(0);
+                excess -= dropped.len();
+                self.total -= dropped.len();
+            } else {
+                let head = std::sync::Arc::make_mut(self.chunks.first_mut().expect("checked"));
+                head.drain(..excess);
+                self.total -= excess;
+                excess = 0;
+            }
+        }
+    }
+
+    /// A display series of at most `cap` points spanning the whole cache.
+    /// Each time bucket contributes its min and max in time order, so a
+    /// spike survives while the duration is preserved. The newest point is
+    /// always kept.
+    pub fn thin_points(&self, cap: usize) -> Vec<(u64, f64)> {
+        if self.total <= cap {
+            return self.iter().copied().collect();
+        }
+        // A seed that is only a little over the display budget should lose
+        // the oldest few points, not jump to a coarser bucket size.
+        if self.total <= cap.saturating_add(1_024) {
+            let skip = self.total.saturating_sub(cap);
+            return self.iter().skip(skip).copied().collect();
+        }
+        let buckets = (cap / 2).max(1);
+        let per = self.total.div_ceil(buckets).max(1);
+        let mut out = Vec::with_capacity(cap + 2);
+        let mut count = 0usize;
+        let mut min: Option<(u64, f64)> = None;
+        let mut max: Option<(u64, f64)> = None;
+        for &p in self.iter() {
+            min = Some(match min {
+                Some(m) if m.1 <= p.1 => m,
+                _ => p,
+            });
+            max = Some(match max {
+                Some(m) if m.1 >= p.1 => m,
+                _ => p,
+            });
+            count += 1;
+            if count == per {
+                push_thin_bucket(
+                    &mut out,
+                    min.take().expect("one point"),
+                    max.take().expect("one point"),
+                );
+                count = 0;
+            }
+        }
+        if let (Some(lo), Some(hi)) = (min, max) {
+            push_thin_bucket(&mut out, lo, hi);
+        }
+        if let (Some(t), Some(value)) = (self.last_t(), self.last_value())
+            && out.last().map(|p| p.0) != Some(t)
+        {
+            out.push((t, value));
+        }
+        if out.len() > cap {
+            out.drain(..out.len() - cap);
+        }
+        out
+    }
+
     /// Drops the oldest samples until what remains fits inside `span_us` of the
     /// newest point.
+    #[cfg(test)]
     pub fn trim_oldest(&mut self, span_us: u64) {
         let Some(horizon) = self.last_t().map(|newest| newest.saturating_sub(span_us)) else {
             return;
@@ -321,8 +417,8 @@ pub struct Subscription {
     pub last_sample_us: u64,
     /// Consecutive value changes since the signal was last stable for a full
     /// sampling stride. A one-off step (button, mode change) is recorded
-    /// immediately; a continuous 100 Hz waveform then obeys the stride so an
-    /// hour of history does not fill the buffer in twelve minutes.
+    /// immediately; a continuous 100 Hz waveform then obeys the stride so a
+    /// long measurement does not fill the history with every frame.
     pub(crate) consecutive_changes: u32,
     /// Time of the last seen value change, whether or not it became a sample.
     pub(crate) last_change_us: u64,
@@ -336,10 +432,9 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    /// Records one sample and drops whatever has fallen out of the retention
-    /// span. `min`/`max` stay cumulative over everything sampled since the run
-    /// began -- recomputing them every time the oldest point is trimmed would
-    /// cost an O(n) rescan per sample.
+    /// Records one sample. The cache is kept until the whole-measurement
+    /// memory budget says otherwise; `BusCore` trims the oldest points then,
+    /// so a long run is not cut at a fixed hour or point count.
     pub(crate) fn push_sample(&mut self, t_us: u64, v: f64, min_gap: u64) {
         // A one-off value change is real bus data even when it lands inside
         // the downsampling stride; keeping only the periodic frame makes a
@@ -373,7 +468,6 @@ impl Subscription {
         }
         self.last_sample_us = t_us;
         self.observe(v);
-        self.history.trim_oldest(HISTORY_SPAN_US);
         self.history_dirty = true;
     }
 

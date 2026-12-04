@@ -2320,7 +2320,7 @@ mod tests {
         );
         let span = points.back().unwrap().0 - points.front().unwrap().0;
         assert!(
-            span >= crate::app::HISTORY_SPAN_US - crate::app::SAMPLE_INTERVAL_US,
+            span >= 3_600_000_000 - crate::app::SAMPLE_INTERVAL_US,
             "retained span {span} us is not an hour"
         );
         app.stop();

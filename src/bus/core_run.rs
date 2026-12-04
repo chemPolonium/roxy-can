@@ -1012,6 +1012,7 @@ impl BusCore {
         if i > 0 || fr_landed || eth_landed {
             self.publish_trace();
         }
+        self.enforce_history_budget();
         self.evaluate_derived();
         self.refresh_sub_histories();
 

@@ -29,8 +29,41 @@ export type DockDrag = "x" | "y" | null;
 export const LAYOUT_KEY = "roxy-can-web.layout";
 export const VIEW_KEY = "roxy-can-web.view";
 export const TRACE_CAP = 50_000;
-/// One hour at the 50 ms history stride; the chart's fullest window.
+/// Display-point budget per signal. The time span is preserved by thinning
+/// min/max buckets, not by dropping the oldest points.
 export const SIGNAL_CAP = 72_000;
+export const SIGNAL_THIN_AT = SIGNAL_CAP + SIGNAL_CAP / 8;
+
+/// Thins a signal series to the display budget while keeping its first and
+/// last timestamps. Each bucket contributes its min and max in time order,
+/// so spikes survive the way CANoe's Pixel mode keeps pixel-edge min/max.
+export function thinSignalPoints(
+  points: [number, number][],
+): [number, number][] {
+  if (points.length <= SIGNAL_THIN_AT) return points;
+  const buckets = Math.max(1, Math.floor(SIGNAL_CAP / 2));
+  const per = Math.ceil(points.length / buckets);
+  const out: [number, number][] = [];
+  for (let i = 0; i < points.length; i += per) {
+    const chunk = points.slice(i, i + per);
+    let min = chunk[0];
+    let max = chunk[0];
+    for (const p of chunk) {
+      if (p[1] < min[1]) min = p;
+      if (p[1] > max[1]) max = p;
+    }
+    if (min[0] <= max[0]) {
+      out.push(min);
+      if (max[0] !== min[0]) out.push(max);
+    } else {
+      out.push(max);
+      out.push(min);
+    }
+  }
+  const last = points[points.length - 1];
+  if (out.length === 0 || out[out.length - 1][0] !== last[0]) out.push(last);
+  return out.length > SIGNAL_CAP ? out.slice(-SIGNAL_CAP) : out;
+}
 
 /// App-wide shortcuts stay out of typing fields and overlays. The script
 /// editor and dialogs then own their own keymaps (F9 breakpoint, Ctrl+S file).

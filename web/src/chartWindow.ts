@@ -1,7 +1,9 @@
 import type { SignalSeries } from "./types";
 
-/// Signal history is retained for an hour; a chart window may use all of it.
-export const MAX_CHART_WINDOW_S = 3_600;
+/// The whole measurement is retained up to the history memory budget; the
+/// chart's time window is not capped at an hour. 30 days is a practical
+/// upper bound for the zoom/saved-view arithmetic.
+export const MAX_CHART_WINDOW_S = 30 * 24 * 3_600;
 
 /// The full span covered by the plotted series, in seconds. `null` when no
 /// series carries a usable pair of timestamps.

@@ -93,6 +93,7 @@ impl BusCore {
             loads_dirty: false,
             subs: HashMap::new(),
             sub_index: HashMap::new(),
+            history_point_budget: crate::app::HISTORY_POINT_BUDGET,
             sysvar_rev: 0,
             derived: Vec::new(),
             markers: Vec::new(),

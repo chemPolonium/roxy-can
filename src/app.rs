@@ -10,16 +10,17 @@ use crate::log::open_stream;
 use crate::spec::{GRACE_CYCLES, TOLERANCE_PERCENT};
 
 pub const TRACE_LIMIT: usize = 50_000;
-/// How far back sampled signal history is kept. Deliberately in seconds, not
-/// points: the Graphics window ladder goes up to an hour, and a point-count
-/// cap silently dropped the head of the curve mid-run the moment it filled,
-/// whatever width the user had chosen.
-pub(crate) const HISTORY_SPAN_US: u64 = 3_600_000_000;
+/// Whole-measurement signal history budget. 1 GB is the same order as
+/// CANoe's Graphics buffer limit (1,000,000 kB); the oldest points are
+/// dropped only when this total is exceeded, not at a fixed hour or count.
+pub(crate) const HISTORY_BUDGET_BYTES: usize = 1_000_000_000;
+pub(crate) const HISTORY_POINT_BUDGET: usize =
+    HISTORY_BUDGET_BYTES / std::mem::size_of::<(u64, f64)>();
 pub(crate) const SAMPLE_INTERVAL_US: u64 = 50_000;
 /// Live sampling aims for this many points across the smallest open
 /// Graphics window, then clamps into `[MIN_STRIDE_US .. SAMPLE_INTERVAL_US]`:
 /// a 0.1 s window samples every 500 µs (CANoe-style -- zooming in reveals
-/// every update), while the hour window keeps the 50 ms memory bound.
+/// every update), while a wide window keeps the 50 ms resolution.
 pub(crate) const STRIDE_POINTS_PER_WINDOW: u64 = 200;
 pub(crate) const MIN_STRIDE_US: u64 = 1_000;
 /// Row cache cap of one Trace window (R1 virtual scrolling): the newest

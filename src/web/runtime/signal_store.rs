@@ -280,9 +280,7 @@ impl SignalStore {
                 }
                 let mut points = VecDeque::new();
                 if let Some(sub) = sub {
-                    let all: Vec<(u64, f64)> = sub.history.iter().copied().collect();
-                    let start = all.len().saturating_sub(SIGNAL_CAP);
-                    points.extend(all[start..].iter().copied());
+                    points.extend(sub.history.thin_points(SIGNAL_CAP));
                     if let Some((t, _)) = points.back() {
                         self.last_t[i] = *t;
                     }
@@ -302,13 +300,11 @@ impl SignalStore {
             buffer.meta = signal_meta(signal);
             buffer.meta.label = sub.label.clone();
             let last = self.last_t.get(i).copied().unwrap_or(0);
-            for &(t, value) in sub.history.iter() {
-                if t > last {
-                    buffer.points.push_back((t, value));
-                }
+            for &(t, value) in sub.history.range(last.saturating_add(1), u64::MAX) {
+                buffer.points.push_back((t, value));
             }
-            while buffer.points.len() > SIGNAL_CAP {
-                buffer.points.pop_front();
+            while buffer.points.len() > SIGNAL_THIN_AT {
+                buffer.thin_to(SIGNAL_CAP);
             }
             if let Some((t, _)) = buffer.points.back() {
                 self.last_t[i] = *t;

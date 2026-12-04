@@ -750,27 +750,47 @@ fn a_100_hz_changing_signal_keeps_an_hour_at_the_coarse_stride() {
     );
     let span = sub.history.iter().last().unwrap().0 - sub.history.first().unwrap().0;
     assert!(
-        span >= HISTORY_SPAN_US - SAMPLE_INTERVAL_US,
+        span >= 3_600_000_000 - SAMPLE_INTERVAL_US,
         "retained span {span} us is not an hour"
     );
 }
 
 #[test]
-fn eviction_begins_only_past_the_retention_span() {
+fn the_history_budget_drops_only_the_oldest_points() {
     let mut sub = blank_sub();
-    let n = HISTORY_SPAN_US / SAMPLE_INTERVAL_US + 10;
-    for i in 0..n {
+    for i in 0..1_000u64 {
         sub.push_sample(i * SAMPLE_INTERVAL_US, 1.0, SAMPLE_INTERVAL_US);
     }
-    assert!(sub.history.len() < n as usize, "stale head is dropped");
-    let kept = sub.history.len() as u64 * SAMPLE_INTERVAL_US;
-    assert!(
-        kept <= HISTORY_SPAN_US + SAMPLE_INTERVAL_US,
-        "retained span {kept} us exceeds the cap"
+    assert_eq!(sub.history.len(), 1_000, "the whole run fits before the cap");
+    sub.history.trim_to(100);
+    assert_eq!(sub.history.len(), 100, "the budget keeps the newest points");
+    assert_eq!(
+        sub.history.first().unwrap().0,
+        900 * SAMPLE_INTERVAL_US,
+        "the oldest points are the ones dropped"
     );
     assert!(
         sub.n > sub.history.len() as u64,
         "min/max/avg stay cumulative over the whole run"
+    );
+}
+
+#[test]
+fn thinning_a_long_series_keeps_its_span_and_edges() {
+    let mut c = SampleCache::default();
+    let points: Vec<(u64, f64)> = (0..10_000u64).map(|i| (i * 10, i as f64)).collect();
+    c.merge(&points, 1);
+    let out = c.thin_points(1_000);
+    assert!(out.len() <= 1_000, "the cap is respected: {}", out.len());
+    assert_eq!(out.first().unwrap().0, 0, "the first sample survives");
+    assert_eq!(
+        out.last().unwrap().0,
+        points.last().unwrap().0,
+        "the newest sample survives"
+    );
+    assert!(
+        out.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+        "thinned samples stay ascending"
     );
 }
 

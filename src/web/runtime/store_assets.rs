@@ -496,6 +496,52 @@ struct SignalBuffer {
     points: VecDeque<(u64, f64)>,
 }
 
+impl SignalBuffer {
+    /// Thins to `cap` points while keeping the whole time span. Each bucket
+    /// contributes its min and max (in time order), so spikes survive, and
+    /// the newest point is always kept. This is the browser-side equivalent
+    /// of CANoe's Pixel mode; the duration is not shortened.
+    fn thin_to(&mut self, cap: usize) {
+        if self.points.len() <= cap {
+            return;
+        }
+        let buckets = (cap / 2).max(1);
+        let per = self.points.len().div_ceil(buckets);
+        let points: Vec<(u64, f64)> = self.points.drain(..).collect();
+        let mut out = VecDeque::with_capacity(cap + 2);
+        for chunk in points.chunks(per) {
+            let mut min = chunk[0];
+            let mut max = chunk[0];
+            for &p in chunk {
+                if p.1 < min.1 {
+                    min = p;
+                }
+                if p.1 > max.1 {
+                    max = p;
+                }
+            }
+            if min.0 <= max.0 {
+                out.push_back(min);
+                if max.0 != min.0 {
+                    out.push_back(max);
+                }
+            } else {
+                out.push_back(max);
+                out.push_back(min);
+            }
+        }
+        if let Some(&last) = points.last()
+            && out.back().map(|p| p.0) != Some(last.0)
+        {
+            out.push_back(last);
+        }
+        while out.len() > cap {
+            out.pop_front();
+        }
+        self.points = out;
+    }
+}
+
 #[derive(Clone)]
 struct SelectedSignal {
     key: SigKey,

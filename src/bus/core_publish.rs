@@ -907,6 +907,18 @@ impl BusCore {
         }
     }
 
+    /// Caps the signal histories at the whole-measurement memory budget.
+    /// Points are shared equally between subscriptions; the oldest points go
+    /// only when the total is exceeded, so a long run is not cut at a fixed
+    /// hour or point count.
+    pub(super) fn enforce_history_budget(&mut self) {
+        let signals = self.subs.len().max(1);
+        let cap = (self.history_point_budget / signals).max(1);
+        for sub in self.subs.values_mut() {
+            sub.history.trim_to(cap);
+        }
+    }
+
     /// Refreshes only the system-variable half of the step's host inputs.
     /// Handlers run before the frame walk can write sysvars; frame handlers
     /// must see those values without rebuilding every signal map.

@@ -17,7 +17,7 @@ describe("chartWindow", () => {
     expect(chartSpanS([{ points: [[4, 1]] }])).toBeNull();
   });
 
-  it("allows an hour of signal history", () => {
-    expect(MAX_CHART_WINDOW_S).toBe(3_600);
+  it("allows a whole measurement, not just an hour", () => {
+    expect(MAX_CHART_WINDOW_S).toBe(30 * 24 * 3_600);
   });
 });

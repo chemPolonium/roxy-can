@@ -1874,6 +1874,9 @@ pub struct BusCore {
         (crate::model::ClusterId, u32, bool),
         std::collections::HashSet<crate::model::SignalId>,
     >,
+    /// Total points the signal histories may hold. Defaults to the 1 GB
+    /// whole-measurement budget; tests set it lower.
+    pub(crate) history_point_budget: usize,
     /// Bumped on every successful system-variable write. Frame handlers read
     /// a host-input snapshot built once per step; this lets the step refresh
     /// just the sysvar half when a trigger or an earlier handler writes one.
