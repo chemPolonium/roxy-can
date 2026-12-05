@@ -7,7 +7,7 @@ import {
   type ChartYMode,
   type YMemory,
 } from "../chartScale";
-import { MAX_CHART_WINDOW_S } from "../chartWindow";
+import { MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S } from "../chartWindow";
 import { palette, type Theme } from "../theme";
 import { triggerDownload } from "../download";
 import { ContextMenu } from "./ContextMenu";
@@ -1398,9 +1398,11 @@ export function SignalChart({
         const seconds = -view.windowS * (1 - frac);
         ctx.fillStyle = colors.signalAxisLabel;
         const label =
-          Math.abs(seconds) >= 10
-            ? `${seconds.toFixed(0)}s`
-            : `${seconds.toFixed(1)}s`;
+          view.windowS < 1
+            ? `${Math.round(seconds * 1000)}ms`
+            : Math.abs(seconds) >= 10
+              ? `${seconds.toFixed(0)}s`
+              : `${seconds.toFixed(1)}s`;
         ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
         ctx.fillText(label, x, height - 5);
       }
@@ -1590,7 +1592,7 @@ export function SignalChart({
           );
           const nextWindow = clamp(
             view.windowS * Math.exp(event.deltaY * 0.0015),
-            1,
+            MIN_CHART_WINDOW_S,
             MAX_CHART_WINDOW_S,
           );
           const end = liveEnd;

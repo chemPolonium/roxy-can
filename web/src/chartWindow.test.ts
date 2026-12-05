@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { chartSpanS, MAX_CHART_WINDOW_S } from "./chartWindow";
+import {
+  chartSpanS,
+  MAX_CHART_WINDOW_S,
+  MIN_CHART_WINDOW_S,
+} from "./chartWindow";
 
 describe("chartWindow", () => {
   it("covers the earliest and latest plotted samples", () => {
@@ -19,5 +23,9 @@ describe("chartWindow", () => {
 
   it("allows a whole measurement, not just an hour", () => {
     expect(MAX_CHART_WINDOW_S).toBe(30 * 24 * 3_600);
+  });
+
+  it("stops zooming in at 100 ms", () => {
+    expect(MIN_CHART_WINDOW_S).toBe(0.1);
   });
 });

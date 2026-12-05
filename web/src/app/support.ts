@@ -2,7 +2,7 @@
 //! storage access, small formatters and the UI-FPS hook.
 
 import { useEffect, useState } from "preact/hooks";
-import { MAX_CHART_WINDOW_S } from "../chartWindow";
+import { MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S } from "../chartWindow";
 import type { MeasurementFilter, SignalSeries } from "../types";
 import { normalizeFilter } from "../filterTree";
 import type {
@@ -183,7 +183,11 @@ export function normalizeView(
     chartTab: raw.chartTab,
     layout: raw.layout ?? legacyLayout,
   });
-  const windowS = clamp(Number(raw.signalView?.windowS) || 30, 1, MAX_CHART_WINDOW_S);
+  const windowS = clamp(
+    Number(raw.signalView?.windowS) || 30,
+    MIN_CHART_WINDOW_S,
+    MAX_CHART_WINDOW_S,
+  );
   const rawEnd = raw.signalView?.endS;
   const endS =
     typeof rawEnd === "number" && Number.isFinite(rawEnd) ? rawEnd : null;
@@ -389,7 +393,11 @@ export function normalizeView(
         value && typeof value === "object"
           ? (value as Record<string, unknown>)
           : {};
-      const windowS = clamp(Number(source.windowS) || 30, 1, MAX_CHART_WINDOW_S);
+      const windowS = clamp(
+    Number(source.windowS) || 30,
+    MIN_CHART_WINDOW_S,
+    MAX_CHART_WINDOW_S,
+  );
       const rawEnd = source.endS;
       const endS =
         typeof rawEnd === "number" && Number.isFinite(rawEnd) ? rawEnd : null;

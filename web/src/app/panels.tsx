@@ -48,7 +48,7 @@ import {
 } from "../components/SignalChart";
 import { SpecPanel } from "../components/SpecPanel";
 import { SomeIpPanel } from "../components/SomeIpPanel";
-import { chartSpanS } from "../chartWindow";
+import { chartSpanS, MIN_CHART_WINDOW_S } from "../chartWindow";
 import type { ChartYMode } from "../chartScale";
 import { StatePanel } from "../components/StatePanel";
 import { StatsTable } from "../components/StatsTable";
@@ -1009,7 +1009,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
                         : state.simTimeUs) / 1e6
                     : 0;
                   updateGraphicView(window, {
-                    windowS: Math.max(1, span ?? runSpan),
+                    windowS: Math.max(MIN_CHART_WINDOW_S, span ?? runSpan),
                     endS: null,
                   });
                 }}
