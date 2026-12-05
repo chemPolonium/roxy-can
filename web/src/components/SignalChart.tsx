@@ -667,6 +667,18 @@ export function SignalChart({
     return liveSeries.map((signal) => {
       const points = range.byKey[signal.key];
       if (!points) return signal;
+      if (points.length === 0) {
+        // The core range can be empty because the lane is not subscribed in
+        // this snapshot (a stale key) or because the visible window has no
+        // samples. If the global series still has points inside the view,
+        // keep those instead of blanking the lane.
+        const from = lowerBound(signal.points, wantFrom);
+        const to = lowerBound(signal.points, wantEnd);
+        if (to > from) {
+          return { ...signal, points: signal.points.slice(from, to) };
+        }
+        return { ...signal, points };
+      }
       if (view.endS !== null) return { ...signal, points };
       const last = points.length > 0 ? points[points.length - 1][0] : -Infinity;
       let lo = 0;
@@ -1085,7 +1097,10 @@ export function SignalChart({
         const from = lowerBound(points, start);
         const to = lowerBound(points, end);
         const visible = to - from;
-        const current = points.length ? points[points.length - 1][1] : null;
+        const livePoints = liveSeries[i]?.points ?? [];
+        const current = livePoints.length
+          ? livePoints[livePoints.length - 1][1]
+          : null;
 
         // Gutter: colour tab, name, then bus/current value. A short lane
         // (split pane) keeps only the name so neighbouring labels do not
@@ -1116,7 +1131,13 @@ export function SignalChart({
         if (visible <= 0) {
           ctx.fillStyle = colors.signalNoSamples;
           ctx.font = "9px 'Segoe UI', sans-serif";
-          ctx.fillText("no samples in view", GUTTER + 8, top + laneH / 2 + 3);
+          ctx.fillText(
+            livePoints.length === 0
+              ? "no samples in this log"
+              : "no samples in view",
+            GUTTER + 8,
+            top + laneH / 2 + 3,
+          );
           continue;
         }
 
