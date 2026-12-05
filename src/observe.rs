@@ -278,11 +278,13 @@ impl SampleCache {
     pub fn range(&self, t_from: u64, t_to: u64) -> Samples<'_> {
         let mut segs: Vec<&[(u64, f64)]> = Vec::new();
         let mut remaining = 0usize;
-        for c in self.chunks.iter() {
-            // Stamps ascend across chunks, so scanning can stop for good.
-            if c.last().is_none_or(|p| p.0 < t_from) {
-                continue;
-            }
+        // Stamps ascend across chunks: skip everything that ends before the
+        // window in one binary search instead of walking the whole history
+        // on every incremental query.
+        let start = self
+            .chunks
+            .partition_point(|c| c.last().is_none_or(|p| p.0 < t_from));
+        for c in self.chunks.iter().skip(start) {
             if c.first().is_some_and(|p| p.0 > t_to) {
                 break;
             }

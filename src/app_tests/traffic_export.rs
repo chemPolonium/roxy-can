@@ -980,6 +980,28 @@ fn sample_cache_range_and_lookup_are_inclusive_and_ordered() {
 }
 
 #[test]
+fn range_starts_at_the_right_chunk_in_a_long_history() {
+    let mut c = SampleCache::default();
+    let n = crate::observe::SEAL_POINTS * 4 + 10;
+    c.merge(
+        &(0..n as u64)
+            .map(|i| (i * 1_000, i as f64))
+            .collect::<Vec<_>>(),
+        1,
+    );
+    let from = (crate::observe::SEAL_POINTS * 2 + 3) as u64 * 1_000;
+    let to = (crate::observe::SEAL_POINTS * 3 + 7) as u64 * 1_000;
+    let got: Vec<(u64, f64)> = c.range(from, to).copied().collect();
+    assert_eq!(got.first().map(|p| p.0), Some(from));
+    assert_eq!(got.last().map(|p| p.0), Some(to));
+    assert_eq!(
+        got.len(),
+        crate::observe::SEAL_POINTS + 5,
+        "the window keeps every point inside it and nothing outside"
+    );
+}
+
+#[test]
 fn state_window_columns_keep_the_last_sample_of_each_column() {
     let mut c = SampleCache::default();
     let times = [0u64, 10_000, 20_000, 20_500, 90_000, 100_000, 150_000];

@@ -388,10 +388,16 @@ impl TraceStore {
     }
 
     fn after(&self, seq: u64) -> Vec<WebFrame> {
+        // Sequence numbers ascend with the ring, so jump to the first row
+        // newer than the client cursor instead of filtering all 50k rows on
+        // every poll.
+        let start = match self.log.binary_search_by_key(&seq, |(s, _)| *s) {
+            Ok(index) => index + 1,
+            Err(index) => index,
+        };
         self.log
-            .iter()
+            .range(start..)
             .rev()
-            .filter(|(s, _)| *s > seq)
             .map(|(_, frame)| frame.clone())
             .collect()
     }
