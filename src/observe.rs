@@ -6,6 +6,9 @@ use crate::app::{MIN_STRIDE_US, SAMPLE_INTERVAL_US, STRIDE_POINTS_PER_WINDOW};
 use crate::model::ClusterId;
 use std::sync::Arc;
 
+type Chunk = Arc<Vec<(u64, f64)>>;
+type ChunkList = Arc<Vec<Chunk>>;
+
 /// Signal samples, kept ascending by timestamp.
 ///
 /// Storage is chunked so that publishing a snapshot to the frontend never
@@ -16,7 +19,11 @@ use std::sync::Arc;
 /// the working cache never disturbs a view the UI is still reading.
 #[derive(Debug, Default)]
 pub struct SampleCache {
-    chunks: Vec<std::sync::Arc<Vec<(u64, f64)>>>,
+    /// The sealed chunk list is itself shared: a published snapshot may hold
+    /// the old list while the working cache appends or trims. Cloning the
+    /// list would touch every chunk ref on every publish; `Arc::make_mut`
+    /// only copies it when a chunk is actually added or dropped.
+    chunks: ChunkList,
     tail: Vec<(u64, f64)>,
     total: usize,
 }
@@ -97,8 +104,8 @@ pub(crate) const SEAL_POINTS: usize = 512;
 
 impl Clone for SampleCache {
     fn clone(&self) -> Self {
-        // Chunks are shared, not copied; only the tail (bounded by
-        // SEAL_POINTS) is a real copy.
+        // The chunk list and its chunks are shared, not copied; only the
+        // tail (bounded by SEAL_POINTS) is a real copy.
         Self {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
@@ -135,7 +142,9 @@ impl SampleCache {
     }
 
     pub fn clear(&mut self) {
-        self.chunks.clear();
+        // A published snapshot keeps the old list alive; this cache gets a
+        // fresh empty one instead of clearing shared storage in place.
+        self.chunks = std::sync::Arc::new(Vec::new());
         self.tail.clear();
         self.total = 0;
     }
@@ -169,17 +178,19 @@ impl SampleCache {
         self.total += 1;
         if self.tail.len() >= SEAL_POINTS {
             let sealed = std::sync::Arc::new(std::mem::take(&mut self.tail));
-            self.chunks.push(sealed);
+            std::sync::Arc::make_mut(&mut self.chunks).push(sealed);
         }
     }
 
     /// Replaces the whole contents with an ascending buffer, re-chunked.
     fn install(&mut self, points: Vec<(u64, f64)>) {
         self.total = points.len();
-        self.chunks = points
-            .chunks(SEAL_POINTS)
-            .map(|c| std::sync::Arc::new(c.to_vec()))
-            .collect();
+        self.chunks = std::sync::Arc::new(
+            points
+                .chunks(SEAL_POINTS)
+                .map(|c| std::sync::Arc::new(c.to_vec()))
+                .collect(),
+        );
         self.tail = Vec::new();
     }
 
@@ -223,7 +234,7 @@ impl SampleCache {
         // Overlap or rewind: flatten, merge, re-chunk. The same O(total)
         // the flat buffer always paid on this path.
         let mut old: Vec<(u64, f64)> = Vec::with_capacity(self.total);
-        for c in &self.chunks {
+        for c in self.chunks.iter() {
             old.extend_from_slice(c);
         }
         old.extend_from_slice(&self.tail);
@@ -267,7 +278,7 @@ impl SampleCache {
     pub fn range(&self, t_from: u64, t_to: u64) -> Samples<'_> {
         let mut segs: Vec<&[(u64, f64)]> = Vec::new();
         let mut remaining = 0usize;
-        for c in &self.chunks {
+        for c in self.chunks.iter() {
             // Stamps ascend across chunks, so scanning can stop for good.
             if c.last().is_none_or(|p| p.0 < t_from) {
                 continue;
@@ -318,6 +329,30 @@ impl SampleCache {
         self.chunks.last().and_then(|c| c.last()).map(|p| p.1)
     }
 
+    /// The carried value at the right edge of each of `cols` equal time
+    /// columns covering `[from_us, to_us]`. A state strip draws one band per
+    /// column, so the last sample in each column is all it can show; walking
+    /// the whole window just to overwrite the same column is wasted work.
+    pub fn window_columns(&self, from_us: u64, to_us: u64, cols: usize) -> Vec<(u64, f64)> {
+        if cols == 0 || to_us <= from_us {
+            return Vec::new();
+        }
+        let span = u128::from(to_us - from_us);
+        let mut out = Vec::with_capacity(cols);
+        for i in 0..cols {
+            let edge = if i + 1 == cols {
+                to_us
+            } else {
+                let offset = (u128::from(i as u64 + 1) * span).div_ceil(cols as u128);
+                from_us.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX) - 1)
+            };
+            if let Some(value) = self.at(edge) {
+                out.push((edge, value));
+            }
+        }
+        out
+    }
+
     /// Drops the oldest samples until at most `cap` remain. Used by the
     /// whole-measurement history budget: the newest data is kept, and the
     /// first part of the run is forgotten only when the memory cap is hit.
@@ -326,22 +361,39 @@ impl SampleCache {
         if excess == 0 {
             return;
         }
-        while excess > 0 {
-            let Some(head_len) = self.chunks.first().map(|c| c.len()) else {
+        // At the cap, a few points arrive every step. Rewriting the shared
+        // chunk list for each of those would copy it on every step; waiting
+        // for half a seal keeps the overshoot small and makes the copy an
+        // occasional event instead. A cache with no sealed chunks is just a
+        // short tail, which trims in place for free.
+        if excess < SEAL_POINTS / 2 && !self.chunks.is_empty() {
+            return;
+        }
+        let mut drop_chunks = 0;
+        let mut drop_points = 0;
+        for chunk in self.chunks.iter() {
+            if drop_points + chunk.len() > excess {
+                break;
+            }
+            drop_points += chunk.len();
+            drop_chunks += 1;
+        }
+        if drop_chunks > 0 {
+            let chunks = std::sync::Arc::make_mut(&mut self.chunks);
+            chunks.drain(..drop_chunks);
+            self.total -= drop_points;
+            excess -= drop_points;
+        }
+        if excess > 0 {
+            if let Some(head) = std::sync::Arc::make_mut(&mut self.chunks).first_mut() {
+                let stale = excess.min(head.len());
+                let head = std::sync::Arc::make_mut(head);
+                head.drain(..stale);
+                self.total -= stale;
+            } else {
                 let stale = excess.min(self.tail.len());
                 self.tail.drain(..stale);
                 self.total -= stale;
-                return;
-            };
-            if head_len <= excess {
-                let dropped = self.chunks.remove(0);
-                excess -= dropped.len();
-                self.total -= dropped.len();
-            } else {
-                let head = std::sync::Arc::make_mut(self.chunks.first_mut().expect("checked"));
-                head.drain(..excess);
-                self.total -= excess;
-                excess = 0;
             }
         }
     }
@@ -369,15 +421,21 @@ impl SampleCache {
         let Some(horizon) = self.last_t().map(|newest| newest.saturating_sub(span_us)) else {
             return;
         };
-        while self
-            .chunks
-            .first()
-            .is_some_and(|c| c.last().is_some_and(|p| p.0 < horizon))
-        {
-            let dropped = self.chunks.remove(0);
-            self.total -= dropped.len();
+        let mut drop_chunks = 0;
+        let mut drop_points = 0;
+        while let Some(chunk) = self.chunks.get(drop_chunks) {
+            if !chunk.last().is_some_and(|p| p.0 < horizon) {
+                break;
+            }
+            drop_points += chunk.len();
+            drop_chunks += 1;
         }
-        if let Some(c) = self.chunks.first_mut() {
+        if drop_chunks > 0 {
+            let chunks = std::sync::Arc::make_mut(&mut self.chunks);
+            chunks.drain(..drop_chunks);
+            self.total -= drop_points;
+        }
+        if let Some(c) = std::sync::Arc::make_mut(&mut self.chunks).first_mut() {
             let stale = c.partition_point(|(t, _)| *t < horizon);
             if stale > 0 {
                 // COW: a published view may still hold this chunk.

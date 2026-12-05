@@ -980,6 +980,41 @@ fn sample_cache_range_and_lookup_are_inclusive_and_ordered() {
 }
 
 #[test]
+fn state_window_columns_keep_the_last_sample_of_each_column() {
+    let mut c = SampleCache::default();
+    let times = [0u64, 10_000, 20_000, 20_500, 90_000, 100_000, 150_000];
+    c.merge(
+        &times
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (*t, i as f64))
+            .collect::<Vec<_>>(),
+        10_000,
+    );
+    let (lo, hi, cols) = (0u64, 180_000u64, 36usize);
+    // The reference the strip used before: every sample overwrites its
+    // column, then empty columns carry the previous value forward.
+    let mut want: Vec<Option<f64>> = vec![None; cols];
+    for (t, v) in c.range(lo, hi) {
+        let idx = (((t - lo) as u128 * cols as u128 / (hi - lo) as u128) as usize).min(cols - 1);
+        want[idx] = Some(*v);
+    }
+    let mut held = c.at(lo);
+    for slot in &mut want {
+        if slot.is_some() {
+            held = *slot;
+        } else {
+            *slot = held;
+        }
+    }
+    let columns = c.window_columns(lo, hi, cols);
+    assert_eq!(columns.len(), cols, "one carried value per column");
+    for (i, (_, value)) in columns.iter().enumerate() {
+        assert_eq!(Some(*value), want[i], "column {i}");
+    }
+}
+
+#[test]
 fn sample_cache_trims_by_span_not_by_count() {
     let mut c = SampleCache::default();
     c.merge(
