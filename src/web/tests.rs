@@ -1606,6 +1606,38 @@ mod tests {
         assert_eq!(upload_name("\u{4e2d}\u{6587}.dbc"), "__.dbc");
     }
 
+    #[tokio::test]
+    async fn uploads_stream_to_disk_and_remove_an_over_limit_partial() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "roxy-upload-{}-{stamp}.part",
+            std::process::id()
+        ));
+        let size = write_upload_body(
+            axum::body::Body::from(vec![7u8; 1024]),
+            &path,
+            2048,
+        )
+        .await
+        .expect("within the limit");
+        assert_eq!(size, 1024);
+        assert_eq!(std::fs::metadata(&path).expect("written").len(), 1024);
+        std::fs::remove_file(&path).expect("cleanup");
+
+        let err = write_upload_body(
+            axum::body::Body::from(vec![0u8; 2048]),
+            &path,
+            1024,
+        )
+        .await
+        .expect_err("over the limit");
+        assert_eq!(err.0, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(!path.exists(), "the partial file is removed");
+    }
+
     #[test]
     fn bare_file_names_land_in_the_download_folder() {
         let folder = download_dir();

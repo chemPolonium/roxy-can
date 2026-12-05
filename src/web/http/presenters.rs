@@ -980,16 +980,79 @@ fn upload_name(raw: &str) -> String {
     }
 }
 
+/// Drains a request body into `path` in chunks, refusing to grow past
+/// `limit`. A failed or over-limit upload removes the partial file so the
+/// caller never sees a truncated DBC, log or project.
+async fn write_upload_body(
+    body: axum::body::Body,
+    path: &std::path::Path,
+    limit: usize,
+) -> Result<usize, (StatusCode, String)> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let mut file = tokio::fs::File::create(path).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("upload open: {e}"),
+        )
+    })?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(path).await;
+                return Err((StatusCode::BAD_REQUEST, format!("upload read: {e}")));
+            }
+        };
+        let next = size.checked_add(chunk.len()).ok_or_else(|| {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("upload exceeds {limit} bytes"),
+            )
+        })?;
+        if next > limit {
+            drop(file);
+            let _ = tokio::fs::remove_file(path).await;
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("upload exceeds {limit} bytes"),
+            ));
+        }
+        if let Err(e) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(path).await;
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("upload write: {e}"),
+            ));
+        }
+        size = next;
+    }
+    if let Err(e) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(path).await;
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("upload flush: {e}"),
+        ));
+    }
+    Ok(size)
+}
+
 /// Saves a browser-picked file into the OS temp folder and returns the host
 /// path the rest of the API can load. Only the file name is trusted: any
 /// directory part is dropped and the stamped prefix keeps two uploads from
 /// overwriting each other.
 async fn upload(
     Query(query): Query<UploadQuery>,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<UploadReply>, (StatusCode, String)> {
     let dir = upload_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| {
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("upload folder: {e}"),
@@ -1000,23 +1063,16 @@ async fn upload(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    let partial = dir.join(format!("{stamp}_{name}.part"));
     let path = dir.join(format!("{stamp}_{name}"));
-    let size = body.len();
-    let write = path.clone();
-    tokio::task::spawn_blocking(move || std::fs::write(&write, &body))
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("upload task: {e}"),
-            )
-        })?
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("upload write: {e}"),
-            )
-        })?;
+    let size = write_upload_body(body, &partial, UPLOAD_LIMIT).await?;
+    if let Err(e) = tokio::fs::rename(&partial, &path).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("upload store: {e}"),
+        ));
+    }
     Ok(Json(UploadReply {
         path: path.to_string_lossy().into_owned(),
         name,
