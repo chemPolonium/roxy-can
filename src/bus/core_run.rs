@@ -134,6 +134,14 @@ impl BusCore {
         for runtime in &mut self.derived {
             runtime.last_t_us = None;
         }
+        // The fresh run has no aggregates yet; rebuild the host inputs on the
+        // first step instead of carrying the previous run's decoded values.
+        self.node_inputs.clear();
+        self.node_input_seen_can.clear();
+        self.node_input_seen_fr.clear();
+        self.node_input_seen_eth.clear();
+        self.node_inputs_ready = false;
+        self.node_inputs_dirty = false;
         // Every run starts from the declared values, CANoe-style -- and
         // republishes them, so observers never plot the last run's tail.
         self.init_sysvars();
@@ -322,6 +330,9 @@ impl BusCore {
         self.fr_aggs.clear();
         self.eth_aggs.clear();
         self.e2e_tracks.clear();
+        // The node input cache still holds those decoded values; rebuild it
+        // from the now-empty aggregates on the next step.
+        self.node_inputs_dirty = true;
         *status = format!("cleared {n} message counter(s)");
     }
 
@@ -676,19 +687,12 @@ impl BusCore {
         // what keeping the arrival around for its handlers costs -- so the copy
         // happens only when some node actually declared `on fr slot`.
         let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
-        // One host-input map serves every FlexRay row of this step. Each row
-        // folds its own decoded signals into the map before dispatch, so a
-        // FlexRay-heavy log does not rebuild every CAN/FR/ETH value per row.
-        let mut fr_node_inputs = fr_listeners.then(|| self.build_node_inputs(now_us));
+        // One persistent host-input map serves every node dispatch path in
+        // this step. Only aggregates whose counter moved are decoded again.
+        let mut node_inputs = self.take_node_inputs(now_us);
         let mut fr_queued: Vec<CanFrame> = Vec::new();
         for row in fr_replay {
-            self.accept_fr_row(
-                row,
-                fr_listeners,
-                &mut fr_node_inputs,
-                &mut fr_queued,
-                status,
-            );
+            self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
         }
 
         // Replay blocks stream their recorded traffic onto the same sim
@@ -717,13 +721,7 @@ impl BusCore {
             if !fr_rx.is_empty() {
                 fr_landed = true;
                 for row in fr_rx {
-                    self.accept_fr_row(
-                        row,
-                        fr_listeners,
-                        &mut fr_node_inputs,
-                        &mut fr_queued,
-                        status,
-                    );
+                    self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
                 }
             }
             for frame in self.hw.poll_eth(sim) {
@@ -898,13 +896,7 @@ impl BusCore {
             }
             fr_landed = true;
             for row in fr_gen {
-                self.accept_fr_row(
-                    row,
-                    fr_listeners,
-                    &mut fr_node_inputs,
-                    &mut fr_queued,
-                    status,
-                );
+                self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
             }
         }
         // Frames an `on fr slot` handler sent join this same step's walk, so a
@@ -916,13 +908,8 @@ impl BusCore {
         // Node timers fire before the ingest walk so the frames they
         // queue join this same step. Their clock is the step's wall
         // clock: periodic node behaviour keeps its cadence in replay too.
-        // One host-input build serves the whole step: the per-frame path
-        // below only folds in the message that just arrived.
-        let mut node_inputs = if self.nodes.is_empty() {
-            HashMap::new()
-        } else {
-            self.build_node_inputs(now_us)
-        };
+        // `node_inputs` was refreshed before the FlexRay rows; the per-frame
+        // path below only folds in messages that actually arrived.
         let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
         self.run_node_timers(now_us, &node_inputs);
         self.run_panel_actions(&node_inputs, status);
@@ -1097,6 +1084,9 @@ impl BusCore {
             self.trace_paused = true;
             *status = format!("replay paused at {:.3}s", target as f64 / 1e6);
         }
+        // Keep the map for the next step; its aggregate versions are what
+        // makes the next refresh incremental.
+        self.node_inputs = node_inputs;
         replay_done
     }
 

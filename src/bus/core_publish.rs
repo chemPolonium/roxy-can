@@ -78,18 +78,18 @@ impl BusCore {
         &mut self,
         row: crate::trace::FrRow,
         listeners: bool,
-        node_inputs: &mut Option<HashMap<u8, HostInput>>,
+        node_inputs: &mut HashMap<u8, HostInput>,
         queued: &mut Vec<CanFrame>,
         status: &mut String,
     ) {
         self.eval_fr_triggers(&row, status);
         let for_nodes = listeners.then(|| row.clone());
         let frame_ix = self.ingest_fr_row(row);
-        if let (Some(row), Some(inputs)) = (for_nodes, node_inputs.as_mut()) {
+        if let Some(row) = for_nodes {
             if let Some(frame_ix) = frame_ix {
-                self.update_fr_node_inputs(inputs, &row, frame_ix);
+                self.update_fr_node_inputs(node_inputs, &row, frame_ix);
             }
-            self.dispatch_fr_nodes(&row, inputs, queued);
+            self.dispatch_fr_nodes(&row, node_inputs, queued);
         }
     }
 
@@ -990,6 +990,183 @@ impl BusCore {
         for input in inputs.values_mut() {
             input.derived_signals = derived.clone();
         }
+    }
+
+    /// What decides whether the persistent node-input cache is still valid:
+    /// the node set and the model objects behind every channel. Aggregate
+    /// changes are folded in incrementally, not through this signature.
+    fn node_input_signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for node in &self.nodes {
+            node.id.hash(&mut hasher);
+            node.channel.hash(&mut hasher);
+        }
+        for ch in 0..self.can_count() {
+            self.can_cluster_ids.get(ch).hash(&mut hasher);
+            if let Some(comm) = self.model_comms.get(ch).and_then(|c| c.as_ref()) {
+                Arc::as_ptr(comm).hash(&mut hasher);
+            }
+            if let Some(plans) = self.model_plans.get(ch).and_then(|p| p.as_ref()) {
+                Arc::as_ptr(plans).hash(&mut hasher);
+            }
+        }
+        for (bus, runtime) in &self.fr_models {
+            bus.hash(&mut hasher);
+            self.fr_cluster_ids.get(bus).hash(&mut hasher);
+            Arc::as_ptr(&runtime.comm).hash(&mut hasher);
+            Arc::as_ptr(&runtime.plans).hash(&mut hasher);
+            Arc::as_ptr(&runtime.db).hash(&mut hasher);
+        }
+        for (bus, runtime) in &self.eth_models {
+            bus.hash(&mut hasher);
+            self.eth_cluster_ids.get(bus).hash(&mut hasher);
+            Arc::as_ptr(&runtime.comm).hash(&mut hasher);
+            Arc::as_ptr(&runtime.plans).hash(&mut hasher);
+            Arc::as_ptr(&runtime.db).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Marks every aggregate as already represented in a freshly built map.
+    fn capture_node_seen(&mut self) {
+        let can: HashMap<_, _> = self
+            .aggs
+            .iter()
+            .map(|(key, agg)| (*key, agg.count))
+            .collect();
+        let fr: HashMap<_, _> = self
+            .fr_aggs
+            .iter()
+            .map(|(key, agg)| (key.clone(), agg.count))
+            .collect();
+        let eth: HashMap<_, _> = self
+            .eth_aggs
+            .iter()
+            .map(|(key, agg)| (*key, agg.count))
+            .collect();
+        self.node_input_seen_can = can;
+        self.node_input_seen_fr = fr;
+        self.node_input_seen_eth = eth;
+    }
+
+    /// Folds aggregates that changed since the last step into the persistent
+    /// host inputs. The aggregate counters make this exact even when two
+    /// frames share one timestamp.
+    fn refresh_changed_node_inputs(&mut self, inputs: &mut HashMap<u8, HostInput>) {
+        if inputs.is_empty() {
+            return;
+        }
+        let mut can = Vec::new();
+        for (key, agg) in &self.aggs {
+            if self.node_input_seen_can.get(key).copied() != Some(agg.count) {
+                can.push((*key, *agg));
+            }
+        }
+        for (key, agg) in can {
+            let frame = CanFrame {
+                t_us: agg.last_t_us,
+                channel: agg.channel,
+                id: agg.id,
+                extended: agg.extended,
+                len: agg.len,
+                data: agg.data,
+                dir: agg.dir,
+                flags: agg.flags,
+            };
+            if let Some(values) = self.model_can_values(&frame)
+                && let Some(input) = inputs.get_mut(&agg.channel)
+            {
+                for (name, phys) in values {
+                    input.signals.insert((agg.id, name), phys);
+                }
+            }
+            self.node_input_seen_can.insert(key, agg.count);
+        }
+
+        let mut fr = Vec::new();
+        for (key, agg) in &self.fr_aggs {
+            if self.node_input_seen_fr.get(key).copied() != Some(agg.count) {
+                fr.push((key.clone(), agg.clone()));
+            }
+        }
+        for (key, agg) in fr {
+            if let Some(frame_ix) = agg.occupant.frame_ix() {
+                let row = crate::trace::FrRow {
+                    bus: key.0,
+                    t_us: agg.last_t_us,
+                    ab: agg.ab,
+                    slot: key.1,
+                    cycle: 0,
+                    payload: agg.payload.clone(),
+                    header_crc: 0,
+                    flags: 0,
+                    name: None,
+                };
+                if let Some(values) = self.model_fr_phys(&row, frame_ix) {
+                    for input in inputs.values_mut() {
+                        for (name, phys) in &values {
+                            input.fr_signals.insert((key.0, key.1, name.clone()), *phys);
+                        }
+                    }
+                }
+            }
+            self.node_input_seen_fr.insert(key, agg.count);
+        }
+
+        let mut eth = Vec::new();
+        for (key, agg) in &self.eth_aggs {
+            if self.node_input_seen_eth.get(key).copied() != Some(agg.count) {
+                eth.push((*key, agg.clone()));
+            }
+        }
+        for (key, agg) in eth {
+            if let Some(db) = self.eth_dbs.get(&key.bus) {
+                let flow = key.flow();
+                if let crate::eth::db::EthMatch::Unique(index) =
+                    db.match_flow(&flow, self.eth_length_includes_header)
+                {
+                    let frame_name = db.frames[index].name.clone();
+                    if let Some(values) = self.model_eth_phys(key.bus, &frame_name, &agg.payload) {
+                        for input in inputs.values_mut() {
+                            for (signal, phys) in &values {
+                                input
+                                    .eth_signals
+                                    .insert((key.bus, frame_name.clone(), signal.clone()), *phys);
+                            }
+                        }
+                    }
+                }
+            }
+            self.node_input_seen_eth.insert(key, agg.count);
+        }
+    }
+
+    /// The host inputs for this step. A ready cache is updated in place; a
+    /// changed node set or model rebuilds it from scratch.
+    pub(super) fn take_node_inputs(&mut self, now_us: u64) -> HashMap<u8, HostInput> {
+        if self.nodes.is_empty() {
+            self.node_inputs.clear();
+            self.node_input_seen_can.clear();
+            self.node_input_seen_fr.clear();
+            self.node_input_seen_eth.clear();
+            self.node_inputs_ready = false;
+            self.node_inputs_dirty = false;
+            return HashMap::new();
+        }
+        let signature = self.node_input_signature();
+        if !self.node_inputs_ready || self.node_inputs_dirty || signature != self.node_inputs_sig {
+            self.node_inputs_sig = signature;
+            self.node_inputs_ready = true;
+            self.node_inputs_dirty = false;
+            self.capture_node_seen();
+            return self.build_node_inputs(now_us);
+        }
+        let mut inputs = std::mem::take(&mut self.node_inputs);
+        self.refresh_changed_node_inputs(&mut inputs);
+        self.refresh_input_sysvars(&mut inputs);
+        self.refresh_input_derived(&mut inputs);
+        inputs
     }
 
     /// Builds one [`HostInput`] per channel that has nodes: the bus clock

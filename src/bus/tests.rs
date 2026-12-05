@@ -962,6 +962,93 @@ fn can_signal_subscriptions_use_the_unified_decode_plan() {
     assert!((latest - 4000.0).abs() < 1e-9, "{latest}");
 }
 
+/// The node input cache survives an unchanged step and picks up only the
+/// aggregate that moved; a frame must not disappear just because no handler
+/// rebuilt the whole map this step.
+#[test]
+fn node_inputs_refresh_incrementally_between_steps() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_channel(&mut status);
+    core.handle(
+        BusCommand::AddNode {
+            name: "gw".to_string(),
+            channel: 0,
+            attached: None,
+        },
+        &mut status,
+    );
+    let id = core.nodes[0].id;
+    core.handle(
+        BusCommand::SetNodeSource {
+            id,
+            source: "on start { }".to_string(),
+        },
+        &mut status,
+    );
+    core.start_virtual(&mut status);
+
+    let mut frame = frame_on(0, 0x100);
+    frame.data[0] = 0x80;
+    frame.data[1] = 0x3E;
+    let expected = core
+        .model_can_values(&frame)
+        .and_then(|values| {
+            values
+                .into_iter()
+                .find(|(name, _)| name == "EngineSpeed")
+                .map(|(_, value)| value)
+        })
+        .expect("the sample DBC decodes EngineSpeed");
+    core.ingest(frame, 1_000);
+    core.step(10_000, 1_000, 0, 0, &mut status);
+    let input = core.node_inputs.get(&0).expect("node channel input");
+    assert_eq!(
+        input.signals.get(&(0x100, "EngineSpeed".to_string())),
+        Some(&expected),
+        "the first step decodes the frame into the persistent map"
+    );
+
+    core.step(20_000, 1_000, 0, 0, &mut status);
+    let input = core.node_inputs.get(&0).expect("node channel input");
+    assert_eq!(
+        input.signals.get(&(0x100, "EngineSpeed".to_string())),
+        Some(&expected),
+        "an unchanged step keeps the decoded value"
+    );
+
+    let mut frame = frame_on(0, 0x100);
+    frame.data[0] = 0x00;
+    frame.data[1] = 0x7D;
+    let expected = core
+        .model_can_values(&frame)
+        .and_then(|values| {
+            values
+                .into_iter()
+                .find(|(name, _)| name == "EngineSpeed")
+                .map(|(_, value)| value)
+        })
+        .expect("the sample DBC decodes EngineSpeed");
+    core.ingest(frame, 1_000);
+    core.step(30_000, 1_000, 0, 0, &mut status);
+    let input = core.node_inputs.get(&0).expect("node channel input");
+    assert_eq!(
+        input.signals.get(&(0x100, "EngineSpeed".to_string())),
+        Some(&expected),
+        "the changed aggregate is the one folded into the cache"
+    );
+
+    core.clear_aggregates(&mut status);
+    core.step(40_000, 1_000, 0, 0, &mut status);
+    let input = core.node_inputs.get(&0).expect("node channel input");
+    assert!(
+        !input
+            .signals
+            .contains_key(&(0x100, "EngineSpeed".to_string())),
+        "clearing the aggregates rebuilds an empty input map"
+    );
+}
+
 #[test]
 fn the_history_budget_is_shared_across_subscriptions() {
     let mut core = BusCore::new(Vec::new());

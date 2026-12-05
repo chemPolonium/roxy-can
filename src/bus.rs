@@ -1924,6 +1924,16 @@ pub struct BusCore {
     /// frames. Runtime state lives here in the core; the frontend sees
     /// [`NodeView`]s through the snapshot.
     pub(crate) nodes: Vec<crate::node::ScriptNode>,
+    /// Host inputs reused between steps. Rebuilt only when the node set or a
+    /// model changes; otherwise only aggregates whose counter moved are
+    /// decoded again, so a large message list is not rebuilt every step.
+    node_inputs: HashMap<u8, HostInput>,
+    node_input_seen_can: HashMap<(crate::model::ClusterId, u32, bool), u64>,
+    node_input_seen_fr: HashMap<(u8, u16, crate::aggregate::FrOccupant), u64>,
+    node_input_seen_eth: HashMap<crate::aggregate::EthFlowKey, u64>,
+    node_inputs_sig: u64,
+    node_inputs_ready: bool,
+    node_inputs_dirty: bool,
     /// Panel button actions waiting for the next step, in click order.
     pub(crate) pending_panel_actions: Vec<(String, Option<f64>)>,
     /// Counter minting stable node ids; never resets.
