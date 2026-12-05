@@ -6,7 +6,10 @@ edition = "2024"
 [dependencies]
 # The local axum host for the Vite build, and the async runtime it needs.
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "signal", "fs"] }
+# Streams finished recordings/exports out of the process instead of reading
+# the whole (possibly multi-GB) file into memory first.
+tokio-util = { version = "0.7", features = ["io"] }
 # The Vite build is embedded in release binaries so the exe works on its own.
 rust-embed = "8"
 mime_guess = "2"

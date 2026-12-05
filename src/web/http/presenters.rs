@@ -846,25 +846,34 @@ fn download_file_path(path: &str) -> String {
     to_download_dir(trimmed).to_string_lossy().into_owned()
 }
 
-/// Serves only files in the export folder; the name is sanitized the same
-/// way the export path was, so a caller cannot walk out of that folder.
-async fn download(Query(query): Query<DownloadQuery>) -> Result<Response, (StatusCode, String)> {
-    let name = upload_name(query.name.as_deref().unwrap_or(""));
-    let path = to_download_dir(&name);
-    let read = path.clone();
-    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&read))
+/// Streams a finished file out of the process. A recording or export can be
+/// larger than the RAM left after the signal-history budget, so reading the
+/// whole thing before the response starts is not safe.
+async fn streamed_file(
+    path: &std::path::Path,
+    name: &str,
+    missing: &str,
+) -> Result<Response, (StatusCode, String)> {
+    let meta = tokio::fs::metadata(path)
         .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("download task: {e}"),
-            )
-        })?
-        .map_err(|_| (StatusCode::NOT_FOUND, "export is not ready".to_string()))?;
-    let mut response = bytes.into_response();
+        .map_err(|error| (StatusCode::NOT_FOUND, format!("{missing}: {error}")))?;
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|error| (StatusCode::NOT_FOUND, format!("{missing}: {error}")))?;
+    let mut response =
+        axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file)).into_response();
     response.headers_mut().insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
+    );
+    response.headers_mut().insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&meta.len().to_string()).map_err(|error| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("download length: {error}"),
+            )
+        })?,
     );
     let disposition =
         HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).map_err(|e| {
@@ -877,6 +886,13 @@ async fn download(Query(query): Query<DownloadQuery>) -> Result<Response, (Statu
         .headers_mut()
         .insert(CONTENT_DISPOSITION, disposition);
     Ok(response)
+}
+
+/// Serves only files in the export folder; the name is sanitized the same
+/// way the export path was, so a caller cannot walk out of that folder.
+async fn download(Query(query): Query<DownloadQuery>) -> Result<Response, (StatusCode, String)> {
+    let name = upload_name(query.name.as_deref().unwrap_or(""));
+    streamed_file(&to_download_dir(&name), &name, "export is not ready").await
 }
 
 /// Serves the file the recorder finished last. The path comes from the
@@ -912,37 +928,12 @@ async fn recording_download(
     if path.is_empty() {
         return Err((StatusCode::NOT_FOUND, "no recording yet".to_string()));
     }
-    let read = path.clone();
-    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&read))
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("recording task: {e}"),
-            )
-        })?
-        .map_err(|e| (StatusCode::NOT_FOUND, format!("recording: {e}")))?;
     let file = std::path::Path::new(&path)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("recording.asc");
     let name = upload_name(file);
-    let mut response = bytes.into_response();
-    response.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    let disposition =
-        HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")).map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("download name: {e}"),
-            )
-        })?;
-    response
-        .headers_mut()
-        .insert(CONTENT_DISPOSITION, disposition);
-    Ok(response)
+    streamed_file(std::path::Path::new(&path), &name, "recording").await
 }
 
 async fn discard_download(
