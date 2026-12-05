@@ -270,16 +270,29 @@ struct TraceStore {
 
 impl TraceStore {
     fn seed_rows(app: &App) -> Vec<WebFrame> {
+        // Only the newest rows of each ring can survive the final cap. An
+        // Ethernet ring holds 200k rows; converting all of them to DTOs just
+        // to drop 150k is the slow part of a first page load after a long run.
         let mut rows: Vec<WebFrame> = app
             .snap
             .trace
             .iter()
+            .rev()
+            .take(TRACE_LOG_CAP)
             .map(|frame| frame_dto(app, frame))
-            .chain(app.snap.fr_trace.iter().map(|row| fr_frame_dto(app, row)))
+            .chain(
+                app.snap
+                    .fr_trace
+                    .iter()
+                    .rev()
+                    .take(TRACE_LOG_CAP)
+                    .map(|row| fr_frame_dto(app, row)),
+            )
             .chain(
                 app.snap
                     .eth_trace
-                    .iter()
+                    .iter_rev()
+                    .take(TRACE_LOG_CAP)
                     .map(|frame| eth_frame_dto(app, frame)),
             )
             .collect();
