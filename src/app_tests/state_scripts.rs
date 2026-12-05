@@ -3405,3 +3405,25 @@ fn replay_folders_scan_asc_and_blf_files() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Analyze starts a background index while the bus is stopped. The idle web
+/// loop must publish the result without waiting for a measurement step.
+#[test]
+fn a_stopped_app_publishes_a_finished_replay_analysis() {
+    let path = crate::test_assets::logging_asc().to_string();
+    let index = crate::bus::ReplayIndex::read(&path).expect("the sample log indexes");
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Some(index)).expect("index channel");
+    let mut app = App::headless();
+    if let CoreDrive::Manual(lane) = &mut app.drive {
+        lane.core.replay_scan = Some(rx);
+        lane.core.replay_scan_path = path.clone();
+    } else {
+        panic!("headless app uses the manual drive");
+    }
+    app.update();
+    assert!(!app.snap.replay_analyzing, "the idle lap consumed the index");
+    let analysis = app.snap.replay_analysis.as_ref().expect("analysis");
+    assert_eq!(analysis.path, path);
+    assert!(analysis.frames > 0, "{}", analysis.frames);
+}

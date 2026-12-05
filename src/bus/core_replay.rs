@@ -143,9 +143,12 @@ impl BusCore {
     /// Applies a finished ID scan. The result is cached even when it arrives
     /// before Start; the current replay applies it immediately when it is the
     /// same file.
-    pub(super) fn poll_replay_scan(&mut self) {
+    /// Returns true when a background scan result was consumed, so an idle
+    /// frontend can publish the new analysis without running a measurement
+    /// step.
+    pub(crate) fn poll_replay_scan(&mut self) -> bool {
         let Some(result) = self.replay_scan.as_ref().map(|rx| rx.try_recv()) else {
-            return;
+            return false;
         };
         match result {
             Ok(Some(index)) => {
@@ -158,13 +161,15 @@ impl BusCore {
                 self.replay_cache = Some(index);
                 self.replay_scan = None;
                 self.replay_scan_path.clear();
+                true
             }
             Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.replay_scan = None;
                 self.replay_scan_path.clear();
                 self.replay_scan_pending = false;
+                true
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => false,
         }
     }
 

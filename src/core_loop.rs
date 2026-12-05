@@ -190,6 +190,11 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
             let mut last_publish = Instant::now();
             loop {
                 let now = elapsed_us(clock_zero);
+                // The Analyze scan runs off-thread even while the bus is
+                // stopped; publish its result without waiting for a step.
+                if lane.core.poll_replay_scan() {
+                    lane.publish();
+                }
                 let fast_rx =
                     lane.core.measuring && !lane.core.trace_paused && lane.core.wants_fast_rx();
                 let idle_us = if fast_rx {

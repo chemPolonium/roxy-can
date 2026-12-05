@@ -1463,7 +1463,7 @@ pub(crate) struct ReplayIndex {
 }
 
 impl ReplayIndex {
-    fn read(path: &str) -> Option<Self> {
+    pub(crate) fn read(path: &str) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
         let mut stream = crate::log::open_stream(std::path::Path::new(path)).ok()?;
         let mut ids = std::collections::HashSet::new();

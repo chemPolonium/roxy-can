@@ -2084,7 +2084,19 @@ impl App {
         }
     }
 
+    /// Polls work the manual core owes even when no measurement step runs.
+    /// The web Analyze button starts a background replay index while the bus
+    /// is stopped; its result must not wait for the next Start.
+    pub(crate) fn poll_background(&mut self) {
+        if let CoreDrive::Manual(lane) = &mut self.drive
+            && lane.core.poll_replay_scan()
+        {
+            lane.publish();
+        }
+    }
+
     pub fn update(&mut self) {
+        self.poll_background();
         self.watch_hardware_hotplug();
         // The text-throttle gate only feeds the headless tests; the web DTOs
         // read live values.
