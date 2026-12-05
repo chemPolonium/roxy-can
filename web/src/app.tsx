@@ -157,6 +157,7 @@ import {
 } from "./panelBinding";
 
 import {
+  signalDisplayCap,
   thinSignalPoints,
   TRACE_CAP,
   VIEW_KEY,
@@ -1193,11 +1194,12 @@ export function App() {
             );
           }
         } else if (next.signalsDelta?.length) {
+          const cap = signalDisplayCap(series.length);
           const byKey = new Map(series.map((entry) => [entry.key, entry]));
           for (const delta of next.signalsDelta) {
             const previous = byKey.get(delta.key);
             const points = previous
-              ? thinSignalPoints([...previous.points, ...delta.points])
+              ? thinSignalPoints([...previous.points, ...delta.points], cap)
               : delta.points;
             byKey.set(delta.key, { ...delta, points });
           }

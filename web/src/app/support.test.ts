@@ -3,6 +3,11 @@ import {
   globalShortcutsBlocked,
   normalizeView,
   panelMeta,
+  SIGNAL_CAP,
+  SIGNAL_MIN_CAP,
+  SIGNAL_POINT_BUDGET,
+  signalDisplayCap,
+  thinSignalPoints,
 } from "./support";
 
 describe("global shortcut context", () => {
@@ -24,6 +29,27 @@ describe("global shortcut context", () => {
       globalShortcutsBlocked({ tagName: "DIV", isContentEditable: true }, false),
     ).toBe(true);
     expect(globalShortcutsBlocked(null, true)).toBe(true);
+  });
+});
+
+describe("signal display budget", () => {
+  it("shares the point budget across the selected lanes", () => {
+    expect(signalDisplayCap(0)).toBe(SIGNAL_CAP);
+    expect(signalDisplayCap(1)).toBe(SIGNAL_CAP);
+    expect(signalDisplayCap(14)).toBe(SIGNAL_CAP);
+    expect(signalDisplayCap(64)).toBe(SIGNAL_POINT_BUDGET / 64);
+    expect(signalDisplayCap(10_000)).toBe(SIGNAL_MIN_CAP);
+  });
+
+  it("thins a delta to the passed cap and keeps the live edge", () => {
+    const points: [number, number][] = Array.from(
+      { length: 5_000 },
+      (_, i) => [i, i % 7] as [number, number],
+    );
+    const out = thinSignalPoints(points, 2_000);
+    expect(out.length).toBeLessThanOrEqual(2_000);
+    expect(out[out.length - 1]).toEqual(points[points.length - 1]);
+    expect(out[0][0]).toBeLessThan(8);
   });
 });
 

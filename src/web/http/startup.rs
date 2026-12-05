@@ -66,7 +66,12 @@ const TRACE_LOG_CAP: usize = 50_000;
 /// whole time span and drops every other point (min/max per bucket), so a
 /// measurement that runs for hours still starts at its first sample.
 const SIGNAL_CAP: usize = 72_000;
-const SIGNAL_THIN_AT: usize = SIGNAL_CAP + SIGNAL_CAP / 8;
+/// All plotted signals share this display budget. Without it, selecting
+/// hundreds of lanes hands the browser tens of millions of point arrays in
+/// one seed; the chart cannot draw more than the screen anyway, and the
+/// visible-range query restores detail when the user zooms.
+const SIGNAL_POINT_BUDGET: usize = 1_048_576;
+const SIGNAL_MIN_CAP: usize = 256;
 /// Sample generator period; `ROXY_WEB_CYCLE_US` can shorten it for stress runs.
 const SAMPLE_CYCLE_US: u64 = 50_000;
 /// Browser uploads are buffered in memory before landing in the temp folder.

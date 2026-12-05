@@ -2031,6 +2031,26 @@ mod tests {
         assert_eq!(key_id(&store.selected[0].key), 0x64);
     }
 
+    /// The display cache is a shared budget: a handful of lanes keep the full
+    /// per-signal cap, many lanes split one budget instead of multiplying it.
+    #[test]
+    fn the_display_point_budget_is_shared_across_selected_signals() {
+        assert_eq!(SignalStore::display_cap_for(0), SIGNAL_CAP);
+        assert_eq!(SignalStore::display_cap_for(1), SIGNAL_CAP);
+        assert_eq!(SignalStore::display_cap_for(14), SIGNAL_CAP);
+        let sixty_four = SignalStore::display_cap_for(64);
+        assert_eq!(sixty_four, SIGNAL_POINT_BUDGET / 64);
+        assert!(
+            sixty_four * 64 <= SIGNAL_POINT_BUDGET,
+            "64 lanes stay inside the shared budget"
+        );
+        assert_eq!(
+            SignalStore::display_cap_for(10_000),
+            SIGNAL_MIN_CAP,
+            "the per-lane cap has a floor so the overview stays drawable"
+        );
+    }
+
     /// The Buses panel gets its rows from the snapshot, including the DBC
     /// names and the absence of an attachment.
     #[test]

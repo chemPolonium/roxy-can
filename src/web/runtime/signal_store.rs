@@ -267,6 +267,7 @@ impl SignalStore {
                 }
             }
         }
+        let cap = self.display_cap();
         if reset {
             self.primed = true;
             self.epoch = self.epoch.wrapping_add(1).max(1);
@@ -280,7 +281,7 @@ impl SignalStore {
                 }
                 let mut points = VecDeque::new();
                 if let Some(sub) = sub {
-                    points.extend(sub.history.thin_points(SIGNAL_CAP));
+                    points.extend(sub.history.thin_points(cap));
                     if let Some((t, _)) = points.back() {
                         self.last_t[i] = *t;
                     }
@@ -290,6 +291,7 @@ impl SignalStore {
             return;
         }
 
+        let thin_at = cap + cap / 8;
         for (i, signal) in signals.iter().enumerate() {
             let Some(sub) = signal_sub(app, &signal.key) else {
                 continue;
@@ -303,13 +305,24 @@ impl SignalStore {
             for &(t, value) in sub.history.range(last.saturating_add(1), u64::MAX) {
                 buffer.points.push_back((t, value));
             }
-            while buffer.points.len() > SIGNAL_THIN_AT {
-                buffer.thin_to(SIGNAL_CAP);
+            while buffer.points.len() > thin_at {
+                buffer.thin_to(cap);
             }
             if let Some((t, _)) = buffer.points.back() {
                 self.last_t[i] = *t;
             }
         }
+    }
+
+    /// Per-lane display cap: the whole selection shares one point budget, so
+    /// a chart with many lanes seeds fewer points apiece instead of handing
+    /// the browser tens of millions of arrays.
+    fn display_cap_for(signals: usize) -> usize {
+        (SIGNAL_POINT_BUDGET / signals.max(1)).clamp(SIGNAL_MIN_CAP, SIGNAL_CAP)
+    }
+
+    fn display_cap(&self) -> usize {
+        Self::display_cap_for(self.selected.len())
     }
 
     fn max_t(&self) -> u64 {

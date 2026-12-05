@@ -32,16 +32,31 @@ export const TRACE_CAP = 50_000;
 /// Display-point budget per signal. The time span is preserved by thinning
 /// min/max buckets, not by dropping the oldest points.
 export const SIGNAL_CAP = 72_000;
-export const SIGNAL_THIN_AT = SIGNAL_CAP + SIGNAL_CAP / 8;
+/// Every plotted signal shares this display budget. The backend seeds the
+/// same way; the browser applies it again while appending live deltas so a
+/// page left open all day cannot grow one array per lane without limit.
+export const SIGNAL_POINT_BUDGET = 1_048_576;
+export const SIGNAL_MIN_CAP = 256;
+
+/// Per-lane cap for a selection of `selected` signals.
+export function signalDisplayCap(selected: number): number {
+  const lanes = Math.max(1, selected);
+  return Math.max(
+    SIGNAL_MIN_CAP,
+    Math.min(SIGNAL_CAP, Math.floor(SIGNAL_POINT_BUDGET / lanes)),
+  );
+}
 
 /// Thins a signal series to the display budget while keeping its first and
 /// last timestamps. Each bucket contributes its min and max in time order,
 /// so spikes survive the way CANoe's Pixel mode keeps pixel-edge min/max.
 export function thinSignalPoints(
   points: [number, number][],
+  cap = SIGNAL_CAP,
 ): [number, number][] {
-  if (points.length <= SIGNAL_THIN_AT) return points;
-  const buckets = Math.max(1, Math.floor(SIGNAL_CAP / 2));
+  const thinAt = cap + Math.floor(cap / 8);
+  if (points.length <= thinAt) return points;
+  const buckets = Math.max(1, Math.floor(cap / 2));
   const per = Math.ceil(points.length / buckets);
   const out: [number, number][] = [];
   for (let i = 0; i < points.length; i += per) {
@@ -62,7 +77,7 @@ export function thinSignalPoints(
   }
   const last = points[points.length - 1];
   if (out.length === 0 || out[out.length - 1][0] !== last[0]) out.push(last);
-  return out.length > SIGNAL_CAP ? out.slice(-SIGNAL_CAP) : out;
+  return out.length > cap ? out.slice(-cap) : out;
 }
 
 /// App-wide shortcuts stay out of typing fields and overlays. The script
