@@ -43,6 +43,7 @@ export interface State {
   frames: number;
   fps: number;
   traceLen: number;
+  historyBudgetBytes: number;
   simTimeUs: number;
   status: string;
   project: string;
@@ -856,6 +857,7 @@ export type Command =
     | { type: "replay_play_to"; target_us: number }
   | { type: "replay_play_for"; duration_us: number }
   | { type: "set_replay_speed"; speed: number; fast?: boolean }
+  | { type: "set_history_budget"; bytes: number }
   | { type: "set_replay_generators"; on: boolean }
   | { type: "analyze_replay"; path: string }
   | {

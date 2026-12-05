@@ -154,6 +154,9 @@ struct WebState {
     frames: u64,
     fps: f64,
     trace_len: usize,
+    /// Shared signal-history budget in bytes; the Setup memory panel edits
+    /// this and the core applies it immediately.
+    history_budget_bytes: u64,
     sim_time_us: u64,
     status: String,
     project: String,
@@ -2194,6 +2197,8 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         frames: snap.frame_counter,
         fps,
         trace_len: snap.trace.len() + snap.fr_trace.len() + snap.eth_trace.len(),
+        history_budget_bytes: (app.history_point_budget as u64)
+            * std::mem::size_of::<(u64, f64)>() as u64,
         sim_time_us: snap.sim_t_us,
         status: app.status.clone(),
         project: app

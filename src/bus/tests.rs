@@ -1056,6 +1056,41 @@ fn node_inputs_refresh_incrementally_between_steps() {
 }
 
 #[test]
+fn the_history_budget_can_be_raised_and_is_clamped() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.handle(
+        BusCommand::SetHistoryBudget {
+            bytes: 2_000_000_000,
+        },
+        &mut status,
+    );
+    assert_eq!(
+        core.history_point_budget,
+        2_000_000_000 / std::mem::size_of::<(u64, f64)>(),
+        "two gigabytes are shared as the point budget"
+    );
+    assert!(status.contains("2 GB"), "{status}");
+
+    core.handle(BusCommand::SetHistoryBudget { bytes: 1 }, &mut status);
+    assert_eq!(
+        core.history_point_budget,
+        (crate::app::HISTORY_BUDGET_MIN_BYTES as usize) / std::mem::size_of::<(u64, f64)>(),
+        "small requests are clamped up to the minimum"
+    );
+
+    core.handle(
+        BusCommand::SetHistoryBudget { bytes: u64::MAX },
+        &mut status,
+    );
+    assert_eq!(
+        core.history_point_budget,
+        (crate::app::HISTORY_BUDGET_MAX_BYTES as usize) / std::mem::size_of::<(u64, f64)>(),
+        "huge requests are clamped down to the maximum"
+    );
+}
+
+#[test]
 fn the_history_budget_is_shared_across_subscriptions() {
     let mut core = BusCore::new(Vec::new());
     let mut status = String::new();

@@ -1122,6 +1122,9 @@ enum WebCommand {
         #[serde(default)]
         fast: bool,
     },
+    SetHistoryBudget {
+        bytes: u64,
+    },
     SetReplayGenerators {
         on: bool,
     },

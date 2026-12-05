@@ -131,6 +131,9 @@ fn app_loop(
                         });
                     }
                 }
+                WebCommand::SetHistoryBudget { bytes } => {
+                    app.send(BusCommand::SetHistoryBudget { bytes });
+                }
                 WebCommand::SetReplayGenerators { on } => {
                     if app.snap.measuring && app.snap.run_mode == Mode::Replay {
                         app.fail("stop the replay before changing generator injection");

@@ -1776,6 +1776,65 @@ body.row-resizing {
   box-shadow: 0 20px 60px rgb(0 0 0 / 55%);
 }
 
+.history-budget-modal {
+  width: min(460px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+  background: #10141a;
+  border: 1px solid #2b3542;
+  border-radius: 6px;
+  box-shadow: 0 20px 60px rgb(0 0 0 / 55%);
+}
+
+.history-budget-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+}
+
+.history-budget-copy,
+.history-budget-current {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.history-budget-current strong {
+  color: var(--fg);
+}
+
+.history-budget-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.history-budget-presets button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.history-budget-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+}
+
+.history-budget-field input {
+  width: 108px;
+  text-align: right;
+}
+
+.history-budget-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 10.5px;
+}
+
 .export-body {
   display: flex;
   flex-direction: column;

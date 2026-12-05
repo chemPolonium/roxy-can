@@ -143,6 +143,11 @@ pub enum BusCommand {
     /// Freeze or unfreeze the trace views; frozen arrivals stamp at the
     /// freeze instant.
     SetTracePaused(bool),
+    /// Changes the shared whole-measurement signal-history budget. Applies to
+    /// the current run too: lowering it trims the oldest samples now.
+    SetHistoryBudget {
+        bytes: u64,
+    },
     /// Play forward until the playhead reaches this absolute log time,
     /// then pause. A target behind the playhead is refused.
     ReplayPlayTo {

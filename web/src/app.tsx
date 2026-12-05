@@ -64,6 +64,7 @@ import { ExportModal } from "./components/ExportModal";
 import { fileBrowserOpen, useFileBrowser } from "./components/FileBrowser";
 import { GeneratorModal } from "./components/GeneratorModal";
 import { HelpModal } from "./components/HelpModal";
+import { HistoryBudgetModal } from "./components/HistoryBudgetModal";
 import { PagesModal } from "./components/PagesModal";
 import { TriggersModal } from "./components/TriggersModal";
 import { ValueRowModal } from "./components/ValueRowModal";
@@ -157,6 +158,7 @@ import {
 } from "./panelBinding";
 
 import {
+  HISTORY_BUDGET_KEY,
   signalDisplayCap,
   thinSignalPoints,
   TRACE_CAP,
@@ -348,6 +350,8 @@ export function App() {
   const [replayForS, setReplayForS] = useState(5);
   const [replayTo, setReplayTo] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [historyBudgetOpen, setHistoryBudgetOpen] = useState(false);
+  const historyBudgetSynced = useRef(false);
   const [pagesOpen, setPagesOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [valuesPicker, setValuesPicker] = useState<number | null>(null);
@@ -1310,6 +1314,21 @@ export function App() {
       setBusy(false);
     }
   };
+
+  // A browser preference, not project state: apply it once the core is
+  // reachable, then let the Setup panel own later changes.
+  useEffect(() => {
+    if (historyBudgetSynced.current || !online || !state) return;
+    historyBudgetSynced.current = true;
+    const saved = Number(localStorage.getItem(HISTORY_BUDGET_KEY));
+    if (
+      Number.isFinite(saved) &&
+      saved > 0 &&
+      saved !== state.historyBudgetBytes
+    ) {
+      void run({ type: "set_history_budget", bytes: saved });
+    }
+  }, [online, state, run]);
 
   const addChartCursor = (t: number) => {
     const id = chartCursorSeq.current++;
@@ -4824,6 +4843,16 @@ export function App() {
                 >
                   Replay setup
                 </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close();
+                    setHistoryBudgetOpen(true);
+                  }}
+                >
+                  History memory…
+                </button>
               </>
             )}
           </MenuButton>
@@ -5663,6 +5692,18 @@ export function App() {
       )}
 
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+      {historyBudgetOpen && (
+        <HistoryBudgetModal
+          bytes={state?.historyBudgetBytes ?? 1_000_000_000}
+          onApply={(bytes) => {
+            localStorage.setItem(HISTORY_BUDGET_KEY, String(bytes));
+            historyBudgetSynced.current = true;
+            void run({ type: "set_history_budget", bytes });
+            setHistoryBudgetOpen(false);
+          }}
+          onClose={() => setHistoryBudgetOpen(false)}
+        />
+      )}
 
       {pagesOpen && (
         <PagesModal

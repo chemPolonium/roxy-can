@@ -28,6 +28,8 @@ export type DockDrag = "x" | "y" | null;
 
 export const LAYOUT_KEY = "roxy-can-web.layout";
 export const VIEW_KEY = "roxy-can-web.view";
+/// Per-browser preference for the shared signal-history memory budget.
+export const HISTORY_BUDGET_KEY = "roxy-can-web.history-budget";
 export const TRACE_CAP = 50_000;
 /// Display-point budget per signal. The time span is preserved by thinning
 /// min/max buckets, not by dropping the oldest points.

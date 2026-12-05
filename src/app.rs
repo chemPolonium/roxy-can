@@ -16,6 +16,11 @@ pub const TRACE_LIMIT: usize = 50_000;
 pub(crate) const HISTORY_BUDGET_BYTES: usize = 1_000_000_000;
 pub(crate) const HISTORY_POINT_BUDGET: usize =
     HISTORY_BUDGET_BYTES / std::mem::size_of::<(u64, f64)>();
+/// The user-facing memory setting stays inside a range where the point
+/// budget is meaningful: below 64 MB a long run loses too much, above 64 GB
+/// the process is almost certainly out of memory first.
+pub(crate) const HISTORY_BUDGET_MIN_BYTES: u64 = 64_000_000;
+pub(crate) const HISTORY_BUDGET_MAX_BYTES: u64 = 64_000_000_000;
 pub(crate) const SAMPLE_INTERVAL_US: u64 = 10_000;
 /// Live sampling aims for this many points across the smallest open
 /// Graphics window, then clamps into `[MIN_STRIDE_US .. SAMPLE_INTERVAL_US]`:

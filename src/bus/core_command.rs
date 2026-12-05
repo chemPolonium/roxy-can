@@ -159,6 +159,22 @@ impl BusCore {
                 self.replay_stop_at = None;
                 self.source.set_poll_limit(None);
             }
+            BusCommand::SetHistoryBudget { bytes } => {
+                let bytes = bytes.clamp(
+                    crate::app::HISTORY_BUDGET_MIN_BYTES,
+                    crate::app::HISTORY_BUDGET_MAX_BYTES,
+                );
+                let points = usize::try_from(bytes).unwrap_or(usize::MAX)
+                    / std::mem::size_of::<(u64, f64)>();
+                self.history_point_budget = points.max(1);
+                self.enforce_history_budget();
+                let text = if bytes % 1_000_000_000 == 0 {
+                    format!("{} GB", bytes / 1_000_000_000)
+                } else {
+                    format!("{} MB", bytes / 1_000_000)
+                };
+                *status = format!("history budget: {text}");
+            }
             BusCommand::ReplayPlayTo { target_us } => self.replay_play_to(target_us, status),
             BusCommand::ReplayPlayFor { duration_us } => self.replay_play_for(duration_us, status),
             BusCommand::ToggleRecord => self.toggle_record(status),
