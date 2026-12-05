@@ -578,9 +578,12 @@ impl BusCore {
                 continue;
             }
             let chunk_us = if self.measuring && !self.trace_paused {
+                // A Fast tick can hand the core tens of thousands of frames.
+                // A chunk must be at least that large or the derived lane
+                // falls permanently behind the sources it follows.
                 self.applied_stride_us
                     .max(1)
-                    .saturating_mul(4_096)
+                    .saturating_mul(65_536)
                     .max(1_000_000)
             } else {
                 // A stopped/paused run has no later step to continue the
