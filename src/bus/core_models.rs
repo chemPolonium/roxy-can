@@ -230,6 +230,95 @@ impl BusCore {
         Some(out)
     }
 
+    /// Names and physical values only: the shape a node's `sig()` reads. The
+    /// full DTO builder also clones units, labels and type tags those callers
+    /// never look at.
+    fn values_only(
+        comm: &crate::model::Comm,
+        decoded: Vec<crate::model::DecodedSignal>,
+    ) -> Vec<(String, f64)> {
+        let mut out = Vec::with_capacity(decoded.len());
+        for value in decoded {
+            let Some(signal) = comm.signals.get(&value.signal) else {
+                continue;
+            };
+            let Some(physical) = value.physical else {
+                continue;
+            };
+            out.push((signal.name.clone(), physical));
+        }
+        out
+    }
+
+    /// Every decoded CAN signal on this frame as `(signal name, physical)`,
+    /// for the node input map.
+    pub(super) fn model_can_values(&self, f: &CanFrame) -> Option<Vec<(String, f64)>> {
+        let comm = self
+            .model_comms
+            .get(f.channel as usize)
+            .and_then(|entry| entry.as_ref())?;
+        let plans = self
+            .model_plans
+            .get(f.channel as usize)
+            .and_then(|entry| entry.as_ref())?;
+        let cluster = *self.can_cluster_ids.get(f.channel as usize)?;
+        let frame = plans.frame_for_can(cluster, f.id, f.extended)?;
+        let plan = plans.get(frame)?;
+        let payload = &f.data[..f.len as usize];
+        Some(Self::values_only(
+            comm,
+            crate::model::decode_payload(comm, plan, payload),
+        ))
+    }
+
+    /// The same name/value view for one FlexRay row.
+    pub(super) fn model_fr_phys(
+        &self,
+        row: &crate::trace::FrRow,
+        frame_ix: usize,
+    ) -> Option<Vec<(String, f64)>> {
+        let runtime = self.fr_models.get(&row.bus)?;
+        let db = self.fr_dbs.get(&row.bus)?;
+        if !Arc::ptr_eq(&runtime.db, db) {
+            return None;
+        }
+        let (comm, plans) = (&runtime.comm, &runtime.plans);
+        let frame_name = &db.frame_index(frame_ix)?.name;
+        let cluster = self.fr_cluster_ids.get(&row.bus).copied()?;
+        let frame = plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| comm.frames.get(&frame))?;
+        let plan = plans.get(frame.id)?;
+        Some(Self::values_only(
+            comm,
+            crate::model::decode_payload(comm, plan, &row.payload),
+        ))
+    }
+
+    /// The same name/value view for one Ethernet flow.
+    pub(super) fn model_eth_phys(
+        &self,
+        bus: u8,
+        frame_name: &str,
+        payload: &[u8],
+    ) -> Option<Vec<(String, f64)>> {
+        let runtime = self.eth_models.get(&bus)?;
+        let db = self.eth_dbs.get(&bus)?;
+        if !Arc::ptr_eq(&runtime.db, db) {
+            return None;
+        }
+        let (comm, plans) = (&runtime.comm, &runtime.plans);
+        let cluster = self.eth_cluster_ids.get(&bus).copied()?;
+        let frame = plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| comm.frames.get(&frame))?;
+        let plan = plans.get(frame.id)?;
+        Some(Self::values_only(
+            comm,
+            crate::model::decode_payload(comm, plan, payload),
+        ))
+    }
+
     pub(crate) fn model_signal_decoded(
         comm: &crate::model::Comm,
         value: crate::model::DecodedSignal,

@@ -899,11 +899,11 @@ impl BusCore {
         let Some(input) = inputs.get_mut(&f.channel) else {
             return;
         };
-        let Some(decoded) = self.model_can_decoded(f, false) else {
+        let Some(values) = self.model_can_values(f) else {
             return;
         };
-        for d in decoded {
-            input.signals.insert((f.id, d.name), d.phys);
+        for (name, phys) in values {
+            input.signals.insert((f.id, name), phys);
         }
     }
 
@@ -977,9 +977,9 @@ impl BusCore {
                 dir: agg.dir,
                 flags: agg.flags,
             };
-            let decoded = self.model_can_decoded(&f, false).unwrap_or_default();
-            for d in decoded {
-                input.signals.insert((agg.id, d.name), d.phys);
+            let values = self.model_can_values(&f).unwrap_or_default();
+            for (name, phys) in values {
+                input.signals.insert((agg.id, name), phys);
             }
         }
         // The FlexRay half of the same read. `fr_sig` addresses a signal by
@@ -1006,13 +1006,11 @@ impl BusCore {
                     flags: 0,
                     name: None,
                 };
-                let decoded = self
-                    .model_fr_decoded(&row, frame_ix, false)
-                    .unwrap_or_default();
-                for d in decoded {
-                    let key = (*bus, *slot, d.name);
+                let values = self.model_fr_phys(&row, frame_ix).unwrap_or_default();
+                for (name, phys) in values {
+                    let key = (*bus, *slot, name);
                     for input in inputs.values_mut() {
-                        input.fr_signals.insert(key.clone(), d.phys);
+                        input.fr_signals.insert(key.clone(), phys);
                     }
                 }
             }
@@ -1032,14 +1030,13 @@ impl BusCore {
                     crate::eth::db::EthMatch::Unique(index) => db.frames[index].name.clone(),
                     _ => continue,
                 };
-                let Some(decoded) = self.model_eth_decoded(key.bus, &frame, &agg.payload, false)
-                else {
+                let Some(values) = self.model_eth_phys(key.bus, &frame, &agg.payload) else {
                     continue;
                 };
-                for d in decoded {
-                    let key = (key.bus, frame.clone(), d.name);
+                for (name, phys) in values {
+                    let key = (key.bus, frame.clone(), name);
                     for input in inputs.values_mut() {
-                        input.eth_signals.insert(key.clone(), d.phys);
+                        input.eth_signals.insert(key.clone(), phys);
                     }
                 }
             }
