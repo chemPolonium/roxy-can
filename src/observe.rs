@@ -141,7 +141,7 @@ impl SampleCache {
     }
 
     /// Stamp of the newest point, wherever it lives.
-    fn last_t(&self) -> Option<u64> {
+    pub fn last_t(&self) -> Option<u64> {
         self.tail
             .last()
             .or_else(|| self.chunks.last().and_then(|c| c.last()))

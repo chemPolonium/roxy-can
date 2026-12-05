@@ -261,7 +261,7 @@ impl SignalStore {
                 let Some(sub) = signal_sub(app, &signal.key) else {
                     continue;
                 };
-                let last = sub.history.iter().last().map(|(t, _)| *t).unwrap_or(0);
+                let last = sub.history.last_t().unwrap_or(0);
                 if self.last_t.get(i).copied().unwrap_or(0) > last {
                     reset = true;
                 }
@@ -343,10 +343,13 @@ impl SignalStore {
 
     fn dto(buffer: &SignalBuffer, since: u64) -> SignalSeries {
         let mut series = buffer.meta.clone();
+        // Points are ascending; jump to the first one newer than the client's
+        // cursor instead of filtering the whole display buffer twice a second.
+        let start = buffer.points.partition_point(|(t, _)| *t <= since);
         series.points = buffer
             .points
             .iter()
-            .filter(|(t, _)| *t > since)
+            .skip(start)
             .map(|(t, value)| [*t as f64 / 1e6, *value])
             .collect();
         series
