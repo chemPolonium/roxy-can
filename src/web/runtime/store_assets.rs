@@ -269,30 +269,31 @@ struct TraceStore {
 }
 
 impl TraceStore {
-    fn seed_rows(app: &App) -> Vec<WebFrame> {
+    fn seed_rows(app: &App, per_ring: usize) -> Vec<WebFrame> {
         // Only the newest rows of each ring can survive the final cap. An
         // Ethernet ring holds 200k rows; converting all of them to DTOs just
         // to drop 150k is the slow part of a first page load after a long run.
+        let take = per_ring.min(TRACE_LOG_CAP);
         let mut rows: Vec<WebFrame> = app
             .snap
             .trace
             .iter()
             .rev()
-            .take(TRACE_LOG_CAP)
+            .take(take)
             .map(|frame| frame_dto(app, frame))
             .chain(
                 app.snap
                     .fr_trace
                     .iter()
                     .rev()
-                    .take(TRACE_LOG_CAP)
+                    .take(take)
                     .map(|row| fr_frame_dto(app, row)),
             )
             .chain(
                 app.snap
                     .eth_trace
                     .iter_rev()
-                    .take(TRACE_LOG_CAP)
+                    .take(take)
                     .map(|frame| eth_frame_dto(app, frame)),
             )
             .collect();
@@ -304,6 +305,16 @@ impl TraceStore {
     }
 
     fn sync(&mut self, app: &App) {
+        self.sync_with_limit(app, TRACE_LOG_CAP);
+    }
+
+    /// Fast replay only needs enough recent rows to look alive. The caller
+    /// reseeds after the drain, so skipping intermediate rows is deliberate.
+    fn sync_fast(&mut self, app: &App, per_ring: usize) {
+        self.sync_with_limit(app, per_ring.min(TRACE_LOG_CAP));
+    }
+
+    fn sync_with_limit(&mut self, app: &App, per_ring: usize) {
         let len = app.snap.trace.len();
         let loss = app.snap.trace.head_loss().0;
         let total = len as u64 + loss;
@@ -318,12 +329,12 @@ impl TraceStore {
             self.epoch = self.epoch.wrapping_add(1).max(1);
             self.next_seq = 0;
             self.log.clear();
-            for row in Self::seed_rows(app) {
+            for row in Self::seed_rows(app, per_ring) {
                 self.push(row);
             }
         } else {
             let mut rows = Vec::new();
-            let new_count = total.saturating_sub(self.last_total) as usize;
+            let new_count = (total.saturating_sub(self.last_total) as usize).min(per_ring);
             if new_count > 0 {
                 rows.extend(
                     app.snap
@@ -334,7 +345,8 @@ impl TraceStore {
                         .map(|frame| frame_dto(app, frame)),
                 );
             }
-            let take_fr = fr_total.saturating_sub(self.last_fr_total) as usize;
+            let take_fr =
+                (fr_total.saturating_sub(self.last_fr_total) as usize).min(per_ring);
             if take_fr > 0 {
                 rows.extend(
                     app.snap
@@ -345,7 +357,8 @@ impl TraceStore {
                         .map(|row| fr_frame_dto(app, row)),
                 );
             }
-            let take_eth = eth_total.saturating_sub(self.last_eth_total) as usize;
+            let take_eth =
+                (eth_total.saturating_sub(self.last_eth_total) as usize).min(per_ring);
             if take_eth > 0 {
                 rows.extend(
                     app.snap

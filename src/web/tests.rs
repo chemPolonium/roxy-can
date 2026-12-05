@@ -488,7 +488,7 @@ mod tests {
         }
         assert!(!app.snap.trace.is_empty(), "the sample produces frames");
         assert!(
-            TraceStore::seed_rows(&app)
+            TraceStore::seed_rows(&app, TRACE_LOG_CAP)
                 .iter()
                 .any(|frame| !frame.name.is_empty()),
             "the reopened sample decodes signal/message names"

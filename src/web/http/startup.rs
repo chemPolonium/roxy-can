@@ -203,6 +203,11 @@ const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 /// overhead during the drain; 4 Hz keeps the Trace view alive and still
 /// catches up as soon as the run stops.
 const FAST_TRACE_SYNC_EVERY: Duration = Duration::from_millis(250);
+/// Rows per ring folded into the web Trace during a Fast replay. The full
+/// ring is reseeded when Fast stops, so skipping intermediate rows here costs
+/// nothing after the run and keeps the bulk drain from converting 50k DTOs
+/// four times a second.
+const FAST_TRACE_ROWS: usize = 5_000;
 const TICK_EVERY: Duration = Duration::from_millis(5);
 
 /// Serve the web UI until the process is killed. `--port <n>` overrides the

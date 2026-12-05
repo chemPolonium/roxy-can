@@ -77,6 +77,7 @@ fn app_loop(
     let mut rate_window: VecDeque<(Instant, u64)> = VecDeque::new();
     let mut last_publish = Instant::now() - PUBLISH_EVERY;
     let mut last_trace_sync = Instant::now() - PUBLISH_EVERY;
+    let mut fast_trace = false;
     let mut scripts_sig = u64::MAX;
 
     loop {
@@ -1838,17 +1839,29 @@ fn app_loop(
                     }
                 }
             }
-            if app.replay_fast && app.snap.measuring && !app.snap.trace_paused {
+            let fast_now =
+                app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
+            if fast_now {
                 if last_trace_sync.elapsed() >= FAST_TRACE_SYNC_EVERY
                     && let Ok(mut store) = trace.lock()
                 {
+                    store.sync_fast(&app, FAST_TRACE_ROWS);
+                    last_trace_sync = now;
+                }
+            } else {
+                if fast_trace
+                    && let Ok(mut store) = trace.lock()
+                {
+                    // Fast skipped intermediate rows on purpose; rebuild the
+                    // table from the ring now that the drain is over.
+                    store.reset();
+                }
+                if let Ok(mut store) = trace.lock() {
                     store.sync(&app);
                     last_trace_sync = now;
                 }
-            } else if let Ok(mut store) = trace.lock() {
-                store.sync(&app);
-                last_trace_sync = now;
             }
+            fast_trace = fast_now;
             if let Ok(mut store) = signals.lock() {
                 store.sync(&app);
             }
