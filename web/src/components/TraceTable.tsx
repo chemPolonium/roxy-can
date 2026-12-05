@@ -34,8 +34,30 @@ function hexId(frame: Frame): string {
   return `0x${frame.id.toString(16).toUpperCase().padStart(width, "0")}`;
 }
 
+/// Trace rows are immutable once received and the array keeps the same
+/// objects across polls. Caching by object identity means a sorted 50k table
+/// only builds keys for the few frames that actually arrived this poll.
+const frameKeys = new WeakMap<Frame, string>();
+
 function frameKey(frame: Frame): string {
-  return `${frame.tUs}:${frame.bus}:${frame.kind}:${frame.id}:${frame.data}`;
+  const cached = frameKeys.get(frame);
+  if (cached !== undefined) return cached;
+  const key = `${frame.tUs}:${frame.bus}:${frame.kind}:${frame.id}:${frame.data}`;
+  frameKeys.set(frame, key);
+  return key;
+}
+
+/// Newest-first traces: how many rows sit above the last frame the reader
+/// saw. Binary search keeps a scrolled-away table cheap at 50k rows.
+export function rowsAtOrBefore(rows: Frame[], tUs: number): number {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].tUs > tUs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 function rowText(frame: Frame): string {
@@ -294,8 +316,7 @@ export function TraceTable({
       setNewCount(0);
       return;
     }
-    const index = rows.findIndex((frame) => frame.tUs <= topNewest.current);
-    setNewCount(index < 0 ? rows.length : index);
+    setNewCount(rowsAtOrBefore(rows, topNewest.current));
   }, [rows, scrollTop, sortKey]);
 
   useEffect(() => {
