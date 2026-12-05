@@ -1105,17 +1105,22 @@ impl BusCore {
             seen.push(((ch, id, ext), agg.last_t_us));
             // The model names the frame and states its period/length; a
             // channel without a database contributes no verdict at all.
-            let model_decl = self.can_codec(ch).and_then(|(comm, _, cluster)| {
-                comm.frame_by_can_id(cluster, id)
-                    .into_iter()
-                    .find(|frame| {
-                        matches!(
-                            frame.address,
-                            crate::model::FrameAddress::Can { extended, .. } if extended == ext
-                        )
-                    })
-                    .map(|frame| (frame.timing.cycle_us, u64::from(frame.length)))
-            });
+            // Resolve the address through the plan cache: the linear scan
+            // this replaces cost one walk of the whole frame table per
+            // aggregate, on every step.
+            let model_decl = {
+                let index = ch as usize;
+                let comm = self.model_comms.get(index).and_then(|c| c.as_ref());
+                let plans = self.model_plans.get(index).and_then(|p| p.as_ref());
+                let cluster = self.can_cluster_ids.get(index).copied();
+                match (comm, plans, cluster) {
+                    (Some(comm), Some(plans), Some(cluster)) => plans
+                        .frame_for_can(cluster, id, ext)
+                        .and_then(|frame| comm.frames.get(&frame))
+                        .map(|frame| (frame.timing.cycle_us, u64::from(frame.length))),
+                    _ => None,
+                }
+            };
             let (declared, dlc) = match model_decl {
                 Some(decl) => decl,
                 None if self.model_dbs.get(ch as usize).is_some_and(Option::is_some) => {

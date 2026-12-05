@@ -638,16 +638,10 @@ fn node_extern(
             let Some((comm, plans, cluster)) = can_codec else {
                 return Err("no CAN model on this channel: signal builtins unavailable".to_string());
             };
-            let Some(frame) = comm.frames_in_cluster(*cluster).find(|frame| {
-                matches!(
-                    frame.address,
-                    crate::model::FrameAddress::Can {
-                        id: frame_id,
-                        extended: false,
-                        ..
-                    } if frame_id == id as u32
-                )
-            }) else {
+            let Some(frame) = plans
+                .frame_for_can(*cluster, id as u32, false)
+                .and_then(|frame| comm.frames.get(&frame))
+            else {
                 return Err(format!("set_sig: unknown message {id:#x}"));
             };
             let Some(plan) = plans.get(frame.id) else {
@@ -691,16 +685,10 @@ fn node_extern(
             let Some((comm, plans, cluster)) = can_codec else {
                 return Err("no CAN model on this channel: signal builtins unavailable".to_string());
             };
-            let Some(frame) = comm.frames_in_cluster(*cluster).find(|frame| {
-                matches!(
-                    frame.address,
-                    crate::model::FrameAddress::Can {
-                        id: frame_id,
-                        extended: false,
-                        ..
-                    } if frame_id == id as u32
-                )
-            }) else {
+            let Some(frame) = plans
+                .frame_for_can(*cluster, id as u32, false)
+                .and_then(|frame| comm.frames.get(&frame))
+            else {
                 return Err(format!("get_sig: unknown message {id:#x}"));
             };
             let Some(plan) = plans.get(frame.id) else {

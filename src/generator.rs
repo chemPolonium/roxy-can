@@ -160,16 +160,9 @@ pub(crate) fn tx_payload_with_model(
     if tx.srcs.is_empty() {
         return None;
     }
-    let frame = comm.frames_in_cluster(cluster).find(|frame| {
-        frame.address.can_id() == Some(tx.id)
-            && matches!(
-                frame.address,
-                crate::model::FrameAddress::Can {
-                    extended,
-                    ..
-                } if extended == tx.extended
-            )
-    })?;
+    let frame = plans
+        .frame_for_can(cluster, tx.id, tx.extended)
+        .and_then(|frame| comm.frames.get(&frame))?;
     let plan = plans.get(frame.id)?;
     let mut data = tx.data;
     let mut values = Vec::with_capacity(tx.srcs.len());
@@ -583,11 +576,11 @@ pub(crate) fn fr_tx_payload_with_model(
         return None;
     }
     let frame = if tx.name.is_empty() {
-        comm.frames_in_cluster(cluster)
-            .find(|frame| frame.address.slot() == Some(tx.slot))?
+        plans.frame_for_slot(cluster, tx.slot)
     } else {
-        comm.frame_by_name(cluster, &tx.name)?
-    };
+        plans.frame_for_name(cluster, &tx.name)
+    }
+    .and_then(|frame| comm.frames.get(&frame))?;
     let plan = plans.get(frame.id)?;
     let mut values = Vec::with_capacity(tx.srcs.len());
     for src in &tx.srcs {
@@ -630,14 +623,9 @@ pub(crate) fn fr_tx_set_signal_with_model(
     name: &str,
     phys: f64,
 ) -> Result<(), String> {
-    let frame = comm
-        .frames_in_cluster(cluster)
-        .find(|frame| {
-            matches!(
-                frame.address,
-                crate::model::FrameAddress::FlexRay { slot, .. } if slot == tx.slot
-            )
-        })
+    let frame = plans
+        .frame_for_slot(cluster, tx.slot)
+        .and_then(|frame| comm.frames.get(&frame))
         .ok_or_else(|| {
             format!(
                 "This bus's description schedules no frame in slot {}: no signal to write",

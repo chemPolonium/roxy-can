@@ -570,16 +570,9 @@ impl BusCore {
         if !mirror.is_empty()
             && let Some((cluster, comm, plans)) = &model
         {
-            let frame = comm.frames_in_cluster(*cluster).find(|frame| {
-                matches!(
-                    frame.address,
-                    crate::model::FrameAddress::Can {
-                        id,
-                        extended,
-                        ..
-                    } if id == tid && extended == ext
-                )
-            });
+            let frame = plans
+                .frame_for_can(*cluster, tid, ext)
+                .and_then(|frame| comm.frames.get(&frame));
             if let Some(frame) = frame
                 && let Some(plan) = plans.get(frame.id)
             {

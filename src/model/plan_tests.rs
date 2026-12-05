@@ -442,3 +442,50 @@ fn profile_1_counter_position_enters_the_plan() {
     assert_eq!(plan.e2e[0].counter_bit_offset, 24);
     assert_eq!(plan.e2e[0].counter_bits, 8);
 }
+
+#[test]
+fn the_plan_cache_indexes_frames_by_their_wire_address() {
+    let mut comm = fixture();
+    let mut extended = frame(9, 10);
+    extended.address = FrameAddress::Can {
+        id: 1,
+        extended: true,
+        fd: false,
+    };
+    comm.frames.insert(FrameId(9), extended);
+    let mut flexray = frame(10, 10);
+    flexray.name = "SlotFrame".to_string();
+    flexray.address = FrameAddress::FlexRay {
+        slot: 7,
+        base_cycle: 0,
+        repetition: 1,
+        payload_preamble: false,
+    };
+    comm.frames.insert(FrameId(10), flexray);
+    let (cache, _) = PlanCache::build(&comm, 1);
+    assert_eq!(
+        cache.frame_for_can(ClusterId(1), 1, false),
+        Some(FrameId(1)),
+        "the standard frame keeps its own id"
+    );
+    assert_eq!(
+        cache.frame_for_can(ClusterId(1), 1, true),
+        Some(FrameId(9)),
+        "the extended frame with the same id stays separate"
+    );
+    assert_eq!(
+        cache.frame_for_can(ClusterId(2), 1, false),
+        None,
+        "another cluster does not answer for this address"
+    );
+    assert_eq!(
+        cache.frame_for_slot(ClusterId(1), 7),
+        Some(FrameId(10)),
+        "the FlexRay slot index finds the scheduled frame"
+    );
+    assert_eq!(
+        cache.frame_for_name(ClusterId(1), "slotframe"),
+        Some(FrameId(10)),
+        "frame names resolve case-insensitively, like the model lookup"
+    );
+}

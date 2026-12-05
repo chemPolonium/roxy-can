@@ -8,20 +8,10 @@ impl BusCore {
     /// the plan's structure (E2E framing) rather than its decoded signals.
     pub(super) fn model_can_plan(&self, f: &CanFrame) -> Option<Arc<crate::model::DecodePlan>> {
         let ch = f.channel as usize;
-        let comm = self.model_comms.get(ch)?.as_ref()?;
         let plans = self.model_plans.get(ch)?.as_ref()?;
         let cluster = *self.can_cluster_ids.get(ch)?;
-        let frame = comm.frames_in_cluster(cluster).find(|frame| {
-            matches!(
-                frame.address,
-                crate::model::FrameAddress::Can {
-                    id,
-                    extended,
-                    ..
-                } if id == f.id && extended == f.extended
-            )
-        })?;
-        plans.get(frame.id).cloned()
+        let frame = plans.frame_for_can(cluster, f.id, f.extended)?;
+        plans.get(frame).cloned()
     }
 
     pub(super) fn track_e2e(&mut self, f: &CanFrame) {
@@ -62,7 +52,10 @@ impl BusCore {
         let Some(&cluster) = self.fr_cluster_ids.get(&row.bus) else {
             return;
         };
-        let Some(frame) = comm.frame_by_name(cluster, &name) else {
+        let Some(frame) = plans
+            .frame_for_name(cluster, &name)
+            .and_then(|frame| comm.frames.get(&frame))
+        else {
             return;
         };
         let Some(plan) = plans.get(frame.id) else {
@@ -91,7 +84,10 @@ impl BusCore {
         let Some(&cluster) = self.eth_cluster_ids.get(&bus) else {
             return;
         };
-        let Some(frame) = comm.frame_by_name(cluster, frame_name) else {
+        let Some(frame) = plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| comm.frames.get(&frame))
+        else {
             return;
         };
         let Some(plan) = plans.get(frame.id) else {
@@ -130,16 +126,13 @@ impl BusCore {
             let Some(comm) = self.model_comms.get(ch).and_then(|c| c.as_ref()) else {
                 continue;
             };
-            let Some(frame) = comm.frames_in_cluster(*cluster).find(|frame| {
-                matches!(
-                    frame.address,
-                    crate::model::FrameAddress::Can {
-                        id: fid,
-                        extended,
-                        ..
-                    } if fid == *id && extended == *ext
-                )
-            }) else {
+            let Some(plans) = self.model_plans.get(ch).and_then(|p| p.as_ref()) else {
+                continue;
+            };
+            let Some(frame) = plans
+                .frame_for_can(*cluster, *id, *ext)
+                .and_then(|frame| comm.frames.get(&frame))
+            else {
                 continue;
             };
             let entry = self.sub_index.entry((*cluster, *id, *ext)).or_default();
@@ -166,17 +159,8 @@ impl BusCore {
             .get(f.channel as usize)
             .and_then(|entry| entry.as_ref())?;
         let cluster = *self.can_cluster_ids.get(f.channel as usize)?;
-        let frame = comm.frames_in_cluster(cluster).find(|frame| {
-            matches!(
-                frame.address,
-                crate::model::FrameAddress::Can {
-                    id,
-                    extended,
-                    ..
-                } if id == f.id && extended == f.extended
-            )
-        })?;
-        let plan = plans.get(frame.id)?;
+        let frame = plans.frame_for_can(cluster, f.id, f.extended)?;
+        let plan = plans.get(frame)?;
         let wanted = self.sub_index.get(&(cluster, f.id, f.extended))?;
         if wanted.is_empty() {
             return Some(Vec::new());
@@ -224,17 +208,8 @@ impl BusCore {
         let cluster = *self.can_cluster_ids.get(f.channel as usize)?;
         // A standard and an extended message can share one id; the class is
         // part of the frame's identity, not a check after the fact.
-        let frame = comm.frames_in_cluster(cluster).find(|frame| {
-            matches!(
-                frame.address,
-                crate::model::FrameAddress::Can {
-                    id,
-                    extended,
-                    ..
-                } if id == f.id && extended == f.extended
-            )
-        })?;
-        let plan = plans.get(frame.id)?;
+        let frame = plans.frame_for_can(cluster, f.id, f.extended)?;
+        let plan = plans.get(frame)?;
         let payload = &f.data[..f.len as usize];
         let decoded = crate::model::decode_payload(comm, plan, payload);
         let mut out = Vec::with_capacity(decoded.len());
@@ -311,7 +286,9 @@ impl BusCore {
         let (comm, plans) = (&runtime.comm, &runtime.plans);
         let frame_name = &db.frame_index(frame_ix)?.name;
         let cluster = self.fr_cluster_ids.get(&row.bus).copied()?;
-        let frame = comm.frame_by_name(cluster, frame_name)?;
+        let frame = plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| comm.frames.get(&frame))?;
         let plan = plans.get(frame.id)?;
         let decoded = crate::model::decode_payload(comm, plan, &row.payload);
         let mut out = Vec::with_capacity(decoded.len());
@@ -362,7 +339,9 @@ impl BusCore {
         }
         let (comm, plans) = (&runtime.comm, &runtime.plans);
         let cluster = self.eth_cluster_ids.get(&bus).copied()?;
-        let frame = comm.frame_by_name(cluster, frame_name)?;
+        let frame = plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| comm.frames.get(&frame))?;
         let plan = plans.get(frame.id)?;
         let decoded = crate::model::decode_payload(comm, plan, payload);
         let mut out = Vec::with_capacity(decoded.len());
@@ -879,16 +858,9 @@ impl BusCore {
 
     /// The model's name for one CAN frame, if the model knows it.
     pub(crate) fn model_can_name(&self, ch: u8, id: u32, ext: bool) -> Option<String> {
-        let (comm, _, cluster) = self.can_codec(ch)?;
-        comm.frame_by_can_id(cluster, id)
-            .into_iter()
-            .find(|frame| {
-                matches!(
-                    frame.address,
-                    crate::model::FrameAddress::Can { extended, .. } if extended == ext
-                )
-            })
-            .map(|frame| frame.name.clone())
+        let (comm, plans, cluster) = self.can_codec(ch)?;
+        let frame = plans.frame_for_can(cluster, id, ext)?;
+        comm.frames.get(&frame).map(|frame| frame.name.clone())
     }
 
     /// Frame name, sender, length and cycle as the model declares them.
@@ -897,8 +869,11 @@ impl BusCore {
         ch: u8,
         id: u32,
     ) -> Option<(String, String, u8, Option<u64>)> {
-        let (comm, _, cluster) = self.can_codec(ch)?;
-        let frame = comm.frame_by_can_id(cluster, id).into_iter().next()?;
+        let (comm, plans, cluster) = self.can_codec(ch)?;
+        let frame = plans
+            .frame_for_can(cluster, id, false)
+            .or_else(|| plans.frame_for_can(cluster, id, true))
+            .and_then(|frame| comm.frames.get(&frame))?;
         Some((
             frame.name.clone(),
             comm.frame_sender(frame).unwrap_or_default().to_string(),

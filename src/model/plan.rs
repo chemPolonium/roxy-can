@@ -14,22 +14,76 @@ use super::*;
 pub struct PlanCache {
     pub version: u32,
     plans: BTreeMap<FrameId, Arc<DecodePlan>>,
+    /// Address -> frame id for CAN frames. The per-frame decode path runs on
+    /// every arrival, so it must not walk the whole frame table to find the
+    /// one it already addressed by id.
+    by_can_id: BTreeMap<(ClusterId, u32, bool), FrameId>,
+    /// FlexRay slot and case-insensitive frame name lookups. Generators and
+    /// replay decoders resolve a frame on every emitted row.
+    by_fr_slot: BTreeMap<(ClusterId, u16), FrameId>,
+    by_name: BTreeMap<(ClusterId, String), FrameId>,
 }
 
 impl PlanCache {
     pub fn build(comm: &Comm, version: u32) -> (Self, Vec<Issue>) {
         let mut plans = BTreeMap::new();
+        let mut by_can_id = BTreeMap::new();
+        let mut by_fr_slot = BTreeMap::new();
+        let mut by_name = BTreeMap::new();
         let mut issues = Vec::new();
         for frame in comm.frames.values() {
+            // The first frame in id order wins, matching the linear scan the
+            // indexes replace.
+            by_name
+                .entry((frame.cluster, frame.name.to_ascii_lowercase()))
+                .or_insert(frame.id);
+            match frame.address {
+                FrameAddress::Can { id, extended, .. } => {
+                    by_can_id
+                        .entry((frame.cluster, id, extended))
+                        .or_insert(frame.id);
+                }
+                FrameAddress::FlexRay { slot, .. } => {
+                    by_fr_slot.entry((frame.cluster, slot)).or_insert(frame.id);
+                }
+                _ => {}
+            }
             let (plan, mut frame_issues) = build_decode_plan(comm, frame, version);
             issues.append(&mut frame_issues);
             plans.insert(frame.id, Arc::new(plan));
         }
-        (Self { version, plans }, issues)
+        (
+            Self {
+                version,
+                plans,
+                by_can_id,
+                by_fr_slot,
+                by_name,
+            },
+            issues,
+        )
     }
 
     pub fn get(&self, frame: FrameId) -> Option<&Arc<DecodePlan>> {
         self.plans.get(&frame)
+    }
+
+    /// The frame one CAN address names in a cluster, if the model declares it.
+    pub fn frame_for_can(&self, cluster: ClusterId, id: u32, extended: bool) -> Option<FrameId> {
+        self.by_can_id.get(&(cluster, id, extended)).copied()
+    }
+
+    /// The frame scheduled in one FlexRay slot.
+    pub fn frame_for_slot(&self, cluster: ClusterId, slot: u16) -> Option<FrameId> {
+        self.by_fr_slot.get(&(cluster, slot)).copied()
+    }
+
+    /// The frame one name declares in a cluster; names compare ASCII-case-
+    /// insensitively, as [`Comm::frame_by_name`] does.
+    pub fn frame_for_name(&self, cluster: ClusterId, name: &str) -> Option<FrameId> {
+        self.by_name
+            .get(&(cluster, name.to_ascii_lowercase()))
+            .copied()
     }
 
     #[cfg(test)]
