@@ -1436,6 +1436,22 @@ fn a_flexray_arrival_wakes_its_slot_handler() {
     assert!(!bad.waits_on_flexray(), "a dead node stays quiet");
 }
 
+#[test]
+fn only_a_someip_handler_asks_for_someip_inputs() {
+    let mut n = node("on someip 0x1234 0x8001 { print(someip_len()); }");
+    n.start(None);
+    assert!(
+        n.waits_on_someip(),
+        "the declaration alone is what the bus gates on"
+    );
+    let mut idle = node("on start { }");
+    idle.start(None);
+    assert!(
+        !idle.waits_on_someip(),
+        "a script without a handler pays no input rebuild"
+    );
+}
+
 /// The cluster is part of the address, and a slot number is not a CAN id:
 /// `on fr 0 slot 13` stays quiet for FR1's slot 13, the any-cluster form
 /// answers both, and `on message 0xD` -- the same number in the other

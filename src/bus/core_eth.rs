@@ -83,7 +83,7 @@ impl BusCore {
     /// path. They are addressed as synthetic Ethernet frames so Signals /
     /// Graphics / Monitor / State do not need a fourth key space.
     pub(super) fn dispatch_someip_nodes(&mut self, event: &crate::eth::someip::SomeIpEvent) {
-        if self.nodes.is_empty() {
+        if !self.nodes.iter().any(|node| node.waits_on_someip()) {
             return;
         }
         let inputs = self.build_node_inputs(self.sim_t_us);

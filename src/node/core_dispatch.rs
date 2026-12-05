@@ -264,6 +264,19 @@ impl ScriptNode {
             })
     }
 
+    /// Does this node listen for any SOME/IP event? The bus asks before
+    /// rebuilding host inputs, so a service-heavy capture pays nothing while
+    /// no script has an `on someip` handler.
+    pub fn waits_on_someip(&self) -> bool {
+        self.enabled
+            && !self.errored
+            && self.runtime.as_ref().is_some_and(|rt| {
+                rt.handlers
+                    .iter()
+                    .any(|h| matches!(h.kind, HandlerKind::SomeIp { .. }))
+            })
+    }
+
     /// Delivers one FlexRay arrival to this node's `on fr slot` handlers.
     ///
     /// A node binds to a CAN channel, and an arrival has no CAN channel to
