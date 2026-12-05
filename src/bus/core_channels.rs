@@ -555,20 +555,51 @@ impl BusCore {
                 ));
                 continue;
             }
-            // Only the points newer than the previous sweep are new work.
-            // Walking the whole hour-long cache here would turn every step
-            // into a full-history scan once a session has run for a while.
-            let since = last.map_or(0, |last| last.saturating_add(1));
+            // Only points newer than the previous sweep are new work. A new
+            // derived channel backfills in bounded chunks instead of walking
+            // a multi-hour source history in one step; the next steps catch
+            // up. At 100 Hz, one chunk is a few thousand points, not millions.
+            let newest = sources
+                .iter()
+                .filter_map(|source| self.subs.get(source)?.history.last_t())
+                .max();
+            let Some(newest) = newest else {
+                continue;
+            };
+            let since = match last {
+                Some(last) => last.saturating_add(1),
+                None => sources
+                    .iter()
+                    .filter_map(|source| self.subs.get(source)?.history.first_t())
+                    .min()
+                    .unwrap_or(0),
+            };
+            if since > newest {
+                continue;
+            }
+            let chunk_us = if self.measuring && !self.trace_paused {
+                self.applied_stride_us
+                    .max(1)
+                    .saturating_mul(4_096)
+                    .max(1_000_000)
+            } else {
+                // A stopped/paused run has no later step to continue the
+                // sweep; adding a derived lane is a user action, so finish it
+                // in this command instead of leaving a partial curve.
+                u64::MAX
+            };
+            let until = newest.min(since.saturating_add(chunk_us));
             let mut times: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
             for source in &sources {
                 let Some(sub) = self.subs.get(source) else {
                     continue;
                 };
-                for (t, _) in sub.history.range(since, u64::MAX) {
+                for (t, _) in sub.history.range(since, until) {
                     times.insert(*t);
                 }
             }
             if times.is_empty() {
+                self.derived[index].last_t_us = Some(until);
                 continue;
             }
             let produced = {
@@ -587,7 +618,6 @@ impl BusCore {
                 }
                 produced
             };
-            let end = times.into_iter().next_back().unwrap_or(0);
             let stride = self.applied_stride_us;
             if let Some(sub) = self.subs.get_mut(&key) {
                 for (t, value) in produced {
@@ -598,7 +628,7 @@ impl BusCore {
                 }
             }
             let runtime = &mut self.derived[index];
-            runtime.last_t_us = Some(end);
+            runtime.last_t_us = Some(until);
             runtime.error = None;
         }
     }

@@ -148,6 +148,14 @@ impl SampleCache {
             .map(|p| p.0)
     }
 
+    /// The oldest sample's timestamp, for a bounded derived backfill start.
+    pub fn first_t(&self) -> Option<u64> {
+        if let Some(c) = self.chunks.first() {
+            return c.first().map(|p| p.0);
+        }
+        self.tail.first().map(|p| p.0)
+    }
+
     /// Value of the newest point, wherever it lives.
     fn last_value(&self) -> Option<f64> {
         self.tail
