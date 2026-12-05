@@ -1008,6 +1008,7 @@ fn node_inputs_refresh_incrementally_between_steps() {
         Some(&expected),
         "the first step decodes the frame into the persistent map"
     );
+    assert!((input.now_s - 0.010).abs() < 1e-9, "{}", input.now_s);
 
     core.step(20_000, 1_000, 0, 0, &mut status);
     let input = core.node_inputs.get(&0).expect("node channel input");
@@ -1015,6 +1016,11 @@ fn node_inputs_refresh_incrementally_between_steps() {
         input.signals.get(&(0x100, "EngineSpeed".to_string())),
         Some(&expected),
         "an unchanged step keeps the decoded value"
+    );
+    assert!(
+        (input.now_s - 0.020).abs() < 1e-9,
+        "the cached map still follows the step clock: {}",
+        input.now_s
     );
 
     let mut frame = frame_on(0, 0x100);

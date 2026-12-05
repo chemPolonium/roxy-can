@@ -1934,6 +1934,10 @@ pub struct BusCore {
     node_inputs_sig: u64,
     node_inputs_ready: bool,
     node_inputs_dirty: bool,
+    /// A step already moved the map out of the field. A nested dispatch
+    /// (SOME/IP event raised by a handler) builds a temporary map instead of
+    /// disturbing the one in use.
+    node_inputs_in_use: bool,
     /// Panel button actions waiting for the next step, in click order.
     pub(crate) pending_panel_actions: Vec<(String, Option<f64>)>,
     /// Counter minting stable node ids; never resets.

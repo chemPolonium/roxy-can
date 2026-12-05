@@ -86,7 +86,11 @@ impl BusCore {
         if !self.nodes.iter().any(|node| node.waits_on_someip()) {
             return;
         }
-        let inputs = self.build_node_inputs(self.sim_t_us);
+        // The same persistent map the timer/CAN/FR paths use. A nested event
+        // (a script reply that is decoded again) gets a temporary build from
+        // `take_node_inputs` instead of stealing the map in use.
+        let cached = !self.node_inputs_in_use;
+        let inputs = self.take_node_inputs(self.sim_t_us);
         let mut node_frames = Vec::new();
         let mut someip_sends = Vec::new();
         let mut someip_replies: Vec<crate::script::SomeIpReply> = Vec::new();
@@ -146,6 +150,10 @@ impl BusCore {
         }
         for (name, line) in lines {
             self.write_node_line(&name, &line);
+        }
+        if cached {
+            self.node_inputs = inputs;
+            self.node_inputs_in_use = false;
         }
     }
 

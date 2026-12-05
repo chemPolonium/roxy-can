@@ -1145,6 +1145,11 @@ impl BusCore {
     /// The host inputs for this step. A ready cache is updated in place; a
     /// changed node set or model rebuilds it from scratch.
     pub(super) fn take_node_inputs(&mut self, now_us: u64) -> HashMap<u8, HostInput> {
+        // A nested dispatch runs while the step holds the map. Give it a
+        // temporary build; the step's map is still authoritative.
+        if self.node_inputs_in_use {
+            return self.build_node_inputs(now_us);
+        }
         if self.nodes.is_empty() {
             self.node_inputs.clear();
             self.node_input_seen_can.clear();
@@ -1160,12 +1165,19 @@ impl BusCore {
             self.node_inputs_ready = true;
             self.node_inputs_dirty = false;
             self.capture_node_seen();
+            self.node_inputs_in_use = true;
             return self.build_node_inputs(now_us);
         }
         let mut inputs = std::mem::take(&mut self.node_inputs);
+        // The step clock advances even when no aggregate changes; `now()`
+        // and every timer/window builtin read this value.
+        for input in inputs.values_mut() {
+            input.now_s = now_us as f64 / 1e6;
+        }
         self.refresh_changed_node_inputs(&mut inputs);
         self.refresh_input_sysvars(&mut inputs);
         self.refresh_input_derived(&mut inputs);
+        self.node_inputs_in_use = true;
         inputs
     }
 

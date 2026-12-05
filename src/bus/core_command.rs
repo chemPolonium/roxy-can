@@ -117,6 +117,7 @@ impl BusCore {
             node_inputs_sig: 0,
             node_inputs_ready: false,
             node_inputs_dirty: false,
+            node_inputs_in_use: false,
             pending_panel_actions: Vec::new(),
             node_counter: 0,
             published_nodes: Arc::new(Vec::new()),

@@ -142,6 +142,7 @@ impl BusCore {
         self.node_input_seen_eth.clear();
         self.node_inputs_ready = false;
         self.node_inputs_dirty = false;
+        self.node_inputs_in_use = false;
         // Every run starts from the declared values, CANoe-style -- and
         // republishes them, so observers never plot the last run's tail.
         self.init_sysvars();
@@ -1087,6 +1088,7 @@ impl BusCore {
         // Keep the map for the next step; its aggregate versions are what
         // makes the next refresh incremental.
         self.node_inputs = node_inputs;
+        self.node_inputs_in_use = false;
         replay_done
     }
 
