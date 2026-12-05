@@ -927,6 +927,16 @@ export function SignalChart({
       const lanes = Math.max(1, series.length);
       const laneH = Math.max(1, (height - TOP - AXIS_H) / lanes);
       const plotW = plotWidthFor(width, height, lanes, overlay);
+      const drawTimeGrid = (top: number, bottom: number) => {
+        ctx.strokeStyle = colors.signalTimeGrid;
+        ctx.beginPath();
+        for (let i = 0; i <= 4; i += 1) {
+          const x = GUTTER + plotW * (i / 4);
+          ctx.moveTo(x + 0.5, top);
+          ctx.lineTo(x + 0.5, bottom);
+        }
+        ctx.stroke();
+      };
 
       // Trigger markers: amber dashed lines behind the lanes.
       ctx.save();
@@ -952,6 +962,7 @@ export function SignalChart({
         const plotTop = TOP + 4;
         const plotBottom = height - AXIS_H - 4;
         const plotH = Math.max(1, plotBottom - plotTop);
+        drawTimeGrid(TOP, height - AXIS_H);
         ctx.save();
         ctx.beginPath();
         ctx.rect(GUTTER, TOP, width - GUTTER, height - TOP - AXIS_H);
@@ -1066,6 +1077,9 @@ export function SignalChart({
         ctx.moveTo(0, top + laneH - 0.5);
         ctx.lineTo(width, top + laneH - 0.5);
         ctx.stroke();
+        // Vertical grid belongs under this lane's curve, but above its
+        // background stripe.
+        drawTimeGrid(top, top + laneH);
 
         const points = signal.points;
         const from = lowerBound(points, start);
@@ -1381,11 +1395,6 @@ export function SignalChart({
       for (let i = 0; i <= 4; i += 1) {
         const frac = i / 4;
         const x = GUTTER + plotW * frac;
-        ctx.strokeStyle = colors.signalTimeGrid;
-        ctx.beginPath();
-        ctx.moveTo(x + 0.5, TOP);
-        ctx.lineTo(x + 0.5, height - AXIS_H);
-        ctx.stroke();
         const seconds = -view.windowS * (1 - frac);
         ctx.fillStyle = colors.signalAxisLabel;
         const label =
