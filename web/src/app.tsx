@@ -6078,7 +6078,7 @@ export function App() {
                     </span>
                     {state?.replayAnalysis &&
                       state.log &&
-                      state.replayAnalysis.path === state.log && (
+                      baseName(state.replayAnalysis.path) === baseName(state.log) && (
                         <span class="task-state replay-analysis">
                           {state.replayAnalysis.durationUs != null
                             ? `${(state.replayAnalysis.durationUs / 1e6).toFixed(2)} s`
