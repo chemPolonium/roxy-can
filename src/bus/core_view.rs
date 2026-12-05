@@ -287,6 +287,7 @@ impl BusCore {
             replay,
             replay_analysis,
             replay_analyzing: self.replay_scan.is_some(),
+            replay_progress: self.replay_progress_value,
             replay_map: self.replay_map.clone(),
             replay_census_can: self.log_census.rows(crate::replay_map::LogBusKind::Can),
             replay_census_fr: self.log_census.rows(crate::replay_map::LogBusKind::Fr),

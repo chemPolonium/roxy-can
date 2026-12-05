@@ -66,6 +66,7 @@ export interface State {
     eth: [number, number][];
   } | null;
   replayAnalyzing: boolean;
+  replayProgress: number | null;
   recentProjects: string[];
   recentLogs: string[];
   replayFolders: string[];

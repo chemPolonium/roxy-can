@@ -5946,7 +5946,9 @@ export function App() {
                           !state?.log
                             ? "Select a recording first"
                             : state?.replayAnalyzing
-                              ? "The selected recording is being analyzed"
+                              ? state.replayProgress != null
+                                ? `Analyzing ${Math.round(Math.min(1, Math.max(0, state.replayProgress)) * 100)}%`
+                                : "The selected recording is being analyzed"
                               : "Read channel count, duration and frame count from the recording"
                         }
                         onClick={() => {
@@ -5962,7 +5964,11 @@ export function App() {
                           }
                         }}
                       >
-                        {state?.replayAnalyzing ? "Analyzing…" : "Analyze"}
+                        {state?.replayAnalyzing
+                          ? state.replayProgress != null
+                            ? `Analyzing… ${Math.round(Math.min(1, Math.max(0, state.replayProgress)) * 100)}%`
+                            : "Analyzing…"
+                          : "Analyze"}
                       </button>
                       <span class="meta">
                         {state?.replayRecordings.length ?? 0} recording(s)

@@ -3427,3 +3427,18 @@ fn a_stopped_app_publishes_a_finished_replay_analysis() {
     assert_eq!(analysis.path, path);
     assert!(analysis.frames > 0, "{}", analysis.frames);
 }
+
+#[test]
+fn an_idle_app_publishes_analyze_progress() {
+    let mut app = App::headless();
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let CoreDrive::Manual(lane) = &mut app.drive {
+        lane.core.replay_progress = Some(rx);
+        lane.core.replay_progress_value = Some(0.0);
+    } else {
+        panic!("headless app uses the manual drive");
+    }
+    tx.send((1, 2)).expect("progress channel");
+    app.update();
+    assert_eq!(app.snap.replay_progress, Some(0.5));
+}

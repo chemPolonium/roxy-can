@@ -147,8 +147,23 @@ impl BusCore {
     /// frontend can publish the new analysis without running a measurement
     /// step.
     pub(crate) fn poll_replay_scan(&mut self) -> bool {
+        let mut changed = false;
+        let mut updates = Vec::new();
+        if let Some(rx) = self.replay_progress.as_ref() {
+            while let Ok(update) = rx.try_recv() {
+                updates.push(update);
+            }
+        }
+        for (read, total) in updates {
+            self.replay_progress_value = Some(if total > 0 {
+                read as f64 / total as f64
+            } else {
+                1.0
+            });
+            changed = true;
+        }
         let Some(result) = self.replay_scan.as_ref().map(|rx| rx.try_recv()) else {
-            return false;
+            return changed;
         };
         match result {
             Ok(Some(index)) => {
@@ -161,15 +176,19 @@ impl BusCore {
                 self.replay_cache = Some(index);
                 self.replay_scan = None;
                 self.replay_scan_path.clear();
+                self.replay_progress = None;
+                self.replay_progress_value = None;
                 true
             }
             Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.replay_scan = None;
                 self.replay_scan_path.clear();
                 self.replay_scan_pending = false;
+                self.replay_progress = None;
+                self.replay_progress_value = None;
                 true
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => false,
+            Err(std::sync::mpsc::TryRecvError::Empty) => changed,
         }
     }
 
@@ -203,14 +222,22 @@ impl BusCore {
             .unwrap_or(true);
         if sync_scan {
             self.replay_cache = ReplayIndex::read(path);
+            self.replay_progress = None;
+            self.replay_progress_value = None;
         } else {
             let scan_path = path.to_string();
             let (scan_tx, scan_rx) = std::sync::mpsc::channel();
+            let (progress_tx, progress_rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let _ = scan_tx.send(ReplayIndex::read(&scan_path));
+                let _ = scan_tx.send(ReplayIndex::read_with_progress(
+                    &scan_path,
+                    Some(progress_tx),
+                ));
             });
             self.replay_scan = Some(scan_rx);
             self.replay_scan_path = path.to_string();
+            self.replay_progress = Some(progress_rx);
+            self.replay_progress_value = Some(0.0);
         }
     }
 

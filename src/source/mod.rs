@@ -31,6 +31,13 @@ pub trait FrameStream: Send {
         String::new()
     }
 
+    /// Bytes consumed and total file size, when the reader can report it.
+    /// Analyze uses this for its progress bar; container readers that load
+    /// the whole file up front report completion instead.
+    fn read_progress(&self) -> Option<(u64, u64)> {
+        None
+    }
+
     /// Drains FlexRay rows the underlying container carried alongside its
     /// CAN traffic (BLF FR_RCVMESSAGE objects, ASC `Fr RMSG` lines),
     /// delivering only rows stamped `t_us <= upto` -- the replay clock

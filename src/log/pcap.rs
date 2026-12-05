@@ -63,6 +63,10 @@ impl FrameStream for PcapStream {
         None
     }
 
+    fn read_progress(&self) -> Option<(u64, u64)> {
+        Some((1, 1))
+    }
+
     fn duration_us(&self) -> Option<u64> {
         Some(self.duration_us)
     }

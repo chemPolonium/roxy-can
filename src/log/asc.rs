@@ -549,6 +549,10 @@ impl FrameStream for AscStream {
         self.duration
     }
 
+    fn read_progress(&self) -> Option<(u64, u64)> {
+        Some((self.pos as u64, self.data.len() as u64))
+    }
+
     fn describe(&self) -> String {
         match self.duration {
             Some(d) => format!("ASC, {:.1} s", d as f64 / 1e6),

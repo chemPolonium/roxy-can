@@ -1045,6 +1045,8 @@ pub struct Snapshot {
     /// Latest manual analysis of a selected recording.
     pub replay_analysis: Option<ReplayAnalysisView>,
     pub replay_analyzing: bool,
+    /// Background Analyze byte progress, 0.0..=1.0 while analyzing.
+    pub replay_progress: Option<f64>,
     /// 当前生效的回放通道映射：日志里的通道编号 → 本工程的第几路。
     pub replay_map: crate::replay_map::ReplayMap,
     /// 本次回放见过的文件 CAN 通道与各自的条数，按**文件里的**编号升序。
@@ -1462,8 +1464,36 @@ pub(crate) struct ReplayIndex {
     eth: [u64; 256],
 }
 
+/// Sends the reader's byte cursor at most ten times a second. The Analyze
+/// worker calls this every few thousand frames so the UI can show a fill
+/// without paying a channel send per frame.
+fn report_read_progress(
+    sender: &Option<std::sync::mpsc::Sender<(u64, u64)>>,
+    stream: &dyn crate::source::FrameStream,
+    last: &mut Option<std::time::Instant>,
+) {
+    let Some(sender) = sender.as_ref() else {
+        return;
+    };
+    let Some((read, total)) = stream.read_progress() else {
+        return;
+    };
+    let now = std::time::Instant::now();
+    if last.is_none_or(|at| now.duration_since(at) >= std::time::Duration::from_millis(100)) {
+        let _ = sender.send((read, total));
+        *last = Some(now);
+    }
+}
+
 impl ReplayIndex {
     pub(crate) fn read(path: &str) -> Option<Self> {
+        Self::read_with_progress(path, None)
+    }
+
+    fn read_with_progress(
+        path: &str,
+        progress: Option<std::sync::mpsc::Sender<(u64, u64)>>,
+    ) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
         let mut stream = crate::log::open_stream(std::path::Path::new(path)).ok()?;
         let mut ids = std::collections::HashSet::new();
@@ -1472,6 +1502,14 @@ impl ReplayIndex {
         let mut fr = [0u64; 256];
         let mut eth = [0u64; 256];
         let mut frames = 0u64;
+        let mut last_report = None;
+        if let Some(sender) = progress.as_ref()
+            && let Some((read, total)) = stream.read_progress()
+        {
+            let _ = sender.send((read, total));
+            last_report = Some(std::time::Instant::now());
+        }
+        let mut since_report = 0u32;
         loop {
             let mut got = false;
             while let Some(frame) = stream.next_frame() {
@@ -1479,6 +1517,11 @@ impl ReplayIndex {
                 can[frame.channel as usize] += 1;
                 frames += 1;
                 got = true;
+                since_report += 1;
+                if since_report >= 1_024 {
+                    since_report = 0;
+                    report_read_progress(&progress, stream.as_ref(), &mut last_report);
+                }
             }
             let mut rows = Vec::new();
             stream.poll_fr_rows(u64::MAX, &mut rows);
@@ -1495,6 +1538,7 @@ impl ReplayIndex {
                 frames += 1;
                 got = true;
             }
+            report_read_progress(&progress, stream.as_ref(), &mut last_report);
             if !got {
                 break;
             }
@@ -1689,6 +1733,10 @@ pub struct BusCore {
     pub(crate) replay_scan: Option<std::sync::mpsc::Receiver<Option<ReplayIndex>>>,
     pub(crate) replay_scan_path: String,
     pub(crate) replay_scan_pending: bool,
+    /// Byte-cursor updates from the background Analyze scan, as a fraction
+    /// already consumed. `None` outside a scan.
+    pub(crate) replay_progress: Option<std::sync::mpsc::Receiver<(u64, u64)>>,
+    pub(crate) replay_progress_value: Option<f64>,
     /// 日志里的通道编号 → 本工程的第几路。别人的日志记的是他工程的编号，
     /// 而文件里根本没有总线名可对照。
     pub(crate) replay_map: crate::replay_map::ReplayMap,

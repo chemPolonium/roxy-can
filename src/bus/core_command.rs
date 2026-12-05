@@ -21,6 +21,8 @@ impl BusCore {
             replay_scan: None,
             replay_scan_path: String::new(),
             replay_scan_pending: false,
+            replay_progress: None,
+            replay_progress_value: None,
             replay_map: crate::replay_map::ReplayMap::default(),
             log_census: crate::replay_map::LogCensus::default(),
             drop_news_done: std::collections::HashSet::new(),
