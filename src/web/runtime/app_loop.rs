@@ -140,6 +140,20 @@ fn app_loop(
                     }
                 }
                 WebCommand::AnalyzeReplay { path } => {
+                    // The state DTO carries the selected log's display name,
+                    // while the core needs its full path. Resolve a basename
+                    // against the log that is actually open.
+                    let path = if std::path::Path::new(&path).is_file() {
+                        path
+                    } else if std::path::Path::new(&app.log_path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name == path)
+                    {
+                        app.log_path.clone()
+                    } else {
+                        path
+                    };
                     app.send(BusCommand::AnalyzeReplay { path });
                 }
                 WebCommand::SetReplayChannel { kind, raw, target } => {

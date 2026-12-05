@@ -5908,9 +5908,13 @@ export function App() {
                         }
                         onClick={() => {
                           if (state?.log) {
+                            const path =
+                              state.replayRecordings.find(
+                                (recording) => recording.name === state.log,
+                              )?.path ?? state.log;
                             void run({
                               type: "analyze_replay",
-                              path: state.log,
+                              path,
                             });
                           }
                         }}
