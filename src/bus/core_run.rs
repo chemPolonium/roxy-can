@@ -676,9 +676,19 @@ impl BusCore {
         // what keeping the arrival around for its handlers costs -- so the copy
         // happens only when some node actually declared `on fr slot`.
         let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
+        // One host-input map serves every FlexRay row of this step. Each row
+        // folds its own decoded signals into the map before dispatch, so a
+        // FlexRay-heavy log does not rebuild every CAN/FR/ETH value per row.
+        let mut fr_node_inputs = fr_listeners.then(|| self.build_node_inputs(now_us));
         let mut fr_queued: Vec<CanFrame> = Vec::new();
         for row in fr_replay {
-            self.accept_fr_row(row, now_us, fr_listeners, &mut fr_queued, status);
+            self.accept_fr_row(
+                row,
+                fr_listeners,
+                &mut fr_node_inputs,
+                &mut fr_queued,
+                status,
+            );
         }
 
         // Replay blocks stream their recorded traffic onto the same sim
@@ -707,7 +717,13 @@ impl BusCore {
             if !fr_rx.is_empty() {
                 fr_landed = true;
                 for row in fr_rx {
-                    self.accept_fr_row(row, now_us, fr_listeners, &mut fr_queued, status);
+                    self.accept_fr_row(
+                        row,
+                        fr_listeners,
+                        &mut fr_node_inputs,
+                        &mut fr_queued,
+                        status,
+                    );
                 }
             }
             for frame in self.hw.poll_eth(sim) {
@@ -882,7 +898,13 @@ impl BusCore {
             }
             fr_landed = true;
             for row in fr_gen {
-                self.accept_fr_row(row, now_us, fr_listeners, &mut fr_queued, status);
+                self.accept_fr_row(
+                    row,
+                    fr_listeners,
+                    &mut fr_node_inputs,
+                    &mut fr_queued,
+                    status,
+                );
             }
         }
         // Frames an `on fr slot` handler sent join this same step's walk, so a

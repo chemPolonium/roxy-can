@@ -96,8 +96,9 @@ impl BusCore {
         let mut derived = Vec::new();
         let mut sys_writes = Vec::new();
         let mut lines = Vec::new();
+        let missing_input = HostInput::default();
         for node in &mut self.nodes {
-            let input = inputs.get(&node.channel).cloned().unwrap_or_default();
+            let input = inputs.get(&node.channel).unwrap_or(&missing_input);
             if node.dispatch_someip(
                 event.service,
                 event.method,
@@ -105,7 +106,7 @@ impl BusCore {
                 event.session,
                 event.return_code,
                 &event.payload,
-                &input,
+                input,
             ) == 0
             {
                 continue;

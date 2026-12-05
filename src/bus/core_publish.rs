@@ -77,20 +77,25 @@ impl BusCore {
     pub(super) fn accept_fr_row(
         &mut self,
         row: crate::trace::FrRow,
-        now_us: u64,
         listeners: bool,
+        node_inputs: &mut Option<HashMap<u8, HostInput>>,
         queued: &mut Vec<CanFrame>,
         status: &mut String,
     ) {
         self.eval_fr_triggers(&row, status);
         let for_nodes = listeners.then(|| row.clone());
-        self.ingest_fr_row(row);
-        if let Some(row) = for_nodes {
-            self.dispatch_fr_nodes(&row, now_us, queued);
+        let frame_ix = self.ingest_fr_row(row);
+        if let (Some(row), Some(inputs)) = (for_nodes, node_inputs.as_mut()) {
+            if let Some(frame_ix) = frame_ix {
+                self.update_fr_node_inputs(inputs, &row, frame_ix);
+            }
+            self.dispatch_fr_nodes(&row, inputs, queued);
         }
     }
 
-    pub(crate) fn ingest_fr_row(&mut self, mut row: crate::trace::FrRow) {
+    /// Returns the description index the row resolved to, or `None` when no
+    /// loaded cluster names its slot.
+    pub(crate) fn ingest_fr_row(&mut self, mut row: crate::trace::FrRow) -> Option<usize> {
         if row.t_us == 0 {
             row.t_us = self.sim_t_us;
         }
@@ -158,6 +163,7 @@ impl BusCore {
             }
         }
         self.fr_trace.push(row, self.trace_limit);
+        ix
     }
 
     /// Folds one arrival into the tally of the **frame** it carried, and
@@ -403,8 +409,12 @@ impl BusCore {
         let mut nm_timings: Vec<crate::script::NmTiming> = Vec::new();
         let mut someip_tcp_sends: Vec<crate::script::SomeIpTcpSend> = Vec::new();
         let mut someip_offers: Vec<crate::script::SomeIpOffer> = Vec::new();
+        let missing_input = HostInput::default();
         for node in &mut self.nodes {
-            let input = inputs.get(&node.channel).cloned().unwrap_or_default();
+            // Borrow the channel's published inputs; a HostInput carries every
+            // decoded signal on the channel and cloning it per node per step
+            // is pure copy.
+            let input = inputs.get(&node.channel).unwrap_or(&missing_input);
             // 绑定脚本的发帧受所属 DBC 节点的角色开关：节点离线时脚本同样
             // 不发送（模拟 = 允许发送）。
             let script_allowed = node.attached.as_ref().is_none_or(|(ach, anode)| {
@@ -417,8 +427,8 @@ impl BusCore {
             });
             // Value-change handlers see this step's published inputs; their
             // sends join the same buffer as timer-driven ones.
-            let mut sends = node.dispatch_changes(&input);
-            sends.extend(node.run_timers(now_us, &input));
+            let mut sends = node.dispatch_changes(input);
+            sends.extend(node.run_timers(now_us, input));
             for (id, ext, data, flags) in sends {
                 let frame = Self::node_frame(node.channel, id, ext, &data, flags, self.sim_t_us);
                 // Real bus 模式下脚本帧与生成器帧一样经已连接的通道发出。
@@ -490,11 +500,12 @@ impl BusCore {
         let mut node_lines: Vec<(String, String)> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         let mut node_frames: Vec<(u64, u8, bool, crate::script::FrameInstance)> = Vec::new();
+        let missing_input = HostInput::default();
         for (action, value) in actions {
             let mut ran = 0usize;
             for node in &mut self.nodes {
-                let input = inputs.get(&node.channel).cloned().unwrap_or_default();
-                let (count, node_out) = node.dispatch_panel_action(&action, value, &input);
+                let input = inputs.get(&node.channel).unwrap_or(&missing_input);
+                let (count, node_out) = node.dispatch_panel_action(&action, value, input);
                 if count == 0 {
                     continue;
                 }
@@ -651,6 +662,27 @@ impl BusCore {
         out
     }
 
+    /// Folds one row's decoded FlexRay signals into the step's shared node
+    /// input map. CAN/Ethernet values, sysvars and derived channels are the
+    /// same for every row in a step; only this slot's values changed.
+    fn update_fr_node_inputs(
+        &self,
+        inputs: &mut HashMap<u8, HostInput>,
+        row: &crate::trace::FrRow,
+        frame_ix: usize,
+    ) {
+        let Some(values) = self.model_fr_phys(row, frame_ix) else {
+            return;
+        };
+        for input in inputs.values_mut() {
+            for (name, phys) in &values {
+                input
+                    .fr_signals
+                    .insert((row.bus, row.slot, name.clone()), *phys);
+            }
+        }
+    }
+
     /// Delivers one FlexRay arrival to every node's `on fr slot` handlers --
     /// the receiving half of what [`Self::dispatch_node_frame`] is for a CAN
     /// frame. Called after the row's ingest, so `fr_sig()` inside a handler
@@ -666,16 +698,16 @@ impl BusCore {
     pub(super) fn dispatch_fr_nodes(
         &mut self,
         row: &crate::trace::FrRow,
-        now_us: u64,
+        inputs: &mut HashMap<u8, HostInput>,
         queued: &mut Vec<CanFrame>,
     ) {
-        let inputs = self.build_node_inputs(now_us);
         let mut derived: Vec<(u8, u64, String, String, f64)> = Vec::new();
         let mut sys_writes: Vec<(u64, String, f64)> = Vec::new();
         let mut node_lines: Vec<(String, String)> = Vec::new();
         let mut fr_sends: Vec<(u64, u8, u16, Vec<u8>)> = Vec::new();
         let mut fr_sig_writes: Vec<(u64, u8, u16, String, f64)> = Vec::new();
         let mut node_frames: Vec<(u64, u8, bool, crate::script::FrameInstance)> = Vec::new();
+        let missing_input = HostInput::default();
         for node in &mut self.nodes {
             if !node.waits_on_flexray() {
                 continue;
@@ -690,8 +722,8 @@ impl BusCore {
                     anode,
                 ) == NodeRole::Simulated
             });
-            let input = inputs.get(&node.channel).cloned().unwrap_or_default();
-            let node_out = node.dispatch_fr_row(row.bus, row.slot, row.cycle, &row.payload, &input);
+            let input = inputs.get(&node.channel).unwrap_or(&missing_input);
+            let node_out = node.dispatch_fr_row(row.bus, row.slot, row.cycle, &row.payload, input);
             for (id, ext, data, flags) in &node_out {
                 let frame = Self::node_frame(node.channel, *id, *ext, data, *flags, row.t_us);
                 if script_allowed {
@@ -729,6 +761,10 @@ impl BusCore {
         for (node_name, line) in node_lines {
             self.write_node_line(&node_name, &line);
         }
+        // Later rows in this step must see what this handler just wrote,
+        // exactly as a fresh build per row used to show them.
+        self.refresh_input_sysvars(inputs);
+        self.refresh_input_derived(inputs);
     }
 
     /// Applies the system variable writes a handler run queued: clamp
@@ -936,6 +972,26 @@ impl BusCore {
         }
     }
 
+    /// Refreshes the derived-channel half of the step's host inputs. A
+    /// handler that emits a derived value changes what later handlers in the
+    /// same step read through `derived("Name")`.
+    pub(super) fn refresh_input_derived(&self, inputs: &mut HashMap<u8, HostInput>) {
+        if inputs.is_empty() {
+            return;
+        }
+        let derived: HashMap<String, f64> = self
+            .derived
+            .iter()
+            .filter_map(|runtime| {
+                let sub = self.subs.get(&runtime.key)?;
+                (!sub.history.is_empty()).then(|| (runtime.def.name.clone(), sub.latest))
+            })
+            .collect();
+        for input in inputs.values_mut() {
+            input.derived_signals = derived.clone();
+        }
+    }
+
     /// Builds one [`HostInput`] per channel that has nodes: the bus clock
     /// in seconds plus every decoded signal value seen on that channel
     /// (from the aggregates, so it covers replay and live alike).
@@ -1045,19 +1101,7 @@ impl BusCore {
         // table. The value is the newest sample the core took at the end of
         // the previous lap -- `derived("Name")` in a step therefore reads the
         // step's inputs, not a value computed after the step began.
-        if !inputs.is_empty() && !self.derived.is_empty() {
-            let derived: HashMap<String, f64> = self
-                .derived
-                .iter()
-                .filter_map(|runtime| {
-                    let sub = self.subs.get(&runtime.key)?;
-                    (!sub.history.is_empty()).then(|| (runtime.def.name.clone(), sub.latest))
-                })
-                .collect();
-            for input in inputs.values_mut() {
-                input.derived_signals = derived.clone();
-            }
-        }
+        self.refresh_input_derived(&mut inputs);
         inputs
     }
 
