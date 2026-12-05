@@ -723,6 +723,18 @@ fn the_head_of_the_curve_survives_past_the_old_point_cap() {
     );
 }
 
+/// A 100 Hz log jitters around 10 ms. The 10 ms stride must keep a 9 ms
+/// frame instead of rejecting it as "inside the gap" and halving the curve.
+#[test]
+fn a_jittered_100_hz_signal_keeps_its_nine_ms_frames() {
+    let mut sub = blank_sub();
+    for t in [0u64, 9_000, 19_000, 28_000, 38_000] {
+        sub.push_sample(t, t as f64, 10_000);
+    }
+    let times: Vec<u64> = sub.history.iter().map(|(t, _)| *t).collect();
+    assert_eq!(times, [0, 9_000, 19_000, 28_000, 38_000]);
+}
+
 /// A 100 Hz signal whose value changes on every frame must keep every frame
 /// for an hour at the 100 Hz core stride. The web display then thins its own
 /// copy; the core history is what a zoomed range query reads back.

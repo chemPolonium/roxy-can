@@ -477,10 +477,14 @@ impl Subscription {
             self.consecutive_changes = 0;
         }
         let immediate = changed && self.consecutive_changes <= 2;
+        // A 100 Hz log jitters around its 10 ms period; a strict gap would
+        // reject a 9 ms frame and halve the curve. Keep 80% of the stride as
+        // the bin boundary so jittered frames still land, at the cost of at
+        // most ~25% more points for a much faster source.
         let gap = if immediate {
             min_gap.min(1_000)
         } else {
-            min_gap
+            min_gap.saturating_sub(min_gap / 5).max(1)
         };
         if self.history.merge(&[(t_us, v)], gap).is_empty() {
             return;
