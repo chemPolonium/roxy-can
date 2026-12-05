@@ -260,10 +260,11 @@ struct TraceStore {
     /// Using the total, not `len`, lets a full ring trim its head without
     /// looking like a reset on every publish.
     last_total: u64,
-    /// The FR and Ethernet rings expose no head-loss counter; a shrinking
-    /// length is a new run (or a cleared ring), so it triggers a reseed.
-    last_fr_len: usize,
-    last_eth_len: usize,
+    /// FR and Ethernet ring totals include their head loss, so a full ring
+    /// still reports new arrivals instead of freezing at its row cap. A
+    /// shrinking total is a new run (or a cleared/dropped bus), which reseeds.
+    last_fr_total: u64,
+    last_eth_total: u64,
     primed: bool,
 }
 
@@ -293,12 +294,12 @@ impl TraceStore {
         let len = app.snap.trace.len();
         let loss = app.snap.trace.head_loss().0;
         let total = len as u64 + loss;
-        let fr_len = app.snap.fr_trace.len();
-        let eth_len = app.snap.eth_trace.len();
+        let fr_total = app.snap.fr_trace.len() as u64 + app.snap.fr_trace.dropped();
+        let eth_total = app.snap.eth_trace.len() as u64 + app.snap.eth_trace.dropped();
         let reset = !self.primed
             || total < self.last_total
-            || fr_len < self.last_fr_len
-            || eth_len < self.last_eth_len;
+            || fr_total < self.last_fr_total
+            || eth_total < self.last_eth_total;
         if reset {
             self.primed = true;
             self.epoch = self.epoch.wrapping_add(1).max(1);
@@ -320,24 +321,24 @@ impl TraceStore {
                         .map(|frame| frame_dto(app, frame)),
                 );
             }
-            if fr_len > self.last_fr_len {
-                let take = fr_len - self.last_fr_len;
+            let take_fr = fr_total.saturating_sub(self.last_fr_total) as usize;
+            if take_fr > 0 {
                 rows.extend(
                     app.snap
                         .fr_trace
                         .iter()
                         .rev()
-                        .take(take)
+                        .take(take_fr)
                         .map(|row| fr_frame_dto(app, row)),
                 );
             }
-            if eth_len > self.last_eth_len {
-                let take = eth_len - self.last_eth_len;
+            let take_eth = eth_total.saturating_sub(self.last_eth_total) as usize;
+            if take_eth > 0 {
                 rows.extend(
                     app.snap
                         .eth_trace
                         .iter_rev()
-                        .take(take)
+                        .take(take_eth)
                         .map(|frame| eth_frame_dto(app, frame)),
                 );
             }
@@ -350,8 +351,8 @@ impl TraceStore {
             }
         }
         self.last_total = total;
-        self.last_fr_len = fr_len;
-        self.last_eth_len = eth_len;
+        self.last_fr_total = fr_total;
+        self.last_eth_total = eth_total;
     }
 
     fn push(&mut self, frame: WebFrame) {
@@ -367,8 +368,8 @@ impl TraceStore {
         self.log.clear();
         self.next_seq = 0;
         self.last_total = 0;
-        self.last_fr_len = 0;
-        self.last_eth_len = 0;
+        self.last_fr_total = 0;
+        self.last_eth_total = 0;
     }
 
     fn first_seq(&self) -> u64 {

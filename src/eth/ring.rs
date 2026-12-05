@@ -107,7 +107,6 @@ impl EthRing {
         self.bytes
     }
 
-    #[cfg(test)]
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -117,6 +116,7 @@ impl EthRing {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
             total: self.total,
+            dropped: self.dropped(),
         })
     }
 
@@ -135,11 +135,18 @@ pub struct EthTraceView {
     chunks: Vec<Arc<Vec<EthFrame>>>,
     tail: Vec<EthFrame>,
     total: usize,
+    dropped: u64,
 }
 
 impl EthTraceView {
     pub fn len(&self) -> usize {
         self.total
+    }
+
+    /// Frames trimmed from the head since the last clear; see
+    /// [`FrTraceView::dropped`](crate::trace::FrTraceView::dropped).
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     #[cfg(test)]
@@ -229,6 +236,10 @@ mod tests {
         assert!(ring.bytes() <= 3000);
         assert!(ring.len() <= 3);
         assert!(ring.dropped() >= 7);
+        assert!(
+            ring.publish().dropped() >= 7,
+            "the published view carries the head loss"
+        );
     }
 
     #[test]

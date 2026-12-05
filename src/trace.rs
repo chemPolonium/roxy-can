@@ -96,7 +96,6 @@ impl FrRing {
     }
 
     /// Rows trimmed from the head since the last clear.
-    #[cfg(test)]
     pub fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -133,6 +132,7 @@ impl FrRing {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
             total: self.total,
+            dropped: self.dropped(),
         })
     }
 
@@ -154,11 +154,19 @@ pub struct FrTraceView {
     chunks: Vec<Arc<Vec<FrRow>>>,
     tail: Vec<FrRow>,
     total: usize,
+    dropped: u64,
 }
 
 impl FrTraceView {
     pub fn len(&self) -> usize {
         self.total
+    }
+
+    /// Rows trimmed from the head since the last clear. `len` alone stops
+    /// changing once the ring is full, so the web store needs this to notice
+    /// that new rows arrived.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     pub fn is_empty(&self) -> bool {
@@ -653,6 +661,11 @@ mod tests {
 
         let view = ring.publish();
         assert_eq!(view.len(), 3);
+        assert_eq!(
+            view.dropped(),
+            2,
+            "a full ring still tells the web store that new rows arrived"
+        );
         assert_eq!(view[0].slot, 3);
         assert_eq!(view[2].header_crc, 0xABCD);
 
