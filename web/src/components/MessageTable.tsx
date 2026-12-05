@@ -1,5 +1,11 @@
 import { Fragment } from "preact";
-import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { Message, MessageSignal } from "../types";
 import { copyText } from "../clipboard";
@@ -26,6 +32,41 @@ const MESSAGE_COLUMNS: ColumnWidthDef[] = [
 ];
 
 const MESSAGE_COLUMNS_KEY = "roxy-can-web.message-columns";
+
+/// Fixed pixel heights of the three row kinds. They match the table CSS so
+/// the virtual spacer rows line up instead of drifting after a few screens.
+const MESSAGE_ROW_H = 21;
+const MESSAGE_SIGNAL_ROW_H = 19;
+const MESSAGE_SIGNAL_TOOLS_H = 24;
+const MESSAGE_OVERSCAN = 2;
+
+/// Vertical space one message owns, including the decoded signal rows when
+/// it is expanded. Signal filters and "show all" change this, so the offset
+/// table is rebuilt when either changes.
+export function messageBlockHeight(
+  message: Message,
+  query: string,
+  showAll: boolean,
+): number {
+  const signals = message.signals ?? [];
+  if (signals.length === 0) return MESSAGE_ROW_H;
+  const view = messageSignalRows(signals, query, showAll);
+  const tools = view.total > MESSAGE_SIGNAL_FILTER_MIN ? MESSAGE_SIGNAL_TOOLS_H : 0;
+  const rows = Math.max(1, view.visible.length);
+  return MESSAGE_ROW_H + tools + rows * MESSAGE_SIGNAL_ROW_H;
+}
+
+/// First block whose bottom edge is past `y`.
+export function messageIndexAt(offsets: number[], y: number): number {
+  let lo = 0;
+  let hi = Math.max(0, offsets.length - 1);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (offsets[mid + 1] <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.min(lo, Math.max(0, offsets.length - 1));
+}
 
 type MessageSortKey = "bus" | "id" | "name" | "cycle";
 
@@ -79,6 +120,9 @@ export function MessageTable({
   onColumnWidthsChange?: (widths: Record<string, number>) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(480);
   const [showBus, setShowBus] = useState(true);
   const { widths, startResize } = useColumnWidths(
     MESSAGE_COLUMNS_KEY,
@@ -132,6 +176,25 @@ export function MessageTable({
     // New arrivals stay on top; the clicked order is a stable snapshot.
     return [...fresh, ...ordered];
   }, [rows, sort]);
+  const { heights, offsets, totalHeight } = useMemo(() => {
+    const nextHeights = sortedRows.map((message) =>
+      messageBlockHeight(
+        message,
+        signalQueries[message.key] ?? "",
+        showAllSignals[message.key] ?? false,
+      ),
+    );
+    const nextOffsets = new Array<number>(nextHeights.length + 1);
+    nextOffsets[0] = 0;
+    for (let i = 0; i < nextHeights.length; i += 1) {
+      nextOffsets[i + 1] = nextOffsets[i] + nextHeights[i];
+    }
+    return {
+      heights: nextHeights,
+      offsets: nextOffsets,
+      totalHeight: nextOffsets[nextOffsets.length - 1],
+    };
+  }, [sortedRows, signalQueries, showAllSignals]);
   const messageOrder = (key: MessageSortKey, dir: "asc" | "desc") => {
     const sign = dir === "asc" ? 1 : -1;
     return [...rows]
@@ -169,6 +232,24 @@ export function MessageTable({
     observer.observe(element);
     return () => observer.disconnect();
   }, [rows.length]);
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const measure = () => setViewport(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [rows.length]);
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const max = Math.max(0, totalHeight - element.clientHeight);
+    if (element.scrollTop > max) {
+      element.scrollTop = max;
+      setScrollTop(max);
+    }
+  }, [totalHeight]);
   if (rows.length === 0) {
     if (empty && !filtered) return <>{empty}</>;
     return (
@@ -184,6 +265,18 @@ export function MessageTable({
       </div>
     );
   }
+
+  const firstVisible = Math.min(
+    heights.length - 1,
+    messageIndexAt(offsets, scrollTop),
+  );
+  const start = Math.max(0, firstVisible - MESSAGE_OVERSCAN);
+  const limit = scrollTop + viewport + MESSAGE_ROW_H * MESSAGE_OVERSCAN * 2;
+  let end = start;
+  while (end < heights.length && offsets[end] < limit) end += 1;
+  end = Math.min(heights.length, Math.max(end, start + 1));
+  const topHeight = offsets[start];
+  const bottomHeight = totalHeight - offsets[end];
 
   const toggle = (message: Message) => {
     if (message.signalCount === 0) return;
@@ -309,7 +402,16 @@ export function MessageTable({
   };
 
   return (
-    <div class="table-scroll" ref={wrapRef}>
+    <div
+      class="table-scroll"
+      ref={(element) => {
+        wrapRef.current = element;
+        scrollRef.current = element;
+      }}
+      onScroll={(event) => {
+        setScrollTop((event.currentTarget as HTMLDivElement).scrollTop);
+      }}
+    >
       {copyNotice && (
         <div class="copy-note message-copy-note" role="status">
           {copyNotice}
@@ -355,7 +457,15 @@ export function MessageTable({
           </tr>
         </thead>
         <tbody>
-          {sortedRows.map((message) => {
+          {topHeight > 0 && (
+            <tr class="spacer" aria-hidden="true">
+              <td
+                colSpan={showBus ? 5 : 4}
+                style={{ height: `${topHeight}px` }}
+              />
+            </tr>
+          )}
+          {sortedRows.slice(start, end).map((message) => {
             const open = (message.signals?.length ?? 0) > 0;
             const expandable = message.signalCount > 0;
             return (
@@ -446,6 +556,14 @@ export function MessageTable({
               </Fragment>
             );
           })}
+          {bottomHeight > 0 && (
+            <tr class="spacer" aria-hidden="true">
+              <td
+                colSpan={showBus ? 5 : 4}
+                style={{ height: `${bottomHeight}px` }}
+              />
+            </tr>
+          )}
         </tbody>
       </table>
       {menu && (

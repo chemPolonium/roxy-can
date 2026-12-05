@@ -560,6 +560,10 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  /* Both Trace and Messages manage their own anchor when virtualizing. The
+     browser's scroll anchoring would fight the inserted spacer rows and can
+     make a programmatic jump overshoot. */
+  overflow-anchor: none;
 }
 
 .filter-bar {
