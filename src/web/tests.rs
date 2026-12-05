@@ -2063,6 +2063,50 @@ mod tests {
         assert_eq!(key_id(&store.selected[0].key), 0x64);
     }
 
+    #[test]
+    fn a_finished_background_seed_installs_and_bumps_the_epoch() {
+        let mut store = SignalStore {
+            seed_generation: 7,
+            primed: true,
+            ..Default::default()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        store.seed_job = Some(SeedJob {
+            generation: 7,
+            rx,
+        });
+        let mut points = std::collections::VecDeque::new();
+        points.push_back((100, 1.0));
+        tx.send(vec![SignalBuffer {
+            meta: SignalSeries::default(),
+            points,
+        }])
+        .expect("seed channel open");
+
+        store.poll_seed();
+        assert!(store.seed_job.is_none());
+        assert_eq!(store.last_t, vec![100]);
+        assert_eq!(store.epoch, 1, "the page asks for the full seed again");
+    }
+
+    #[test]
+    fn a_seed_from_an_older_selection_is_discarded() {
+        let mut store = SignalStore {
+            seed_generation: 8,
+            ..Default::default()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        store.seed_job = Some(SeedJob {
+            generation: 7,
+            rx,
+        });
+        tx.send(Vec::new()).expect("seed channel open");
+
+        store.poll_seed();
+        assert!(store.seed_job.is_none());
+        assert_eq!(store.epoch, 0, "the stale result is not published");
+    }
+
     /// The display cache is a shared budget: a handful of lanes keep the full
     /// per-signal cap, many lanes split one budget instead of multiplying it.
     #[test]

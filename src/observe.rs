@@ -116,8 +116,8 @@ impl Clone for SampleCache {
 
 impl SampleCache {
     /// Point count; the Data sparkline that read this is gone, but the
-    /// accessor belongs with the rest of the slice API and the tests use it.
-    #[cfg(test)]
+    /// accessor belongs with the rest of the slice API and the web store uses
+    /// it to decide whether a first seed is cheap enough to do inline.
     pub fn len(&self) -> usize {
         self.total
     }

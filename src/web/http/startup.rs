@@ -73,6 +73,9 @@ const SIGNAL_CAP: usize = 72_000;
 /// visible-range query restores detail when the user zooms.
 const SIGNAL_POINT_BUDGET: usize = 1_048_576;
 const SIGNAL_MIN_CAP: usize = 256;
+/// Above this many points across the selection, the first seed runs on a
+/// worker thread so opening a long recording does not stall the core loop.
+const SIGNAL_SEED_SYNC_POINTS: usize = 2_000_000;
 /// Sample generator period; `ROXY_WEB_CYCLE_US` can shorten it for stress runs.
 const SAMPLE_CYCLE_US: u64 = 50_000;
 /// Browser uploads are buffered in memory before landing in the temp folder.

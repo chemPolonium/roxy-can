@@ -1,3 +1,9 @@
+/// A first seed large enough to be worth doing off the core thread.
+struct SeedJob {
+    generation: u64,
+    rx: std::sync::mpsc::Receiver<Vec<SignalBuffer>>,
+}
+
 /// Incremental cache of the chosen signals. Unlike a Graphics window this is
 /// a session-level selection: a project load starts from its Graphics rows
 /// and the Signals panel adds session-only picks. The frontend asks for a seed
@@ -12,6 +18,8 @@ struct SignalStore {
     /// Fingerprint of the derived definitions appended after the selected
     /// signals; a change rebuilds the lane list (and its epoch).
     derived_meta: String,
+    seed_job: Option<SeedJob>,
+    seed_generation: u64,
 }
 
 impl SignalStore {
@@ -218,7 +226,41 @@ impl SignalStore {
         self.primed = false;
     }
 
+    /// Installs a finished first seed. A result from an older selection is
+    /// dropped; the worker cannot be cancelled once it starts.
+    fn poll_seed(&mut self) {
+        let Some((generation, result)) = self
+            .seed_job
+            .as_ref()
+            .map(|job| (job.generation, job.rx.try_recv()))
+        else {
+            return;
+        };
+        match result {
+            Ok(buffers) => {
+                self.seed_job = None;
+                if generation != self.seed_generation {
+                    return;
+                }
+                self.last_t = buffers
+                    .iter()
+                    .map(|buffer| buffer.points.back().map(|(t, _)| *t).unwrap_or(0))
+                    .collect();
+                self.buffers = buffers;
+                // The empty seed the page may already have seen is replaced by
+                // a full one: a new epoch makes the client ask for it.
+                self.epoch = self.epoch.wrapping_add(1).max(1);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.seed_job = None;
+                self.primed = false;
+            }
+        }
+    }
+
     fn sync(&mut self, app: &App) {
+        self.poll_seed();
         // A derived rename replaces its series key; keep the lane/read choice
         // on the same definition id.
         let defs: std::collections::HashMap<&str, &crate::derived::DerivedDef> = app
@@ -271,23 +313,68 @@ impl SignalStore {
         if reset {
             self.primed = true;
             self.epoch = self.epoch.wrapping_add(1).max(1);
+            self.seed_generation = self.seed_generation.wrapping_add(1);
+            let generation = self.seed_generation;
+            self.seed_job = None;
             self.buffers.clear();
             self.last_t = vec![0; signals.len()];
-            for (i, signal) in signals.iter().enumerate() {
+            let mut plan: Vec<(SignalBuffer, Option<Arc<crate::observe::SampleCache>>)> =
+                Vec::with_capacity(signals.len());
+            let mut total = 0usize;
+            for signal in &signals {
                 let sub = signal_sub(app, &signal.key);
                 let mut meta = signal_meta(signal);
                 if let Some(sub) = sub {
                     meta.label = sub.label.clone();
                 }
-                let mut points = VecDeque::new();
-                if let Some(sub) = sub {
-                    points.extend(sub.history.thin_points(cap));
-                    if let Some((t, _)) = points.back() {
-                        self.last_t[i] = *t;
-                    }
-                }
-                self.buffers.push(SignalBuffer { meta, points });
+                let history = sub.map(|sub| Arc::clone(&sub.history));
+                total = total.saturating_add(history.as_ref().map_or(0, |h| h.len()));
+                plan.push((
+                    SignalBuffer {
+                        meta,
+                        points: VecDeque::new(),
+                    },
+                    history,
+                ));
             }
+            if total <= SIGNAL_SEED_SYNC_POINTS {
+                for (i, (mut buffer, history)) in plan.into_iter().enumerate() {
+                    if let Some(history) = history {
+                        buffer.points.extend(history.thin_points(cap));
+                        if let Some((t, _)) = buffer.points.back() {
+                            self.last_t[i] = *t;
+                        }
+                    }
+                    self.buffers.push(buffer);
+                }
+            } else {
+                // A long recording's first thin pass scans the whole history.
+                // Do it off the core loop; the page gets its lanes immediately
+                // and a full seed when the worker finishes.
+                self.buffers.extend(plan.iter().map(|(buffer, _)| SignalBuffer {
+                    meta: buffer.meta.clone(),
+                    points: VecDeque::new(),
+                }));
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let buffers: Vec<SignalBuffer> = plan
+                        .into_iter()
+                        .map(|(mut buffer, history)| {
+                            if let Some(history) = history {
+                                buffer.points.extend(history.thin_points(cap));
+                            }
+                            buffer
+                        })
+                        .collect();
+                    let _ = tx.send(buffers);
+                });
+                self.seed_job = Some(SeedJob { generation, rx });
+            }
+            return;
+        }
+        if self.seed_job.is_some() {
+            // Keep the worker's snapshot authoritative; new points are still
+            // in core history and are appended after it installs.
             return;
         }
 
