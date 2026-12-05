@@ -14,7 +14,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (_range_tx, range_rx) = std::sync::mpsc::channel();
         let stores = SharedStores {
-            shared: Arc::new(Mutex::new(WebState::default())),
+            shared: Arc::new(Mutex::new(Arc::new(WebState::default()))),
             trace: Arc::new(Mutex::new(TraceStore::default())),
             signals: Arc::new(Mutex::new(SignalStore::default())),
             catalog: Arc::new(Mutex::new(WebCatalog::default())),

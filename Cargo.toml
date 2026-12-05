@@ -21,7 +21,7 @@ windows-sys = { version = "0.52", features = [
 ] }
 can-dbc = "10.0"
 chrono = "0.4"
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
 # Hand-edited profiles (profiles/*.toml) parse through toml_edit, which
 # is already in the dependency tree; the `toml` wrapper is not.

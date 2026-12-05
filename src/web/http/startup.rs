@@ -217,7 +217,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (range_tx, range_rx) = std::sync::mpsc::channel();
     let shutdown = ShutdownSignal::default();
-    let shared = Arc::new(Mutex::new(WebState::default()));
+    let shared = Arc::new(Mutex::new(Arc::new(WebState::default())));
     let trace = Arc::new(Mutex::new(TraceStore::default()));
     let signals = Arc::new(Mutex::new(SignalStore::default()));
     let catalog = Arc::new(Mutex::new(WebCatalog::default()));

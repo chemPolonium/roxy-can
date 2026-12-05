@@ -136,7 +136,7 @@ fn state_bands_custom(
     hi: u64,
     rule: &crate::observe::StateRule,
 ) -> (String, Vec<WebStateBand>) {
-    const COLS: usize = 360;
+    const COLS: usize = STATE_BAND_COLUMNS;
     let span = hi.saturating_sub(lo).max(1);
     let mut values: Vec<Option<f64>> = vec![None; COLS];
     for &(t, v) in samples {
@@ -326,7 +326,9 @@ fn prepare_session(app: &mut App, project: Option<&str>, replay: Option<&str>) {
 
 #[derive(Clone)]
 struct ApiState {
-    shared: Arc<Mutex<WebState>>,
+    /// Published snapshots are shared, not copied per request: a poll only
+    /// clones the Arc, while the core still builds a fresh state each publish.
+    shared: Arc<Mutex<Arc<WebState>>>,
     trace: Arc<Mutex<TraceStore>>,
     signals: Arc<Mutex<SignalStore>>,
     catalog: Arc<Mutex<WebCatalog>>,
@@ -718,7 +720,7 @@ struct TraceQuery {
 #[serde(rename_all = "camelCase")]
 struct WebResponse {
     #[serde(flatten)]
-    state: WebState,
+    state: Arc<WebState>,
     trace_epoch: u64,
     trace_seq: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -734,7 +736,11 @@ struct WebResponse {
 }
 
 async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> Json<WebResponse> {
-    let snapshot = api.shared.lock().map(|s| s.clone()).unwrap_or_default();
+    let snapshot = api
+        .shared
+        .lock()
+        .map(|state| Arc::clone(&*state))
+        .unwrap_or_default();
     let (epoch, seq, seed, delta) = {
         let store = api.trace.lock().unwrap_or_else(|p| p.into_inner());
         let epoch = store.epoch;
@@ -1843,7 +1849,7 @@ async fn command(State(api): State<ApiState>, Json(cmd): Json<WebCommand>) -> St
 /// The caches the core thread publishes into and the HTTP handlers read.
 /// Grouped so `app_loop` keeps a small argument list.
 struct SharedStores {
-    shared: Arc<Mutex<WebState>>,
+    shared: Arc<Mutex<Arc<WebState>>>,
     trace: Arc<Mutex<TraceStore>>,
     signals: Arc<Mutex<SignalStore>>,
     catalog: Arc<Mutex<WebCatalog>>,

@@ -1850,7 +1850,7 @@ fn app_loop(
                 store.sync(&app);
             }
             refresh_catalog(&app, &catalog, &mut catalog_sig);
-            let next = build_state(&app, &series, fps);
+            let next = std::sync::Arc::new(build_state(&app, &series, fps));
             if let Ok(mut slot) = shared.lock() {
                 *slot = next;
             }

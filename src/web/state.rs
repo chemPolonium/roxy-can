@@ -1,3 +1,7 @@
+/// A state strip is one band per column, so only the carried value at each
+/// column's right edge is needed from history.
+const STATE_BAND_COLUMNS: usize = 360;
+
 fn build_catalog(app: &App) -> WebCatalog {
     let mut channels: Vec<WebCatalogChannel> = app
         .snap
@@ -1859,8 +1863,9 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                 let (current, bands) = match signal_sub(app, &signal.key) {
                     Some(sub) => {
                         let held = sub.history.at(lo);
-                        let samples: Vec<(u64, f64)> =
-                            sub.history.range(lo, hi).copied().collect();
+                        let samples = sub
+                            .history
+                            .window_columns(lo, hi, STATE_BAND_COLUMNS);
                         match rule {
                             Some(rule) => state_bands_custom(held, &samples, lo, hi, rule),
                             None => state_bands_from(held, &samples, lo, hi),
