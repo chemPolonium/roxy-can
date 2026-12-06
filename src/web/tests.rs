@@ -1704,6 +1704,19 @@ mod tests {
     }
 
     #[test]
+    fn analyze_counts_seed_the_channel_map_before_the_first_frame() {
+        let rows = merged_replay_census(
+            &[(0, 2)],
+            Some(&[(0, 8), (1, 3)]),
+        );
+        assert_eq!(
+            rows,
+            [(0, 8), (1, 3)],
+            "the whole-file analysis fills channels the runtime has not seen"
+        );
+    }
+
+    #[test]
     fn replay_channel_commands_accept_same_drop_and_a_bus() {
         let parse = |target: serde_json::Value| -> ReplayChannelChoice {
             let cmd: WebCommand = serde_json::from_value(serde_json::json!({

@@ -377,6 +377,23 @@ struct WebReplayMap {
     eth: Vec<WebReplayRow>,
 }
 
+/// Runtime census plus the Analyze result's channels. The analysis is what
+/// makes the map usable before the first replay step; where both know a
+/// channel, the larger count wins (the analysis covers the whole file).
+fn merged_replay_census(
+    census: &[(u8, u64)],
+    analysis: Option<&[(u8, u64)]>,
+) -> Vec<(u8, u64)> {
+    let mut rows: std::collections::BTreeMap<u8, u64> = census.iter().copied().collect();
+    if let Some(analysis) = analysis {
+        for &(raw, count) in analysis {
+            let entry = rows.entry(raw).or_insert(0);
+            *entry = (*entry).max(count);
+        }
+    }
+    rows.into_iter().collect()
+}
+
 /// Census rows plus configured rows whose channel has not arrived yet, with
 /// the target the core would actually use (`None` = no replay).
 fn replay_rows(
@@ -1632,17 +1649,41 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
     let replay_map = {
         use crate::replay_map::LogBusKind;
         let map = &snap.replay_map;
+        let analysis = snap
+            .replay_analysis
+            .as_ref()
+            .filter(|analysis| analysis.path == app.log_path);
         WebReplayMap {
-            can: replay_rows(&snap.replay_census_can, map, LogBusKind::Can, |raw| {
-                app.replay_bus(LogBusKind::Can, raw)
-                    .filter(|bus| (*bus as usize) < snap.channels.len())
-            }),
-            fr: replay_rows(&snap.replay_census_fr, map, LogBusKind::Fr, |raw| {
-                app.replay_bus(LogBusKind::Fr, raw)
-            }),
-            eth: replay_rows(&snap.replay_census_eth, map, LogBusKind::Eth, |raw| {
-                app.replay_bus(LogBusKind::Eth, raw)
-            }),
+            can: replay_rows(
+                &merged_replay_census(
+                    &snap.replay_census_can,
+                    analysis.map(|analysis| analysis.can.as_slice()),
+                ),
+                map,
+                LogBusKind::Can,
+                |raw| {
+                    app.replay_bus(LogBusKind::Can, raw)
+                        .filter(|bus| (*bus as usize) < snap.channels.len())
+                },
+            ),
+            fr: replay_rows(
+                &merged_replay_census(
+                    &snap.replay_census_fr,
+                    analysis.map(|analysis| analysis.fr.as_slice()),
+                ),
+                map,
+                LogBusKind::Fr,
+                |raw| app.replay_bus(LogBusKind::Fr, raw),
+            ),
+            eth: replay_rows(
+                &merged_replay_census(
+                    &snap.replay_census_eth,
+                    analysis.map(|analysis| analysis.eth.as_slice()),
+                ),
+                map,
+                LogBusKind::Eth,
+                |raw| app.replay_bus(LogBusKind::Eth, raw),
+            ),
         }
     };
 
