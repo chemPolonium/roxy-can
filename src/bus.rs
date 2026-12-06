@@ -1495,7 +1495,27 @@ impl ReplayIndex {
         progress: Option<std::sync::mpsc::Sender<(u64, u64)>>,
     ) -> Option<Self> {
         let meta = std::fs::metadata(path).ok()?;
-        let mut stream = crate::log::open_stream(std::path::Path::new(path)).ok()?;
+        let file = std::path::Path::new(path);
+        if crate::log::LogFormat::detect(file) == Some(crate::log::LogFormat::Asc)
+            && let Some(index) = crate::log::asc::scan_index(file, |read, total| {
+                if let Some(sender) = progress.as_ref() {
+                    let _ = sender.send((read, total));
+                }
+            })
+        {
+            return Some(Self {
+                path: path.to_string(),
+                len: meta.len(),
+                modified: meta.modified().ok(),
+                ids: (index.can_ids, index.fr_ids),
+                duration_us: index.duration_us,
+                frames: index.frames,
+                can: index.can,
+                fr: index.fr,
+                eth: index.eth,
+            });
+        }
+        let mut stream = crate::log::open_stream(file).ok()?;
         let mut ids = std::collections::HashSet::new();
         let mut fr_ids = std::collections::HashSet::new();
         let mut can = [0u64; 256];

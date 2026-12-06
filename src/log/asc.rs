@@ -217,13 +217,6 @@ enum AscRow {
 /// token appears. Returns `None` for headers, comments, malformed rows, and
 /// trailing fields. Shared with [`AscStream`] so the mmap path and the
 /// string path can never drift on line semantics.
-fn parse_asc_line(raw: &str, base: &mut u32) -> Option<CanFrame> {
-    match parse_asc_row(raw, base) {
-        Some(AscRow::Can(f)) => Some(f),
-        _ => None,
-    }
-}
-
 fn parse_asc_row(raw: &str, base: &mut u32) -> Option<AscRow> {
     let line = raw.trim();
     if line.is_empty() {
@@ -444,7 +437,7 @@ fn parse_fd(t_us: u64, toks: &[&str], base: u32) -> Option<CanFrame> {
 }
 
 /// Streaming ASC reader backed by `mmap`, so a 500 MB log costs no heap.
-/// Reuses [`parse_asc_line`] to guarantee byte-identical semantics with the
+/// Reuses [`parse_asc_row`] to guarantee byte-identical semantics with the
 /// in-memory [`parse_asc`] path.
 pub struct AscStream {
     data: Backing,
@@ -587,6 +580,179 @@ impl FrameStream for AscStream {
 /// the final frame line. Avoids a full-file scan during open; the caller
 /// gets a slightly-off duration only when the last 8 KB is entirely
 /// comments or the file has fewer than one frame.
+/// Analyze metadata without building a `CanFrame` per line. It still walks
+/// the file once (the IDs live on every line), but skips timestamps, payloads,
+/// directions and the full token vector; on a long ASC this is several times
+/// faster than replay parsing.
+pub(crate) struct AscIndex {
+    pub duration_us: Option<u64>,
+    pub frames: u64,
+    pub can: [u64; 256],
+    pub fr: [u64; 256],
+    pub eth: [u64; 256],
+    pub can_ids: std::collections::HashSet<(u8, u32)>,
+    pub fr_ids: std::collections::HashSet<(u8, u16)>,
+}
+
+impl Default for AscIndex {
+    fn default() -> Self {
+        Self {
+            duration_us: None,
+            frames: 0,
+            can: [0; 256],
+            fr: [0; 256],
+            eth: [0; 256],
+            can_ids: std::collections::HashSet::new(),
+            fr_ids: std::collections::HashSet::new(),
+        }
+    }
+}
+
+fn next_token<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    while *pos < bytes.len() && bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+    if *pos >= bytes.len() {
+        return None;
+    }
+    let start = *pos;
+    while *pos < bytes.len() && !bytes[*pos].is_ascii_whitespace() {
+        *pos += 1;
+    }
+    Some(&bytes[start..*pos])
+}
+
+fn token_number(token: &[u8], base: u32) -> Option<u32> {
+    let text = std::str::from_utf8(token).ok()?;
+    let text = text.strip_suffix(['x', 'X']).unwrap_or(text);
+    u32::from_str_radix(text, base).ok()
+}
+
+fn token_is(token: &[u8], word: &[u8]) -> bool {
+    token.eq_ignore_ascii_case(word)
+}
+
+fn scan_index_line(line: &[u8], base: &mut u32, index: &mut AscIndex) {
+    let mut pos = 0;
+    let Some(first) = next_token(line, &mut pos) else {
+        return;
+    };
+    if token_is(first, b"base") {
+        *base = if line.windows(3).any(|w| w.eq_ignore_ascii_case(b"dec")) {
+            10
+        } else {
+            16
+        };
+        return;
+    }
+    // A data line starts with a timestamp. Headers and comments do not.
+    if !first[0].is_ascii_digit() {
+        return;
+    }
+    let Some(second) = next_token(line, &mut pos) else {
+        return;
+    };
+    if token_is(second, b"CANFD") {
+        let Some(channel) = next_token(line, &mut pos).and_then(|t| token_number(t, 10)) else {
+            return;
+        };
+        let Some(_dir) = next_token(line, &mut pos) else {
+            return;
+        };
+        let Some(id) = next_token(line, &mut pos).and_then(|t| token_number(t, *base)) else {
+            return;
+        };
+        let channel = channel.saturating_sub(1) as usize;
+        if channel < 256 {
+            index.can[channel] += 1;
+            index.can_ids.insert((channel as u8, id));
+            index.frames += 1;
+        }
+        return;
+    }
+    if token_is(second, b"Fr") {
+        if next_token(line, &mut pos).is_none_or(|t| !token_is(t, b"RMSG")) {
+            return;
+        }
+        // chA, chB sit before the slot; ASC has no cluster id for a row.
+        let _ = next_token(line, &mut pos);
+        let _ = next_token(line, &mut pos);
+        let _ = next_token(line, &mut pos);
+        let _ = next_token(line, &mut pos);
+        let Some(slot) = next_token(line, &mut pos).and_then(|t| token_number(t, 10)) else {
+            return;
+        };
+        if let Ok(slot) = u16::try_from(slot) {
+            index.fr[0] += 1;
+            index.fr_ids.insert((0, slot));
+            index.frames += 1;
+        }
+        return;
+    }
+    // Classic CAN: channel, id, direction, frame type. The payload can stay
+    // unread; the type token is enough to reject headers.
+    let Some(channel) = token_number(second, 10) else {
+        return;
+    };
+    let Some(_id_token) = next_token(line, &mut pos) else {
+        return;
+    };
+    let Some(dir) = next_token(line, &mut pos) else {
+        return;
+    };
+    if !(token_is(dir, b"Rx") || token_is(dir, b"Tx")) {
+        return;
+    }
+    let Some(kind) = next_token(line, &mut pos) else {
+        return;
+    };
+    if !(token_is(kind, b"d") || token_is(kind, b"r") || token_is(kind, b"e")) {
+        return;
+    }
+    let id = token_number(_id_token, *base).unwrap_or(0);
+    let id = if token_is(kind, b"e") { 0 } else { id };
+    let channel = channel.saturating_sub(1) as usize;
+    if channel < 256 {
+        index.can[channel] += 1;
+        index.can_ids.insert((channel as u8, id));
+        index.frames += 1;
+    }
+}
+
+pub(crate) fn scan_index(path: &Path, mut progress: impl FnMut(u64, u64)) -> Option<AscIndex> {
+    let data = Backing::map_path(path).ok()?;
+    let bytes = data.as_slice();
+    let total = bytes.len() as u64;
+    let mut index = AscIndex::default();
+    let mut base = 16u32;
+    let mut pos = 0usize;
+    let mut lines = 0u32;
+    let mut last = std::time::Instant::now();
+    progress(0, total);
+    while pos < bytes.len() {
+        let start = pos;
+        let end = bytes[pos..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map(|rel| pos + rel)
+            .unwrap_or(bytes.len());
+        pos = end.saturating_add(1).min(bytes.len());
+        scan_index_line(&bytes[start..end], &mut base, &mut index);
+        lines += 1;
+        if lines >= 1_024 {
+            lines = 0;
+            let now = std::time::Instant::now();
+            if now.duration_since(last) >= std::time::Duration::from_millis(100) {
+                progress(pos as u64, total);
+                last = now;
+            }
+        }
+    }
+    index.duration_us = asc_tail_duration_us(bytes);
+    progress(total, total);
+    Some(index)
+}
+
 pub fn asc_tail_duration_us(bytes: &[u8]) -> Option<u64> {
     const WINDOW: usize = 8 * 1024;
     let start = bytes.len().saturating_sub(WINDOW);
@@ -595,13 +761,15 @@ pub fn asc_tail_duration_us(bytes: &[u8]) -> Option<u64> {
         return None;
     };
     let mut base = 16u32;
-    let mut last: Option<CanFrame> = None;
+    let mut last: Option<u64> = None;
     for line in s.lines() {
-        if let Some(f) = parse_asc_line(line, &mut base) {
-            last = Some(f);
+        match parse_asc_row(line, &mut base) {
+            Some(AscRow::Can(frame)) => last = Some(frame.t_us),
+            Some(AscRow::Fr(row)) => last = Some(row.t_us),
+            None => {}
         }
     }
-    last.map(|f| f.t_us)
+    last
 }
 
 #[cfg(test)]
@@ -1277,6 +1445,66 @@ mod tests {
              ({:.0} frames/s)",
             n as f64 / (drain_ms as f64 / 1000.0)
         );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn the_fast_index_matches_the_full_parser() {
+        let path =
+            std::env::temp_dir().join(format!("roxy_can_fast_index_{}.asc", std::process::id()));
+        let path_str = path.to_string_lossy().to_string();
+        let mut writer = AscWriter::new(&path_str).unwrap();
+        let mut data = [0u8; MAX_CAN_FD_LEN];
+        data[0] = 0x2A;
+        writer
+            .write(&CanFrame {
+                t_us: 1_000_000,
+                channel: 0,
+                id: 0x100,
+                extended: false,
+                len: 2,
+                data,
+                dir: Direction::Rx,
+                flags: FrameFlags::NONE,
+            })
+            .unwrap();
+        writer
+            .write(&CanFrame {
+                t_us: 1_500_000,
+                channel: 1,
+                id: 0x1A4,
+                extended: false,
+                len: 12,
+                data,
+                dir: Direction::Tx,
+                flags: FrameFlags::FD,
+            })
+            .unwrap();
+        writer
+            .write_fr(&crate::trace::FrRow {
+                bus: 0,
+                t_us: 2_000_000,
+                ab: 0,
+                slot: 13,
+                cycle: 4,
+                payload: vec![1, 2, 3],
+                header_crc: 0,
+                flags: 0,
+                name: None,
+            })
+            .unwrap();
+        writer.finish().unwrap();
+
+        let index = scan_index(&path, |_, _| {}).expect("fast index");
+        let (frames, fr_rows) = parse_asc_full(&std::fs::read_to_string(&path).unwrap());
+        assert_eq!(index.frames, (frames.len() + fr_rows.len()) as u64);
+        assert_eq!(index.can[0], 1);
+        assert_eq!(index.can[1], 1);
+        assert!(index.can_ids.contains(&(0, 0x100)));
+        assert!(index.can_ids.contains(&(1, 0x1A4)));
+        assert!(index.fr_ids.contains(&(0, 13)));
+        assert_eq!(index.fr[0], 1);
+        assert_eq!(index.duration_us, Some(2_000_000));
         std::fs::remove_file(&path).ok();
     }
 }
