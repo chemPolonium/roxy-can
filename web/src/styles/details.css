@@ -2585,6 +2585,16 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   box-shadow: 0 12px 30px rgb(0 0 0 / 45%);
 }
 
+.row-menu-heading {
+  padding: 3px 8px 5px;
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
 .row-menu button {
   width: 100%;
   padding: 6px 8px;

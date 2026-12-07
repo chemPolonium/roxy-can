@@ -14,6 +14,8 @@ interface Props {
   x: number;
   y: number;
   label: string;
+  /// A non-interactive caption for menus that act on one specific object.
+  heading?: string;
   items?: ContextMenuItem[];
   children?: ComponentChildren;
   className?: string;
@@ -30,6 +32,7 @@ export function ContextMenu({
   x,
   y,
   label,
+  heading,
   items = [],
   children,
   className = "",
@@ -146,6 +149,11 @@ export function ContextMenu({
       onPointerDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
     >
+      {heading && (
+        <div class="row-menu-heading" role="presentation">
+          {heading}
+        </div>
+      )}
       {children ??
         items.map((item) =>
           item.separator ? (

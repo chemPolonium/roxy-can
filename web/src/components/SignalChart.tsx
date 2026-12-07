@@ -473,6 +473,7 @@ export function SignalChart({
   cursors,
   onAddCursor,
   onMoveCursor,
+  onRemoveCursor,
   onClearCursors,
   onSignalAction,
   onTriggerSignal,
@@ -502,6 +503,7 @@ export function SignalChart({
   cursors: ChartCursor[];
   onAddCursor: (t: number) => number;
   onMoveCursor: (id: number, t: number) => void;
+  onRemoveCursor: (id: number) => void;
   onClearCursors: () => void;
   onSignalAction: (key: string, action: ChartSignalAction) => void;
   /// Arms a trigger watched at this signal's threshold.
@@ -551,6 +553,11 @@ export function SignalChart({
     x: number;
     y: number;
     index: number;
+  } | null>(null);
+  const [cursorMenu, setCursorMenu] = useState<{
+    x: number;
+    y: number;
+    id: number;
   } | null>(null);
   const cursorDragRef = useRef<number | null>(null);
   const binCacheRef = useRef(new Map<string, BinCache>());
@@ -1586,6 +1593,24 @@ export function SignalChart({
     cursorLabelList.indexOf("B") >= 0
       ? cursors[cursorLabelList.indexOf("B")]
       : undefined;
+  const cursorMenuIndex = cursorMenu
+    ? cursors.findIndex((cursor) => cursor.id === cursorMenu.id)
+    : -1;
+  const cursorMenuCursor =
+    cursorMenuIndex >= 0 ? cursors[cursorMenuIndex] : undefined;
+  /// Centering only moves a window that is narrower than the recording; when
+  /// the view already spans everything, the clamped end is the live edge.
+  const cursorCenterEnd =
+    cursorMenuCursor === undefined
+      ? 0
+      : clamp(
+          cursorMenuCursor.t + view.windowS / 2,
+          timeBounds.first + view.windowS,
+          timeBounds.last,
+        );
+  const cursorCanCenter =
+    cursorMenuCursor !== undefined &&
+    Math.abs(cursorCenterEnd - viewWindow().end) > 1e-9;
 
   return (
     <div class="signal-chart-wrap">
@@ -1799,11 +1824,21 @@ export function SignalChart({
           }
         }}
         onContextMenu={(event) => {
+          const cursor = cursorAt(event.clientX, event.clientY);
+          if (cursor !== null) {
+            event.preventDefault();
+            setLaneMenu(null);
+            setHoverCursorId(cursor);
+            setActiveCursorId(cursor);
+            setCursorMenu({ x: event.clientX, y: event.clientY, id: cursor });
+            return;
+          }
           const rect = event.currentTarget.getBoundingClientRect();
           if (overlay || event.clientX - rect.left >= GUTTER) return;
           const lane = laneAt(event.clientY);
           if (lane === null) return;
           event.preventDefault();
+          setCursorMenu(null);
           setLaneMenu({
             x: event.clientX,
             y: event.clientY,
@@ -1883,6 +1918,49 @@ export function SignalChart({
             </span>
           )}
         </div>
+      )}
+      {cursorMenu && cursorMenuCursor && (
+        <ContextMenu
+          x={cursorMenu.x}
+          y={cursorMenu.y}
+          label={`Cursor ${cursorLabelList[cursorMenuIndex]} actions`}
+          heading={`Cursor ${cursorLabelList[cursorMenuIndex]} · ${cursorMenuCursor.t.toFixed(6)} s`}
+          items={[
+            {
+              label: "Center view on cursor",
+              title: cursorCanCenter
+                ? "Freeze the time window with this cursor in the middle"
+                : "Zoom in first; this window already spans the whole recording",
+              disabled: !cursorCanCenter,
+              onSelect: () => {
+                onView((old) => ({ ...old, endS: cursorCenterEnd }));
+              },
+            },
+            { label: "sep-cursor", separator: true },
+            {
+              label: "Remove cursor",
+              danger: true,
+              onSelect: () => {
+                setHoverCursorId(null);
+                setActiveCursorId(null);
+                onRemoveCursor(cursorMenuCursor.id);
+              },
+            },
+            ...(cursors.length > 1
+              ? [
+                  {
+                    label: "Clear all cursors",
+                    onSelect: () => {
+                      setHoverCursorId(null);
+                      setActiveCursorId(null);
+                      onClearCursors();
+                    },
+                  },
+                ]
+              : []),
+          ]}
+          onClose={() => setCursorMenu(null)}
+        />
       )}
       {laneMenu && menuSignal && (
         <ContextMenu

@@ -232,6 +232,7 @@ export interface PanelRenderContext {
   ) => void;
   addGraphicCursor: (window: number, t: number) => number;
   moveGraphicCursor: (window: number, id: number, t: number) => void;
+  removeGraphicCursor: (window: number, id: number) => void;
   clearGraphicCursors: (window: number) => void;
   traceEnabledFor: (window: number) => boolean;
   messagesEnabledFor: (window: number) => boolean;
@@ -404,6 +405,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     updateGraphicView,
     addGraphicCursor,
     moveGraphicCursor,
+    removeGraphicCursor,
     clearGraphicCursors,
     traceEnabledFor,
     messagesEnabledFor,
@@ -1106,6 +1108,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
               cursors={cursors}
               onAddCursor={(t) => addGraphicCursor(window, t)}
               onMoveCursor={(id, t) => moveGraphicCursor(window, id, t)}
+              onRemoveCursor={(id) => removeGraphicCursor(window, id)}
               onClearCursors={() => clearGraphicCursors(window)}
               onSignalAction={(key, action) =>
                 chartSignalAction(window, key, action)

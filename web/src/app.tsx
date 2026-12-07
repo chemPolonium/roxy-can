@@ -1342,6 +1342,10 @@ export function App() {
     );
   };
 
+  const removeChartCursor = (id: number) => {
+    setChartCursors((old) => old.filter((cursor) => cursor.id !== id));
+  };
+
   const clearChartCursors = () => setChartCursors([]);
 
   const graphicViewFor = (window: number): SignalView =>
@@ -1396,6 +1400,17 @@ export function App() {
       return;
     }
     setGraphicCursors((old) => ({ ...old, [window]: [] }));
+  };
+
+  const removeGraphicCursor = (window: number, id: number) => {
+    if (window === firstGraphicId) {
+      removeChartCursor(id);
+      return;
+    }
+    setGraphicCursors((old) => ({
+      ...old,
+      [window]: (old[window] ?? []).filter((cursor) => cursor.id !== id),
+    }));
   };
 
   const saveDerived = (defs: DerivedDef[]) => {
@@ -3997,6 +4012,7 @@ export function App() {
     updateGraphicView,
     addGraphicCursor,
     moveGraphicCursor,
+    removeGraphicCursor,
     clearGraphicCursors,
     traceEnabledFor,
     messagesEnabledFor,
