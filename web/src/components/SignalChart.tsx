@@ -273,6 +273,16 @@ function axisText(value: number): string {
   return valueText(value);
 }
 
+/// Absolute measurement-time labels for the shared chart axis. The right edge
+/// is the newest visible sample, not zero, and the tick spacing decides the
+/// precision so a 100 ms zoom still separates neighbouring labels.
+export function timeAxisText(seconds: number, windowS: number): string {
+  const step = Math.abs(windowS) / 4;
+  const digits = step >= 10 ? 0 : step >= 1 ? 1 : step >= 0.1 ? 2 : 3;
+  const nearZero = Math.abs(seconds) < 0.5 * 10 ** -digits;
+  return `${(nearZero ? 0 : seconds).toFixed(digits)}s`;
+}
+
 /// Round ticks to 1/2/2.5/5 steps so a live auto range produces stable,
 /// readable labels instead of the raw padded extremes. `plotH` filters out
 /// steps whose labels would sit closer than the lane can comfortably show.
@@ -1425,20 +1435,16 @@ export function SignalChart({
         }
       }
 
-      // Shared time axis. The edge labels tuck inward so a narrow pane or a
-      // shorter right margin never clips them.
+      // Shared time axis in absolute measurement seconds. The edge labels
+      // tuck inward so a narrow pane or a shorter right margin never clips
+      // them.
       ctx.font = "9px 'Cascadia Mono', Consolas, monospace";
       for (let i = 0; i <= 4; i += 1) {
         const frac = i / 4;
         const x = GUTTER + plotW * frac;
-        const seconds = -view.windowS * (1 - frac);
+        const at = start + (end - start) * frac;
         ctx.fillStyle = colors.signalAxisLabel;
-        const label =
-          view.windowS < 1
-            ? `${Math.round(seconds * 1000)}ms`
-            : Math.abs(seconds) >= 10
-              ? `${seconds.toFixed(0)}s`
-              : `${seconds.toFixed(1)}s`;
+        const label = timeAxisText(at, view.windowS);
         ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
         ctx.fillText(label, x, height - 5);
       }

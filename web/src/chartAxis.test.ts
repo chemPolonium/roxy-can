@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { fitText, niceAxis, niceTicks } from "./components/SignalChart";
+import {
+  fitText,
+  niceAxis,
+  niceTicks,
+  timeAxisText,
+} from "./components/SignalChart";
+
+describe("absolute time axis", () => {
+  it("labels the visible window instead of a zero right edge", () => {
+    expect(timeAxisText(11.8, 1.2)).toBe("11.80s");
+    expect(timeAxisText(13, 1.2)).toBe("13.00s");
+  });
+
+  it("trades decimals for width as the window grows", () => {
+    expect(timeAxisText(12.5, 30)).toBe("12.5s");
+    expect(timeAxisText(100, 400)).toBe("100s");
+  });
+
+  it("keeps millisecond separation on a short zoom", () => {
+    expect(timeAxisText(1.2, 0.1)).toBe("1.200s");
+    expect(timeAxisText(-0.0001, 0.1)).toBe("0.000s");
+  });
+});
 
 describe("value axis ticks", () => {
   it("rounds to readable steps inside the range", () => {
