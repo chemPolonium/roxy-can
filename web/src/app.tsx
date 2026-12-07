@@ -4851,7 +4851,7 @@ export function App() {
                     setHistoryBudgetOpen(true);
                   }}
                 >
-                  History memory…
+                  History memory
                 </button>
               </>
             )}

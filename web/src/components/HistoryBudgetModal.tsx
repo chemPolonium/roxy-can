@@ -4,9 +4,9 @@ import { ModalHeader } from "./ModalHeader";
 /// Decimal units, matching the settings and the backend's status line. Using
 /// MiB here made the default 1 GB budget read as "954 MB".
 const MB = 1_000_000;
-const MIN_MB = 64;
-const MAX_MB = 64_000;
-const PRESETS_MB = [512, 1000, 2000, 4000, 8000, 16_000];
+const PRESETS_MB = [
+  512, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000,
+];
 
 function mbText(mb: number): string {
   return mb >= 1000 && mb % 1000 === 0 ? `${mb / 1000} GB` : `${mb} MB`;
@@ -18,13 +18,15 @@ interface Props {
   onClose: () => void;
 }
 
-/// Advanced Setup control for the shared signal-history budget. The backend
-/// clamps the same range; this panel keeps a bad entry next to the field
-/// instead of silently accepting it.
+/// Advanced Setup control for the shared signal-history budget. Presets are
+/// the only choices: the backend clamps the same range and an arbitrary
+/// text field made the dialog heavier than the decision deserves.
 export function HistoryBudgetModal({ bytes, onApply, onClose }: Props) {
   const currentMb = Math.round(bytes / MB);
-  const [draft, setDraft] = useState(String(currentMb));
-  const [error, setError] = useState("");
+  const options = PRESETS_MB.includes(currentMb)
+    ? PRESETS_MB
+    : [...PRESETS_MB, currentMb].sort((a, b) => a - b);
+  const [selectedMb, setSelectedMb] = useState(currentMb);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -33,22 +35,8 @@ export function HistoryBudgetModal({ bytes, onApply, onClose }: Props) {
     return () => window.removeEventListener("keydown", close);
   }, [onClose]);
 
-  const parsed = Number(draft);
-  const valid =
-    Number.isInteger(parsed) && parsed >= MIN_MB && parsed <= MAX_MB;
-  const draftBytes = valid ? parsed * MB : 0;
-  const currentSamples = Math.floor(bytes / 16);
-  const draftSamples = Math.floor(draftBytes / 16);
-
-  const apply = () => {
-    if (!valid) {
-      setError(
-        `Enter a whole number between ${MIN_MB.toLocaleString()} and ${MAX_MB.toLocaleString()} MB.`,
-      );
-      return;
-    }
-    onApply(draftBytes);
-  };
+  const selectedBytes = selectedMb * MB;
+  const selectedSamples = Math.floor(selectedBytes / 16);
 
   return (
     <div class="modal-backdrop" onMouseDown={onClose}>
@@ -67,55 +55,32 @@ export function HistoryBudgetModal({ bytes, onApply, onClose }: Props) {
           </p>
           <p class="history-budget-current">
             Current: <strong>{mbText(currentMb)}</strong> ·{" "}
-            {currentSamples.toLocaleString()} samples
+            {Math.floor(bytes / 16).toLocaleString()} samples
           </p>
           <div class="history-budget-presets">
-            {PRESETS_MB.map((mb) => (
+            {options.map((mb) => (
               <button
                 key={mb}
                 type="button"
-                class={parsed === mb ? "on" : ""}
-                onClick={() => {
-                  setDraft(String(mb));
-                  setError("");
-                }}
+                class={selectedMb === mb ? "on" : ""}
+                onClick={() => setSelectedMb(mb)}
               >
                 {mbText(mb)}
               </button>
             ))}
           </div>
-          <label class="history-budget-field">
-            <span>Budget (MB)</span>
-            <input
-              type="number"
-              min={MIN_MB}
-              max={MAX_MB}
-              step={1}
-              value={draft}
-              onInput={(event) => {
-                setDraft((event.target as HTMLInputElement).value);
-                setError("");
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") apply();
-              }}
-            />
-          </label>
-          {valid && (
-            <p class="history-budget-current">
-              {draftSamples.toLocaleString()} samples shared by all signals
-            </p>
-          )}
-          {error && (
-            <p class="history-budget-error" role="alert">
-              {error}
-            </p>
-          )}
+          <p class="history-budget-current">
+            {selectedSamples.toLocaleString()} samples shared by all signals
+          </p>
           <div class="export-actions">
             <button type="button" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" class="primary" onClick={apply}>
+            <button
+              type="button"
+              class="primary"
+              onClick={() => onApply(selectedBytes)}
+            >
               Apply
             </button>
           </div>

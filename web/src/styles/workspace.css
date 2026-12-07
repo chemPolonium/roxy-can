@@ -1816,25 +1816,6 @@ body.row-resizing {
   color: var(--accent);
 }
 
-.history-budget-field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 11px;
-}
-
-.history-budget-field input {
-  width: 108px;
-  text-align: right;
-}
-
-.history-budget-error {
-  margin: 0;
-  color: var(--error);
-  font-size: 10.5px;
-}
-
 .export-body {
   display: flex;
   flex-direction: column;
