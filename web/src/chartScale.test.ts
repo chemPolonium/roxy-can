@@ -13,21 +13,22 @@ describe("chart Y scaling", () => {
     });
   });
 
-  it("memory keeps old extremes and only reads new samples", () => {
+  it("memory keeps every value seen, including older range samples", () => {
     let memory: YMemory | undefined;
     memory = extendYMemory(memory, [
       [0, 10],
       [1, 20],
     ]);
     expect(memory).toEqual({ min: 10, max: 20, lastT: 1 });
+    // A pan/zoom range query can hand back timestamps older than lastT.
     memory = extendYMemory(memory, [
-      [1, 99],
+      [0, 4],
       [2, 15],
       [3, 5],
     ]);
-    expect(memory).toEqual({ min: 5, max: 20, lastT: 3 });
+    expect(memory).toEqual({ min: 4, max: 20, lastT: 3 });
     expect(chartYRange("memory", { min: 15, max: 16 }, undefined, memory)).toEqual({
-      min: 5,
+      min: 4,
       max: 20,
     });
   });

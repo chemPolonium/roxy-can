@@ -1284,6 +1284,13 @@ export function SignalChart({
           }
         }
 
+        // A Memory/DBC scale can be narrower than the samples a range query
+        // just returned. Clip to this lane so an out-of-range value cannot
+        // paint a vertical line through the neighbouring lanes.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(GUTTER, plotTop, plotW, plotH);
+        ctx.clip();
         if (raw) {
           ctx.strokeStyle = color;
           ctx.globalAlpha = 1;
@@ -1378,6 +1385,7 @@ export function SignalChart({
           if (refStarted) ctx.stroke();
           ctx.restore();
         }
+        ctx.restore();
 
         if (fullscreen || hoverCursorId !== null) {
           for (let ci = 0; ci < cursors.length; ci += 1) {

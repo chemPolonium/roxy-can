@@ -21,14 +21,15 @@ export function extendYMemory(
 ): YMemory | undefined {
   let memory = current;
   for (const [t, value] of points) {
-    if (memory && t <= memory.lastT) continue;
     if (!memory) {
       memory = { min: value, max: value, lastT: t };
       continue;
     }
+    // Range queries can hand us older samples after the live tail; Memory
+    // must absorb those too, not only timestamps past `lastT`.
     memory.min = Math.min(memory.min, value);
     memory.max = Math.max(memory.max, value);
-    memory.lastT = t;
+    memory.lastT = Math.max(memory.lastT, t);
   }
   return memory;
 }
