@@ -35,3 +35,4 @@
 - CSV 口径细化（State Tracker 等）等明确诉求。
 - **CAN ARXML 静态物理值**：Generator 的 Static values 目前通过 DBC 编码；纯 CAN ARXML 模型还需要按当前 payload 解码/重编码后再开放。
 - **窄槽 SOME/IP 表**：`min-width: 620px` 在 Quad 布局的 1024 宽槽位仍会横向滚动；等真实语料确认哪些列可收进详情再减列。
+- **旧 tag 的 Vector 语料**：当前 HEAD 的 FlexRay 测试语料已改为自造；旧 commit 与 tag（v0.17.x 的原始文件、v0.18–v0.48 的 gzip fixture）仍含 Vector demo，彻底清除需要重写历史并重打 tag。
