@@ -2,13 +2,13 @@ use super::*;
 
 #[test]
 fn fibex_imports_frames_and_signals() {
-    let path = crate::test_assets::path("PowerTrain_v2.xml");
+    let path = crate::test_assets::path("FlexRayFibexA.xml");
     let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
     let mut ids = ElementIds::new();
     let source = ClusterSource::Fibex {
-        path: "PowerTrain_v2.xml".to_string(),
+        path: "FlexRayFibexA.xml".to_string(),
     };
-    let outcome = import_fibex(&text, "PowerTrain", ClusterId(4), &source, &mut ids);
+    let outcome = import_fibex(&text, "FlexRayDemoA", ClusterId(4), &source, &mut ids);
     assert_eq!(outcome.comm.frames.len(), 6, "{:?}", outcome.issues);
     assert!(
         outcome

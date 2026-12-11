@@ -2029,7 +2029,7 @@ mod tests {
         // An entry can only exist for a slot the description binds to a sending
         // ECU, so the project under test needs its description on disk too --
         // which is also why the restore loads descriptions before entries.
-        let arxml = crate::test_assets::path("PowerTrain.arxml");
+        let arxml = crate::test_assets::path("FlexRaySample.arxml");
         let text =
             crate::dbc::text_from_bytes(std::fs::read(arxml).expect("the asset is committed"));
         let db = crate::fr_db::FrDb::parse(&text).expect("parses");
@@ -2380,8 +2380,8 @@ mod tests {
     /// and the filter's `FR1:5` at the wrong schedule.
     #[test]
     fn a_removed_flexray_bus_does_not_renumber_the_survivor_through_a_save() {
-        let arxml = crate::test_assets::path("PowerTrain.arxml");
-        let fibex = crate::test_assets::path("PowerTrain_v2.xml");
+        let arxml = crate::test_assets::path("FlexRaySample.arxml");
+        let fibex = crate::test_assets::path("FlexRayFibexA.xml");
         if !std::path::Path::new(arxml).exists() || !std::path::Path::new(fibex).exists() {
             panic!(
                 "{arxml} or {fibex} missing -- it is tracked in the repository, so a broken checkout must fail, not skip"

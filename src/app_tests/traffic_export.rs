@@ -254,7 +254,7 @@ fn a_closed_filter_row_names_the_conditions_still_working() {
 #[test]
 fn a_flexray_row_is_filtered_by_the_value_its_frame_carries() {
     let mut app = App::headless();
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     assert!(
         app.load_cluster_description(arxml, Some(0)).is_some(),
         "the bundled description loads"

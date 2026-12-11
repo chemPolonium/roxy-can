@@ -573,10 +573,10 @@ fn e2e_profile_links_to_system_signal_and_pdu() {
 }
 
 #[test]
-fn imports_real_flexray_matrix() {
-    let path = crate::test_assets::path("PowerTrain.arxml");
+fn imports_generated_flexray_matrix() {
+    let path = crate::test_assets::path("FlexRaySample.arxml");
     let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
-    let comm = import(&text, "PowerTrain", 1);
+    let comm = import(&text, "FlexRayDemo", 1);
     assert_eq!(comm.frames.len(), 48);
     assert_eq!(comm.pdus.len(), 24);
     assert!(!comm.signals.is_empty());

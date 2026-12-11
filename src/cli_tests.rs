@@ -939,7 +939,7 @@ fn export_csv_decodes_can_signals_through_the_dbc() {
 #[test]
 fn export_csv_walks_a_real_flexray_log() {
     let blf = std::path::Path::new(crate::test_assets::logging_blf_two());
-    let arxml = std::path::Path::new(crate::test_assets::path("PowerTrain.arxml"));
+    let arxml = std::path::Path::new(crate::test_assets::path("FlexRaySample.arxml"));
     if !blf.exists() || !arxml.exists() {
         println!("assets absent -- skipped");
         return;

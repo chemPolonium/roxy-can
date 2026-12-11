@@ -210,7 +210,7 @@ impl BlfStream {
                 // CANoe concatenates MULTIPLE zlib members inside one
                 // container. A single `read_to_end` stops at the first
                 // member's end and silently drops every object after it
-                // (the real PowerTrain recording lost 36k of 39k frames
+                // (the original FlexRay recording lost 36k of 39k frames
                 // this way), so chain members: each decoder reports how
                 // much input it consumed, and the next member starts
                 // right there. Trailing padding (all zero) ends the loop.

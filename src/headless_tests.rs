@@ -508,7 +508,7 @@ fn script_frame_instances_send_physical_values() {
 fn script_frame_instances_send_flexray_and_ethernet() {
     let mut app = App::headless();
     assert_eq!(
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0)),
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0)),
         Some(0)
     );
     assert_eq!(
@@ -1282,8 +1282,8 @@ fn perf_snapshot_publish_under_load() {
 fn perf_flexray_readouts_under_load() {
     use std::time::Instant;
     let blf = std::path::Path::new(crate::test_assets::logging_blf_two());
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
-    let fibex = crate::test_assets::path("PowerTrain_v2.xml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
+    let fibex = crate::test_assets::path("FlexRayFibexA.xml");
     if !blf.exists()
         || !std::path::Path::new(arxml).exists()
         || !std::path::Path::new(fibex).exists()
@@ -1402,8 +1402,8 @@ fn perf_flexray_child_build_split() {
     use std::cell::Cell;
     use std::time::Instant;
     let blf = std::path::Path::new(crate::test_assets::logging_blf_two());
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
-    let fibex = crate::test_assets::path("PowerTrain_v2.xml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
+    let fibex = crate::test_assets::path("FlexRayFibexA.xml");
     if !blf.exists() {
         eprintln!("assets absent -- skipped");
         return;
@@ -1716,7 +1716,7 @@ fn panel_setpoints_write_a_dbc_signal() {
 #[test]
 fn panel_setpoints_write_a_flexray_signal() {
     let mut app = App::headless();
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     assert_eq!(app.load_cluster_description(arxml, Some(0)), Some(0));
     app.start_virtual();
     let mut now = 1_000;
@@ -1775,7 +1775,7 @@ fn panel_setpoints_write_a_flexray_signal() {
 fn panel_setpoints_write_one_signal_per_command() {
     let mut app = App::headless();
     assert_eq!(
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0)),
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0)),
         Some(0)
     );
     assert_eq!(
@@ -1936,7 +1936,7 @@ fn panel_buttons_send_one_raw_can_frame() {
 fn panel_buttons_send_raw_flexray_and_ethernet_frames() {
     let mut app = App::headless();
     assert_eq!(
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0)),
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0)),
         Some(0)
     );
     assert_eq!(
@@ -2078,7 +2078,7 @@ fn panel_buttons_send_physical_can_signals() {
 fn panel_buttons_send_physical_flexray_and_ethernet_signals() {
     let mut app = App::headless();
     assert_eq!(
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0)),
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0)),
         Some(0)
     );
     assert_eq!(

@@ -437,7 +437,7 @@ impl FrDb {
     /// matches `ab` (0 = A, 1 = B, 2 = unknown).
     ///
     /// The index is the point: a slot held by cycle repetition belongs to
-    /// several frames -- the bundled ARXML puts `Frame_71_0_8` ..
+    /// several frames -- the generated ARXML puts `Frame_71_0_8` ..
     /// `Frame_71_5_8` in slot 71, one per cycle phase -- so the *occupant*,
     /// not the slot, is what a name, a count or a period has to be tracked
     /// against. [`Self::frame_at`] is this with the lookup applied, and
@@ -2156,7 +2156,7 @@ fn parse_arxml_doc_cluster(
     // PDUs. That direction field is the whole answer, so nothing here reads a
     // name convention (`..._Tx` shows up in port short-names too, and a name is
     // not a declaration). Groups are matched by short name because the ref is a
-    // path (`/IPDUGroup/BLU_oPowerTrain_Rx`) and the group has no ID attribute.
+    // path (`/IPDUGroup/BLU_Rx`) and the group has no ID attribute.
     let groups = index.nodes("I-SIGNAL-I-PDU-GROUP");
     let mut pdu_senders: BTreeMap<String, String> = BTreeMap::new();
     for ecu in ecu_nodes {
@@ -2249,7 +2249,7 @@ fn dedup_frame_names(frames: &mut Vec<FrFrameDb>) {
 /// A two-occupant slot for tests: `FA` (with signal `Amp`) is scheduled in
 /// `slot` on even cycles, `FB` (signal `Bmp`) on odd ones -- what cycle
 /// repetition 2 with base cycles 0 and 1 means. Real files do exactly this
-/// (`Frame_71_0_8` .. `Frame_71_5_8` in the bundled ARXML); this one is small
+/// (`Frame_71_0_8` .. `Frame_71_5_8` in the generated ARXML); this one is small
 /// enough to assert against.
 #[cfg(test)]
 pub(crate) fn two_frames_one_slot_db(slot: u16) -> std::sync::Arc<FrDb> {
@@ -2511,8 +2511,8 @@ mod tests {
                 "payload of {bytes} byte(s)",
             );
         }
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the generated PowerTrain fixture is missing");
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the generated FlexRay fixture is missing");
         };
         let db = FrDb::parse(&text).unwrap();
         for ix in 0..db.frames.len() {
@@ -2528,14 +2528,14 @@ mod tests {
         }
     }
 
-    /// The user's real network files. They are read at runtime (they may
-    /// move around), and the tests skip with a message when absent.
-    fn powertrain_arxml() -> &'static str {
-        crate::test_assets::path("PowerTrain.arxml")
+    /// The generated FlexRay descriptions. They are written under
+    /// `target/test-assets` when the test process starts.
+    fn flexray_sample() -> &'static str {
+        crate::test_assets::path("FlexRaySample.arxml")
     }
 
-    fn powertrain_fibex_v2() -> &'static str {
-        crate::test_assets::path("PowerTrain_v2.xml")
+    fn flexray_fibex() -> &'static str {
+        crate::test_assets::path("FlexRayFibexA.xml")
     }
 
     fn read_asset(path: &str) -> Option<String> {
@@ -2545,13 +2545,13 @@ mod tests {
 
     /// An ECU's outbound PDU group makes it the sender of the frames carrying
     /// those PDUs, and its inbound group makes it not: `BackLightInfo` is in
-    /// `BSC_oPowerTrain_Tx` (OUT) and in `BLU_oPowerTrain_Rx` (IN), so BSC sends
+    /// `BSC_Tx` (OUT) and in `BLU_Rx` (IN), so BSC sends
     /// it and BLU only listens. The reference chain is the declaration -- the
     /// `_Tx` / `_Rx` suffix in the group name is not read for anything.
     #[test]
     fn the_arxml_ecu_bindings_name_a_frames_sender() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the PowerTrain fixture is generated for this test");
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the FlexRay fixture is generated for this test");
         };
         let db = FrDb::parse(&text).expect("the asset parses");
         let car = |pdu: &str| -> Vec<String> {
@@ -2583,7 +2583,7 @@ mod tests {
             }
         }
         println!(
-            "{} of {} frames in the PowerTrain fixture name a sending ECU ({} ECUs)",
+            "{} of {} frames in the FlexRay fixture name a sending ECU ({} ECUs)",
             named,
             db.frames.len(),
             db.ecus.len()
@@ -2595,13 +2595,13 @@ mod tests {
     }
 
     /// A cluster export with no ECU bindings answers "nobody knows", not
-    /// "nobody sends": both bundled FIBEX files list ECUs nowhere, so every
+    /// "nobody sends": both generated FIBEX files list ECUs nowhere, so every
     /// frame is `None` and the display must not turn that into an owner.
     #[test]
     fn a_fibex_without_ecu_bindings_names_no_sender() {
         for asset in [
-            crate::test_assets::path("PowerTrain_v2.xml"),
-            crate::test_assets::path("PowerTrain2_v2.xml"),
+            crate::test_assets::path("FlexRayFibexA.xml"),
+            crate::test_assets::path("FlexRayFibexB.xml"),
         ] {
             let Some(text) = read_asset(asset) else {
                 continue;
@@ -2617,7 +2617,7 @@ mod tests {
         }
     }
 
-    /// What a static slot actually is, from the bundled ARXML: slot 71 belongs
+    /// What a static slot actually is, from the generated ARXML: slot 71 belongs
     /// to six frames in turn (`Frame_71_0_8` .. `Frame_71_5_8`, cycle
     /// repetition 8, one per phase; phases 6 and 7 are scheduled by nobody),
     /// and slot 141 to four with repetition 4. This is why a count, a name or a
@@ -2627,8 +2627,8 @@ mod tests {
     #[test]
     fn one_static_slot_belongs_to_several_frames_in_turn() {
         use std::collections::BTreeSet;
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the PowerTrain fixture is generated for this test");
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the FlexRay fixture is generated for this test");
         };
         let db = FrDb::parse(&text).expect("the asset parses");
         let occupants: BTreeSet<String> = (0..8u8)
@@ -2671,8 +2671,8 @@ mod tests {
         let mut collisions = Vec::new();
         let mut occupants = 0usize;
         for asset in [
-            powertrain_arxml(),
-            crate::test_assets::path("PowerTrain_v2.xml"),
+            flexray_sample(),
+            crate::test_assets::path("FlexRayFibexA.xml"),
         ] {
             let Some(text) = read_asset(asset) else {
                 continue;
@@ -2708,15 +2708,15 @@ mod tests {
         assert!(collisions.is_empty(), "{collisions:?}");
     }
 
-    /// The real AUTOSAR cluster export (GBK, no BOM): after the UTF-8 →
+    /// The synthetic AUTOSAR cluster export (GBK, no BOM): after the UTF-8 →
     /// GBK text fallback it parses completely -- 10 Mbit/s, 5 ms cycle,
     /// 10 static slots, 48 scheduled frames with names.
     #[test]
-    fn parses_the_real_gbk_powertrain_arxml() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the generated PowerTrain fixture is missing");
+    fn parses_the_gbk_flexray_sample() {
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the generated FlexRay fixture is missing");
         };
-        let db = FrDb::parse(&text).expect("PowerTrain.arxml parses");
+        let db = FrDb::parse(&text).expect("FlexRaySample.arxml parses");
         assert_eq!(db.params.speed_kbps, 10000);
         assert_eq!(db.params.cycle_time_ms, 5.0);
         assert_eq!(db.params.macrotick_duration_us, 5.0);
@@ -2740,8 +2740,8 @@ mod tests {
     /// become one bus each instead of a merged schedule.
     #[test]
     fn a_named_cluster_parse_narrows_the_arxml_schedule() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the PowerTrain fixture is generated for this test");
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the FlexRay fixture is generated for this test");
         };
         let all = FrDb::parse(&text).expect("whole file");
         assert!(!all.params.name.is_empty());
@@ -2832,8 +2832,8 @@ mod tests {
     /// came out as its raw integer.
     #[test]
     fn arxml_keeps_signal_widths_and_pdu_bit_offsets() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the generated PowerTrain fixture is missing");
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the generated FlexRay fixture is missing");
         };
         let db = FrDb::parse(&text).unwrap();
         // (1) CarSpeed is a 16-bit I-SIGNAL; the SYSTEM-SIGNAL merge must
@@ -2887,15 +2887,14 @@ mod tests {
         );
     }
 
-    /// The real FIBEX 2.0.0d export (DaVinci, dual-net forwarding demo):
-    /// six static frames, signal-directly-on-frame layout, slot 13 and
-    /// 51 among them.
+    /// The generated FIBEX 2.0.0d fixture (signal-directly-on-frame layout):
+    /// six static frames, slot 13 among them.
     #[test]
-    fn parses_the_real_fibex_20d_export() {
-        let Some(text) = read_asset(powertrain_fibex_v2()) else {
+    fn parses_the_generated_fibex_20d_export() {
+        let Some(text) = read_asset(flexray_fibex()) else {
             panic!("the generated FIBEX fixture is missing");
         };
-        let db = FrDb::parse(&text).expect("PowerTrain_v2.xml parses");
+        let db = FrDb::parse(&text).expect("FlexRayFibexA.xml parses");
         assert_eq!(db.frames.len(), 6, "the demo schedules six static frames");
         let absinfo = db.frames.iter().position(|f| f.name == "ABSInfo");
         assert!(absinfo.is_some(), "ABSInfo is among the frames");
@@ -2915,11 +2914,11 @@ mod tests {
     }
 
     /// Slot lookup honours the cycle repetition and the reception
-    /// channel, exercised on the real AUTOSAR schedule.
+    /// channel, exercised on the generated AUTOSAR schedule.
     #[test]
-    fn frame_at_respects_the_real_schedule() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the generated PowerTrain fixture is missing");
+    fn frame_at_respects_the_generated_schedule() {
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the generated FlexRay fixture is missing");
         };
         let db = FrDb::parse(&text).unwrap();
         // Slot 13 hosts a frame that the logging session carried on the
@@ -2944,15 +2943,15 @@ mod tests {
         }
     }
 
-    /// Signal decode over the real AUTOSAR layout. An all-ones payload
+    /// Signal decode over the generated AUTOSAR layout. An all-ones payload
     /// makes any unsigned signal's raw read `2^len - 1` regardless of
     /// its bit position, so the physical value is exactly
     /// `(2^len - 1) × factor + offset` -- deterministic without knowing
     /// the concrete network's scaling.
     #[test]
-    fn decodes_a_signal_from_the_real_arxml() {
-        let Some(text) = read_asset(powertrain_arxml()) else {
-            panic!("the generated PowerTrain fixture is missing");
+    fn decodes_a_signal_from_the_flexray_fixture() {
+        let Some(text) = read_asset(flexray_sample()) else {
+            panic!("the generated FlexRay fixture is missing");
         };
         let db = FrDb::parse(&text).unwrap();
         let (frame_ix, frame, pdu_name, sig) = db

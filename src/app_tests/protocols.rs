@@ -1961,7 +1961,7 @@ fn model_decoding_follows_restored_cluster_ids() {
 /// models around the restored ids.
 #[test]
 fn fr_and_eth_arxml_models_reach_the_core_and_survive_reopen() {
-    let fr = crate::test_assets::path("PowerTrain.arxml");
+    let fr = crate::test_assets::path("FlexRaySample.arxml");
     if !std::path::Path::new(fr).exists() {
         println!("asset absent -- skipped");
         return;
@@ -2050,7 +2050,7 @@ fn fr_and_eth_arxml_models_reach_the_core_and_survive_reopen() {
 
 #[test]
 fn a_project_load_problem_outlives_the_loaded_line() {
-    let asset = crate::test_assets::path("PowerTrain.arxml");
+    let asset = crate::test_assets::path("FlexRaySample.arxml");
     if !std::path::Path::new(asset).exists() {
         println!("asset absent -- skipped");
         return;
@@ -2690,7 +2690,7 @@ fn a_flexray_arrival_fires_a_trigger_on_the_watched_bus() {
 fn a_flexray_slot_timeout_fires_after_grace() {
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
-    app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0));
+    app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0));
     let q0 = app.hw.attach_fr_mock(0, 5);
     app.start_virtual();
     app.triggers.push(Trigger::new(
@@ -2719,7 +2719,7 @@ fn a_flexray_slot_timeout_fires_after_grace() {
 #[test]
 fn a_trigger_sends_a_whole_flexray_entry() {
     let mut app = quiet_app();
-    app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0));
+    app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0));
     app.send(crate::bus::BusCommand::AddFrEntry {
         bus: 0,
         slot: 13,
@@ -3105,7 +3105,7 @@ fn messages_rows_that_print_one_label_keep_their_own_ids() {
     app.stop();
 }
 
-/// The regression as the user sees it. Slot 71 of the bundled ARXML is
+/// The regression as the user sees it. Slot 71 of the generated ARXML is
 /// scheduled to six different frames, one per cycle phase, so a Messages row
 /// keyed on the slot changed its frame name on almost every arrival -- the
 /// name "would not hold still". The table now holds one row per occupant, each
@@ -3113,7 +3113,7 @@ fn messages_rows_that_print_one_label_keep_their_own_ids() {
 #[test]
 fn the_messages_window_lists_each_occupant_of_a_repeated_slot() {
     use crate::hw::vector::flexray::FrFrame;
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let Ok(bytes) = std::fs::read(arxml) else {
@@ -3164,7 +3164,7 @@ fn the_messages_window_lists_each_occupant_of_a_repeated_slot() {
 #[test]
 fn an_empty_flexray_message_row_names_its_reason() {
     use crate::hw::vector::flexray::FrFrame;
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let Ok(bytes) = std::fs::read(arxml) else {

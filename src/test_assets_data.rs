@@ -1,7 +1,4 @@
-//! Compressed copies of the ARXML/FIBEX test descriptions. Tests write
-//! them under target/test-assets so the repository keeps no sample files.
+//! The cantools AUTOSAR 4.2 corpus, compressed so the repository keeps no
+//! third-party XML file. FlexRay fixtures are generated in `test_assets`.
 
-include!("test_assets/powertrain_arxml.rs");
-include!("test_assets/powertrain_fibex.rs");
-include!("test_assets/powertrain_fibex2.rs");
 include!("test_assets/system42_arxml.rs");

@@ -606,8 +606,8 @@ fn two_arxml_clusters_share_one_can_bus_and_survive_reopen() {
 #[test]
 fn cantools_corpus_binds_several_descriptions_to_each_bus() {
     let arxml = crate::test_assets::path("system-4.2.arxml");
-    let fibex_a = crate::test_assets::path("PowerTrain_v2.xml");
-    let fibex_b = crate::test_assets::path("PowerTrain2_v2.xml");
+    let fibex_a = crate::test_assets::path("FlexRayFibexA.xml");
+    let fibex_b = crate::test_assets::path("FlexRayFibexB.xml");
 
     let mut app = App::headless();
     app.load_can_arxml_on_bus(arxml, "Cluster0", 0)

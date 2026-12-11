@@ -1406,11 +1406,11 @@ mod tests {
     fn the_state_lists_flexray_and_ethernet_buses() {
         let mut app = App::headless();
         let fr = app
-            .load_cluster_description(crate::test_assets::path("PowerTrain_v2.xml"), None)
+            .load_cluster_description(crate::test_assets::path("FlexRayFibexA.xml"), None)
             .expect("FIBEX fixture loads");
         let eth = app
-            .load_eth_description(crate::test_assets::path("PowerTrain.arxml"), None)
-            .expect("ARXML fixture loads");
+            .load_eth_description(crate::test_assets::eth_arxml(), None)
+            .expect("Ethernet ARXML fixture loads");
         let state = build_state(&app, &VecDeque::new(), 0.0);
         let fr_bus = state
             .buses
@@ -1431,7 +1431,7 @@ mod tests {
             eth_bus
                 .descriptions
                 .first()
-                .is_some_and(|description| description.path.contains("PowerTrain"))
+                .is_some_and(|description| description.path.contains("EthSample"))
         );
         assert!(fr_bus.id > 0);
         assert!(eth_bus.id > 0);
@@ -1443,8 +1443,8 @@ mod tests {
     #[test]
     fn the_trace_store_merges_flexray_rows() {
         let mut app = App::headless();
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0));
-        app.load_cluster_description(crate::test_assets::path("PowerTrain_v2.xml"), Some(1));
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0));
+        app.load_cluster_description(crate::test_assets::path("FlexRayFibexA.xml"), Some(1));
         prepare_session(&mut app, None, Some(crate::test_assets::logging_blf_two()));
         for _ in 0..40 {
             std::thread::sleep(Duration::from_millis(5));
@@ -1473,7 +1473,7 @@ mod tests {
     fn the_state_lists_flexray_generator_entries() {
         let mut app = App::headless();
         let bus = app
-            .load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), None)
+            .load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), None)
             .expect("cluster loads");
         app.add_fr_tx(bus, 13);
         app.settle();
@@ -1491,7 +1491,7 @@ mod tests {
     fn the_catalog_offers_flexray_signals() {
         let mut app = App::headless();
         let bus = app
-            .load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), None)
+            .load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), None)
             .expect("cluster loads");
         let catalog = build_catalog(&app);
         let fr = catalog
@@ -1577,7 +1577,7 @@ mod tests {
         use crate::workspace::PopupTarget;
         let mut app = App::headless();
         let bus = app
-            .load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0))
+            .load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0))
             .expect("cluster loads");
         let key = app.fr_key(bus, 13, "CarSpeed".to_string());
         app.new_values_window();
@@ -1660,7 +1660,7 @@ mod tests {
     #[test]
     fn flexray_rows_report_the_attached_port() {
         let mut app = App::headless();
-        app.load_cluster_description(crate::test_assets::path("PowerTrain.arxml"), Some(0));
+        app.load_cluster_description(crate::test_assets::path("FlexRaySample.arxml"), Some(0));
         app.hw.attach_fr_mock(0, 5);
         app.refresh_snapshot();
         let state = build_state(&app, &std::collections::VecDeque::new(), 60.0);

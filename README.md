@@ -114,5 +114,6 @@ roxy-can --vector-tx-probe 2                    # 打印该通道实际收到的
 
 ## 许可
 
-GPL-3.0，详见 [LICENSE](LICENSE)。
+GPL-3.0，详见 [LICENSE](LICENSE)。测试语料与第三方声明见
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

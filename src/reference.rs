@@ -335,9 +335,9 @@ mod tests {
     #[test]
     fn a_flexray_reference_log_decodes_the_selected_slot_signal() {
         let mut app = App::headless();
-        let path = crate::test_assets::path("PowerTrain.arxml");
+        let path = crate::test_assets::path("FlexRaySample.arxml");
         let text = crate::dbc::text_from_bytes(std::fs::read(path).unwrap());
-        let db = crate::fr_db::FrDb::parse(&text).expect("PowerTrain.arxml parses");
+        let db = crate::fr_db::FrDb::parse(&text).expect("FlexRaySample.arxml parses");
         // A frame the schedule resolves at its own base phase, with signals.
         let (frame_ix, slot, cycle, signal) = (0..db.frames.len())
             .find_map(|ix| {

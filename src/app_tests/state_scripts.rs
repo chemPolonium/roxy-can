@@ -457,7 +457,7 @@ fn cache_shape(app: &App) -> Vec<(u64, u8, u32, String)> {
 #[test]
 fn the_trace_row_cache_extends_in_place_without_losing_rows() {
     use std::sync::Arc;
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let Ok(bytes) = std::fs::read(arxml) else {
@@ -1069,7 +1069,7 @@ fn a_script_frame_for_an_unconfigured_bus_is_refused() {
 /// carry and still sends nothing.
 #[test]
 fn a_script_writes_a_flexray_signal_into_its_entry() {
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let Ok(bytes) = std::fs::read(arxml) else {
@@ -1271,7 +1271,7 @@ fn replaying_a_flexray_log_drives_the_slot_handlers() {
 /// read back out of the bytes that actually went out.
 #[test]
 fn a_generated_flexray_slot_fills_the_session_on_its_schedule() {
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let db = crate::fr_db::FrDb::parse(&read_fr_asset(arxml)).expect("parses");
@@ -1419,11 +1419,11 @@ fn a_generated_flexray_slot_fills_the_session_on_its_schedule() {
     app.stop();
 }
 
-/// Puts the bundled ARXML on bus 0 the way the Buses window does, and returns
+/// Puts the generated ARXML on bus 0 the way the Buses window does, and returns
 /// the first slot its ECU bindings give a sender to together with that ECU's
 /// name -- the only kind of slot a generator entry can be built for.
 fn fr_bound_slot(app: &mut App) -> (u16, String) {
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let db = crate::fr_db::FrDb::parse(&read_fr_asset(arxml)).expect("parses");
     let found = (0..db.frames.len()).find_map(|ix| {
         let ecu = db.frame_sender(ix).map(str::to_string)?;
@@ -1660,7 +1660,7 @@ fn a_generated_slot_stands_down_while_the_replayed_log_carries_it() {
 fn the_spec_monitor_judges_flexray_frames_against_their_schedule() {
     use crate::hw::vector::flexray::FrFrame;
     use crate::spec::Kind;
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let mut app = quiet_app();
     app.tx_list.retain(|t| t.channel != 0);
     let Ok(bytes) = std::fs::read(arxml) else {
@@ -1884,7 +1884,7 @@ fn a_new_cluster_description_rebuilds_the_expanded_rows() {
 fn dbc_only_keeps_the_flexray_rows_a_description_covers() {
     use crate::aggregate::{FrFrameAgg, FrOccupant};
     let mut app = quiet_app();
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     let text = read_fr_asset(arxml);
     let db = crate::fr_db::FrDb::parse(&text).expect("the asset parses");
     let (slot, cycle) = {
@@ -1973,7 +1973,7 @@ fn dbc_only_keeps_the_flexray_rows_a_description_covers() {
     app.stop();
 }
 
-/// Reads a bundled cluster description the way the product does. The real ARXML
+/// Reads a generated cluster description the way the product does. The ARXML
 /// export is GBK, so `read_to_string` fails on it -- and a test written as
 /// "skip when the read fails" then silently never runs. These assets are
 /// committed, so a failure here is a broken test, not a stripped checkout.
@@ -1988,8 +1988,8 @@ fn read_fr_asset(path: &str) -> String {
 #[test]
 fn the_trace_text_filter_matches_fr_frame_names() {
     let mut app = quiet_app();
-    let text = read_fr_asset(crate::test_assets::path("PowerTrain.arxml"));
-    let db = crate::fr_db::FrDb::parse(&text).expect("PowerTrain.arxml parses");
+    let text = read_fr_asset(crate::test_assets::path("FlexRaySample.arxml"));
+    let db = crate::fr_db::FrDb::parse(&text).expect("FlexRaySample.arxml parses");
     app.fr_buses.insert(0, std::sync::Arc::new(db));
     // The database's first frame defines the identity the filter must
     // match: its name and its slot number.
@@ -2496,8 +2496,8 @@ fn a_published_trace_view_stays_frozen_while_the_ring_moves_on() {
 /// reported and takes no bus index with it.
 #[test]
 fn a_second_cluster_description_loads_without_any_hardware() {
-    let first = crate::test_assets::path("PowerTrain.arxml");
-    let second = crate::test_assets::path("PowerTrain_v2.xml");
+    let first = crate::test_assets::path("FlexRaySample.arxml");
+    let second = crate::test_assets::path("FlexRayFibexA.xml");
     if !std::path::Path::new(first).exists() || !std::path::Path::new(second).exists() {
         println!("assets absent -- skipped");
         return;
@@ -2534,8 +2534,8 @@ fn a_second_cluster_description_loads_without_any_hardware() {
 /// watch was configured from the description already there.
 #[test]
 fn a_description_lands_on_the_bus_it_is_pointed_at() {
-    let first = crate::test_assets::path("PowerTrain.arxml");
-    let second = crate::test_assets::path("PowerTrain_v2.xml");
+    let first = crate::test_assets::path("FlexRaySample.arxml");
+    let second = crate::test_assets::path("FlexRayFibexA.xml");
     if !std::path::Path::new(first).exists() || !std::path::Path::new(second).exists() {
         println!("assets absent -- skipped");
         return;
@@ -2601,7 +2601,7 @@ fn a_description_lands_on_the_bus_it_is_pointed_at() {
 /// precisely because closing the port is part of what removal means.
 #[test]
 fn a_flexray_bus_can_be_detached_and_removed() {
-    let arxml = crate::test_assets::path("PowerTrain.arxml");
+    let arxml = crate::test_assets::path("FlexRaySample.arxml");
     if !std::path::Path::new(arxml).exists() {
         panic!(
             "{arxml} missing -- it is tracked in the repository, so a broken checkout must fail, not skip"

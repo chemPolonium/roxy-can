@@ -893,7 +893,7 @@ fn fr_watch_requires_a_description_the_core_holds() {
         "no description pushed yet: {status}"
     );
 
-    let bytes = std::fs::read(crate::test_assets::path("PowerTrain.arxml"));
+    let bytes = std::fs::read(crate::test_assets::path("FlexRaySample.arxml"));
     if let Ok(bytes) = bytes {
         let text = crate::dbc::text_from_bytes(bytes);
         let db = std::sync::Arc::new(crate::fr_db::FrDb::parse(&text).expect("parses"));

@@ -1,11 +1,13 @@
-//! Test fixtures generated at runtime. The repository keeps no sample DBC
+//! Test fixtures generated at runtime. The repository keeps no vendor sample
 //! files: tests that need a path get one written under `target/test-assets`
-//! from the built-in starter text.
+//! from the built-in starter text or the synthetic FlexRay generator.
 
 use std::io::Read;
 use std::sync::OnceLock;
 
 use crate::app::App;
+
+mod flexray;
 
 /// Test-only convenience for the many fixtures that bind one description and
 /// treat a failure as "the file could not be read".
@@ -97,18 +99,12 @@ fn ensure() {
             .expect("write sample.dbc");
         std::fs::write(dir.join("motbus.dbc"), crate::sample_data::MOTBUS_DBC)
             .expect("write motbus.dbc");
-        write_gzip(
-            "PowerTrain.arxml",
-            crate::test_assets_data::POWERTRAIN_ARXML_GZ,
-        );
-        write_gzip(
-            "PowerTrain_v2.xml",
-            crate::test_assets_data::POWERTRAIN_FIBEX_GZ,
-        );
-        write_gzip(
-            "PowerTrain2_v2.xml",
-            crate::test_assets_data::POWERTRAIN_FIBEX2_GZ,
-        );
+        std::fs::write(dir.join("FlexRaySample.arxml"), flexray::arxml_bytes())
+            .expect("write the synthetic FlexRay ARXML");
+        std::fs::write(dir.join("FlexRayFibexA.xml"), flexray::fibex(0))
+            .expect("write the synthetic FIBEX A");
+        std::fs::write(dir.join("FlexRayFibexB.xml"), flexray::fibex(1))
+            .expect("write the synthetic FIBEX B");
         write_gzip(
             "system-4.2.arxml",
             crate::test_assets_data::SYSTEM_42_ARXML_GZ,
