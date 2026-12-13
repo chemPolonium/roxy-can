@@ -234,7 +234,7 @@ export function DerivedPanel({
         </label>
         <p class={`hint ${error ? "derived-error" : ""}`}>
           {error ??
-            "Picking inserts the full path, e.g. [CAN1:EngineStatus:EngineSpeed] (frame name or id); computed channels use [derived:Name]. Supports + - * /, comparisons, abs(), sqrt(), min(), max(), clamp(), round(), floor(), ceil(), sign(), pow(), log(), log10(), exp(), mod(), atan2()."}
+            "Picking inserts the full path, e.g. [CAN1:EngineStatus:EngineSpeed] (frame name or id); computed channels use [derived:Name]. Supports + - * /, comparisons, abs(), sqrt(), min(), max(), clamp(), round(), floor(), ceil(), sign(), pow(), log(), log10(), exp(), mod(), atan2(); window functions moving_avg(), moving_min(), moving_max(), moving_rms(), integral(), slope() take a [signal] and a window in seconds."}
         </p>
         {references.length === 0 ? (
           <span class="hint">

@@ -106,3 +106,56 @@ describe("stateless math functions", () => {
     });
   });
 });
+
+describe("window math functions", () => {
+  const series: SignalSeries[] = [
+    {
+      key: "0:256:A",
+      name: "A",
+      bus: "CAN1",
+      unit: "",
+      color: 0,
+      read: false,
+      points: [
+        [0, 0],
+        [0.25, 10],
+        [0.5, 20],
+        [0.75, 30],
+        [1, 40],
+      ],
+    },
+  ];
+
+  it("requires a direct signal and a positive window", () => {
+    expect(validateDerivedExpression("moving_avg([A], 1)", series)).toBeNull();
+    expect(validateDerivedExpression("integral([A], 0.5)", series)).toBeNull();
+    expect(validateDerivedExpression("moving_avg([A] + 1, 1)", series)).toBe(
+      "moving_avg() needs a direct [signal] reference",
+    );
+    expect(validateDerivedExpression("moving_avg([A], 0)", series)).toBe(
+      "moving_avg() window must be a positive number of seconds",
+    );
+    expect(validateDerivedExpression("moving_avg([A])", series)).toBe(
+      "moving_avg() takes a [signal] and a window in seconds",
+    );
+  });
+
+  it("evaluates windows against the trailing samples", () => {
+    expect(conditionEvents("moving_avg([A], 1) > 15", series)).toEqual({
+      times: [1],
+      error: null,
+    });
+    expect(conditionEvents("moving_max([A], 0.5) >= 30", series)).toEqual({
+      times: [0.75],
+      error: null,
+    });
+    expect(conditionEvents("integral([A], 1) > 10", series)).toEqual({
+      times: [0.75],
+      error: null,
+    });
+    expect(conditionEvents("slope([A], 1) > 30", series)).toEqual({
+      times: [0.25],
+      error: null,
+    });
+  });
+});

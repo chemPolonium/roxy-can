@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// Adapts the live subscription cache to the expression evaluator. The
+/// reference text list and resolved keys are parallel; derived definitions
+/// already keep both.
+struct DerivedLookup<'a> {
+    subs: &'a HashMap<SigKey, crate::observe::Subscription>,
+    refs: &'a [String],
+    sources: &'a [SigKey],
+}
+
+impl crate::derived::DerivedValueSource for DerivedLookup<'_> {
+    fn value_at(&self, name: &str, t_us: u64) -> Option<f64> {
+        let position = self.refs.iter().position(|candidate| candidate == name)?;
+        self.subs.get(&self.sources[position])?.history.at(t_us)
+    }
+
+    fn samples(&self, name: &str, from_us: u64, to_us: u64) -> Vec<(u64, f64)> {
+        let Some(position) = self.refs.iter().position(|candidate| candidate == name) else {
+            return Vec::new();
+        };
+        self.subs
+            .get(&self.sources[position])
+            .map(|sub| {
+                sub.history
+                    .range(from_us, to_us)
+                    .map(|(t, value)| (*t, *value))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
 impl BusCore {
     /// Starts caching one signal: a fresh [`Subscription`] gets the next
     /// palette color and the database's display type. An existing
@@ -607,15 +638,14 @@ impl BusCore {
             }
             let produced = {
                 let expr = self.derived[index].expr.as_ref().expect("checked above");
+                let lookup = DerivedLookup {
+                    subs: &self.subs,
+                    refs: &refs,
+                    sources: &sources,
+                };
                 let mut produced = Vec::with_capacity(times.len());
                 for &t in &times {
-                    let value = crate::derived::eval(expr, &mut |name| {
-                        let position = refs.iter().position(|candidate| candidate == name)?;
-                        self.subs
-                            .get(&sources[position])
-                            .and_then(|sub| sub.history.at(t))
-                    });
-                    if let Some(value) = value {
+                    if let Some(value) = crate::derived::eval(expr, t, &lookup) {
                         produced.push((t, value));
                     }
                 }

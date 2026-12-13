@@ -77,6 +77,14 @@ pub enum Expr {
     Call(String, Vec<Expr>),
 }
 
+/// The values a derived expression reads. `samples` is inclusive and oldest
+/// first; window functions use it to look back without making the evaluator
+/// stateful.
+pub trait DerivedValueSource {
+    fn value_at(&self, name: &str, t_us: u64) -> Option<f64>;
+    fn samples(&self, name: &str, from_us: u64, to_us: u64) -> Vec<(u64, f64)>;
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Num(f64),
@@ -299,6 +307,23 @@ fn check_calls(expr: &Expr) -> Result<(), String> {
     match expr {
         Expr::Call(name, args) => {
             match name.as_str() {
+                "moving_avg" | "moving_min" | "moving_max" | "moving_rms" | "integral"
+                | "slope" => {
+                    if args.len() != 2 {
+                        return Err(format!("{name}() takes a [signal] and a window in seconds"));
+                    }
+                    if !matches!(args[0], Expr::Ref(_)) {
+                        return Err(format!("{name}() needs a direct [signal] reference"));
+                    }
+                    match args[1] {
+                        Expr::Num(window) if window > 0.0 && window.is_finite() => {}
+                        _ => {
+                            return Err(format!(
+                                "{name}() window must be a positive number of seconds"
+                            ));
+                        }
+                    }
+                }
                 "abs" | "sqrt" | "round" | "floor" | "ceil" | "sign" | "log" | "log10" | "exp" => {
                     if args.len() != 1 {
                         return Err(format!("{name}() takes one argument"));
@@ -397,18 +422,100 @@ fn sign(value: f64) -> f64 {
     }
 }
 
+fn window_call(name: &str) -> bool {
+    matches!(
+        name,
+        "moving_avg" | "moving_min" | "moving_max" | "moving_rms" | "integral" | "slope"
+    )
+}
+
+fn window_args(args: &[Expr]) -> Option<(&str, f64)> {
+    let Expr::Ref(name) = args.first()? else {
+        return None;
+    };
+    let Expr::Num(window) = args.get(1)? else {
+        return None;
+    };
+    (*window > 0.0 && window.is_finite()).then_some((name.as_str(), *window))
+}
+
+fn window_value(name: &str, points: &[(u64, f64)]) -> Option<f64> {
+    if points.is_empty() {
+        return None;
+    }
+    match name {
+        "moving_avg" => Some(points.iter().map(|(_, v)| *v).sum::<f64>() / points.len() as f64),
+        "moving_min" => Some(points.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min)),
+        "moving_max" => Some(
+            points
+                .iter()
+                .map(|(_, v)| *v)
+                .fold(f64::NEG_INFINITY, f64::max),
+        ),
+        "moving_rms" => {
+            Some((points.iter().map(|(_, v)| v * v).sum::<f64>() / points.len() as f64).sqrt())
+        }
+        "integral" => {
+            if points.len() < 2 {
+                return Some(0.0);
+            }
+            let area: f64 = points
+                .windows(2)
+                .map(|pair| {
+                    let dt = (pair[1].0.saturating_sub(pair[0].0)) as f64 / 1_000_000.0;
+                    (pair[0].1 + pair[1].1) * 0.5 * dt
+                })
+                .sum();
+            Some(area)
+        }
+        "slope" => {
+            if points.len() < 2 {
+                return None;
+            }
+            let x0 = points[0].0 as f64 / 1_000_000.0;
+            let n = points.len() as f64;
+            let mean_x = points
+                .iter()
+                .map(|(t, _)| *t as f64 / 1_000_000.0 - x0)
+                .sum::<f64>()
+                / n;
+            let mean_y = points.iter().map(|(_, v)| *v).sum::<f64>() / n;
+            let mut cov = 0.0;
+            let mut var = 0.0;
+            for (t, v) in points {
+                let x = *t as f64 / 1_000_000.0 - x0 - mean_x;
+                let y = v - mean_y;
+                cov += x * y;
+                var += x * x;
+            }
+            if var == 0.0 {
+                return Some(0.0);
+            }
+            Some(cov / var)
+        }
+        _ => None,
+    }
+}
+
 /// Evaluates against the values the caller resolves for each reference
-/// text. `None` from the closure or a failed operation (division by zero,
+/// text. `None` from the source or a failed operation (division by zero,
 /// `sqrt` of a negative, a non-finite result) drops the sample.
-pub fn eval(expr: &Expr, value: &mut impl FnMut(&str) -> Option<f64>) -> Option<f64> {
+pub fn eval(expr: &Expr, t_us: u64, source: &impl DerivedValueSource) -> Option<f64> {
     let result = match expr {
         Expr::Num(value) => *value,
-        Expr::Ref(name) => value(name)?,
-        Expr::Neg(inner) => -eval(inner, value)?,
+        Expr::Ref(name) => source.value_at(name, t_us)?,
+        Expr::Neg(inner) => -eval(inner, t_us, source)?,
         Expr::Call(name, args) => {
+            if window_call(name) {
+                let (signal, window_s) = window_args(args)?;
+                let from = t_us.saturating_sub((window_s * 1_000_000.0).round() as u64);
+                let points = source.samples(signal, from, t_us);
+                let value = window_value(name, &points)?;
+                return value.is_finite().then_some(value);
+            }
             let values: Vec<f64> = args
                 .iter()
-                .map(|arg| eval(arg, value))
+                .map(|arg| eval(arg, t_us, source))
                 .collect::<Option<Vec<_>>>()?;
             match name.as_str() {
                 "abs" => values[0].abs(),
@@ -430,8 +537,8 @@ pub fn eval(expr: &Expr, value: &mut impl FnMut(&str) -> Option<f64>) -> Option<
             }
         }
         Expr::Binary(op, left, right) => {
-            let left = eval(left, value)?;
-            let right = eval(right, value)?;
+            let left = eval(left, t_us, source)?;
+            let right = eval(right, t_us, source)?;
             match op {
                 Op::Add => left + right,
                 Op::Sub => left - right,
@@ -454,14 +561,57 @@ pub fn eval(expr: &Expr, value: &mut impl FnMut(&str) -> Option<f64>) -> Option<
 mod tests {
     use super::*;
 
-    fn run(source: &str, values: &[(&str, f64)]) -> Option<f64> {
-        let expr = parse(source).expect("expression parses");
-        eval(&expr, &mut |name| {
-            values
+    struct FlatSource<'a>(&'a [(&'a str, f64)]);
+
+    impl DerivedValueSource for FlatSource<'_> {
+        fn value_at(&self, name: &str, _t_us: u64) -> Option<f64> {
+            self.0
                 .iter()
                 .find(|(candidate, _)| *candidate == name)
                 .map(|(_, value)| *value)
-        })
+        }
+
+        fn samples(&self, name: &str, _from_us: u64, _to_us: u64) -> Vec<(u64, f64)> {
+            self.value_at(name, 0)
+                .map(|value| vec![(0, value)])
+                .unwrap_or_default()
+        }
+    }
+
+    struct PointsSource<'a>(&'a [(&'a str, Vec<(u64, f64)>)]);
+
+    impl DerivedValueSource for PointsSource<'_> {
+        fn value_at(&self, name: &str, t_us: u64) -> Option<f64> {
+            self.0
+                .iter()
+                .find(|(candidate, _)| *candidate == name)?
+                .1
+                .iter()
+                .rev()
+                .find(|(t, _)| *t <= t_us)
+                .map(|(_, value)| *value)
+        }
+
+        fn samples(&self, name: &str, from_us: u64, to_us: u64) -> Vec<(u64, f64)> {
+            let Some((_, points)) = self.0.iter().find(|(candidate, _)| *candidate == name) else {
+                return Vec::new();
+            };
+            points
+                .iter()
+                .filter(|(t, _)| *t >= from_us && *t <= to_us)
+                .copied()
+                .collect()
+        }
+    }
+
+    fn run(source: &str, values: &[(&str, f64)]) -> Option<f64> {
+        let expr = parse(source).expect("expression parses");
+        eval(&expr, 0, &FlatSource(values))
+    }
+
+    fn run_at(source: &str, t_us: u64, series: &[(&str, Vec<(u64, f64)>)]) -> Option<f64> {
+        let expr = parse(source).expect("expression parses");
+        eval(&expr, t_us, &PointsSource(series))
     }
 
     #[test]
@@ -504,6 +654,40 @@ mod tests {
         assert_eq!(run("mod([A], [B])", &[("A", 1.0), ("B", 0.0)]), None);
         assert!(parse("clamp([A], 0)").is_err());
         assert!(parse("pow([A])").is_err());
+    }
+
+    #[test]
+    fn window_functions_read_a_trailing_window() {
+        let points = vec![
+            (0, 0.0),
+            (250_000, 10.0),
+            (500_000, 20.0),
+            (750_000, 30.0),
+            (1_000_000, 40.0),
+        ];
+        let series = [("A", points)];
+        assert_eq!(run_at("moving_avg([A], 1)", 1_000_000, &series), Some(20.0));
+        assert_eq!(
+            run_at("moving_avg([A], 0.5)", 1_000_000, &series),
+            Some(30.0)
+        );
+        assert_eq!(run_at("moving_min([A], 1)", 1_000_000, &series), Some(0.0));
+        assert_eq!(run_at("moving_max([A], 1)", 1_000_000, &series), Some(40.0));
+        let rms = run_at("moving_rms([A], 1)", 1_000_000, &series).unwrap();
+        assert!((rms - 600.0_f64.sqrt()).abs() < 1e-9);
+        assert_eq!(run_at("integral([A], 1)", 1_000_000, &series), Some(20.0));
+        assert_eq!(run_at("integral([A], 0.5)", 1_000_000, &series), Some(15.0));
+        assert_eq!(run_at("slope([A], 1)", 1_000_000, &series), Some(40.0));
+        assert_eq!(run_at("slope([A], 1)", 0, &series), None);
+    }
+
+    #[test]
+    fn window_calls_need_a_signal_and_a_positive_second_window() {
+        assert!(parse("moving_avg([A])").is_err());
+        assert!(parse("moving_avg([A] + 1, 0.5)").is_err());
+        assert!(parse("moving_avg([A], 0)").is_err());
+        assert!(parse("moving_avg([A], [B])").is_err());
+        assert!(parse("moving_avg([A], 0.5)").is_ok());
     }
 
     #[test]

@@ -2190,6 +2190,49 @@ fn derived_channels_sample_their_subscribed_sources() {
 }
 
 #[test]
+fn derived_window_functions_read_source_history() {
+    let mut app = App::headless();
+    let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
+    app.subscribe_signal(a.clone());
+    for i in 0..5u64 {
+        app.subs
+            .get_mut(&a)
+            .unwrap()
+            .push_sample(i * 100_000, i as f64, 1);
+    }
+    app.set_derived_defs(vec![
+        crate::derived::DerivedDef {
+            id: "avg".into(),
+            name: "Avg".into(),
+            expression: "moving_avg([A], 0.3)".into(),
+            ..Default::default()
+        },
+        crate::derived::DerivedDef {
+            id: "area".into(),
+            name: "Area".into(),
+            expression: "integral([A], 0.3)".into(),
+            ..Default::default()
+        },
+        crate::derived::DerivedDef {
+            id: "slope".into(),
+            name: "Slope".into(),
+            expression: "slope([A], 0.3)".into(),
+            ..Default::default()
+        },
+    ]);
+    let last = |id: &str, name: &str| {
+        app.subs
+            .get(&SigKey::derived(id, name))
+            .and_then(|sub| sub.history.iter().last())
+            .map(|(_, value)| *value)
+    };
+    assert_eq!(last("avg", "Avg"), Some(2.5));
+    assert!((last("area", "Area").unwrap() - 0.75).abs() < 1e-9);
+    assert!((last("slope", "Slope").unwrap() - 10.0).abs() < 1e-9);
+    assert!(app.derived.iter().all(|runtime| runtime.error.is_none()));
+}
+
+#[test]
 fn a_derived_channel_can_use_an_earlier_derived_channel() {
     let mut app = App::headless();
     let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");

@@ -210,8 +210,9 @@ roxy-can -h                               完整帮助
 
 - 信号选择器里的 **New derived signal…** 新建一条虚拟通道；表达式用 `[Bus:Frame:Signal]`（帧名或 id）引用数据库信号，用 `[derived:Name]` 引用另一条派生通道。选择器会把完整路径插进表达式，避免重名歧义。
 - 支持 `+ - * /`、比较运算，以及 `abs` / `sqrt` / `min` / `max` / `clamp` / `round` / `floor` / `ceil` / `sign` / `pow` / `log` / `log10` / `exp` / `mod` / `atan2`。缺失样本、除零、负数开方、非有限结果都会丢点，不会填 0。
+- 窗口函数 `moving_avg` / `moving_min` / `moving_max` / `moving_rms` / `integral` / `slope` 的第二个参数是**秒**，例如 `moving_avg([CAN1:EngineStatus:EngineSpeed], 0.5)`。它们只接受一个直接的 `[signal]` 引用，按该信号在窗口内的采样计算：平均/最小/最大/RMS、梯形积分、最小二乘斜率。
 - 每条派生信号有名称、单位、Bands，随工程保存；结果以 `derived:<id>` 参与 Graphic / Values / State，也能作触发器条件或 Panel 的 Source。脚本 `emit_value("名", 表达式)` 发布的是同一条通道。
-- 当前数学是**逐点、无状态**的；滑动滤波、积分/微分、窗口统计和离线批量重算尚未做，需要这些时仍应扩展现有派生信号，而不是新增第二套“数学通道”。
+- 当前窗口函数是**回看窗口**，不是累计值；一阶低通、从测量起点累计的积分和离线批量重算尚未做。窗口越大、源采样越密，回填越慢，先只订阅需要观察的派生通道。需要这些时仍应扩展现有派生信号，而不是新增第二套“数学通道”。
 
 ## Panel（操作页）
 

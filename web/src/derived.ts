@@ -261,6 +261,80 @@ function sign(value: number): number {
   return value > 0 ? 1 : value < 0 ? -1 : 0;
 }
 
+function windowPoints(
+  refs: Map<string, SignalSeries>,
+  name: string,
+  from: number,
+  to: number,
+): [number, number][] {
+  const series = refs.get(name);
+  if (!series) return [];
+  const points = series.points;
+  let lo = 0;
+  let hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid][0] < from - 1e-9) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid][0] <= to + 1e-9) lo = mid + 1;
+    else hi = mid;
+  }
+  return points.slice(start, lo);
+}
+
+function windowValue(
+  name: string,
+  points: [number, number][],
+): number | null {
+  if (points.length === 0) return null;
+  const values = points.map(([, value]) => value);
+  switch (name) {
+    case "moving_avg":
+      return values.reduce((sum, value) => sum + value, 0) / values.length;
+    case "moving_min":
+      return Math.min(...values);
+    case "moving_max":
+      return Math.max(...values);
+    case "moving_rms":
+      return Math.sqrt(
+        values.reduce((sum, value) => sum + value * value, 0) / values.length,
+      );
+    case "integral": {
+      if (points.length < 2) return 0;
+      let area = 0;
+      for (let i = 1; i < points.length; i += 1) {
+        const dt = points[i][0] - points[i - 1][0];
+        area += ((points[i - 1][1] + points[i][1]) / 2) * dt;
+      }
+      return area;
+    }
+    case "slope": {
+      if (points.length < 2) return null;
+      const x0 = points[0][0];
+      const n = points.length;
+      const meanX =
+        points.reduce((sum, [t]) => sum + (t - x0), 0) / n;
+      const meanY = values.reduce((sum, value) => sum + value, 0) / n;
+      let covariance = 0;
+      let variance = 0;
+      for (const [t, value] of points) {
+        const x = t - x0 - meanX;
+        const y = value - meanY;
+        covariance += x * y;
+        variance += x * x;
+      }
+      return variance === 0 ? 0 : covariance / variance;
+    }
+    default:
+      return null;
+  }
+}
+
 function evaluate(
   node: Node,
   t: number,
@@ -306,6 +380,33 @@ function evaluate(
       return null;
     }
     case "call": {
+      if (
+        [
+          "moving_avg",
+          "moving_min",
+          "moving_max",
+          "moving_rms",
+          "integral",
+          "slope",
+        ].includes(node.name)
+      ) {
+        const signal = node.args[0];
+        const window = node.args[1];
+        if (
+          signal?.kind !== "ref" ||
+          window?.kind !== "number" ||
+          !(window.value > 0)
+        ) {
+          return null;
+        }
+        const points = windowPoints(
+          refs,
+          signal.name,
+          t - window.value,
+          t,
+        );
+        return windowValue(node.name, points);
+      }
       const values = node.args.map((arg) => evaluate(arg, t, refs));
       if (values.some((value) => value === null)) return null;
       const nums = values as number[];
@@ -357,6 +458,14 @@ function invalidCall(node: Node): string | null {
     return invalidCall(node.left) ?? invalidCall(node.right);
   }
   if (node.kind === "call") {
+    const windowNames = [
+      "moving_avg",
+      "moving_min",
+      "moving_max",
+      "moving_rms",
+      "integral",
+      "slope",
+    ];
     const one = [
       "abs",
       "sqrt",
@@ -369,7 +478,18 @@ function invalidCall(node: Node): string | null {
       "exp",
     ];
     const two = ["pow", "mod", "atan2"];
-    if (one.includes(node.name)) {
+    if (windowNames.includes(node.name)) {
+      if (node.args.length !== 2) {
+        return `${node.name}() takes a [signal] and a window in seconds`;
+      }
+      if (node.args[0].kind !== "ref") {
+        return `${node.name}() needs a direct [signal] reference`;
+      }
+      const window = node.args[1];
+      if (window.kind !== "number" || !(window.value > 0)) {
+        return `${node.name}() window must be a positive number of seconds`;
+      }
+    } else if (one.includes(node.name)) {
       if (node.args.length !== 1) {
         return `${node.name}() takes one argument`;
       }
