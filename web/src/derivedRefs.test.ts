@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  conditionEvents,
   resolveDerivedSources,
   validateDerivedExpression,
   type DerivedReference,
 } from "./derived";
+import type { SignalSeries } from "./types";
 
 const refs: DerivedReference[] = [
   { key: "0:256:EngineSpeed", name: "EngineSpeed", bus: "CAN1" },
@@ -54,5 +56,53 @@ describe("global derived references", () => {
     expect(
       resolveDerivedSources("[CAN2:WheelInfo:Sig]", sameBus),
     ).toEqual([{ name: "CAN2:WheelInfo:Sig", key: "1:200:Sig" }]);
+  });
+});
+
+describe("stateless math functions", () => {
+  const series: SignalSeries[] = [
+    {
+      key: "0:256:A",
+      name: "A",
+      bus: "CAN1",
+      unit: "",
+      color: 0,
+      read: false,
+      points: [
+        [0, 0],
+        [1, 10],
+        [2, 20],
+      ],
+    },
+  ];
+
+  it("validates names and arity", () => {
+    expect(validateDerivedExpression("round([A])", series)).toBeNull();
+    expect(validateDerivedExpression("clamp([A], 0, 10)", series)).toBeNull();
+    expect(validateDerivedExpression("pow([A], 2)", series)).toBeNull();
+    expect(validateDerivedExpression("clamp([A], 0)", series)).toBe(
+      "clamp() takes three arguments",
+    );
+    expect(validateDerivedExpression("pow([A])", series)).toBe(
+      "pow() takes two arguments",
+    );
+    expect(validateDerivedExpression("nope([A])", series)).toBe(
+      "unknown function nope()",
+    );
+  });
+
+  it("evaluates the shared clamp/round/mod semantics", () => {
+    expect(conditionEvents("clamp([A], 0, 10) > 5", series)).toEqual({
+      times: [1],
+      error: null,
+    });
+    expect(conditionEvents("round([A] / 10) == 1", series)).toEqual({
+      times: [1],
+      error: null,
+    });
+    expect(conditionEvents("mod([A], 6) == 4", series)).toEqual({
+      times: [1],
+      error: null,
+    });
   });
 });

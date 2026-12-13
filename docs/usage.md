@@ -206,6 +206,13 @@ roxy-can -h                               完整帮助
 - **过滤**：页眉 FilterBar 按 Signal / Label / Bus / Frame / PDU / Unit 过滤当前曲线 lane 和 Read 读数；只影响显示，不取消订阅。条件随工程保存，命名 filter 复用 Signal 族。
 - 曲线 A/B 游标位置与 Read 集合保存在 Web workspace 里，随工程保存恢复。
 
+## 派生信号（Computed）
+
+- 信号选择器里的 **New derived signal…** 新建一条虚拟通道；表达式用 `[Bus:Frame:Signal]`（帧名或 id）引用数据库信号，用 `[derived:Name]` 引用另一条派生通道。选择器会把完整路径插进表达式，避免重名歧义。
+- 支持 `+ - * /`、比较运算，以及 `abs` / `sqrt` / `min` / `max` / `clamp` / `round` / `floor` / `ceil` / `sign` / `pow` / `log` / `log10` / `exp` / `mod` / `atan2`。缺失样本、除零、负数开方、非有限结果都会丢点，不会填 0。
+- 每条派生信号有名称、单位、Bands，随工程保存；结果以 `derived:<id>` 参与 Graphic / Values / State，也能作触发器条件或 Panel 的 Source。脚本 `emit_value("名", 表达式)` 发布的是同一条通道。
+- 当前数学是**逐点、无状态**的；滑动滤波、积分/微分、窗口统计和离线批量重算尚未做，需要这些时仍应扩展现有派生信号，而不是新增第二套“数学通道”。
+
 ## Panel（操作页）
 
 - 顶栏的 **Standard / 页名** 就是模式与页面切换：Standard 一项，后面每个 Panel 页各一项（一页是 `Standard | Overview`，两页就是 `Standard | Overview | Page 2`，共三个标签）。点击页名进入 Panel 并切到该页；键盘 ←/→ 切换（Home/End 到首尾）。页签放不下时出现左右箭头，自动跟随当前页滚动。画布上方不再另放页签。顶栏页名后的 **+** 新建一页并直接进入编辑。右键顶栏的 Panel 页名，或聚焦页名后按 **Shift+F10**，打开页面菜单（Rename page / Duplicate page / Move To / Import page… / Export page / Delete page；至少保留一页），菜单内 ↑/↓/Home/End 移动焦点；**Move To** 里按“第几个”把页重排；重命名在页签里就地输入。**含控件的页删除要再点一次确认**（空页直接删），避免误删后撤销不回来。每页有自己的画幅尺寸和控件，切换页面会清空选区、撤销历史和剪贴板，但保留 Edit 模式。

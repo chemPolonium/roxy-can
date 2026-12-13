@@ -253,6 +253,14 @@ function valueAt(points: [number, number][], t: number): number | null {
   return t1 > t0 ? v0 + ((v1 - v0) * (t - t0)) / (t1 - t0) : v0;
 }
 
+function roundHalfAway(value: number): number {
+  return value >= 0 ? Math.floor(value + 0.5) : Math.ceil(value - 0.5);
+}
+
+function sign(value: number): number {
+  return value > 0 ? 1 : value < 0 ? -1 : 0;
+}
+
 function evaluate(
   node: Node,
   t: number,
@@ -306,6 +314,32 @@ function evaluate(
           return Math.abs(nums[0]);
         case "sqrt":
           return nums[0] >= 0 ? Math.sqrt(nums[0]) : null;
+        case "round":
+          return roundHalfAway(nums[0]);
+        case "floor":
+          return Math.floor(nums[0]);
+        case "ceil":
+          return Math.ceil(nums[0]);
+        case "sign":
+          return sign(nums[0]);
+        case "clamp":
+          return Math.min(Math.max(nums[0], nums[1]), nums[2]);
+        case "pow": {
+          const value = Math.pow(nums[0], nums[1]);
+          return Number.isFinite(value) ? value : null;
+        }
+        case "log":
+          return nums[0] > 0 ? Math.log(nums[0]) : null;
+        case "log10":
+          return nums[0] > 0 ? Math.log10(nums[0]) : null;
+        case "exp": {
+          const value = Math.exp(nums[0]);
+          return Number.isFinite(value) ? value : null;
+        }
+        case "mod":
+          return nums[1] === 0 ? null : nums[0] % nums[1];
+        case "atan2":
+          return Math.atan2(nums[0], nums[1]);
         case "min":
           return Math.min(...nums);
         case "max":
@@ -323,13 +357,37 @@ function invalidCall(node: Node): string | null {
     return invalidCall(node.left) ?? invalidCall(node.right);
   }
   if (node.kind === "call") {
-    if (!["abs", "sqrt", "min", "max"].includes(node.name)) {
+    const one = [
+      "abs",
+      "sqrt",
+      "round",
+      "floor",
+      "ceil",
+      "sign",
+      "log",
+      "log10",
+      "exp",
+    ];
+    const two = ["pow", "mod", "atan2"];
+    if (one.includes(node.name)) {
+      if (node.args.length !== 1) {
+        return `${node.name}() takes one argument`;
+      }
+    } else if (two.includes(node.name)) {
+      if (node.args.length !== 2) {
+        return `${node.name}() takes two arguments`;
+      }
+    } else if (node.name === "clamp") {
+      if (node.args.length !== 3) {
+        return "clamp() takes three arguments";
+      }
+    } else if (node.name === "min" || node.name === "max") {
+      if (node.args.length === 0) {
+        return `${node.name}() takes arguments`;
+      }
+    } else {
       return `unknown function ${node.name}()`;
     }
-    if (node.name !== "min" && node.name !== "max" && node.args.length !== 1) {
-      return `${node.name}() takes one argument`;
-    }
-    if (node.args.length === 0) return `${node.name}() takes arguments`;
     for (const arg of node.args) {
       const error = invalidCall(arg);
       if (error) return error;

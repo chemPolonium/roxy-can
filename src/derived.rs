@@ -298,14 +298,28 @@ impl Parser {
 fn check_calls(expr: &Expr) -> Result<(), String> {
     match expr {
         Expr::Call(name, args) => {
-            if !matches!(name.as_str(), "abs" | "sqrt" | "min" | "max") {
-                return Err(format!("unknown function {name}()"));
-            }
-            if name != "min" && name != "max" && args.len() != 1 {
-                return Err(format!("{name}() takes one argument"));
-            }
-            if args.is_empty() {
-                return Err(format!("{name}() takes arguments"));
+            match name.as_str() {
+                "abs" | "sqrt" | "round" | "floor" | "ceil" | "sign" | "log" | "log10" | "exp" => {
+                    if args.len() != 1 {
+                        return Err(format!("{name}() takes one argument"));
+                    }
+                }
+                "pow" | "mod" | "atan2" => {
+                    if args.len() != 2 {
+                        return Err(format!("{name}() takes two arguments"));
+                    }
+                }
+                "clamp" => {
+                    if args.len() != 3 {
+                        return Err("clamp() takes three arguments".to_string());
+                    }
+                }
+                "min" | "max" => {
+                    if args.is_empty() {
+                        return Err(format!("{name}() takes arguments"));
+                    }
+                }
+                _ => return Err(format!("unknown function {name}()")),
             }
             for arg in args {
                 check_calls(arg)?;
@@ -363,6 +377,26 @@ pub fn parse(source: &str) -> Result<Expr, String> {
     Ok(expr)
 }
 
+/// Rounds half away from zero, matching the browser evaluator. `f64::round`
+/// and JavaScript's `Math.round` disagree for negative halves.
+fn round_half_away(value: f64) -> f64 {
+    if value >= 0.0 {
+        (value + 0.5).floor()
+    } else {
+        (value - 0.5).ceil()
+    }
+}
+
+fn sign(value: f64) -> f64 {
+    if value > 0.0 {
+        1.0
+    } else if value < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
 /// Evaluates against the values the caller resolves for each reference
 /// text. `None` from the closure or a failed operation (division by zero,
 /// `sqrt` of a negative, a non-finite result) drops the sample.
@@ -379,6 +413,17 @@ pub fn eval(expr: &Expr, value: &mut impl FnMut(&str) -> Option<f64>) -> Option<
             match name.as_str() {
                 "abs" => values[0].abs(),
                 "sqrt" if values[0] >= 0.0 => values[0].sqrt(),
+                "round" => round_half_away(values[0]),
+                "floor" => values[0].floor(),
+                "ceil" => values[0].ceil(),
+                "sign" => sign(values[0]),
+                "clamp" => values[0].max(values[1]).min(values[2]),
+                "pow" => values[0].powf(values[1]),
+                "log" if values[0] > 0.0 => values[0].ln(),
+                "log10" if values[0] > 0.0 => values[0].log10(),
+                "exp" => values[0].exp(),
+                "mod" if values[1] != 0.0 => values[0] % values[1],
+                "atan2" => values[0].atan2(values[1]),
                 "min" => values.iter().copied().fold(f64::INFINITY, f64::min),
                 "max" => values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
                 _ => return None,
@@ -437,6 +482,28 @@ mod tests {
         assert_eq!(run("sqrt([A])", &[("A", -1.0)]), None);
         assert_eq!(run("[A] / [B]", &[("A", 1.0), ("B", 0.0)]), None);
         assert_eq!(run("[A] / [B]", &[("A", 1.0)]), None);
+    }
+
+    #[test]
+    fn stateless_math_functions_match_the_web_grammar() {
+        assert_eq!(run("clamp([A], 0, 10)", &[("A", 42.0)]), Some(10.0));
+        assert_eq!(run("clamp([A], 0, 10)", &[("A", -3.0)]), Some(0.0));
+        assert_eq!(run("round([A])", &[("A", 2.5)]), Some(3.0));
+        assert_eq!(run("round([A])", &[("A", -2.5)]), Some(-3.0));
+        assert_eq!(run("floor([A])", &[("A", -2.5)]), Some(-3.0));
+        assert_eq!(run("ceil([A])", &[("A", -2.5)]), Some(-2.0));
+        assert_eq!(run("sign([A])", &[("A", -4.0)]), Some(-1.0));
+        assert_eq!(run("sign([A])", &[("A", 0.0)]), Some(0.0));
+        assert_eq!(run("pow([A], 3)", &[("A", 2.0)]), Some(8.0));
+        assert_eq!(run("mod([A], 4)", &[("A", 7.0)]), Some(3.0));
+        assert_eq!(run("mod([A], 4)", &[("A", -7.0)]), Some(-3.0));
+        assert_eq!(run("log([A])", &[("A", std::f64::consts::E)]), Some(1.0));
+        assert_eq!(run("log10([A])", &[("A", 100.0)]), Some(2.0));
+        assert_eq!(run("exp([A])", &[("A", 0.0)]), Some(1.0));
+        assert_eq!(run("log([A])", &[("A", 0.0)]), None);
+        assert_eq!(run("mod([A], [B])", &[("A", 1.0), ("B", 0.0)]), None);
+        assert!(parse("clamp([A], 0)").is_err());
+        assert!(parse("pow([A])").is_err());
     }
 
     #[test]
