@@ -5447,6 +5447,9 @@ export function App() {
             setSysvarsOpen(false);
             setDerivedRule(definition);
           }}
+          onRecomputeDerived={() => {
+            void run({ type: "recompute_derived" });
+          }}
           initialTab={variablesTab}
           onClose={() => setSysvarsOpen(false)}
         />

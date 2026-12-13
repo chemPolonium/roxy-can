@@ -4,6 +4,15 @@ mod tests {
     use crate::test_assets::TestBusLoad;
 
     #[test]
+    fn recompute_derived_command_deserializes() {
+        let cmd: WebCommand = serde_json::from_value(serde_json::json!({
+            "type": "recompute_derived",
+        }))
+        .expect("recompute command");
+        assert!(matches!(cmd, WebCommand::RecomputeDerived));
+    }
+
+    #[test]
     fn shutdown_command_stops_the_web_core_and_signals_the_server() {
         let cmd: WebCommand = serde_json::from_value(serde_json::json!({
             "type": "shutdown",

@@ -563,6 +563,45 @@ impl BusCore {
     /// with the newest sample at or before each instant (sample-and-hold),
     /// exactly how the observers read a signal.
     pub(super) fn evaluate_derived(&mut self) {
+        let chunk_us = if self.measuring && !self.trace_paused {
+            // A Fast tick can hand the core tens of thousands of frames.
+            // A chunk must be at least that large or the derived lane
+            // falls permanently behind the sources it follows.
+            self.applied_stride_us
+                .max(1)
+                .saturating_mul(65_536)
+                .max(1_000_000)
+        } else {
+            // A stopped/paused run has no later step to continue the sweep;
+            // adding a derived lane is a user action, so finish it in this
+            // command instead of leaving a partial curve.
+            u64::MAX
+        };
+        self.evaluate_derived_with_chunk(chunk_us);
+    }
+
+    /// Rebuilds every derived curve from the source history currently held,
+    /// resetting cumulative integrators and low-pass state first. This is the
+    /// batch path behind the editor's Recompute action.
+    pub(super) fn recompute_derived(&mut self) {
+        let keys: Vec<SigKey> = self
+            .derived
+            .iter()
+            .map(|runtime| runtime.key.clone())
+            .collect();
+        for key in keys {
+            if let Some(sub) = self.subs.get_mut(&key) {
+                sub.reset_measurement();
+            }
+        }
+        for runtime in &mut self.derived {
+            runtime.last_t_us = None;
+            runtime.state = crate::derived::DerivedState::default();
+        }
+        self.evaluate_derived_with_chunk(u64::MAX);
+    }
+
+    fn evaluate_derived_with_chunk(&mut self, chunk_us: u64) {
         if self.derived.is_empty() {
             return;
         }
@@ -623,20 +662,6 @@ impl BusCore {
             if since > newest {
                 continue;
             }
-            let chunk_us = if self.measuring && !self.trace_paused {
-                // A Fast tick can hand the core tens of thousands of frames.
-                // A chunk must be at least that large or the derived lane
-                // falls permanently behind the sources it follows.
-                self.applied_stride_us
-                    .max(1)
-                    .saturating_mul(65_536)
-                    .max(1_000_000)
-            } else {
-                // A stopped/paused run has no later step to continue the
-                // sweep; adding a derived lane is a user action, so finish it
-                // in this command instead of leaving a partial curve.
-                u64::MAX
-            };
             let until = newest.min(since.saturating_add(chunk_us));
             let mut times: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
             for source in &sources {

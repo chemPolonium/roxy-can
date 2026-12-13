@@ -34,6 +34,7 @@ interface Props {
   onAddDerived: (definition: DerivedDef) => void;
   onRemoveDerived: (id: string) => void;
   onRuleDerived?: (definition: DerivedDef) => void;
+  onRecomputeDerived?: () => void;
   initialTab?: "values" | "computed" | "bands";
   theme: Theme;
   onClose: () => void;
@@ -185,6 +186,7 @@ export function VariablesModal({
   onAddDerived,
   onRemoveDerived,
   onRuleDerived,
+  onRecomputeDerived,
   initialTab = "values",
   theme,
   onClose,
@@ -252,6 +254,7 @@ export function VariablesModal({
             onSave={onAddDerived}
             onRemove={onRemoveDerived}
             onRule={onRuleDerived}
+            onRecompute={onRecomputeDerived}
           />
         ) : (
           <>

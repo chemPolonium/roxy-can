@@ -948,6 +948,15 @@ impl BusCore {
                 self.set_derived(defs);
                 self.evaluate_derived();
             }
+            BusCommand::RecomputeDerived => {
+                let count = self.derived.len();
+                self.recompute_derived();
+                *status = if count == 1 {
+                    "1 computed channel recomputed".to_string()
+                } else {
+                    format!("{count} computed channels recomputed")
+                };
+            }
             BusCommand::LogStatus { kind, text } => self.write_push(kind, text),
             BusCommand::Unsubscribe { key } => {
                 self.subs.remove(&key);
@@ -1272,7 +1281,6 @@ impl BusCore {
                 self.sub_index.clear();
                 for runtime in &mut self.derived {
                     runtime.last_t_us = None;
-                    runtime.state = crate::derived::DerivedState::default();
                     runtime.state = crate::derived::DerivedState::default();
                 }
             }

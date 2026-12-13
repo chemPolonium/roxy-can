@@ -1771,6 +1771,15 @@ fn app_loop(
                         format!("{count} derived channels")
                     };
                 }
+                WebCommand::RecomputeDerived => {
+                    let count = app.derived_defs.len();
+                    app.recompute_derived();
+                    app.status = if count == 1 {
+                        "1 computed channel recomputed".to_string()
+                    } else {
+                        format!("{count} computed channels recomputed")
+                    };
+                }
                 WebCommand::SimulateBusNodes { ch } => {
                     let nodes = app
                         .snap

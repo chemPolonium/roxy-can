@@ -14,12 +14,14 @@ export function DerivedPanel({
   onSave,
   onRemove,
   onRule,
+  onRecompute,
 }: {
   defs: DerivedDef[];
   references: DerivedReference[];
   onSave: (definition: DerivedDef) => void;
   onRemove: (id: string) => void;
   onRule?: (definition: DerivedDef) => void;
+  onRecompute?: () => void;
 }) {
   const [name, setName] = useState("");
   const [unit, setUnit] = useState("");
@@ -292,6 +294,15 @@ export function DerivedPanel({
             bands travel with the project.
           </span>
           <span class="spacer" />
+          {defs.length > 0 && onRecompute && (
+            <button
+              type="button"
+              title="Rebuild all computed channels from the source history currently loaded"
+              onClick={onRecompute}
+            >
+              Recompute
+            </button>
+          )}
           {editing && (
             <button type="button" onClick={resetForm}>
               Cancel

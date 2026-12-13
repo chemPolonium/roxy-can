@@ -422,6 +422,8 @@ pub enum BusCommand {
     /// Replace the derived-channel definitions. The core owns their sampled
     /// subscriptions from here on; unchanged definitions keep their history.
     SetDerived(Vec<crate::derived::DerivedDef>),
+    /// Rebuild all derived curves from the source history currently held.
+    RecomputeDerived,
     /// Open `path` and replay it: generators stand down for the ids the
     /// log carries, a fresh replay source replaces the old input at
     /// `speed`, and run-scored state resets. `speed` is the frontend's

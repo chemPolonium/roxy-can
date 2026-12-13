@@ -1841,6 +1841,8 @@ enum WebCommand {
     SetDerived {
         defs: Vec<crate::derived::DerivedDef>,
     },
+    /// Rebuild every derived curve from the source history currently held.
+    RecomputeDerived,
 }
 
 async fn signal_range_handler(

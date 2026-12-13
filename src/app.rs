@@ -784,6 +784,11 @@ impl App {
         self.send(crate::bus::BusCommand::SetDerived(defs));
     }
 
+    /// Rebuilds all computed channels from the source history currently held.
+    pub fn recompute_derived(&mut self) {
+        self.send(crate::bus::BusCommand::RecomputeDerived);
+    }
+
     /// Replaces the session chart keep set. The web shell calls this from the
     /// selection store immediately before an observer removes a row.
     pub(crate) fn set_session_chart_keep(

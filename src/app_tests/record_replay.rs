@@ -2276,6 +2276,52 @@ fn derived_stateful_functions_continue_across_updates() {
 }
 
 #[test]
+fn recompute_derived_rebuilds_from_source_history() {
+    let mut app = App::headless();
+    let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
+    app.subscribe_signal(a.clone());
+    for (t, value) in [(0, 0.0), (500_000, 10.0), (1_000_000, 20.0)] {
+        app.subs.get_mut(&a).unwrap().push_sample(t, value, 1);
+    }
+    app.set_derived_defs(vec![
+        crate::derived::DerivedDef {
+            id: "integral".into(),
+            name: "Integral".into(),
+            expression: "integral([A])".into(),
+            ..Default::default()
+        },
+        crate::derived::DerivedDef {
+            id: "lowpass".into(),
+            name: "Lowpass".into(),
+            expression: "lowpass([A], 0.5)".into(),
+            ..Default::default()
+        },
+    ]);
+    fn last(app: &App, id: &str, name: &str) -> Option<f64> {
+        app.subs
+            .get(&SigKey::derived(id, name))
+            .and_then(|sub| sub.history.iter().last())
+            .map(|(_, value)| *value)
+    }
+    assert_eq!(last(&app, "integral", "Integral"), Some(10.0));
+    assert_eq!(last(&app, "lowpass", "Lowpass"), Some(12.5));
+
+    app.subs
+        .get_mut(&a)
+        .unwrap()
+        .push_sample(1_500_000, 30.0, 1);
+    app.recompute_derived();
+    assert_eq!(last(&app, "integral", "Integral"), Some(22.5));
+    assert_eq!(last(&app, "lowpass", "Lowpass"), Some(21.25));
+    let points = app
+        .subs
+        .get(&SigKey::derived("integral", "Integral"))
+        .map(|sub| sub.history.iter().count())
+        .unwrap_or(0);
+    assert_eq!(points, 4, "the batch path replaces the old curve");
+}
+
+#[test]
 fn a_derived_channel_can_use_an_earlier_derived_channel() {
     let mut app = App::headless();
     let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");

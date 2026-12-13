@@ -1270,7 +1270,8 @@ export type Command =
   | { type: "load_reference"; path: string }
   | { type: "clear_reference" }
   | { type: "shutdown" }
-  | { type: "set_derived"; defs: DerivedDef[] };
+  | { type: "set_derived"; defs: DerivedDef[] }
+  | { type: "recompute_derived" };
 
 export interface DebugValue {
   name: string;

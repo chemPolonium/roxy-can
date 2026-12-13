@@ -212,7 +212,8 @@ roxy-can -h                               完整帮助
 - 支持 `+ - * /`、比较运算，以及 `abs` / `sqrt` / `min` / `max` / `clamp` / `round` / `floor` / `ceil` / `sign` / `pow` / `log` / `log10` / `exp` / `mod` / `atan2`。缺失样本、除零、负数开方、非有限结果都会丢点，不会填 0。
 - 窗口函数 `moving_avg` / `moving_min` / `moving_max` / `moving_rms` / `integral` / `slope` 的第二个参数是**秒**，例如 `moving_avg([CAN1:EngineStatus:EngineSpeed], 0.5)`。它们只接受一个直接的 `[signal]` 引用，按该信号在窗口内的采样计算：平均/最小/最大/RMS、梯形积分、最小二乘斜率。`integral([signal])` 不带窗口时是从第一个样本开始的累计积分；`lowpass([signal], τ)` 是一阶低通，τ 为秒。
 - 每条派生信号有名称、单位、Bands，随工程保存；结果以 `derived:<id>` 参与 Graphic / Values / State，也能作触发器条件或 Panel 的 Source。脚本 `emit_value("名", 表达式)` 发布的是同一条通道。
-- 一条派生信号最多使用一个 `integral([signal])` 或 `lowpass()`；需要串联时再建一条派生信号。窗口越大、源采样越密，回填越慢，先只订阅需要观察的派生通道。离线批量重算尚未做；需要时仍应扩展现有派生信号，而不是新增第二套“数学通道”。
+- 一条派生信号最多使用一个 `integral([signal])` 或 `lowpass()`；需要串联时再建一条派生信号。窗口越大、源采样越密，回填越慢，先只订阅需要观察的派生通道。
+- **Recompute** 按当前已加载的源历史重建全部派生通道，累计积分/低通从头重算并替换旧曲线；它不会主动扫描一份尚未回放的录制文件。需要从文件离线计算时，仍需先把记录回放到 Fast 或等源历史加载完。
 
 ## Panel（操作页）
 
