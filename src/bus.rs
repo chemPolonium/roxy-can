@@ -2138,6 +2138,8 @@ pub(crate) struct DerivedRuntime {
     /// Newest source timestamp already sampled; `None` means backfill from
     /// whatever history the sources still hold.
     last_t_us: Option<u64>,
+    /// Accumulator for the one stateful function the expression may use.
+    state: crate::derived::DerivedState,
 }
 
 /// The label a `[Bus:signal]` reference matches. The bus index comes from the

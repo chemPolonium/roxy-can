@@ -261,6 +261,60 @@ function sign(value: number): number {
   return value > 0 ? 1 : value < 0 ? -1 : 0;
 }
 
+interface DerivedState {
+  lastT: number | null;
+  lastValue: number;
+  accum: number;
+  lowpass: number;
+}
+
+function emptyState(): DerivedState {
+  return { lastT: null, lastValue: 0, accum: 0, lowpass: 0 };
+}
+
+function refValue(
+  refs: Map<string, SignalSeries>,
+  name: string,
+  t: number,
+): number | null {
+  const signal = refs.get(name);
+  return signal ? valueAt(signal.points, t) : null;
+}
+
+function integralStep(state: DerivedState, t: number, value: number): number {
+  if (state.lastT === null || t < state.lastT) {
+    state.lastT = t;
+    state.lastValue = value;
+    state.accum = 0;
+    return 0;
+  }
+  if (t === state.lastT) return state.accum;
+  const dt = t - state.lastT;
+  state.accum += ((state.lastValue + value) / 2) * dt;
+  state.lastT = t;
+  state.lastValue = value;
+  return state.accum;
+}
+
+function lowpassStep(
+  state: DerivedState,
+  t: number,
+  value: number,
+  tau: number,
+): number {
+  if (state.lastT === null || t < state.lastT) {
+    state.lastT = t;
+    state.lowpass = value;
+    return value;
+  }
+  if (t === state.lastT) return state.lowpass;
+  const dt = t - state.lastT;
+  const alpha = dt / (tau + dt);
+  state.lowpass += alpha * (value - state.lowpass);
+  state.lastT = t;
+  return state.lowpass;
+}
+
 function windowPoints(
   refs: Map<string, SignalSeries>,
   name: string,
@@ -339,6 +393,7 @@ function evaluate(
   node: Node,
   t: number,
   refs: Map<string, SignalSeries>,
+  state: DerivedState,
 ): number | null {
   switch (node.kind) {
     case "number":
@@ -348,12 +403,12 @@ function evaluate(
       return signal ? valueAt(signal.points, t) : null;
     }
     case "unary": {
-      const value = evaluate(node.value, t, refs);
+      const value = evaluate(node.value, t, refs, state);
       return value === null ? null : -value;
     }
     case "binary": {
-      const left = evaluate(node.left, t, refs);
-      const right = evaluate(node.right, t, refs);
+      const left = evaluate(node.left, t, refs, state);
+      const right = evaluate(node.right, t, refs, state);
       if (left === null || right === null) return null;
       switch (node.op) {
         case "+":
@@ -380,6 +435,21 @@ function evaluate(
       return null;
     }
     case "call": {
+      if (node.name === "integral" && node.args.length === 1) {
+        const ref = node.args[0];
+        if (ref.kind !== "ref") return null;
+        const value = refValue(refs, ref.name, t);
+        return value === null ? null : integralStep(state, t, value);
+      }
+      if (node.name === "lowpass" && node.args.length === 2) {
+        const ref = node.args[0];
+        const tau = node.args[1];
+        if (ref.kind !== "ref" || tau.kind !== "number" || !(tau.value > 0)) {
+          return null;
+        }
+        const value = refValue(refs, ref.name, t);
+        return value === null ? null : lowpassStep(state, t, value, tau.value);
+      }
       if (
         [
           "moving_avg",
@@ -407,7 +477,7 @@ function evaluate(
         );
         return windowValue(node.name, points);
       }
-      const values = node.args.map((arg) => evaluate(arg, t, refs));
+      const values = node.args.map((arg) => evaluate(arg, t, refs, state));
       if (values.some((value) => value === null)) return null;
       const nums = values as number[];
       switch (node.name) {
@@ -458,55 +528,80 @@ function invalidCall(node: Node): string | null {
     return invalidCall(node.left) ?? invalidCall(node.right);
   }
   if (node.kind === "call") {
-    const windowNames = [
-      "moving_avg",
-      "moving_min",
-      "moving_max",
-      "moving_rms",
-      "integral",
-      "slope",
-    ];
-    const one = [
-      "abs",
-      "sqrt",
-      "round",
-      "floor",
-      "ceil",
-      "sign",
-      "log",
-      "log10",
-      "exp",
-    ];
-    const two = ["pow", "mod", "atan2"];
-    if (windowNames.includes(node.name)) {
-      if (node.args.length !== 2) {
-        return `${node.name}() takes a [signal] and a window in seconds`;
+    if (node.name === "integral") {
+      if (node.args.length !== 1 && node.args.length !== 2) {
+        return "integral() takes [signal] or [signal] and a window in seconds";
       }
       if (node.args[0].kind !== "ref") {
-        return `${node.name}() needs a direct [signal] reference`;
+        return "integral() needs a direct [signal] reference";
       }
-      const window = node.args[1];
-      if (window.kind !== "number" || !(window.value > 0)) {
-        return `${node.name}() window must be a positive number of seconds`;
+      if (node.args.length === 2) {
+        const window = node.args[1];
+        if (window.kind !== "number" || !(window.value > 0)) {
+          return "integral() window must be a positive number of seconds";
+        }
       }
-    } else if (one.includes(node.name)) {
-      if (node.args.length !== 1) {
-        return `${node.name}() takes one argument`;
-      }
-    } else if (two.includes(node.name)) {
+    } else if (node.name === "lowpass") {
       if (node.args.length !== 2) {
-        return `${node.name}() takes two arguments`;
+        return "lowpass() takes a [signal] and a time constant in seconds";
       }
-    } else if (node.name === "clamp") {
-      if (node.args.length !== 3) {
-        return "clamp() takes three arguments";
+      if (node.args[0].kind !== "ref") {
+        return "lowpass() needs a direct [signal] reference";
       }
-    } else if (node.name === "min" || node.name === "max") {
-      if (node.args.length === 0) {
-        return `${node.name}() takes arguments`;
+      const tau = node.args[1];
+      if (tau.kind !== "number" || !(tau.value > 0)) {
+        return "lowpass() time constant must be a positive number of seconds";
       }
     } else {
-      return `unknown function ${node.name}()`;
+      const windowNames = [
+        "moving_avg",
+        "moving_min",
+        "moving_max",
+        "moving_rms",
+        "slope",
+      ];
+      const one = [
+        "abs",
+        "sqrt",
+        "round",
+        "floor",
+        "ceil",
+        "sign",
+        "log",
+        "log10",
+        "exp",
+      ];
+      const two = ["pow", "mod", "atan2"];
+      if (windowNames.includes(node.name)) {
+        if (node.args.length !== 2) {
+          return `${node.name}() takes a [signal] and a window in seconds`;
+        }
+        if (node.args[0].kind !== "ref") {
+          return `${node.name}() needs a direct [signal] reference`;
+        }
+        const window = node.args[1];
+        if (window.kind !== "number" || !(window.value > 0)) {
+          return `${node.name}() window must be a positive number of seconds`;
+        }
+      } else if (one.includes(node.name)) {
+        if (node.args.length !== 1) {
+          return `${node.name}() takes one argument`;
+        }
+      } else if (two.includes(node.name)) {
+        if (node.args.length !== 2) {
+          return `${node.name}() takes two arguments`;
+        }
+      } else if (node.name === "clamp") {
+        if (node.args.length !== 3) {
+          return "clamp() takes three arguments";
+        }
+      } else if (node.name === "min" || node.name === "max") {
+        if (node.args.length === 0) {
+          return `${node.name}() takes arguments`;
+        }
+      } else {
+        return `unknown function ${node.name}()`;
+      }
     }
     for (const arg of node.args) {
       const error = invalidCall(arg);
@@ -514,6 +609,22 @@ function invalidCall(node: Node): string | null {
     }
   }
   return null;
+}
+
+function statefulCount(node: Node): number {
+  if (node.kind === "unary") return statefulCount(node.value);
+  if (node.kind === "binary") {
+    return statefulCount(node.left) + statefulCount(node.right);
+  }
+  if (node.kind === "call") {
+    const own =
+      node.name === "lowpass" ||
+      (node.name === "integral" && node.args.length === 1)
+        ? 1
+        : 0;
+    return own + node.args.reduce((sum, arg) => sum + statefulCount(arg), 0);
+  }
+  return 0;
 }
 
 export function validateDerivedExpression(
@@ -524,6 +635,9 @@ export function validateDerivedExpression(
     const ast = new Parser(tokenize(expression)).parse();
     const callError = invalidCall(ast);
     if (callError) return callError;
+    if (statefulCount(ast) > 1) {
+      return "use at most one integral()/lowpass() per derived signal; chain derived signals instead";
+    }
     const names = new Set<string>();
     collectRefs(ast, names);
     if (names.size === 0) return "reference at least one [signal]";
@@ -574,9 +688,10 @@ export function conditionEvents(
     if (resolved.error) return { times: [], error: resolved.error };
     const base = [...resolved.refs.values()][0];
     const times: number[] = [];
+    const state = emptyState();
     let previous = false;
     for (const [t] of base.points) {
-      const value = evaluate(ast, t, resolved.refs);
+      const value = evaluate(ast, t, resolved.refs, state);
       const truth = value !== null && value > 0;
       if (truth && !previous) times.push(t);
       previous = truth;

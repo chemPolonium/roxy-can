@@ -453,10 +453,22 @@ impl BusCore {
     /// name changed starts a fresh curve; an unchanged one keeps sampling
     /// from where it was, so editing only its State bands costs no history.
     pub(super) fn set_derived(&mut self, defs: Vec<crate::derived::DerivedDef>) {
-        let mut previous: HashMap<String, (Option<u64>, crate::derived::DerivedDef)> = self
+        let mut previous: HashMap<
+            String,
+            (
+                Option<u64>,
+                crate::derived::DerivedState,
+                crate::derived::DerivedDef,
+            ),
+        > = self
             .derived
             .drain(..)
-            .map(|runtime| (runtime.def.id.clone(), (runtime.last_t_us, runtime.def)))
+            .map(|runtime| {
+                (
+                    runtime.def.id.clone(),
+                    (runtime.last_t_us, runtime.state, runtime.def),
+                )
+            })
             .collect();
         let new_keys: std::collections::HashSet<SigKey> = defs
             .iter()
@@ -464,7 +476,7 @@ impl BusCore {
             .collect();
         let stale: Vec<SigKey> = previous
             .values()
-            .map(|(_, def)| SigKey::derived(&def.id, &def.name))
+            .map(|(_, _, def)| SigKey::derived(&def.id, &def.name))
             .filter(|key| !new_keys.contains(key))
             .collect();
         for key in stale {
@@ -504,11 +516,13 @@ impl BusCore {
                 .collect();
             self.subscribe_signal(key.clone());
             let reused = previous.remove(&def.id);
-            let (last, reset) = match &reused {
-                Some((last, old)) if old.expression == def.expression && old.name == def.name => {
-                    (*last, false)
+            let (last, state, reset) = match reused {
+                Some((last, state, old))
+                    if old.expression == def.expression && old.name == def.name =>
+                {
+                    (last, state, false)
                 }
-                _ => (None, true),
+                _ => (None, crate::derived::DerivedState::default(), true),
             };
             if let Some(sub) = self.subs.get_mut(&key) {
                 sub.unit = def.unit.clone();
@@ -537,6 +551,7 @@ impl BusCore {
                 pinned,
                 error,
                 last_t_us: last,
+                state,
             });
         }
         self.derived = runtimes;
@@ -637,15 +652,19 @@ impl BusCore {
                 continue;
             }
             let produced = {
-                let expr = self.derived[index].expr.as_ref().expect("checked above");
+                let expr = self.derived[index].expr.clone();
+                let Some(expr) = expr.as_ref() else {
+                    continue;
+                };
                 let lookup = DerivedLookup {
                     subs: &self.subs,
                     refs: &refs,
                     sources: &sources,
                 };
+                let state = &mut self.derived[index].state;
                 let mut produced = Vec::with_capacity(times.len());
                 for &t in &times {
-                    if let Some(value) = crate::derived::eval(expr, t, &lookup) {
+                    if let Some(value) = crate::derived::eval_with_state(expr, t, &lookup, state) {
                         produced.push((t, value));
                     }
                 }

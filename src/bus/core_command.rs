@@ -1272,6 +1272,8 @@ impl BusCore {
                 self.sub_index.clear();
                 for runtime in &mut self.derived {
                     runtime.last_t_us = None;
+                    runtime.state = crate::derived::DerivedState::default();
+                    runtime.state = crate::derived::DerivedState::default();
                 }
             }
             BusCommand::ClearSpec => self.spec.clear(),

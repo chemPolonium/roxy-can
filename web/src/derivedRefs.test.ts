@@ -159,3 +159,46 @@ describe("window math functions", () => {
     });
   });
 });
+
+describe("stateful math functions", () => {
+  const series: SignalSeries[] = [
+    {
+      key: "0:256:A",
+      name: "A",
+      bus: "CAN1",
+      unit: "",
+      color: 0,
+      read: false,
+      points: [
+        [0, 0],
+        [0.5, 10],
+        [1, 20],
+      ],
+    },
+  ];
+
+  it("validates stateful calls and their single-use rule", () => {
+    expect(validateDerivedExpression("integral([A])", series)).toBeNull();
+    expect(validateDerivedExpression("lowpass([A], 0.5)", series)).toBeNull();
+    expect(validateDerivedExpression("integral([A]) + lowpass([A], 0.5)", series)).toBe(
+      "use at most one integral()/lowpass() per derived signal; chain derived signals instead",
+    );
+    expect(validateDerivedExpression("lowpass([A])", series)).toBe(
+      "lowpass() takes a [signal] and a time constant in seconds",
+    );
+    expect(validateDerivedExpression("lowpass([A], 0)", series)).toBe(
+      "lowpass() time constant must be a positive number of seconds",
+    );
+  });
+
+  it("accumulates integral and filters lowpass in time order", () => {
+    expect(conditionEvents("integral([A]) > 5", series)).toEqual({
+      times: [1],
+      error: null,
+    });
+    expect(conditionEvents("lowpass([A], 0.5) > 10", series)).toEqual({
+      times: [1],
+      error: null,
+    });
+  });
+});

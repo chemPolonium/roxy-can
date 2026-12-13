@@ -133,6 +133,7 @@ impl BusCore {
         // than skip every point older than the last run's tail.
         for runtime in &mut self.derived {
             runtime.last_t_us = None;
+            runtime.state = crate::derived::DerivedState::default();
         }
         // The fresh run has no aggregates yet; rebuild the host inputs on the
         // first step instead of carrying the previous run's decoded values.

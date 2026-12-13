@@ -85,6 +85,16 @@ pub trait DerivedValueSource {
     fn samples(&self, name: &str, from_us: u64, to_us: u64) -> Vec<(u64, f64)>;
 }
 
+/// The one stateful function a definition may use. `last_t_us` is the last
+/// output instant; a backwards timestamp resets rather than integrating twice.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DerivedState {
+    last_t_us: Option<u64>,
+    last_value: f64,
+    accum: f64,
+    lowpass: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Num(f64),
@@ -307,8 +317,7 @@ fn check_calls(expr: &Expr) -> Result<(), String> {
     match expr {
         Expr::Call(name, args) => {
             match name.as_str() {
-                "moving_avg" | "moving_min" | "moving_max" | "moving_rms" | "integral"
-                | "slope" => {
+                "moving_avg" | "moving_min" | "moving_max" | "moving_rms" | "slope" => {
                     if args.len() != 2 {
                         return Err(format!("{name}() takes a [signal] and a window in seconds"));
                     }
@@ -321,6 +330,52 @@ fn check_calls(expr: &Expr) -> Result<(), String> {
                             return Err(format!(
                                 "{name}() window must be a positive number of seconds"
                             ));
+                        }
+                    }
+                }
+                "integral" => match args.len() {
+                    1 => {
+                        if !matches!(args[0], Expr::Ref(_)) {
+                            return Err("integral() needs a direct [signal] reference".to_string());
+                        }
+                    }
+                    2 => {
+                        if !matches!(args[0], Expr::Ref(_)) {
+                            return Err("integral() needs a direct [signal] reference".to_string());
+                        }
+                        match args[1] {
+                            Expr::Num(window) if window > 0.0 && window.is_finite() => {}
+                            _ => {
+                                return Err(
+                                    "integral() window must be a positive number of seconds"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "integral() takes [signal] or [signal] and a window in seconds"
+                                .to_string(),
+                        );
+                    }
+                },
+                "lowpass" => {
+                    if args.len() != 2 {
+                        return Err(
+                            "lowpass() takes a [signal] and a time constant in seconds".to_string()
+                        );
+                    }
+                    if !matches!(args[0], Expr::Ref(_)) {
+                        return Err("lowpass() needs a direct [signal] reference".to_string());
+                    }
+                    match args[1] {
+                        Expr::Num(tau) if tau > 0.0 && tau.is_finite() => {}
+                        _ => {
+                            return Err(
+                                "lowpass() time constant must be a positive number of seconds"
+                                    .to_string(),
+                            );
                         }
                     }
                 }
@@ -387,6 +442,18 @@ pub fn references(expr: &Expr) -> Vec<&str> {
     out
 }
 
+fn count_stateful(expr: &Expr) -> usize {
+    match expr {
+        Expr::Call(name, args) => {
+            let own = usize::from(name == "lowpass" || (name == "integral" && args.len() == 1));
+            own + args.iter().map(count_stateful).sum::<usize>()
+        }
+        Expr::Neg(value) => count_stateful(value),
+        Expr::Binary(_, left, right) => count_stateful(left) + count_stateful(right),
+        Expr::Num(_) | Expr::Ref(_) => 0,
+    }
+}
+
 /// Parses and validates one expression. A definition has to reference at
 /// least one signal; a constant lane would just be a line at a value.
 pub fn parse(source: &str) -> Result<Expr, String> {
@@ -398,6 +465,12 @@ pub fn parse(source: &str) -> Result<Expr, String> {
     check_calls(&expr)?;
     if references(&expr).is_empty() {
         return Err("reference at least one [signal]".to_string());
+    }
+    if count_stateful(&expr) > 1 {
+        return Err(
+            "use at most one integral()/lowpass() per derived signal; chain derived signals instead"
+                .to_string(),
+        );
     }
     Ok(expr)
 }
@@ -497,15 +570,98 @@ fn window_value(name: &str, points: &[(u64, f64)]) -> Option<f64> {
     }
 }
 
+fn integral_step(state: &mut DerivedState, t_us: u64, value: f64) -> f64 {
+    match state.last_t_us {
+        None => {
+            state.last_t_us = Some(t_us);
+            state.last_value = value;
+            0.0
+        }
+        Some(last) if t_us < last => {
+            state.last_t_us = Some(t_us);
+            state.last_value = value;
+            state.accum = 0.0;
+            0.0
+        }
+        Some(last) if t_us == last => state.accum,
+        Some(last) => {
+            let dt = (t_us - last) as f64 / 1_000_000.0;
+            state.accum += (state.last_value + value) * 0.5 * dt;
+            state.last_t_us = Some(t_us);
+            state.last_value = value;
+            state.accum
+        }
+    }
+}
+
+fn lowpass_step(state: &mut DerivedState, t_us: u64, value: f64, tau_s: f64) -> f64 {
+    match state.last_t_us {
+        None => {
+            state.last_t_us = Some(t_us);
+            state.lowpass = value;
+            value
+        }
+        Some(last) if t_us < last => {
+            state.last_t_us = Some(t_us);
+            state.lowpass = value;
+            value
+        }
+        Some(last) if t_us == last => state.lowpass,
+        Some(last) => {
+            let dt = (t_us - last) as f64 / 1_000_000.0;
+            let alpha = dt / (tau_s + dt);
+            state.lowpass += alpha * (value - state.lowpass);
+            state.last_t_us = Some(t_us);
+            state.lowpass
+        }
+    }
+}
+
 /// Evaluates against the values the caller resolves for each reference
-/// text. `None` from the source or a failed operation (division by zero,
-/// `sqrt` of a negative, a non-finite result) drops the sample.
+/// text. This test-only wrapper starts from empty state; callers that keep a
+/// cumulative `integral()` or `lowpass()` across samples must use
+/// [`eval_with_state`].
+#[cfg(test)]
 pub fn eval(expr: &Expr, t_us: u64, source: &impl DerivedValueSource) -> Option<f64> {
+    let mut state = DerivedState::default();
+    eval_with_state(expr, t_us, source, &mut state)
+}
+
+/// Evaluates one derived sample while carrying the stateful functions'
+/// accumulators. Call this for one definition in ascending time order.
+pub fn eval_with_state(
+    expr: &Expr,
+    t_us: u64,
+    source: &impl DerivedValueSource,
+    state: &mut DerivedState,
+) -> Option<f64> {
     let result = match expr {
         Expr::Num(value) => *value,
         Expr::Ref(name) => source.value_at(name, t_us)?,
-        Expr::Neg(inner) => -eval(inner, t_us, source)?,
+        Expr::Neg(inner) => -eval_with_state(inner, t_us, source, state)?,
         Expr::Call(name, args) => {
+            if name == "integral" && args.len() == 1 {
+                let Expr::Ref(signal) = &args[0] else {
+                    return None;
+                };
+                let value = source.value_at(signal, t_us)?;
+                let next = integral_step(state, t_us, value);
+                return next.is_finite().then_some(next);
+            }
+            if name == "lowpass" && args.len() == 2 {
+                let Expr::Ref(signal) = &args[0] else {
+                    return None;
+                };
+                let Expr::Num(tau) = &args[1] else {
+                    return None;
+                };
+                if *tau <= 0.0 {
+                    return None;
+                }
+                let value = source.value_at(signal, t_us)?;
+                let next = lowpass_step(state, t_us, value, *tau);
+                return next.is_finite().then_some(next);
+            }
             if window_call(name) {
                 let (signal, window_s) = window_args(args)?;
                 let from = t_us.saturating_sub((window_s * 1_000_000.0).round() as u64);
@@ -515,7 +671,7 @@ pub fn eval(expr: &Expr, t_us: u64, source: &impl DerivedValueSource) -> Option<
             }
             let values: Vec<f64> = args
                 .iter()
-                .map(|arg| eval(arg, t_us, source))
+                .map(|arg| eval_with_state(arg, t_us, source, state))
                 .collect::<Option<Vec<_>>>()?;
             match name.as_str() {
                 "abs" => values[0].abs(),
@@ -537,8 +693,8 @@ pub fn eval(expr: &Expr, t_us: u64, source: &impl DerivedValueSource) -> Option<
             }
         }
         Expr::Binary(op, left, right) => {
-            let left = eval(left, t_us, source)?;
-            let right = eval(right, t_us, source)?;
+            let left = eval_with_state(left, t_us, source, state)?;
+            let right = eval_with_state(right, t_us, source, state)?;
             match op {
                 Op::Add => left + right,
                 Op::Sub => left - right,
@@ -688,6 +844,54 @@ mod tests {
         assert!(parse("moving_avg([A], 0)").is_err());
         assert!(parse("moving_avg([A], [B])").is_err());
         assert!(parse("moving_avg([A], 0.5)").is_ok());
+    }
+
+    #[test]
+    fn cumulative_integral_and_lowpass_keep_state() {
+        let series = [("A", vec![(0, 0.0), (500_000, 10.0), (1_000_000, 20.0)])];
+        let source = PointsSource(&series);
+
+        let integral = parse("integral([A])").unwrap();
+        let mut state = DerivedState::default();
+        assert_eq!(
+            eval_with_state(&integral, 0, &source, &mut state),
+            Some(0.0)
+        );
+        assert_eq!(
+            eval_with_state(&integral, 500_000, &source, &mut state),
+            Some(2.5)
+        );
+        assert_eq!(
+            eval_with_state(&integral, 1_000_000, &source, &mut state),
+            Some(10.0)
+        );
+        assert_eq!(
+            eval_with_state(&integral, 0, &source, &mut state),
+            Some(0.0),
+            "a backwards timestamp resets the accumulator"
+        );
+
+        let lowpass = parse("lowpass([A], 0.5)").unwrap();
+        let mut state = DerivedState::default();
+        assert_eq!(eval_with_state(&lowpass, 0, &source, &mut state), Some(0.0));
+        assert_eq!(
+            eval_with_state(&lowpass, 500_000, &source, &mut state),
+            Some(5.0)
+        );
+        assert_eq!(
+            eval_with_state(&lowpass, 1_000_000, &source, &mut state),
+            Some(12.5)
+        );
+    }
+
+    #[test]
+    fn only_one_stateful_function_per_signal() {
+        assert!(parse("integral([A])").is_ok());
+        assert!(parse("lowpass([A], 1)").is_ok());
+        assert!(parse("integral([A]) + lowpass([A], 1)").is_err());
+        assert!(parse("integral([A], 1) + lowpass([A], 1)").is_ok());
+        assert!(parse("lowpass([A])").is_err());
+        assert!(parse("lowpass([A], 0)").is_err());
     }
 
     #[test]

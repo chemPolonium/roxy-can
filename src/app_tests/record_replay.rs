@@ -2233,6 +2233,49 @@ fn derived_window_functions_read_source_history() {
 }
 
 #[test]
+fn derived_stateful_functions_continue_across_updates() {
+    let mut app = App::headless();
+    let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
+    app.subscribe_signal(a.clone());
+    app.subs.get_mut(&a).unwrap().push_sample(0, 0.0, 1);
+    app.subs
+        .get_mut(&a)
+        .unwrap()
+        .push_sample(500_000, 10.0, 1);
+    let defs = vec![
+        crate::derived::DerivedDef {
+            id: "integral".into(),
+            name: "Integral".into(),
+            expression: "integral([A])".into(),
+            ..Default::default()
+        },
+        crate::derived::DerivedDef {
+            id: "lowpass".into(),
+            name: "Lowpass".into(),
+            expression: "lowpass([A], 0.5)".into(),
+            ..Default::default()
+        },
+    ];
+    app.set_derived_defs(defs.clone());
+    fn last(app: &App, id: &str, name: &str) -> Option<f64> {
+        app.subs
+            .get(&SigKey::derived(id, name))
+            .and_then(|sub| sub.history.iter().last())
+            .map(|(_, value)| *value)
+    }
+    assert_eq!(last(&app, "integral", "Integral"), Some(2.5));
+    assert_eq!(last(&app, "lowpass", "Lowpass"), Some(5.0));
+
+    app.subs
+        .get_mut(&a)
+        .unwrap()
+        .push_sample(1_000_000, 20.0, 1);
+    app.set_derived_defs(defs);
+    assert_eq!(last(&app, "integral", "Integral"), Some(10.0));
+    assert_eq!(last(&app, "lowpass", "Lowpass"), Some(12.5));
+}
+
+#[test]
 fn a_derived_channel_can_use_an_earlier_derived_channel() {
     let mut app = App::headless();
     let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
