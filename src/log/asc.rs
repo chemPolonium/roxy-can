@@ -431,6 +431,7 @@ fn parse_timestamp_us_slow(token: &[u8]) -> Option<u64> {
     Some((value * 1e6).round() as u64)
 }
 
+#[derive(Clone, Copy)]
 struct AscCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -450,6 +451,25 @@ impl<'a> AscCursor<'a> {
             pos += 1;
         }
         self.pos = pos;
+    }
+
+    /// Next whitespace-delimited token, as a byte slice borrowed from the
+    /// original line. Used by the allocation-free CAN FD / FlexRay paths.
+    #[inline]
+    fn token(&mut self) -> Option<&'a [u8]> {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let start = self.pos;
+        if start >= len {
+            return None;
+        }
+        let mut i = start;
+        while i < len && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        self.pos = i;
+        Some(&bytes[start..i])
     }
 
     /// Parses one decimal (or base-16) token as `u32`, optionally accepting a
@@ -783,7 +803,30 @@ fn parse_asc_bytes(raw: &[u8], base: &mut u32) -> Option<AscRow> {
         cursor.skip_ws();
         let second = *raw.get(cursor.pos)?;
         if !second.is_ascii_digit() {
+            // Non-ASCII rows historically went through the UTF-8 string
+            // parser (and were dropped when invalid); validate once here so
+            // the byte fast paths keep that rule while the text is reused for
+            // the fallback.
             let text = std::str::from_utf8(raw).ok()?;
+            let mut probe = cursor;
+            if let Some(kind) = probe.token() {
+                if kind.eq_ignore_ascii_case(b"CANFD") {
+                    if let Some(frame) = parse_fd_cursor(probe, t_us, *base) {
+                        return Some(AscRow::Can(frame));
+                    }
+                    return parse_asc_row(text, base);
+                }
+                if kind.eq_ignore_ascii_case(b"Fr") {
+                    let mut probe2 = probe;
+                    if probe2
+                        .token()
+                        .is_some_and(|tok| tok.eq_ignore_ascii_case(b"RMSG"))
+                        && let Some(row) = parse_fr_rmsg_bytes(raw, t_us, *base)
+                    {
+                        return Some(AscRow::Fr(row));
+                    }
+                }
+            }
             return parse_asc_row(text, base);
         }
         return parse_classic_cursor(cursor, t_us, base).map(AscRow::Can);
@@ -1209,23 +1252,6 @@ fn parse_asc_line_into(
         }
         out.truncate(slot);
     }
-    let mut cursor = AscCursor::new(raw);
-    cursor.skip_ws();
-    if let Some(&first) = raw.get(cursor.pos)
-        && first.is_ascii_digit()
-        && let Some(t_us) = cursor.timestamp()
-    {
-        cursor.skip_ws();
-        if let Some(&second) = raw.get(cursor.pos)
-            && second.is_ascii_digit()
-        {
-            if let Some(frame) = parse_classic_cursor(cursor, t_us, base) {
-                out.push(frame);
-                return true;
-            }
-            return false;
-        }
-    }
     match parse_asc_bytes(raw, base) {
         Some(AscRow::Can(frame)) => {
             out.push(frame);
@@ -1279,6 +1305,191 @@ fn parse_classic(t_us: u64, toks: &[&str], base: u32) -> Option<CanFrame> {
         dir,
         flags,
     })
+}
+
+#[inline]
+fn token_number_decimal(token: &[u8]) -> Option<u32> {
+    if token.first().is_some_and(|b| matches!(b, b'+' | b'-')) {
+        return None;
+    }
+    token_number_fast(token, 10)
+}
+
+#[inline]
+fn token_number_any(token: &[u8], base: u32) -> Option<u32> {
+    if token.first().is_some_and(|b| matches!(b, b'+' | b'-')) {
+        return None;
+    }
+    token_number_fast(token, base)
+}
+
+/// Allocation-free byte-cursor counterpart of [`parse_fd`]. Called after the
+/// `CANFD` token has been consumed; unusual signed tokens fall back to the
+/// string parser via a `None` return.
+fn parse_fd_cursor(mut cursor: AscCursor<'_>, t_us: u64, base: u32) -> Option<CanFrame> {
+    let channel = token_number_decimal(cursor.token()?)?;
+    let dir = cursor.direction()?;
+    let (id, extended) = cursor.radix(base, true)?;
+    let token = cursor.token()?;
+    if token.first().is_some_and(|b| matches!(b, b'+' | b'-')) {
+        return None;
+    }
+    let brs_token = if token_number_decimal(token).is_some() {
+        token
+    } else {
+        cursor.token()?
+    };
+    let brs = token_number_decimal(brs_token)?;
+    let esi = token_number_decimal(cursor.token()?)?;
+    let code = token_number_any(cursor.token()?, base)?;
+    let data_len = usize::try_from(token_number_decimal(cursor.token()?)?).ok()?;
+    if data_len > MAX_CAN_FD_LEN {
+        return None;
+    }
+    let len = dlc2len(code as u8)
+        .max(data_len as u8)
+        .min(MAX_CAN_FD_LEN as u8);
+    let mut data = [0u8; MAX_CAN_FD_LEN];
+    if base == 16 {
+        cursor.payload_hex(data_len, &mut data);
+    } else {
+        for slot in data.iter_mut().take(data_len) {
+            if !cursor.payload_byte(base, slot) {
+                break;
+            }
+        }
+    }
+    let mut flags = FrameFlags::FD;
+    if brs == 1 {
+        flags = flags.union(FrameFlags::BRS);
+    }
+    if esi == 1 {
+        flags = flags.union(FrameFlags::ESI);
+    }
+    Some(CanFrame {
+        t_us,
+        channel: channel.saturating_sub(1) as u8,
+        id,
+        extended,
+        len,
+        data,
+        dir,
+        flags,
+    })
+}
+
+/// Byte counterpart of [`parse_fr_rmsg`]. The canonical shape is parsed
+/// without materializing `Vec<&str>` or lowercasing every token; unusual
+/// lines fall back to the string parser.
+fn parse_fr_rmsg_bytes(raw: &[u8], t_us: u64, base: u32) -> Option<crate::trace::FrRow> {
+    let mut toks = AscCursor::new(raw);
+    let _timestamp = toks.token()?;
+    let kind = toks.token()?;
+    if !kind.eq_ignore_ascii_case(b"Fr") {
+        return None;
+    }
+    let rmsg = toks.token()?;
+    if !rmsg.eq_ignore_ascii_case(b"RMSG") {
+        return None;
+    }
+    let _channel_index = toks.token()?;
+    let _unknown = toks.token()?;
+    let ch_a = u8::try_from(token_number_decimal(toks.token()?)?).ok()?;
+    let ch_b = u8::try_from(token_number_decimal(toks.token()?)?).ok()?;
+    let slot = u16::try_from(token_number_decimal(toks.token()?)?).ok()?;
+    let cycle = u8::try_from(token_number_decimal(toks.token()?)?).ok()?;
+    loop {
+        let token = toks.token()?;
+        if token.eq_ignore_ascii_case(b"tx")
+            || token.eq_ignore_ascii_case(b"rx")
+            || token.eq_ignore_ascii_case(b"txrq")
+        {
+            break;
+        }
+    }
+    let mut scan = toks;
+    let mut first_non_numeric: Option<&[u8]> = None;
+    loop {
+        let token = scan.token()?;
+        let mut look = scan;
+        let next_token = look.token()?;
+        if token.first().is_some_and(|b| matches!(b, b'+' | b'-'))
+            || next_token.first().is_some_and(|b| matches!(b, b'+' | b'-'))
+        {
+            return None;
+        }
+        let Some(byte_count) = token_number_fast(token, base) else {
+            if first_non_numeric.is_none() && token_number_decimal(token).is_none() {
+                first_non_numeric = Some(token);
+            }
+            continue;
+        };
+        let Some(data_count) = token_number_fast(next_token, base) else {
+            if token_number_decimal(token).is_none() && first_non_numeric.is_none() {
+                first_non_numeric = Some(token);
+            }
+            continue;
+        };
+        let byte_count = byte_count as usize;
+        let data_count = data_count as usize;
+        if byte_count > 254 || data_count > 254 {
+            if token_number_decimal(token).is_none() && first_non_numeric.is_none() {
+                first_non_numeric = Some(token);
+            }
+            continue;
+        }
+        if data_count == 0 && byte_count != 0 {
+            if token_number_decimal(token).is_none() && first_non_numeric.is_none() {
+                first_non_numeric = Some(token);
+            }
+            continue;
+        }
+        let mut probe = look;
+        let mut valid = true;
+        for _ in 0..data_count {
+            let Some(item) = probe.token() else {
+                valid = false;
+                break;
+            };
+            if token_number_fast(item, base).is_none_or(|value| value > 255) {
+                valid = false;
+                break;
+            }
+        }
+        if !valid {
+            if token_number_decimal(token).is_none() && first_non_numeric.is_none() {
+                first_non_numeric = Some(token);
+            }
+            continue;
+        }
+        let len = byte_count.min(data_count);
+        let mut payload = Vec::with_capacity(len);
+        for _ in 0..len {
+            let item = look.token().expect("validated above");
+            let value = token_number_fast(item, base)?;
+            payload.push(u8::try_from(value).ok()?);
+        }
+        let name = match first_non_numeric {
+            Some(token) => Some(std::str::from_utf8(token).ok()?.to_string()),
+            None => None,
+        };
+        let ab = match (ch_a > 0, ch_b > 0) {
+            (true, true) => 2,
+            (false, true) => 1,
+            _ => 0,
+        };
+        return Some(crate::trace::FrRow {
+            bus: 0,
+            t_us,
+            ab,
+            slot,
+            cycle,
+            payload,
+            header_crc: 0,
+            flags: 0,
+            name,
+        });
+    }
 }
 
 fn parse_fd(t_us: u64, toks: &[&str], base: u32) -> Option<CanFrame> {
@@ -2613,6 +2824,51 @@ mod tests {
             &frame.data[..8],
             &[0xb1, 0x70, 0xe2, 0xe5, 0x49, 0x1a, 0x18, 0x24]
         );
+    }
+
+    /// The allocation-free byte paths for CAN FD and FlexRay must agree with
+    /// the string reference on both native and symbolic-name rows.
+    #[test]
+    fn canfd_and_flexray_fast_paths_match_the_general_parser() {
+        let fd_named = "0.005756 CANFD   1  Rx   1A4   EngineStatus 1 0 9 12 01 02 03 04 05 06 07 08 09 0A 0B 0C 0 0 00000000 0 0 0 0 0";
+        let fd_plain =
+            "0.001000 CANFD 2 Tx 321 0 0 8 8 AA BB CC DD EE FF 00 11 0 0 00000000 0 0 0 0 0";
+        let mut payload = String::new();
+        for _ in 0..26 {
+            payload.push_str("AA ");
+        }
+        let fr = format!(
+            "0.000549 Fr RMSG  0 0 1 1  13   0 Rx Frame_13_0_2 1A 1A {}",
+            payload.trim_end()
+        );
+        for line in [fd_named, fd_plain, fr.as_str()] {
+            let mut fast_base = 16;
+            let fast = parse_asc_bytes(line.as_bytes(), &mut fast_base);
+            let mut ref_base = 16;
+            let reference = parse_asc_row(line, &mut ref_base);
+            match (fast, reference) {
+                (Some(AscRow::Can(a)), Some(AscRow::Can(b))) => {
+                    assert_eq!(
+                        (
+                            a.t_us, a.channel, a.id, a.extended, a.len, a.data, a.dir, a.flags
+                        ),
+                        (
+                            b.t_us, b.channel, b.id, b.extended, b.len, b.data, b.dir, b.flags
+                        ),
+                        "CAN FD fast path drifted on {line:?}"
+                    );
+                }
+                (Some(AscRow::Fr(a)), Some(AscRow::Fr(b))) => {
+                    assert_eq!(
+                        (a.bus, a.t_us, a.ab, a.slot, a.cycle, &a.payload, a.name),
+                        (b.bus, b.t_us, b.ab, b.slot, b.cycle, &b.payload, b.name),
+                        "FlexRay fast path drifted on {line:?}"
+                    );
+                }
+                (None, None) => {}
+                _ => panic!("row disagreement on {line:?}"),
+            }
+        }
     }
 
     /// The fast index walker must count single-space logs exactly like the

@@ -311,24 +311,33 @@ impl BusCore {
         agg.last_t_us = frame.t_us;
         agg.payload = std::sync::Arc::clone(&frame.payload);
 
-        // Decode the matched ARXML frame and fold its signals into the same
-        // subscription space CAN/FlexRay use. An ambiguous or unknown flow is
-        // watched as raw L2 only, never guessed into a frame definition.
-        if !self.subs.is_empty()
-            && let Some(db) = self.eth_dbs.get(&frame.bus).cloned()
-        {
-            let flow = crate::eth::db::EthFlow {
-                vlan: frame.vlan,
-                dst: frame.dst,
-                src: frame.src,
-                ethertype: frame.ethertype,
-                payload_len: frame.len(),
-            };
-            if let crate::eth::db::EthMatch::Unique(ix) =
-                db.match_flow(&flow, self.eth_length_includes_header)
-            {
-                let frame_name = db.frames[ix].name.clone();
-                if let Some(values) = self.model_eth_values(frame.bus, &frame_name, &frame.payload)
+        // Resolve the ARXML frame once: subscription decoding and E2E
+        // continuity both need the same flow match, and the old path ran the
+        // match (and cloned the frame name) twice per captured frame.
+        if !self.eth_dbs.is_empty() {
+            let matched_name = self.eth_dbs.get(&frame.bus).and_then(|db| {
+                let flow = crate::eth::db::EthFlow {
+                    vlan: frame.vlan,
+                    dst: frame.dst,
+                    src: frame.src,
+                    ethertype: frame.ethertype,
+                    payload_len: frame.len(),
+                };
+                match db.match_flow(&flow, self.eth_length_includes_header) {
+                    crate::eth::db::EthMatch::Unique(index) => {
+                        db.frames.get(index).map(|frame| frame.name.clone())
+                    }
+                    _ => None,
+                }
+            });
+            if let Some(frame_name) = matched_name {
+                // Decode the matched ARXML frame and fold its signals into the
+                // same subscription space CAN/FlexRay use. An ambiguous or
+                // unknown flow is watched as raw L2 only, never guessed into a
+                // frame definition.
+                if !self.subs.is_empty()
+                    && let Some(values) =
+                        self.model_eth_values(frame.bus, &frame_name, &frame.payload)
                 {
                     let stride = self.applied_stride_us;
                     let t_us = frame.t_us;
@@ -345,25 +354,9 @@ impl BusCore {
                         }
                     }
                 }
+                // E2E continuity is a property of the frame, not of an observer.
+                self.track_eth_e2e(frame.bus, &frame_name, &frame.payload);
             }
-        }
-
-        // E2E continuity is a property of the frame, not of an observer.
-        let tracked_frame = self.eth_dbs.get(&frame.bus).and_then(|db| {
-            let flow = crate::eth::db::EthFlow {
-                vlan: frame.vlan,
-                dst: frame.dst,
-                src: frame.src,
-                ethertype: frame.ethertype,
-                payload_len: frame.len(),
-            };
-            match db.match_flow(&flow, self.eth_length_includes_header) {
-                crate::eth::db::EthMatch::Unique(index) => Some(db.frames[index].name.clone()),
-                _ => None,
-            }
-        });
-        if let Some(frame_name) = tracked_frame {
-            self.track_eth_e2e(frame.bus, &frame_name, &frame.payload);
         }
 
         self.eth_trace.push(frame);

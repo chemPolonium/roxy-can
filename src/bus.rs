@@ -1899,9 +1899,9 @@ pub struct BusCore {
     /// Per FlexRay **frame**, not per slot -- see
     /// [`crate::aggregate::FrFrameAgg`] for why a slot is not the unit.
     pub(crate) fr_aggs:
-        HashMap<(u8, u16, crate::aggregate::FrOccupant), crate::aggregate::FrFrameAgg>,
+        FastMap<(u8, u16, crate::aggregate::FrOccupant), crate::aggregate::FrFrameAgg>,
     /// Per-flow Ethernet tallies behind the Messages window.
-    pub(crate) eth_aggs: HashMap<crate::aggregate::EthFlowKey, crate::aggregate::EthAgg>,
+    pub(crate) eth_aggs: FastMap<crate::aggregate::EthFlowKey, crate::aggregate::EthAgg>,
     /// The parsed FlexRay descriptions, one per bus, when the project has
     /// loaded them. Held here (not only in the frontend) so an arriving
     /// FlexRay frame can be decoded against *its own cluster's* description and

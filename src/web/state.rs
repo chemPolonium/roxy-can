@@ -230,6 +230,40 @@ struct WebState {
     series: Vec<WebSeriesPoint>,
 }
 
+/// One published `WebState` plus the JSON object serialized from it on first
+/// request. The state stays immutable until the next publish, so a stopped or
+/// paused UI polling `/api/state` repeatedly pays no serialization cost after
+/// the first poll. `OnceLock` also keeps serialization off the core thread
+/// until a client actually asks for the state.
+#[derive(Default)]
+struct PublishedState {
+    state: Arc<WebState>,
+    json: std::sync::OnceLock<Arc<String>>,
+}
+
+impl PublishedState {
+    fn new(state: Arc<WebState>) -> Self {
+        Self {
+            state,
+            json: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn json(&self) -> Arc<String> {
+        Arc::clone(self.json.get_or_init(|| {
+            Arc::new(serde_json::to_string(&*self.state).unwrap_or_else(|_| "{}".to_string()))
+        }))
+    }
+}
+
+impl std::ops::Deref for PublishedState {
+    type Target = WebState;
+
+    fn deref(&self) -> &WebState {
+        &self.state
+    }
+}
+
 /// One chart sample: total plus every bus. Rates are frames/s, loads are
 /// percent. The frontend draws solid rate lines and dashed load lines.
 #[derive(Clone, Default, Serialize)]
@@ -1025,6 +1059,16 @@ pub(crate) fn state_json_size(app: &App) -> usize {
 
 fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebState {
     let snap = &app.snap;
+    // Node entry counts are asked once per DBC node; counting by filtering
+    // the generator list inside each node made this quadratic in a project
+    // with many nodes and send entries.
+    let mut tx_node_counts: std::collections::HashMap<(u8, &str), usize> =
+        std::collections::HashMap::new();
+    for entry in snap.tx.iter() {
+        *tx_node_counts
+            .entry((entry.channel, entry.node.as_str()))
+            .or_default() += 1;
+    }
     let mut buses: Vec<WebBus> = snap
         .channels
         .iter()
@@ -1083,13 +1127,10 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                                     name: node.clone(),
                                     simulated: ch.role_of(node) == crate::app::NodeRole::Simulated,
                                     ecu: ch.node_ecus.get(node).copied(),
-                                    entries: snap
-                                        .tx
-                                        .iter()
-                                        .filter(|entry| {
-                                            entry.channel == index as u8 && entry.node == *node
-                                        })
-                                        .count(),
+                                    entries: tx_node_counts
+                                        .get(&(index as u8, node.as_str()))
+                                        .copied()
+                                        .unwrap_or(0),
                                 })
                                 .collect()
                         })
@@ -1212,6 +1253,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             })
             .filter(|count| *count > 0)
             .unwrap_or(cfg.frames.len());
+        let eth_db = app.eth_buses.get(bus).map(|db| db.as_ref());
         buses.push(WebBus {
             index: *bus,
             id: snap.cluster_ids.eth.get(bus).copied().unwrap_or(0),
@@ -1227,10 +1269,9 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             flexray: None,
             ethernet: Some(WebEthBus {
                 clusters,
-                pdus: app.eth_db(*bus).map(|db| db.pdus.len()).unwrap_or(0),
-                endpoints: app.eth_db(*bus).map(|db| db.endpoints.len()).unwrap_or(0),
-                pdu_names: app
-                    .eth_db(*bus)
+                pdus: eth_db.map_or(0, |db| db.pdus.len()),
+                endpoints: eth_db.map_or(0, |db| db.endpoints.len()),
+                pdu_names: eth_db
                     .map(|db| {
                         db.pdus
                             .iter()
@@ -1244,8 +1285,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                             .collect()
                     })
                     .unwrap_or_default(),
-                endpoint_list: app
-                    .eth_db(*bus)
+                endpoint_list: eth_db
                     .map(|db| {
                         db.endpoints
                             .iter()
@@ -2106,36 +2146,28 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             .unwrap_or_default();
         let key = eth_message_key(&a.key);
         let flow = a.key.flow();
-        let (signal_count, signals) = app
-            .eth_buses
-            .get(&a.key.bus)
-            .map(|config| {
-                let count = match config.match_flow(&flow, app.eth_length_includes_header) {
-                    crate::eth::db::EthMatch::Unique(index) => config
-                        .frames
-                        .get(index)
-                        .map(|frame| {
-                            snap.eth_model_frames
-                                .get(&frame.name)
-                                .map(|model| model.signal_count)
-                                .unwrap_or_else(|| {
-                                    frame.pdus.iter().map(|pdu| pdu.signals.len()).sum()
-                                })
-                        })
-                        .unwrap_or(0),
-                    _ => 0,
-                };
-                let signals = if app.expanded_messages.contains(&key) {
-                    snap.expanded_signals
-                        .get(&key)
-                        .map(|rows| expanded_signal_dto(rows))
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                (count, signals)
+        let matched = app.eth_buses.get(&a.key.bus).and_then(|config| {
+            match config.match_flow(&flow, app.eth_length_includes_header) {
+                crate::eth::db::EthMatch::Unique(index) => config.frames.get(index),
+                _ => None,
+            }
+        });
+        let signal_count = matched
+            .map(|frame| {
+                snap.eth_model_frames
+                    .get(&frame.name)
+                    .map(|model| model.signal_count)
+                    .unwrap_or_else(|| frame.pdus.iter().map(|pdu| pdu.signals.len()).sum())
             })
-            .unwrap_or_default();
+            .unwrap_or(0);
+        let signals = if app.expanded_messages.contains(&key) {
+            snap.expanded_signals
+                .get(&key)
+                .map(|rows| expanded_signal_dto(rows))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         messages.push(WebMessage {
             key,
             kind: "eth".to_string(),
@@ -2151,19 +2183,8 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             data: String::new(),
             signal_count,
             signals,
-            e2e: app
-                .eth_buses
-                .get(&a.key.bus)
-                .and_then(|config| {
-                    let flow = a.key.flow();
-                    match config.match_flow(&flow, app.eth_length_includes_header) {
-                        crate::eth::db::EthMatch::Unique(index) => {
-                            Some(config.frames[index].name.clone())
-                        }
-                        _ => None,
-                    }
-                })
-                .and_then(|frame| snap.eth_e2e.get(&frame).map(e2e_dto)),
+            e2e: matched
+                .and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_dto)),
         });
     }
     messages.sort_by_key(|m| {

@@ -328,7 +328,7 @@ fn prepare_session(app: &mut App, project: Option<&str>, replay: Option<&str>) {
 struct ApiState {
     /// Published snapshots are shared, not copied per request: a poll only
     /// clones the Arc, while the core still builds a fresh state each publish.
-    shared: Arc<Mutex<Arc<WebState>>>,
+    shared: Arc<Mutex<Arc<PublishedState>>>,
     trace: Arc<Mutex<TraceStore>>,
     signals: Arc<Mutex<SignalStore>>,
     catalog: Arc<Mutex<WebCatalog>>,
@@ -715,11 +715,11 @@ struct TraceQuery {
     signals_since: Option<u64>,
 }
 
+/// The per-poll half of `/api/state`; the state half is the cached JSON
+/// object inside [`PublishedState`], spliced in without reserializing it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct WebResponse {
-    #[serde(flatten)]
-    state: Arc<WebState>,
+struct StateTail {
     trace_epoch: u64,
     trace_seq: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -734,7 +734,7 @@ struct WebResponse {
     signals_delta: Vec<SignalSeries>,
 }
 
-async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> Json<WebResponse> {
+async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> Response {
     let snapshot = api
         .shared
         .lock()
@@ -775,8 +775,7 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
             (epoch, max_t, Some(store.seed()), Vec::new())
         }
     };
-    Json(WebResponse {
-        state: snapshot,
+    let tail = match serde_json::to_vec(&StateTail {
         trace_epoch: epoch,
         trace_seq: seq,
         trace_seed: seed,
@@ -785,7 +784,42 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         signals_max_t,
         signals_seed,
         signals_delta,
-    })
+    }) {
+        Ok(tail) => tail,
+        Err(error) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
+        }
+    };
+    let state_json = snapshot.json();
+    let mut response =
+        axum::body::Body::from(merge_state_and_tail(&state_json, &tail)).into_response();
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response
+}
+
+/// Splices the cached `WebState` object and the per-poll tail into one JSON
+/// object without reserializing the state fields.
+fn merge_state_and_tail(state_json: &str, tail: &[u8]) -> Vec<u8> {
+    let state_bytes = state_json.as_bytes();
+    let has_state = state_bytes.len() > 2;
+    let has_tail = tail.len() > 2;
+    let mut body = Vec::with_capacity(state_bytes.len() + tail.len());
+    if has_state {
+        body.extend_from_slice(&state_bytes[..state_bytes.len() - 1]);
+        if has_tail {
+            body.push(b',');
+            body.extend_from_slice(&tail[1..]);
+        } else {
+            body.push(b'}');
+        }
+    } else if has_tail {
+        body.extend_from_slice(tail);
+    } else {
+        body.extend_from_slice(b"{}");
+    }
+    body
 }
 
 #[derive(Deserialize)]
@@ -1900,7 +1934,7 @@ async fn command(State(api): State<ApiState>, Json(cmd): Json<WebCommand>) -> St
 /// The caches the core thread publishes into and the HTTP handlers read.
 /// Grouped so `app_loop` keeps a small argument list.
 struct SharedStores {
-    shared: Arc<Mutex<Arc<WebState>>>,
+    shared: Arc<Mutex<Arc<PublishedState>>>,
     trace: Arc<Mutex<TraceStore>>,
     signals: Arc<Mutex<SignalStore>>,
     catalog: Arc<Mutex<WebCatalog>>,

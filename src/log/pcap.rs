@@ -14,6 +14,7 @@ use crate::can::frame::Direction;
 use crate::eth::EthFrame;
 use crate::source::FrameStream;
 
+use super::backing::Backing;
 use super::error::LogError;
 
 pub struct PcapStream {
@@ -24,14 +25,15 @@ pub struct PcapStream {
 
 impl PcapStream {
     pub fn open(path: &Path) -> Result<Self, LogError> {
-        let data = std::fs::read(path)?;
-        if data.len() < 4 {
+        if std::fs::metadata(path)?.len() < 4 {
             return Err(LogError::Truncated);
         }
+        let data = Backing::map_path(path)?;
+        let data = data.as_slice();
         let (mut raw, iface_count) = if data.starts_with(&[0x0a, 0x0d, 0x0d, 0x0a]) {
-            parse_pcapng(&data)?
+            parse_pcapng(data)?
         } else if is_classic_magic(&data[..4]) {
-            (parse_classic(&data)?, 1)
+            (parse_classic(data)?, 1)
         } else {
             return Err(LogError::BadSignature);
         };
@@ -119,14 +121,6 @@ fn read_u32(data: &[u8], at: usize, little: bool) -> Option<u32> {
     })
 }
 
-/// One packet record, shared by both containers.
-struct Packet {
-    t_us: u64,
-    bus: u8,
-    data: Vec<u8>,
-    truncated: bool,
-}
-
 fn parse_classic(data: &[u8]) -> Result<Vec<EthFrame>, LogError> {
     let header = data.get(..24).ok_or(LogError::Truncated)?;
     let (little, nanos) = match &header[..4] {
@@ -137,9 +131,10 @@ fn parse_classic(data: &[u8]) -> Result<Vec<EthFrame>, LogError> {
         _ => return Err(LogError::BadSignature),
     };
     let link_type = read_u32(data, 20, little).ok_or(LogError::Truncated)?;
-    let mut packets = Vec::new();
+    let mut frames = Vec::new();
     if link_type == 1 {
         let mut at = 24usize;
+        let mut seq = 0u64;
         while at + 16 <= data.len() {
             let ts_sec = read_u32(data, at, little).ok_or(LogError::Truncated)?;
             let ts_frac = read_u32(data, at + 4, little).ok_or(LogError::Truncated)?;
@@ -152,22 +147,13 @@ fn parse_classic(data: &[u8]) -> Result<Vec<EthFrame>, LogError> {
             at += incl;
             let frac_us = if nanos { ts_frac / 1_000 } else { ts_frac };
             let t_us = u64::from(ts_sec) * 1_000_000 + u64::from(frac_us);
-            packets.push(Packet {
-                t_us,
-                bus: 0,
-                data: body.to_vec(),
-                truncated: orig > incl,
-            });
+            if let Some(frame) = ethernet_frame(body, t_us, 0, seq, orig > incl) {
+                frames.push(frame);
+            }
+            seq += 1;
         }
     }
-    Ok(packets
-        .into_iter()
-        .enumerate()
-        .filter_map(|(seq, packet)| {
-            let bus = packet.bus;
-            ethernet_frame(&packet, seq as u64, bus)
-        })
-        .collect())
+    Ok(frames)
 }
 
 fn parse_pcapng(data: &[u8]) -> Result<(Vec<EthFrame>, usize), LogError> {
@@ -237,13 +223,8 @@ fn parse_pcapng(data: &[u8]) -> Result<(Vec<EthFrame>, usize), LogError> {
                 }
                 let stamp = (u64::from(high) << 32) | u64::from(low);
                 let t_us = (u128::from(stamp) * 1_000_000 / u128::from(units)) as u64;
-                let packet = Packet {
-                    t_us,
-                    bus: interface.min(u8::MAX as usize) as u8,
-                    data: packet.to_vec(),
-                    truncated: orig > cap,
-                };
-                if let Some(frame) = ethernet_frame(&packet, seq, packet.bus) {
+                let bus = interface.min(u8::MAX as usize) as u8;
+                if let Some(frame) = ethernet_frame(packet, t_us, bus, seq, orig > cap) {
                     frames.push(frame);
                     seq += 1;
                 }
@@ -255,8 +236,7 @@ fn parse_pcapng(data: &[u8]) -> Result<(Vec<EthFrame>, usize), LogError> {
     Ok((frames, interfaces.len()))
 }
 
-fn ethernet_frame(packet: &Packet, seq: u64, bus: u8) -> Option<EthFrame> {
-    let data = &packet.data;
+fn ethernet_frame(data: &[u8], t_us: u64, bus: u8, seq: u64, truncated: bool) -> Option<EthFrame> {
     if data.len() < 14 {
         return None;
     }
@@ -280,7 +260,7 @@ fn ethernet_frame(packet: &Packet, seq: u64, bus: u8) -> Option<EthFrame> {
         at += 4;
     }
     Some(EthFrame {
-        t_us: packet.t_us,
+        t_us,
         bus,
         dir: Direction::Rx,
         dst,
@@ -288,9 +268,9 @@ fn ethernet_frame(packet: &Packet, seq: u64, bus: u8) -> Option<EthFrame> {
         vlan,
         vlan_tpid,
         ethertype,
-        payload: Arc::from(data[at..].to_vec()),
+        payload: Arc::from(&data[at..]),
         seq,
-        truncated: packet.truncated,
+        truncated,
     })
 }
 

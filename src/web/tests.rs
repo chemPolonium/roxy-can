@@ -22,7 +22,9 @@ mod tests {
 
         let (tx, rx) = std::sync::mpsc::channel();
         let stores = SharedStores {
-            shared: Arc::new(Mutex::new(Arc::new(WebState::default()))),
+            shared: Arc::new(Mutex::new(Arc::new(PublishedState::new(Arc::new(
+                WebState::default(),
+            ))))),
             trace: Arc::new(Mutex::new(TraceStore::default())),
             signals: Arc::new(Mutex::new(SignalStore::default())),
             catalog: Arc::new(Mutex::new(WebCatalog::default())),
@@ -2490,4 +2492,29 @@ mod tests {
         }
         app.stop();
     }
+
+    #[test]
+    fn published_state_json_is_cached_and_spliced_into_the_response() {
+        let published = PublishedState::new(Arc::new(WebState::default()));
+        let first = published.json();
+        let second = published.json();
+        assert!(Arc::ptr_eq(&first, &second));
+        let tail = serde_json::to_vec(&StateTail {
+            trace_epoch: 3,
+            trace_seq: 9,
+            trace_seed: None,
+            trace_delta: Vec::new(),
+            signals_epoch: 4,
+            signals_max_t: 12,
+            signals_seed: None,
+            signals_delta: Vec::new(),
+        })
+        .unwrap();
+        let merged = merge_state_and_tail(&first, &tail);
+        let value: serde_json::Value = serde_json::from_slice(&merged).unwrap();
+        assert_eq!(value["measuring"], false);
+        assert_eq!(value["traceEpoch"], 3);
+        assert_eq!(value["signalsMaxT"], 12);
+    }
+
 }

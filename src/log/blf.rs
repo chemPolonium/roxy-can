@@ -95,6 +95,9 @@ pub struct BlfStream {
     pos: usize,
     duration: Option<u64>,
     describe: String,
+    /// Reused zlib output buffer; raw containers parse straight out of the
+    /// mapped file without copying their payload at all.
+    decoded: Vec<u8>,
     pending: VecDeque<CanFrame>,
     /// FlexRay receive objects encountered while reading containers for
     /// CAN frames. Delivered via `poll_fr_rows` as the same containers are
@@ -153,6 +156,7 @@ impl BlfStream {
             pos: header.objects_at,
             duration,
             describe,
+            decoded: Vec::new(),
             pending: VecDeque::new(),
             fr_pending: VecDeque::new(),
             eth_pending: VecDeque::new(),
@@ -204,8 +208,18 @@ impl BlfStream {
         let method = u16_at(body, 0);
         let uncompressed = u32_at(body, 8) as usize;
         let payload = body.get(16..).unwrap_or(&[]);
-        let decoded: Vec<u8> = match method {
-            METHOD_RAW => payload.to_vec(),
+        match method {
+            METHOD_RAW => {
+                // The mmap is immutable while the stream owns it; parse the
+                // container straight out of the mapping instead of copying
+                // its whole payload into a temporary Vec.
+                parse_container_objects(
+                    payload,
+                    &mut self.pending,
+                    &mut self.fr_pending,
+                    &mut self.eth_pending,
+                );
+            }
             METHOD_ZLIB => {
                 // CANoe concatenates MULTIPLE zlib members inside one
                 // container. A single `read_to_end` stops at the first
@@ -214,11 +228,13 @@ impl BlfStream {
                 // this way), so chain members: each decoder reports how
                 // much input it consumed, and the next member starts
                 // right there. Trailing padding (all zero) ends the loop.
-                let mut out = Vec::with_capacity(uncompressed.max(payload.len()));
+                self.decoded.clear();
+                self.decoded.reserve(uncompressed.max(payload.len()));
+                let out = &mut self.decoded;
                 let mut rest = payload;
                 while !rest.is_empty() {
                     let mut decoder = ZlibDecoder::new(rest);
-                    if decoder.read_to_end(&mut out).is_err() {
+                    if decoder.read_to_end(out).is_err() {
                         break;
                     }
                     let consumed = decoder.total_in() as usize;
@@ -227,20 +243,18 @@ impl BlfStream {
                     }
                     rest = &rest[consumed..];
                 }
-                out
+                parse_container_objects(
+                    &self.decoded,
+                    &mut self.pending,
+                    &mut self.fr_pending,
+                    &mut self.eth_pending,
+                );
             }
             _ => {
                 // Unknown compression: skip the container rather than
                 // risk yielding frames we decoded wrongly.
-                return true;
             }
-        };
-        parse_container_objects(
-            &decoded,
-            &mut self.pending,
-            &mut self.fr_pending,
-            &mut self.eth_pending,
-        );
+        }
         true
     }
 
@@ -295,6 +309,34 @@ impl FrameStream for BlfStream {
         }
     }
 
+    fn poll_can_frames(&mut self, upto_t_us: u64, budget: usize, out: &mut Vec<CanFrame>) {
+        if self.no_can_frames {
+            return;
+        }
+        while out.len() < budget {
+            if let Some(front) = self.pending.front() {
+                self.saw_can = true;
+                let t = self.rebase(front.t_us);
+                if t > upto_t_us {
+                    break;
+                }
+                let mut frame = self.pending.pop_front().expect("checked above");
+                frame.t_us = t;
+                out.push(frame);
+                continue;
+            }
+            if !self.fr_pending.is_empty() || !self.eth_pending.is_empty() {
+                break;
+            }
+            if !self.enter_next_container() {
+                if !self.saw_can {
+                    self.no_can_frames = true;
+                }
+                break;
+            }
+        }
+    }
+
     fn duration_us(&self) -> Option<u64> {
         if self.duration.is_some() {
             return self.duration;
@@ -329,11 +371,12 @@ impl FrameStream for BlfStream {
 
     fn poll_fr_rows(&mut self, upto_t_us: u64, out: &mut Vec<crate::trace::FrRow>) {
         while let Some(front) = self.fr_pending.front() {
-            if self.rebase(front.t_us) > upto_t_us {
+            let t = self.rebase(front.t_us);
+            if t > upto_t_us {
                 break;
             }
             let mut r = self.fr_pending.pop_front().expect("checked above");
-            r.t_us = self.rebase(r.t_us);
+            r.t_us = t;
             out.push(r);
         }
     }
@@ -355,11 +398,12 @@ impl FrameStream for BlfStream {
             && self.enter_next_container()
         {}
         while let Some(front) = self.eth_pending.front() {
-            if self.rebase(front.t_us) > upto_t_us {
+            let t = self.rebase(front.t_us);
+            if t > upto_t_us {
                 break;
             }
             let mut f = self.eth_pending.pop_front().expect("checked above");
-            f.t_us = self.rebase(f.t_us);
+            f.t_us = t;
             out.push(f);
         }
     }
@@ -416,10 +460,11 @@ fn object_time(raw: u64, flags: u32) -> u64 {
 /// — so search forward for the next signature without a proximity
 /// limit. The caller bounds the search by the slice it passes.
 fn next_object(bytes: &[u8], from: usize) -> Option<usize> {
-    if from >= bytes.len() {
-        return None;
+    let rest = bytes.get(from..)?;
+    if rest.starts_with(OBJECT_SIGNATURE) {
+        return Some(from);
     }
-    memchr::memmem::find(&bytes[from..], OBJECT_SIGNATURE).map(|at| from + at)
+    memchr::memmem::find(rest, OBJECT_SIGNATURE).map(|at| from + at)
 }
 
 /// Decode every recognised object inside one container. Objects with
@@ -472,9 +517,16 @@ fn parse_container_objects(
                 None => {}
             }
         }
-        pos = match next_object(bytes, next) {
-            Some(at) => at,
-            None => break,
+        pos = if bytes
+            .get(next..)
+            .is_some_and(|rest| rest.starts_with(OBJECT_SIGNATURE))
+        {
+            next
+        } else {
+            match next_object(bytes, next) {
+                Some(at) => at,
+                None => break,
+            }
         };
     }
 }
