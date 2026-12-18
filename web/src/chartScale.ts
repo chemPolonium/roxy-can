@@ -18,9 +18,11 @@ export interface YRange {
 export function extendYMemory(
   current: YMemory | undefined,
   points: [number, number][],
+  from = 0,
 ): YMemory | undefined {
   let memory = current;
-  for (const [t, value] of points) {
+  for (let i = Math.max(0, from); i < points.length; i += 1) {
+    const [t, value] = points[i];
     if (!memory) {
       memory = { min: value, max: value, lastT: t };
       continue;

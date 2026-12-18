@@ -1885,29 +1885,35 @@ fn app_loop(
                     }
                 }
             }
-            let fast_now =
-                app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
-            if fast_now {
-                if last_trace_sync.elapsed() >= FAST_TRACE_SYNC_EVERY
-                    && let Ok(mut store) = trace.lock()
-                {
-                    store.sync_fast(&app, FAST_TRACE_ROWS);
-                    last_trace_sync = now;
+            // Only build Trace DTOs while some mounted tab actually shows the
+            // Trace panel; a hidden Trace must not pay for 5k-row fast deltas
+            // or the 50k-row final reseed.
+            let want_trace = visibility.current() & PANEL_TRACE != 0;
+            if want_trace {
+                let fast_now =
+                    app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
+                if fast_now {
+                    if last_trace_sync.elapsed() >= FAST_TRACE_SYNC_EVERY
+                        && let Ok(mut store) = trace.lock()
+                    {
+                        store.sync_fast(&app, FAST_TRACE_ROWS);
+                        last_trace_sync = now;
+                    }
+                } else {
+                    if fast_trace
+                        && let Ok(mut store) = trace.lock()
+                    {
+                        // Fast skipped intermediate rows on purpose; rebuild
+                        // the table from the ring now that the drain is over.
+                        store.reset();
+                    }
+                    if let Ok(mut store) = trace.lock() {
+                        store.sync(&app);
+                        last_trace_sync = now;
+                    }
                 }
-            } else {
-                if fast_trace
-                    && let Ok(mut store) = trace.lock()
-                {
-                    // Fast skipped intermediate rows on purpose; rebuild the
-                    // table from the ring now that the drain is over.
-                    store.reset();
-                }
-                if let Ok(mut store) = trace.lock() {
-                    store.sync(&app);
-                    last_trace_sync = now;
-                }
+                fast_trace = fast_now;
             }
-            fast_trace = fast_now;
             if let Ok(mut store) = signals.lock() {
                 store.sync(&app);
             }

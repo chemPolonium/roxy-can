@@ -761,6 +761,7 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
     if api.visibility.request(query.client.as_deref(), panels) {
         let _ = api.host.send(HostRequest::Refresh);
     }
+    let client_wants_trace = panels & PANEL_TRACE != 0;
     let snapshot = api
         .shared
         .lock()
@@ -773,7 +774,7 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         || need_config
         || need_workspace
         || need_reference;
-    let (epoch, seq, seed, delta) = {
+    let (epoch, seq, seed, delta) = if client_wants_trace {
         let store = api.trace.lock().unwrap_or_else(|p| p.into_inner());
         let epoch = store.epoch;
         let seq = store.next_seq;
@@ -787,6 +788,8 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         } else {
             (epoch, seq, Some(store.seed()), Vec::new())
         }
+    } else {
+        (0, 0, None, Vec::new())
     };
     let (signals_epoch, signals_max_t, signals_seed, signals_delta) = {
         let store = api.signals.lock().unwrap_or_else(|p| p.into_inner());

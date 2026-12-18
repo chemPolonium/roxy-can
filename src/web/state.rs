@@ -14,6 +14,9 @@ const PANEL_BUS_STATS: u64 = 1 << 4;
 const PANEL_SPEC: u64 = 1 << 5;
 const PANEL_SOMEIP: u64 = 1 << 6;
 const PANEL_WRITE: u64 = 1 << 7;
+/// The Trace panel consumes the frame ring stream; when no mounted tab wants
+/// it the host must not ship 50k-frame seeds or 5k-frame fast deltas.
+const PANEL_TRACE: u64 = 1 << 8;
 const PANEL_ALL: u64 = PANEL_MESSAGES
     | PANEL_VALUES
     | PANEL_STATE
@@ -21,7 +24,8 @@ const PANEL_ALL: u64 = PANEL_MESSAGES
     | PANEL_BUS_STATS
     | PANEL_SPEC
     | PANEL_SOMEIP
-    | PANEL_WRITE;
+    | PANEL_WRITE
+    | PANEL_TRACE;
 
 fn parse_panel_mask(text: &str) -> u64 {
     let mut mask = 0;
@@ -35,6 +39,7 @@ fn parse_panel_mask(text: &str) -> u64 {
             "spec" => PANEL_SPEC,
             "someip" => PANEL_SOMEIP,
             "write" => PANEL_WRITE,
+            "trace" => PANEL_TRACE,
             _ => 0,
         };
     }

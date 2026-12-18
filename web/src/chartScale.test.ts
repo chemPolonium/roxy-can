@@ -33,6 +33,18 @@ describe("chart Y scaling", () => {
     });
   });
 
+  it("folds only the appended tail when the live array grew in place", () => {
+    const points: [number, number][] = [
+      [0, 10],
+      [1, 20],
+    ];
+    let memory = extendYMemory(undefined, points);
+    points.push([2, 4]);
+    const from = 2;
+    memory = extendYMemory(memory, points, from);
+    expect(memory).toEqual({ min: 4, max: 20, lastT: 2 });
+  });
+
   it("dbc uses the declared range and falls back to auto", () => {
     const declared = { min: 0, max: 100 };
     expect(chartYRange("dbc", { min: 10, max: 20 }, declared, undefined)).toEqual(

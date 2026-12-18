@@ -2580,6 +2580,10 @@ mod tests {
             parse_panel_mask("messages, state,unknown"),
             PANEL_MESSAGES | PANEL_STATE
         );
+        assert_eq!(
+            parse_panel_mask("trace,messages"),
+            PANEL_TRACE | PANEL_MESSAGES
+        );
         assert_eq!(parse_panel_mask(""), 0);
 
         let mut app = App::headless();

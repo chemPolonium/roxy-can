@@ -169,7 +169,7 @@ function addBinPoint(
   bins.push({ t0, min: value, max: value, last: value });
 }
 
-function rebuildBins(points: [number, number][], step: number): BinCache {
+export function rebuildBins(points: [number, number][], step: number): BinCache {
   const bins: MinMaxBin[] = [];
   for (const [t, value] of points) addBinPoint(bins, step, t, value);
   return {
@@ -183,7 +183,7 @@ function rebuildBins(points: [number, number][], step: number): BinCache {
 /// Appends only the samples that arrived since the last draw and drops bins
 /// whose points have left the ring. Rebuilds from scratch on a reset or a
 /// zoom step change.
-function updateBins(
+export function updateBins(
   cache: BinCache,
   points: [number, number][],
   step: number,
@@ -199,9 +199,17 @@ function updateBins(
     return rebuildBins(points, step);
   }
 
-  while (cache.bins.length && cache.bins[0].t0 + step <= firstT) {
-    cache.bins.shift();
+  // Bins are sorted by time. Drop the expired prefix in one splice: a
+  // repeated shift() over tens of thousands of bins made a live ring trim
+  // quadratic on the UI thread.
+  let drop = 0;
+  let hi = cache.bins.length;
+  while (drop < hi) {
+    const mid = (drop + hi) >> 1;
+    if (cache.bins[mid].t0 + step <= firstT) drop = mid + 1;
+    else hi = mid;
   }
+  if (drop > 0) cache.bins.splice(0, drop);
   // The head bin may still contain samples that were trimmed from the ring.
   if (cache.bins.length && cache.bins[0].t0 < firstT) {
     const t0 = cache.bins[0].t0;
@@ -572,6 +580,26 @@ export function SignalChart({
   const cursorDragRef = useRef<number | null>(null);
   const binCacheRef = useRef(new Map<string, BinCache>());
   const yMemoryRef = useRef(new Map<string, YMemory>());
+  const yMemorySeenRef = useRef(
+    new Map<string, { points: [number, number][]; length: number }>(),
+  );
+  const rememberYRange = (
+    key: string,
+    points: [number, number][],
+  ): YMemory | undefined => {
+    const current = yMemoryRef.current.get(key);
+    const seen = yMemorySeenRef.current.get(key);
+    // Live deltas append in place; only fold the tail in that common case.
+    // A replaced array (range query or thinning) folds from the start.
+    const from =
+      current && seen && seen.points === points && points.length >= seen.length
+        ? seen.length
+        : 0;
+    const memory = extendYMemory(current, points, from);
+    if (memory) yMemoryRef.current.set(key, memory);
+    yMemorySeenRef.current.set(key, { points, length: points.length });
+    return memory;
+  };
   const truncatedRef = useRef(new Set<string>());
   const liveBounds =
     liveSeries.length > 0
@@ -891,6 +919,7 @@ export function SignalChart({
 
   useEffect(() => {
     yMemoryRef.current.clear();
+    yMemorySeenRef.current.clear();
   }, [measuring]);
 
   useEffect(() => {
@@ -1007,11 +1036,7 @@ export function SignalChart({
             if (value > max) max = value;
           }
           if (!Number.isFinite(min)) continue;
-          const memory = extendYMemory(
-            yMemoryRef.current.get(signal.key),
-            signal.points,
-          );
-          if (memory) yMemoryRef.current.set(signal.key, memory);
+          const memory = rememberYRange(signal.key, signal.points);
           const scale = chartYRange(
             "auto",
             { min, max },
@@ -1213,11 +1238,7 @@ export function SignalChart({
           }
         }
 
-        const memory = extendYMemory(
-          yMemoryRef.current.get(signal.key),
-          signal.points,
-        );
-        if (memory) yMemoryRef.current.set(signal.key, memory);
+        const memory = rememberYRange(signal.key, signal.points);
         const scale = chartYRange(
           yMode,
           { min, max },

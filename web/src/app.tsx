@@ -168,7 +168,6 @@ import {
   saveLocalRecentProjects,
   shortDateTime,
   shortSize,
-  useUiFps,
   type DockDrag,
   type GraphicSeriesSelection,
   type MessageViewState,
@@ -179,7 +178,7 @@ import {
   type TraceViewState,
 } from "./app/support";
 import { createPanelRenderers } from "./app/panels";
-import { ReplayBar, StatsBar } from "./app/StatsBar";
+import { HostStatus, ReplayBar, StatsBar } from "./app/StatsBar";
 
 export function App() {
   const pickHost = useFileBrowser();
@@ -566,7 +565,6 @@ export function App() {
   const appliedPanelPages = useRef("");
   const appliedReferenceRev = useRef(-1);
   const appliedReferenceWindow = useRef(firstGraphicId);
-  const uiFps = useUiFps();
   const workspaceRef = useRef<HTMLDivElement>(null);
   const sideRef = useRef<HTMLDivElement>(null);
   const savedCursorIds = [
@@ -1223,24 +1221,42 @@ export function App() {
           setError("");
           return;
         }
-        let rows = traceRef.current.rows;
-        if (next.traceSeed) {
-          rows = next.traceSeed;
-          setTraceRows(rows);
-          setTraceEpoch(next.traceEpoch);
-        } else if (next.traceDelta?.length) {
-          rows = [...next.traceDelta, ...rows].slice(0, TRACE_CAP);
-          setTraceRows(rows);
+        const {
+          traceEpoch,
+          traceSeq,
+          traceSeed,
+          traceDelta,
+          signalsEpoch,
+          signalsMaxT,
+          signalsSeed,
+          signalsDelta,
+          ...statePatch
+        } = next;
+        if (traceEpoch === 0) {
+          // No mounted Trace panel: the server stops streaming frames and
+          // the tab drops its buffer until the panel is opened again.
+          if (traceRef.current.rows.length > 0) setTraceRows([]);
+          traceRef.current = { epoch: null, seq: 0, rows: [] };
+        } else {
+          let rows = traceRef.current.rows;
+          if (traceSeed) {
+            rows = traceSeed;
+            setTraceRows(rows);
+            setTraceEpoch(traceEpoch);
+          } else if (traceDelta?.length) {
+            rows = [...traceDelta, ...rows].slice(0, TRACE_CAP);
+            setTraceRows(rows);
+          }
+          traceRef.current = {
+            epoch: traceEpoch,
+            seq: traceSeq,
+            rows,
+          };
         }
-        traceRef.current = {
-          epoch: next.traceEpoch,
-          seq: next.traceSeq,
-          rows,
-        };
 
         let series = signalRef.current.series;
-        if (next.signalsSeed) {
-          series = next.signalsSeed;
+        if (signalsSeed) {
+          series = signalsSeed;
           setSignals(series);
           if (!adoptedInitialSeries.current) {
             adoptedInitialSeries.current = true;
@@ -1259,10 +1275,10 @@ export function App() {
                   },
             );
           }
-        } else if (next.signalsDelta?.length) {
+        } else if (signalsDelta?.length) {
           const cap = signalDisplayCap(series.length);
           const byKey = new Map(series.map((entry) => [entry.key, entry]));
-          for (const delta of next.signalsDelta) {
+          for (const delta of signalsDelta) {
             const previous = byKey.get(delta.key);
             const points = appendSignalPoints(
               previous?.points,
@@ -1275,13 +1291,17 @@ export function App() {
           setSignals(series);
         }
         signalRef.current = {
-          epoch: next.signalsEpoch,
-          since: next.signalsMaxT,
+          epoch: signalsEpoch,
+          since: signalsMaxT,
           series,
         };
 
         if (meta.stateRev !== next.stateRev) {
-          setState((previous) => ({ ...(previous ?? {}), ...next } as State));
+          // Tail-only fields (traceSeed/signalsDelta etc.) are applied to
+          // their own stores above; never retain them on the UI State.
+          setState(
+            (previous) => ({ ...(previous ?? {}), ...statePatch } as State),
+          );
         }
         meta.stateRev = next.stateRev;
         if (next.configRev !== undefined) meta.configRev = next.configRev;
@@ -5287,11 +5307,7 @@ export function App() {
             {toast}
           </span>
         )}
-        <span
-          title={`Polling 10 Hz${uiFps ? ` · UI ${uiFps} fps` : ""}`}
-        >
-          {window.location.host}
-        </span>
+        <HostStatus />
       </footer>
 
       {globalMenu && (

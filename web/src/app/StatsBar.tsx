@@ -2,7 +2,18 @@
 
 import type { State } from "../types";
 import { UiIcon } from "../components/icons";
-import { baseName, clamp, seconds } from "./support";
+import { baseName, clamp, seconds, useUiFps } from "./support";
+
+/// Kept as its own leaf component so the 2 Hz UI-FPS sample only rerenders
+/// this status label instead of the whole workspace.
+export function HostStatus() {
+  const fps = useUiFps();
+  return (
+    <span title={`Polling 10 Hz${fps ? ` · UI ${fps} fps` : ""}`}>
+      {window.location.host}
+    </span>
+  );
+}
 
 export interface StatsBarProps {
   state: State | null;

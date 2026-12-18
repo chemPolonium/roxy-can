@@ -23,6 +23,10 @@ const STATS_COLUMNS: ColumnWidthDef[] = [
 ];
 
 const STATS_COLUMNS_KEY = "roxy-can-web.stats-columns";
+/// Fixed row height matches `.data-table td { height: 21px }`; a big replay
+/// can hold thousands of aggregated IDs, so only the viewport rows render.
+const STATS_ROW_H = 21;
+const STATS_OVERSCAN = 4;
 
 type StatsSortKey =
   | "message"
@@ -80,6 +84,8 @@ export function StatsTable({
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewport, setViewport] = useState(480);
   const showBus = available >= 480;
   const showRange = available >= 700;
   const resizeOrder = [
@@ -148,12 +154,27 @@ export function StatsTable({
   useLayoutEffect(() => {
     const element = wrapRef.current;
     if (!element) return;
-    const update = () => setAvailable(element.clientWidth);
+    const update = () => {
+      setAvailable(element.clientWidth);
+      setViewport(element.clientHeight);
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
   }, [rows.length]);
+  useLayoutEffect(() => {
+    const element = wrapRef.current;
+    if (!element) return;
+    const max = Math.max(
+      0,
+      sortedRows.length * STATS_ROW_H - element.clientHeight,
+    );
+    if (element.scrollTop > max) {
+      element.scrollTop = max;
+      setScrollTop(max);
+    }
+  }, [sortedRows.length]);
   if (rows.length === 0) {
     if (empty) return <>{empty}</>;
     return (
@@ -167,8 +188,26 @@ export function StatsTable({
       />
     );
   }
+  const total = sortedRows.length;
+  const start = Math.max(
+    0,
+    Math.floor(scrollTop / STATS_ROW_H) - STATS_OVERSCAN,
+  );
+  const end = Math.min(
+    total,
+    start + Math.ceil(viewport / STATS_ROW_H) + STATS_OVERSCAN * 2,
+  );
+  const topHeight = start * STATS_ROW_H;
+  const bottomHeight = Math.max(0, (total - end) * STATS_ROW_H);
+  const columnCount = 5 + (showBus ? 1 : 0) + (showRange ? 2 : 0);
   return (
-    <div class="table-scroll" ref={wrapRef}>
+    <div
+      class="table-scroll"
+      ref={wrapRef}
+      onScroll={(event) =>
+        setScrollTop((event.currentTarget as HTMLDivElement).scrollTop)
+      }
+    >
       <table class="data-table stats-table">
         <colgroup>
           <col />
@@ -229,9 +268,14 @@ export function StatsTable({
           </tr>
         </thead>
         <tbody>
-          {sortedRows.map((row, index) => (
+          {topHeight > 0 && (
+            <tr class="spacer" aria-hidden="true">
+              <td colSpan={columnCount} style={{ height: `${topHeight}px` }} />
+            </tr>
+          )}
+          {sortedRows.slice(start, end).map((row, index) => (
             <tr
-              key={`${row.bus}-${row.label}-${index}`}
+              key={`${row.bus}-${row.label}-${start + index}`}
               title={`${row.label} · ${row.bus} · min ${row.minMs} ms · avg ${row.avgMs} ms · max ${row.maxMs} ms · jitter ${row.jitterMs} ms · len ${row.len}`}
             >
               <td class="name" title={row.label}>
@@ -246,6 +290,14 @@ export function StatsTable({
               <td class="num mono">{row.share}</td>
             </tr>
           ))}
+          {bottomHeight > 0 && (
+            <tr class="spacer" aria-hidden="true">
+              <td
+                colSpan={columnCount}
+                style={{ height: `${bottomHeight}px` }}
+              />
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
