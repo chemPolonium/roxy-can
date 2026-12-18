@@ -203,6 +203,12 @@ export function App() {
     since: number;
     series: SignalSeries[];
   }>({ epoch: null, since: 0, series: [] });
+  const stateMetaRef = useRef<{
+    stateRev: number | null;
+    configRev: number | null;
+    workspaceRev: number | null;
+    referenceRev: number | null;
+  }>({ stateRev: null, configRev: null, workspaceRev: null, referenceRev: null });
   const [online, setOnline] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1150,17 +1156,27 @@ export function App() {
     let alive = true;
     let inFlight = false;
     const tick = async () => {
-      if (inFlight) return;
+      if (inFlight || document.hidden) return;
       inFlight = true;
       try {
         const { epoch, seq } = traceRef.current;
+        const meta = stateMetaRef.current;
         const next = await fetchState(
           epoch,
           seq,
           signalRef.current.epoch,
           signalRef.current.since,
+          meta.stateRev,
+          meta.configRev,
+          meta.workspaceRev,
+          meta.referenceRev,
         );
         if (!alive) return;
+        if (next === null) {
+          setOnline(true);
+          setError("");
+          return;
+        }
         let rows = traceRef.current.rows;
         if (next.traceSeed) {
           rows = next.traceSeed;
@@ -1216,7 +1232,13 @@ export function App() {
           series,
         };
 
-        setState(next);
+        if (meta.stateRev !== next.stateRev) {
+          setState((previous) => ({ ...(previous ?? {}), ...next } as State));
+        }
+        meta.stateRev = next.stateRev;
+        if (next.configRev !== undefined) meta.configRev = next.configRev;
+        if (next.workspaceRev !== undefined) meta.workspaceRev = next.workspaceRev;
+        if (next.referenceRev !== undefined) meta.referenceRev = next.referenceRev;
         setOnline(true);
         setError("");
       } catch (e) {
@@ -1228,9 +1250,14 @@ export function App() {
       }
     };
     void tick();
+    const onVisibility = () => {
+      if (!document.hidden) void tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const timer = window.setInterval(tick, 100);
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(timer);
     };
   }, []);

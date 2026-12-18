@@ -129,15 +129,16 @@ fn channel_signature(app: &App) -> String {
         .join(";")
 }
 
-fn refresh_catalog(app: &App, catalog: &Arc<Mutex<WebCatalog>>, signature: &mut String) {
+fn refresh_catalog(app: &App, catalog: &Arc<Mutex<WebCatalog>>, signature: &mut String) -> bool {
     let next = channel_signature(app);
     if next == *signature {
-        return;
+        return false;
     }
     *signature = next;
     if let Ok(mut slot) = catalog.lock() {
         *slot = build_catalog(app);
     }
+    true
 }
 
 fn catalog_signal(

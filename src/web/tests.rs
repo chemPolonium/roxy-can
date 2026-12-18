@@ -22,9 +22,14 @@ mod tests {
 
         let (tx, rx) = std::sync::mpsc::channel();
         let stores = SharedStores {
-            shared: Arc::new(Mutex::new(Arc::new(PublishedState::new(Arc::new(
-                WebState::default(),
-            ))))),
+            shared: Arc::new(Mutex::new(Arc::new(PublishedState::new(
+                Arc::new(WebState::default()),
+                0,
+                0,
+                0,
+                0,
+                StaticFragments::default(),
+            )))),
             trace: Arc::new(Mutex::new(TraceStore::default())),
             signals: Arc::new(Mutex::new(SignalStore::default())),
             catalog: Arc::new(Mutex::new(WebCatalog::default())),
@@ -2494,12 +2499,77 @@ mod tests {
     }
 
     #[test]
+    fn incremental_state_omits_unchanged_static_sections_and_reuses_cache() {
+        let app = App::headless();
+        let series = VecDeque::new();
+        let mut cache = WebStaticCache::default();
+        let state = build_state_incremental(&app, &series, 0.0, &mut cache, 1);
+        let buses = Arc::clone(&cache.buses);
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("\"buses\":"), "static buses are omitted");
+        assert!(json.contains("\"messages\":"), "dynamic state stays inline");
+        assert!(json.contains("\"configRev\":1"));
+        let fragments = cache.fragments();
+        assert!(fragments.config.contains("\"buses\":"));
+        assert!(fragments.workspace.contains("\"workspace\":"));
+
+        let tail = serde_json::to_vec(&StateTail {
+            state_rev: 9,
+            trace_epoch: 1,
+            trace_seq: 0,
+            trace_seed: None,
+            trace_delta: Vec::new(),
+            signals_epoch: 1,
+            signals_max_t: 0,
+            signals_seed: None,
+            signals_delta: Vec::new(),
+        })
+        .unwrap();
+        let body = merge_state_parts(
+            Some(&json),
+            &fragments,
+            (true, false, false),
+            &tail,
+        );
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(value["buses"].is_array());
+        assert!(value["messages"].is_array());
+        assert_eq!(value["stateRev"], 9);
+        let body2 = merge_state_parts(
+            Some(&json),
+            &fragments,
+            (false, false, false),
+            &tail,
+        );
+        let value2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
+        assert!(value2.get("buses").is_none());
+        let tail_only = merge_state_parts(None, &fragments, (false, false, false), &tail);
+        let value3: serde_json::Value = serde_json::from_slice(&tail_only).unwrap();
+        assert!(value3.get("messages").is_none());
+        assert_eq!(value3["traceEpoch"], 1);
+
+        let _again = build_state_incremental(&app, &series, 0.0, &mut cache, 1);
+        assert!(
+            Arc::ptr_eq(&buses, &cache.buses),
+            "unchanged config reuses the cached bus DTOs"
+        );
+    }
+
+    #[test]
     fn published_state_json_is_cached_and_spliced_into_the_response() {
-        let published = PublishedState::new(Arc::new(WebState::default()));
+        let published = PublishedState::new(
+            Arc::new(WebState::default()),
+            1,
+            2,
+            3,
+            4,
+            StaticFragments::default(),
+        );
         let first = published.json();
         let second = published.json();
         assert!(Arc::ptr_eq(&first, &second));
         let tail = serde_json::to_vec(&StateTail {
+            state_rev: 7,
             trace_epoch: 3,
             trace_seq: 9,
             trace_seed: None,
@@ -2510,11 +2580,17 @@ mod tests {
             signals_delta: Vec::new(),
         })
         .unwrap();
-        let merged = merge_state_and_tail(&first, &tail);
+        let merged = merge_state_parts(
+            Some(&first),
+            &StaticFragments::default(),
+            (false, false, false),
+            &tail,
+        );
         let value: serde_json::Value = serde_json::from_slice(&merged).unwrap();
         assert_eq!(value["measuring"], false);
         assert_eq!(value["traceEpoch"], 3);
         assert_eq!(value["signalsMaxT"], 12);
+        assert_eq!(value["stateRev"], 7);
     }
 
 }

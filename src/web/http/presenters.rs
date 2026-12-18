@@ -713,6 +713,10 @@ struct TraceQuery {
     seq: Option<u64>,
     signals_epoch: Option<u64>,
     signals_since: Option<u64>,
+    state_rev: Option<u64>,
+    config_rev: Option<u64>,
+    workspace_rev: Option<u64>,
+    reference_rev: Option<u64>,
 }
 
 /// The per-poll half of `/api/state`; the state half is the cached JSON
@@ -720,6 +724,7 @@ struct TraceQuery {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StateTail {
+    state_rev: u64,
     trace_epoch: u64,
     trace_seq: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -740,6 +745,13 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         .lock()
         .map(|state| Arc::clone(&*state))
         .unwrap_or_default();
+    let need_config = query.config_rev != Some(snapshot.config_rev);
+    let need_workspace = query.workspace_rev != Some(snapshot.workspace_rev);
+    let need_reference = query.reference_rev != Some(snapshot.reference_rev);
+    let include_state = query.state_rev != Some(snapshot.rev)
+        || need_config
+        || need_workspace
+        || need_reference;
     let (epoch, seq, seed, delta) = {
         let store = api.trace.lock().unwrap_or_else(|p| p.into_inner());
         let epoch = store.epoch;
@@ -775,7 +787,13 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
             (epoch, max_t, Some(store.seed()), Vec::new())
         }
     };
+    let state_changed = include_state || seed.is_some() || !delta.is_empty();
+    let signal_changed = signals_seed.is_some() || !signals_delta.is_empty();
+    if !state_changed && !signal_changed {
+        return StatusCode::NOT_MODIFIED.into_response();
+    }
     let tail = match serde_json::to_vec(&StateTail {
+        state_rev: snapshot.rev,
         trace_epoch: epoch,
         trace_seq: seq,
         trace_seed: seed,
@@ -791,34 +809,71 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         }
     };
     let state_json = snapshot.json();
-    let mut response =
-        axum::body::Body::from(merge_state_and_tail(&state_json, &tail)).into_response();
+    let body = merge_state_parts(
+        include_state.then_some(state_json.as_str()),
+        &snapshot.fragments,
+        (need_config, need_workspace, need_reference),
+        &tail,
+    );
+    let mut response = axum::body::Body::from(body).into_response();
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response
 }
 
-/// Splices the cached `WebState` object and the per-poll tail into one JSON
-/// object without reserializing the state fields.
-fn merge_state_and_tail(state_json: &str, tail: &[u8]) -> Vec<u8> {
-    let state_bytes = state_json.as_bytes();
-    let has_state = state_bytes.len() > 2;
-    let has_tail = tail.len() > 2;
-    let mut body = Vec::with_capacity(state_bytes.len() + tail.len());
-    if has_state {
-        body.extend_from_slice(&state_bytes[..state_bytes.len() - 1]);
-        if has_tail {
-            body.push(b',');
-            body.extend_from_slice(&tail[1..]);
-        } else {
-            body.push(b'}');
-        }
-    } else if has_tail {
-        body.extend_from_slice(tail);
-    } else {
-        body.extend_from_slice(b"{}");
+fn append_json_inner(body: &mut Vec<u8>, first: &mut bool, inner: &str) {
+    if inner.is_empty() {
+        return;
     }
+    if !*first {
+        body.push(b',');
+    }
+    body.extend_from_slice(inner.as_bytes());
+    *first = false;
+}
+
+fn object_inner(bytes: &[u8]) -> &[u8] {
+    if bytes.len() > 2 && bytes[0] == b'{' && bytes[bytes.len() - 1] == b'}' {
+        &bytes[1..bytes.len() - 1]
+    } else {
+        &[]
+    }
+}
+
+/// Builds one JSON object from the cached dynamic state (only when it
+/// changed), the static fragments the client is missing, and the per-poll
+/// trace/signal tail. Nothing is reserialized just to be copied here.
+fn merge_state_parts(
+    state_json: Option<&str>,
+    fragments: &StaticFragments,
+    (need_config, need_workspace, need_reference): (bool, bool, bool),
+    tail: &[u8],
+) -> Vec<u8> {
+    let mut body = Vec::with_capacity(
+        state_json.map_or(0, str::len) + fragments.config.len() + tail.len() + 48,
+    );
+    body.push(b'{');
+    let mut first = true;
+    if let Some(state) = state_json {
+        let inner = object_inner(state.as_bytes());
+        if let Ok(text) = std::str::from_utf8(inner) {
+            append_json_inner(&mut body, &mut first, text);
+        }
+        if need_config {
+            append_json_inner(&mut body, &mut first, &fragments.config);
+        }
+        if need_workspace {
+            append_json_inner(&mut body, &mut first, &fragments.workspace);
+        }
+        if need_reference {
+            append_json_inner(&mut body, &mut first, &fragments.reference);
+        }
+    }
+    if let Ok(text) = std::str::from_utf8(object_inner(tail)) {
+        append_json_inner(&mut body, &mut first, text);
+    }
+    body.push(b'}');
     body
 }
 

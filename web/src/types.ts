@@ -78,6 +78,7 @@ export interface State {
   someipIssues: string[];
   someipServices: SomeIpService[];
   someipSubscriptions: SomeIpSubscription[];
+  configRev: number;
   workspaceRev: number;
   reference: {
     name: string;
@@ -765,8 +766,11 @@ export interface TxEntry {
   srcs: TxSource[];
 }
 
-/** Light state plus the incremental trace/signal hand-off. */
-export interface Snapshot extends State {
+/** Per-poll tail plus the optional state patch. Fields are absent when the
+ * client already has the matching revision; absent trace/signal arrays mean
+ * no change since the cursor sent in the request. */
+export interface Snapshot extends Partial<State> {
+  stateRev: number;
   traceEpoch: number;
   traceSeq: number;
   traceSeed?: Frame[];

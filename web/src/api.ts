@@ -34,7 +34,11 @@ export async function fetchState(
   seq: number,
   signalsEpoch: number | null,
   signalsSince: number,
-): Promise<Snapshot> {
+  stateRev: number | null,
+  configRev: number | null,
+  workspaceRev: number | null,
+  referenceRev: number | null,
+): Promise<Snapshot | null> {
   const params = new URLSearchParams();
   if (epoch !== null) {
     params.set("epoch", String(epoch));
@@ -44,8 +48,15 @@ export async function fetchState(
     params.set("signals_epoch", String(signalsEpoch));
     params.set("signals_since", String(signalsSince));
   }
+  if (stateRev !== null) params.set("state_rev", String(stateRev));
+  if (configRev !== null) params.set("config_rev", String(configRev));
+  if (workspaceRev !== null) params.set("workspace_rev", String(workspaceRev));
+  if (referenceRev !== null) params.set("reference_rev", String(referenceRev));
   const query = params.size > 0 ? `?${params}` : "";
   const response = await fetch(`/api/state${query}`, { cache: "no-store" });
+  if (response.status === 304) {
+    return null;
+  }
   if (!response.ok) {
     throw new Error(`state: ${response.status}`);
   }

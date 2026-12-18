@@ -180,14 +180,20 @@ struct WebState {
     replay_recordings: Vec<WebReplaySource>,
     /// Workspace adopted from the saved project plus the revision that owns
     /// it; the browser applies it once per revision.
-    workspace: Option<serde_json::Value>,
-    panel_pages: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    workspace: Section<Option<serde_json::Value>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    panel_pages: Section<Vec<serde_json::Value>>,
     someip: Vec<crate::eth::someip::SomeIpEvent>,
     someip_subscriptions: Vec<crate::bus::SomeIpSubscriptionView>,
-    someip_issues: Vec<String>,
-    someip_services: Vec<WebSomeIpService>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    someip_issues: Section<Vec<String>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    someip_services: Section<Vec<WebSomeIpService>>,
+    config_rev: u64,
     workspace_rev: u64,
-    reference: Option<crate::reference::ReferenceRun>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    reference: Section<Option<crate::reference::ReferenceRun>>,
     reference_rev: u64,
     /// Definitions the editor lists; the values ride the normal signal
     /// streams under `derived:<id>` keys.
@@ -195,7 +201,8 @@ struct WebState {
     replay_map: WebReplayMap,
     /// One row per CAN/FlexRay/Ethernet bus; `can`/`flexray`/`ethernet`
     /// carries the kind-specific detail.
-    buses: Vec<WebBus>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    buses: Section<Vec<WebBus>>,
     /// The last scanned ARXML's cluster list, shown as the binding chooser.
     #[serde(skip_serializing_if = "Option::is_none")]
     arxml_scan: Option<WebArxmlScan>,
@@ -224,7 +231,8 @@ struct WebState {
     spec_tolerance: u64,
     spec_grace: u64,
     spec_periodic: usize,
-    channels: Vec<WebChannel>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    channels: Section<Vec<WebChannel>>,
     messages: Vec<WebMessage>,
     write: Vec<WebLine>,
     series: Vec<WebSeriesPoint>,
@@ -239,13 +247,30 @@ struct WebState {
 struct PublishedState {
     state: Arc<WebState>,
     json: std::sync::OnceLock<Arc<String>>,
+    rev: u64,
+    config_rev: u64,
+    workspace_rev: u64,
+    reference_rev: u64,
+    fragments: StaticFragments,
 }
 
 impl PublishedState {
-    fn new(state: Arc<WebState>) -> Self {
+    fn new(
+        state: Arc<WebState>,
+        rev: u64,
+        config_rev: u64,
+        workspace_rev: u64,
+        reference_rev: u64,
+        fragments: StaticFragments,
+    ) -> Self {
         Self {
             state,
             json: std::sync::OnceLock::new(),
+            rev,
+            config_rev,
+            workspace_rev,
+            reference_rev,
+            fragments,
         }
     }
 
@@ -1050,6 +1075,7 @@ fn eth_message_key(key: &crate::aggregate::EthFlowKey) -> String {
 /// Test and performance hook: the byte size of the state JSON one browser
 /// poll receives for this app (empty live-series queue).
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) fn state_json_size(app: &App) -> usize {
     let series = VecDeque::new();
     serde_json::to_vec(&build_state(app, &series, 0.0))
@@ -1057,7 +1083,176 @@ pub(crate) fn state_json_size(app: &App) -> usize {
         .unwrap_or(0)
 }
 
-fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebState {
+#[derive(Clone)]
+struct Section<T> {
+    value: Arc<T>,
+    include: bool,
+}
+
+impl<T> Section<T> {
+    fn cached(value: Arc<T>, include: bool) -> Self {
+        Self { value, include }
+    }
+}
+
+impl<T: Default> Default for Section<T> {
+    fn default() -> Self {
+        Self {
+            value: Arc::new(T::default()),
+            include: true,
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Section<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::Index<usize> for Section<Vec<T>> {
+    type Output = T;
+
+    fn index(&self, index: usize) -> &T {
+        &self.value[index]
+    }
+}
+
+impl<T> std::ops::Index<std::ops::RangeFull> for Section<Vec<T>> {
+    type Output = [T];
+
+    fn index(&self, _: std::ops::RangeFull) -> &[T] {
+        &self.value
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Section<Vec<T>> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.value.iter()
+    }
+}
+
+impl<T: Serialize> Serialize for Section<T> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.value.as_ref().serialize(serializer)
+    }
+}
+
+fn is_section_hidden<T>(section: &Section<T>) -> bool {
+    !section.include
+}
+
+fn fragment_inner<T: Serialize>(value: &T) -> String {
+    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    if text.len() >= 2 && text.starts_with('{') && text.ends_with('}') {
+        text[1..text.len() - 1].to_string()
+    } else {
+        text
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigFragment<'a> {
+    buses: &'a Vec<WebBus>,
+    channels: &'a Vec<WebChannel>,
+    someip_issues: &'a Vec<String>,
+    someip_services: &'a Vec<WebSomeIpService>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceFragment<'a> {
+    workspace: &'a Option<serde_json::Value>,
+    panel_pages: &'a Vec<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct ReferenceFragment<'a> {
+    reference: &'a Option<crate::reference::ReferenceRun>,
+}
+
+#[derive(Clone, Default)]
+struct StaticFragments {
+    config: Arc<String>,
+    workspace: Arc<String>,
+    reference: Arc<String>,
+}
+
+#[derive(Default)]
+struct WebStaticCache {
+    config_rev: Option<u64>,
+    buses: Arc<Vec<WebBus>>,
+    channels: Arc<Vec<WebChannel>>,
+    someip_issues: Arc<Vec<String>>,
+    someip_services: Arc<Vec<WebSomeIpService>>,
+    config_fragment: Arc<String>,
+    workspace_rev: Option<u64>,
+    workspace: Arc<Option<serde_json::Value>>,
+    panel_pages: Arc<Vec<serde_json::Value>>,
+    workspace_fragment: Arc<String>,
+    reference_rev: Option<u64>,
+    reference: Arc<Option<crate::reference::ReferenceRun>>,
+    reference_fragment: Arc<String>,
+}
+
+impl WebStaticCache {
+    fn ensure(&mut self, app: &App, config_rev: u64) {
+        if self.config_rev != Some(config_rev) {
+            let buses = build_web_buses(app);
+            let channels = build_web_channels(app);
+            let (someip_issues, someip_services) = build_web_someip_static(app);
+            self.config_fragment = Arc::new(fragment_inner(&ConfigFragment {
+                buses: &buses,
+                channels: &channels,
+                someip_issues: &someip_issues,
+                someip_services: &someip_services,
+            }));
+            self.buses = Arc::new(buses);
+            self.channels = Arc::new(channels);
+            self.someip_issues = Arc::new(someip_issues);
+            self.someip_services = Arc::new(someip_services);
+            self.config_rev = Some(config_rev);
+        }
+        if self.workspace_rev != Some(app.workspace_rev) {
+            let workspace = app.web_workspace.clone();
+            let panel_pages = app.panel_pages.clone();
+            self.workspace_fragment = Arc::new(fragment_inner(&WorkspaceFragment {
+                workspace: &workspace,
+                panel_pages: &panel_pages,
+            }));
+            self.workspace = Arc::new(workspace);
+            self.panel_pages = Arc::new(panel_pages);
+            self.workspace_rev = Some(app.workspace_rev);
+        }
+        if self.reference_rev != Some(app.reference_rev) {
+            let reference = app.reference.clone();
+            self.reference_fragment = Arc::new(fragment_inner(&ReferenceFragment {
+                reference: &reference,
+            }));
+            self.reference = Arc::new(reference);
+            self.reference_rev = Some(app.reference_rev);
+        }
+    }
+
+    fn fragments(&self) -> StaticFragments {
+        StaticFragments {
+            config: Arc::clone(&self.config_fragment),
+            workspace: Arc::clone(&self.workspace_fragment),
+            reference: Arc::clone(&self.reference_fragment),
+        }
+    }
+}
+
+fn build_web_buses(app: &App) -> Vec<WebBus> {
     let snap = &app.snap;
     // Node entry counts are asked once per DBC node; counting by filtering
     // the generator list inside each node made this quadratic in a project
@@ -1306,6 +1501,153 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
     }
     buses.sort_by_key(|bus| bus.id);
 
+    buses
+}
+
+fn build_web_channels(app: &App) -> Vec<WebChannel> {
+    let snap = &app.snap;
+    let channels: Vec<WebChannel> = snap
+        .channels
+        .iter()
+        .map(|ch| WebChannel {
+            name: ch.name.clone(),
+            bitrate_kbps: ch.bitrate_kbps,
+            fd_data_kbps: ch.fd_data_kbps,
+        })
+        .collect();
+    channels
+}
+
+fn build_web_someip_static(app: &App) -> (Vec<String>, Vec<WebSomeIpService>) {
+    let someip_issues = app
+            .someip_services
+            .services
+            .iter()
+            .flat_map(|service| service.issues.iter().cloned())
+            .collect();
+    let someip_services = app
+            .someip_services
+            .services
+            .iter()
+            .flat_map(|service| {
+                let buses = if service.buses.is_empty() {
+                    vec![0]
+                } else {
+                    service.buses.clone()
+                };
+                buses.into_iter().map(|bus| WebSomeIpService {
+                    id: service.id,
+                    name: service.name.clone(),
+                    bus,
+                    bus_name: app.eth_bus_label(bus),
+                    major: service.major,
+                    source: app
+                        .eth_sources
+                        .get(&bus)
+                        .and_then(|sources| sources.first())
+                        .map(|source| source.path().unwrap_or("").to_string())
+                        .unwrap_or_default(),
+                    methods: service
+                        .methods
+                        .iter()
+                        .map(|method| WebSomeIpMember {
+                            id: method.id,
+                            name: method.name.clone(),
+                            fields: method
+                                .input
+                                .iter()
+                                .chain(method.output.iter())
+                                .flat_map(|field| someip_signal_names(&field.name, &field.ty))
+                                .collect(),
+                            field_defs: method
+                                .input
+                                .iter()
+                                .chain(method.output.iter())
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                            input_field_defs: method
+                                .input
+                                .iter()
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                            output_field_defs: method
+                                .output
+                                .iter()
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                        })
+                        .collect(),
+                    events: service
+                        .events
+                        .iter()
+                        .map(|event| WebSomeIpMember {
+                            id: event.id,
+                            name: event.name.clone(),
+                            fields: event
+                                .fields
+                                .iter()
+                                .flat_map(|field| someip_signal_names(&field.name, &field.ty))
+                                .collect(),
+                            field_defs: event
+                                .fields
+                                .iter()
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                            input_field_defs: event
+                                .fields
+                                .iter()
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                            output_field_defs: event
+                                .fields
+                                .iter()
+                                .flat_map(|field| someip_field_defs(&field.name, field))
+                                .collect(),
+                        })
+                        .collect(),
+                    instances: service
+                        .instances
+                        .iter()
+                        .map(|instance| WebSomeIpInstance {
+                            id: instance.instance,
+                            major: instance.major,
+                            minor: instance.minor,
+                            eventgroups: instance.eventgroups.clone(),
+                            endpoint: instance.endpoint.clone(),
+                        })
+                        .collect(),
+                })
+            })
+            .collect();
+    (someip_issues, someip_services)
+}
+
+#[cfg(test)]
+fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebState {
+    let mut cache = WebStaticCache::default();
+    build_state_inner(app, series, fps, &mut cache, 0, true)
+}
+
+fn build_state_incremental(
+    app: &App,
+    series: &VecDeque<WebSeriesPoint>,
+    fps: f64,
+    cache: &mut WebStaticCache,
+    config_rev: u64,
+) -> WebState {
+    build_state_inner(app, series, fps, cache, config_rev, false)
+}
+
+fn build_state_inner(
+    app: &App,
+    series: &VecDeque<WebSeriesPoint>,
+    fps: f64,
+    cache: &mut WebStaticCache,
+    config_rev: u64,
+    include_static: bool,
+) -> WebState {
+    let snap = &app.snap;
+    cache.ensure(app, config_rev);
     let mut tx: Vec<WebTx> = snap
         .tx
         .iter()
@@ -2012,15 +2354,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         })
         .collect();
 
-    let channels: Vec<WebChannel> = snap
-        .channels
-        .iter()
-        .map(|ch| WebChannel {
-            name: ch.name.clone(),
-            bitrate_kbps: ch.bitrate_kbps,
-            fd_data_kbps: ch.fd_data_kbps,
-        })
-        .collect();
+    let channels = cache.channels.clone();
     let bus_name = |bus: u8| {
         channels
             .get(bus as usize)
@@ -2315,8 +2649,8 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
                 modified_ms: file.modified_ms,
             })
             .collect(),
-        workspace: app.web_workspace.clone(),
-        panel_pages: app.panel_pages.clone(),
+        workspace: Section::cached(cache.workspace.clone(), include_static),
+        panel_pages: Section::cached(cache.panel_pages.clone(), include_static),
         someip: snap
             .someip
             .iter()
@@ -2372,108 +2706,11 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             })
             .collect(),
         someip_subscriptions: snap.someip_subscriptions.clone(),
-        someip_issues: app
-            .someip_services
-            .services
-            .iter()
-            .flat_map(|service| service.issues.iter().cloned())
-            .collect(),
-        someip_services: app
-            .someip_services
-            .services
-            .iter()
-            .flat_map(|service| {
-                let buses = if service.buses.is_empty() {
-                    vec![0]
-                } else {
-                    service.buses.clone()
-                };
-                buses.into_iter().map(|bus| WebSomeIpService {
-                    id: service.id,
-                    name: service.name.clone(),
-                    bus,
-                    bus_name: app.eth_bus_label(bus),
-                    major: service.major,
-                    source: app
-                        .eth_sources
-                        .get(&bus)
-                        .and_then(|sources| sources.first())
-                        .map(|source| source.path().unwrap_or("").to_string())
-                        .unwrap_or_default(),
-                    methods: service
-                        .methods
-                        .iter()
-                        .map(|method| WebSomeIpMember {
-                            id: method.id,
-                            name: method.name.clone(),
-                            fields: method
-                                .input
-                                .iter()
-                                .chain(method.output.iter())
-                                .flat_map(|field| someip_signal_names(&field.name, &field.ty))
-                                .collect(),
-                            field_defs: method
-                                .input
-                                .iter()
-                                .chain(method.output.iter())
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                            input_field_defs: method
-                                .input
-                                .iter()
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                            output_field_defs: method
-                                .output
-                                .iter()
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                        })
-                        .collect(),
-                    events: service
-                        .events
-                        .iter()
-                        .map(|event| WebSomeIpMember {
-                            id: event.id,
-                            name: event.name.clone(),
-                            fields: event
-                                .fields
-                                .iter()
-                                .flat_map(|field| someip_signal_names(&field.name, &field.ty))
-                                .collect(),
-                            field_defs: event
-                                .fields
-                                .iter()
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                            input_field_defs: event
-                                .fields
-                                .iter()
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                            output_field_defs: event
-                                .fields
-                                .iter()
-                                .flat_map(|field| someip_field_defs(&field.name, field))
-                                .collect(),
-                        })
-                        .collect(),
-                    instances: service
-                        .instances
-                        .iter()
-                        .map(|instance| WebSomeIpInstance {
-                            id: instance.instance,
-                            major: instance.major,
-                            minor: instance.minor,
-                            eventgroups: instance.eventgroups.clone(),
-                            endpoint: instance.endpoint.clone(),
-                        })
-                        .collect(),
-                })
-            })
-            .collect(),
+        someip_issues: Section::cached(cache.someip_issues.clone(), include_static),
+        someip_services: Section::cached(cache.someip_services.clone(), include_static),
+        config_rev,
         workspace_rev: app.workspace_rev,
-        reference: app.reference.clone(),
+        reference: Section::cached(cache.reference.clone(), include_static),
         reference_rev: app.reference_rev,
         derived: app
             .derived_defs
@@ -2495,7 +2732,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
             })
             .collect(),
         replay_map,
-        buses,
+        buses: Section::cached(cache.buses.clone(), include_static),
         arxml_scan: app.arxml_scan.as_ref().map(|scan| WebArxmlScan {
             path: scan.path.clone(),
             clusters: scan
@@ -2543,7 +2780,7 @@ fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebSta
         spec_tolerance: app.spec_tol_pct,
         spec_grace: app.spec_grace,
         spec_periodic,
-        channels,
+        channels: Section::cached(channels, include_static),
         messages,
         write,
         series: series.iter().cloned().collect(),

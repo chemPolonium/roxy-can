@@ -79,9 +79,15 @@ fn app_loop(
     let mut fast_trace = false;
     let mut scripts_sig = u64::MAX;
     let mut next_request: Option<HostRequest> = None;
+    let mut web_state_cache = WebStaticCache::default();
+    let mut state_rev: u64 = 0;
+    let mut config_rev: u64 = 1;
+    let mut last_hw_refresh = app.snap.hw_refresh;
+    let mut last_laps = app.snap.laps;
 
     loop {
         let mut dirty = false;
+        let mut config_dirty = false;
         // Visible-range queries use the live core history, not the thinned
         // browser copy. They are rare (zoom/pan) and share the command
         // inbox so the host can block on one channel while idle.
@@ -94,6 +100,7 @@ fn app_loop(
                 HostRequest::Command(cmd) => *cmd,
             };
             dirty = true;
+            config_dirty = true;
             match cmd {
                 WebCommand::Shutdown => {
                     shutdown.request();
@@ -1801,11 +1808,26 @@ fn app_loop(
             }
         }
         let scanning_before = app.replay_scan_active();
+        let was_measuring = app.snap.measuring;
         app.update();
         if scanning_before || app.replay_scan_active() {
             dirty = true;
         }
-        if dirty || last_publish.elapsed() >= PUBLISH_EVERY {
+        // A replay can finish between two 100 ms presentation ticks; force
+        // one final publish so "replay finished" is not lost while the host
+        // goes back to waiting for commands.
+        if was_measuring && !app.snap.measuring {
+            dirty = true;
+        }
+        let config_changed =
+            app.snap.hw_refresh != last_hw_refresh || app.snap.laps != last_laps;
+        let fast_pacing = app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
+        let publish_every = if fast_pacing {
+            Duration::from_millis(250)
+        } else {
+            PUBLISH_EVERY
+        };
+        if dirty || config_changed || last_publish.elapsed() >= publish_every {
             let now = Instant::now();
             let mut fps = 0.0;
             // A stopped or paused measurement has no rate to report. Keep the
@@ -1884,10 +1906,28 @@ fn app_loop(
             if let Ok(mut store) = signals.lock() {
                 store.sync(&app);
             }
-            refresh_catalog(&app, &catalog, &mut catalog_sig);
-            let next = std::sync::Arc::new(PublishedState::new(std::sync::Arc::new(
-                build_state(&app, &series, fps),
-            )));
+            let catalog_changed = refresh_catalog(&app, &catalog, &mut catalog_sig);
+            if config_dirty || config_changed || catalog_changed {
+                config_rev = config_rev.wrapping_add(1).max(1);
+                last_hw_refresh = app.snap.hw_refresh;
+                last_laps = app.snap.laps;
+            }
+            state_rev = state_rev.wrapping_add(1).max(1);
+            let state = build_state_incremental(
+                &app,
+                &series,
+                fps,
+                &mut web_state_cache,
+                config_rev,
+            );
+            let next = std::sync::Arc::new(PublishedState::new(
+                std::sync::Arc::new(state),
+                state_rev,
+                config_rev,
+                app.workspace_rev,
+                app.reference_rev,
+                web_state_cache.fragments(),
+            ));
             if let Ok(mut slot) = shared.lock() {
                 *slot = next;
             }
