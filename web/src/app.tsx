@@ -484,6 +484,20 @@ export function App() {
   const [traceAtTop, setTraceAtTop] = useState(true);
   const [traceNewCount, setTraceNewCount] = useState(0);
   const traceTopRef = useRef<(() => void) | null>(null);
+  const visibleRowsCache = useRef(
+    new Map<
+      number,
+      {
+        rows: Frame[];
+        query: string;
+        bus: string;
+        viewFilter: FilterNode | null;
+        measurementFilter: MeasurementFilter | null;
+        enabled: boolean;
+        result: Frame[];
+      }
+    >(),
+  );
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [reference, setReference] = useState<ReferenceRun | null>(null);
   const [extraReferences, setExtraReferences] = useState<
@@ -3136,33 +3150,60 @@ export function App() {
   }, [state?.stats, panelQuery, statsFilter]);
 
   const visibleRowsFor = (window: number) => {
-    if (!windowConnected("trace", window)) return [];
-    const filter = filterForWindow("trace", window);
+    const enabled = windowConnected("trace", window);
+    if (!enabled) return [];
+    const filter = filterForWindow("trace", window) ?? null;
     const view = traceViewFor(window);
-    const measurement =
-      filter && filter.text.trim()
-        ? measurementFilterPredicate(filter.text)
-        : null;
-    const predicate = traceQueryPredicate(view.query);
-    const traceFilter = traceFilterPredicate(view.filter);
-    const hasTraceFilter = filterActive(view.filter);
-    const hasQuery = view.query.trim() !== "";
-    if (view.bus === "all" && !measurement && !hasTraceFilter && !hasQuery) {
-      return traceRows;
+    const measurementFilter = filter && filter.text.trim() ? filter : null;
+    const viewFilter = filterActive(view.filter) ? view.filter : null;
+    const cached = visibleRowsCache.current.get(window);
+    if (
+      cached &&
+      cached.rows === traceRows &&
+      cached.query === view.query &&
+      cached.bus === view.bus &&
+      cached.viewFilter === viewFilter &&
+      cached.measurementFilter === measurementFilter &&
+      cached.enabled === enabled
+    ) {
+      return cached.result;
     }
-    return traceRows.filter(
-      (frame) =>
-        (view.bus === "all" || frame.busName === view.bus) &&
-        (!measurement ||
-          measurement({
-            kind: frame.kind,
-            ch: frame.bus,
-            id: frame.id,
-            ext: frame.extended,
-          })) &&
-        traceFilter(frame) &&
-        predicate(frame),
-    );
+    let result: Frame[];
+    if (!measurementFilter && !viewFilter && view.query.trim() === "") {
+      result =
+        view.bus === "all"
+          ? traceRows
+          : traceRows.filter((frame) => frame.busName === view.bus);
+    } else {
+      const measurement = measurementFilter
+        ? measurementFilterPredicate(measurementFilter.text)
+        : null;
+      const predicate = traceQueryPredicate(view.query);
+      const traceFilter = traceFilterPredicate(viewFilter);
+      result = traceRows.filter(
+        (frame) =>
+          (view.bus === "all" || frame.busName === view.bus) &&
+          (!measurement ||
+            measurement({
+              kind: frame.kind,
+              ch: frame.bus,
+              id: frame.id,
+              ext: frame.extended,
+            })) &&
+          traceFilter(frame) &&
+          predicate(frame),
+      );
+    }
+    visibleRowsCache.current.set(window, {
+      rows: traceRows,
+      query: view.query,
+      bus: view.bus,
+      viewFilter,
+      measurementFilter,
+      enabled,
+      result,
+    });
+    return result;
   };
   const traceFilterKeyFor = (window: number) => {
     const view = traceViewFor(window);

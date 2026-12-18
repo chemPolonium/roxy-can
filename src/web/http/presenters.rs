@@ -158,8 +158,16 @@ fn state_bands_custom(
     };
     let mut bands = Vec::new();
     let mut open: Option<(usize, usize)> = None;
+    let mut last_band: Option<(f64, usize)> = None;
     for (i, slot) in values.iter().enumerate() {
-        let band = slot.map(|v| rule.band(v));
+        let band = slot.map(|v| match last_band {
+            Some((raw, band)) if raw == v => band,
+            _ => {
+                let band = rule.band(v);
+                last_band = Some((v, band));
+                band
+            }
+        });
         match open {
             Some((open_band, _)) if Some(open_band) == band => {}
             Some((open_band, start)) => {
