@@ -205,9 +205,9 @@ const PUBLISH_EVERY: Duration = Duration::from_millis(100);
 const FAST_TRACE_SYNC_EVERY: Duration = Duration::from_millis(250);
 /// Rows per ring folded into the web Trace during a Fast replay. The full
 /// ring is reseeded when Fast stops, so skipping intermediate rows here costs
-/// nothing after the run and keeps the bulk drain from converting 50k DTOs
-/// four times a second.
-const FAST_TRACE_ROWS: usize = 5_000;
+/// nothing after the run and keeps the 4 Hz browser payload small while the
+/// bulk drain is running.
+const FAST_TRACE_ROWS: usize = 2_000;
 /// How often Analyze progress is polled while a background scan is active.
 const SCAN_POLL_US: u64 = 20_000;
 

@@ -249,7 +249,7 @@ fn sample_project_dir(parent: &std::path::Path) -> Result<std::path::PathBuf, St
 
 /// Chronological trace buffer owned by the app thread. The API sends a seed
 /// on first contact and only the frames appended since the client's last
-/// sequence afterwards; the frontend keeps the 5k window and virtualizes it,
+/// sequence afterwards; the frontend keeps the 50k window and virtualizes it,
 /// so a full table never costs a full JSON snapshot per poll.
 #[derive(Default)]
 struct TraceStore {

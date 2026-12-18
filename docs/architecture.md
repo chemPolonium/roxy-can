@@ -43,7 +43,7 @@ BusCore（Web 宿主线程内手摇；也可由 bus-core 线程驱动）
 
 快照有节流（Web 宿主约 10 Hz；线程路径在事件步发布，Fast RX 时按 10 ms 限流），历史数据的发布代价曾是瓶颈，所以订阅采样缓存与 trace 环都是"封存分块（只读共享，引用计数）+ 活跃尾部"的结构：克隆只是块引用计数加一条尾部拷贝，写侧改动走写时复制，不会影响 UI 持有的块。直播采样走增量追加，回填才走全量展平。
 
-大日志 Fast 回放的批量纪律：trace 环满后按小批量（≤64 帧）回收，回收的帧留在内存归档（上限 100 万帧），不写临时文件；Fast 回放期间 Web Trace 每 250 ms 每个 ring 只折叠最近 5k 行，停止后重新 seed 完整 ring；信号历史按整个测量保留，受共享内存预算控制（默认约 1 GB，Setup → History memory 可在 64 MB–64 GB 间调整），核心按 100 Hz（10 ms）采样，连续变化仍按 stride 抽稀；显示端所有曲线共享约 100 万点预算、单信号最多约 72k 点，超过约 200 万点的首屏 seed 在工作线程抽稀，放大/平移时另发可见范围查询回读核心的 min/max 点；DBC 只解码实际订阅的信号，订阅按消息建索引、每步只重建一次；脚本节点的 host input 跨步复用，每步只重新解码计数变化的聚合，帧到达时只并入本帧的信号。少了任何一条，200 MB 级回放都会退化到每帧一次重排、O(n) 历史或全量订阅扫描。
+大日志 Fast 回放的批量纪律：trace 环满后按小批量（≤64 帧）回收，回收的帧留在内存归档（上限 100 万帧），不写临时文件；Fast 回放期间 Web Trace 每 250 ms 每个 ring 只折叠最近 2k 行（仅 Trace 面板挂载时），停止后重新 seed 完整 ring；信号历史按整个测量保留，受共享内存预算控制（默认约 1 GB，Setup → History memory 可在 64 MB–64 GB 间调整），核心按 100 Hz（10 ms）采样，连续变化仍按 stride 抽稀；显示端所有曲线共享约 100 万点预算、单信号最多约 72k 点，超过约 200 万点的首屏 seed 在工作线程抽稀，放大/平移时另发可见范围查询回读核心的 min/max 点；DBC 只解码实际订阅的信号，订阅按消息建索引、每步只重建一次；脚本节点的 host input 跨步复用，每步只重新解码计数变化的聚合，帧到达时只并入本帧的信号。少了任何一条，200 MB 级回放都会退化到每帧一次重排、O(n) 历史或全量订阅扫描。
 
 trace 超过容量时旧帧进入**内存归档**（最多 100 万帧），导出先回放归档再写热环；内存归档满后只丢弃最旧的归档帧，热环不受影响。全程不写磁盘临时文件；归档长度与热环分开计数。
 
@@ -108,7 +108,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 - **单进程本地服务**：axum 只监听本机（默认 `127.0.0.1:2010`）。`GET /api/state` 返回 DTO 快照；`POST /api/command` 把 `WebCommand` 翻成 `BusCommand`——默认值、合法性、总线写入都留在 core。catalog / scripts / nodes / debug / recording 等按需端点只是同一份状态的投影。
 - **快照只读、写入集中**：前端轮询状态（10 Hz；Fast 回放降到 4 Hz，页面隐藏时暂停），从不改写后端数据；用户动作都通过 `Command`，由 `app.tsx` 的 `run()` 发出。新增命令要同时落到 `WebCommand`、TypeScript `Command` 与调用点，并补一条无头测试。
-- **增量状态与条件轮询**：`/api/state` 按 `state_rev` / `config_rev` / `workspace_rev` / `reference_rev` 判断要返回哪些片段；`buses` / `channels` / someip 静态信息、workspace/panelPages、reference 各自缓存为 JSON 片段（DTO 也复用），动态快照只在首次请求时序列化并缓存。表格/曲线继续走 `epoch/seq` 与 `signals_epoch/signals_since` 增量；上一轮已同步且无变化时返回 304。前端每轮带 `client` 与当前挂载的 `panels`，后端按存活标签页的并集懒计算 `messages` / `values` / `states` / `stats` / `busStats` / `specRows` / `someip` / `write` 等面板专属动态段，隐藏面板沿用客户端上一份状态。Trace 帧环只在某个标签页挂载 Trace 时同步和发送（不挂载的标签页拿到 `traceEpoch = 0`，不会收到 Fast 的 5k 帧增量和结束时的 50k 帧 seed）；卡片表格按固定行高虚拟化；SignalChart 的 Min/Max 桶缓存按时间二分一次 splice 掉过期前缀，避免长回放结束时的二次方抖动。前端筛选条件编译成谓词后按行复用，空筛选走原数组快路径。
+- **增量状态与条件轮询**：`/api/state` 按 `state_rev` / `config_rev` / `workspace_rev` / `reference_rev` 判断要返回哪些片段；`buses` / `channels` / someip 静态信息、workspace/panelPages、reference 各自缓存为 JSON 片段（DTO 也复用），动态快照只在首次请求时序列化并缓存。表格/曲线继续走 `epoch/seq` 与 `signals_epoch/signals_since` 增量；上一轮已同步且无变化时返回 304。前端每轮带 `client` 与当前挂载的 `panels`，后端按存活标签页的并集懒计算 `messages` / `values` / `states` / `stats` / `busStats` / `specRows` / `someip` / `write` 等面板专属动态段，隐藏面板沿用客户端上一份状态。Trace 帧环只在某个标签页挂载 Trace 时同步和发送（不挂载的标签页拿到 `traceEpoch = 0`，不会收到 Fast 的增量帧和结束时的 50k 帧 seed）；卡片表格按固定行高虚拟化；SignalChart 的 Min/Max 桶缓存按时间二分一次 splice 掉过期前缀，避免长回放结束时的二次方抖动。前端筛选条件编译成谓词后按行复用，空筛选走原数组快路径。
 - **前端状态分层**：跨会话的布局（四种 preset、每个槽位的页面与分隔比例）、各 Graphic 实例的 A/B 游标与列宽存 localStorage 与工程 `web` 段；**Panel book 属于工程文件**，打开/新建工程时整体替换，不从 localStorage 继承；组件本地只放草稿、弹窗与选中态。布局模型在 `web/src/dockLayout.ts`，只做纯数据操作并单测；`app.tsx` 只负责把面板渲染到槽位。Trace 与 Messages 用手写虚拟化（Messages 的消息块按展开/折叠高度累加），曲线用 canvas 抽稀，没有表格/图表组件库。
 - **文件交换**：浏览器上传经 `/api/upload` 分块写入 per-user 数据目录的 `.part` 文件，完成后改名，超过 256 MB 或中途失败会删除临时文件，不把整个文件读进内存；导出经 `/api/download` 流式取回；不提供任意主机路径读取。`.rxpanel` 与脚本文本在前端序列化，不经过后端。
 
