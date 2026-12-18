@@ -138,7 +138,7 @@ fn state_bands_custom(
 ) -> (String, Vec<WebStateBand>) {
     const COLS: usize = STATE_BAND_COLUMNS;
     let span = hi.saturating_sub(lo).max(1);
-    let mut values: Vec<Option<f64>> = vec![None; COLS];
+    let mut values = [None::<f64>; COLS];
     for &(t, v) in samples {
         let idx =
             (((t.saturating_sub(lo)) as u128 * COLS as u128 / span as u128) as usize).min(COLS - 1);
@@ -334,6 +334,7 @@ struct ApiState {
     catalog: Arc<Mutex<WebCatalog>>,
     hardware: Arc<Mutex<HardwareCache>>,
     scripts: Arc<Mutex<Vec<WebScript>>>,
+    visibility: Arc<PanelVisibility>,
     host: Sender<HostRequest>,
 }
 
@@ -717,6 +718,10 @@ struct TraceQuery {
     config_rev: Option<u64>,
     workspace_rev: Option<u64>,
     reference_rev: Option<u64>,
+    /// Comma-separated panel kinds currently mounted in the browser tab.
+    panels: Option<String>,
+    /// Per-tab id so the visibility union tracks tabs independently.
+    client: Option<String>,
 }
 
 /// The per-poll half of `/api/state`; the state half is the cached JSON
@@ -740,6 +745,14 @@ struct StateTail {
 }
 
 async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> Response {
+    let panels = query
+        .panels
+        .as_deref()
+        .map(parse_panel_mask)
+        .unwrap_or(PANEL_ALL);
+    if api.visibility.request(query.client.as_deref(), panels) {
+        let _ = api.host.send(HostRequest::Refresh);
+    }
     let snapshot = api
         .shared
         .lock()
@@ -1994,5 +2007,6 @@ struct SharedStores {
     signals: Arc<Mutex<SignalStore>>,
     catalog: Arc<Mutex<WebCatalog>>,
     scripts: Arc<Mutex<Vec<WebScript>>>,
+    visibility: Arc<PanelVisibility>,
 }
 

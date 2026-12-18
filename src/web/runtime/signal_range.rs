@@ -4,6 +4,9 @@
 enum HostRequest {
     Command(Box<WebCommand>),
     Range(RangeRequest),
+    /// The browser's visible panel set changed; rebuild the published state
+    /// without touching the App or its configuration revision.
+    Refresh,
 }
 
 /// A Graphics window's request for one visible time range. The HTTP handler

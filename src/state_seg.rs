@@ -34,8 +34,7 @@ fn table_label(app: &App, key: &crate::observe::SigKey, v: f64) -> Option<String
         .get(&(*id, *ext))?
         .signals
         .iter()
-        .find(|s| &s.name == name)?
-        .clone();
+        .find(|s| &s.name == name)?;
     let raw = ((v - sig.offset) / sig.factor).round() as i64;
     let table = db.value_tables.get(&((*id, *ext), name.clone()))?;
     table.get(&raw).cloned()

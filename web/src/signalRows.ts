@@ -1,5 +1,5 @@
-import { matchesSignalFilter } from "./signalFilter";
-import type { FilterNode } from "./filterTree";
+import { signalFilterPredicate } from "./signalFilter";
+import { filterActive, type FilterNode } from "./filterTree";
 
 export interface SignalRowFilter {
   name: string;
@@ -18,14 +18,16 @@ export function filterSignalRows<T extends SignalRowFilter>(
   filter?: FilterNode,
 ): T[] {
   const needle = query.trim().toLowerCase();
-  if (!needle && !filter) return rows;
+  const active = filter && filterActive(filter) ? filter : null;
+  if (!needle && !active) return rows;
+  const match = active ? signalFilterPredicate(active) : null;
   return rows.filter(
     (row) =>
       (!needle ||
         [row.name, row.label, row.bus, row.unit, row.frame, row.path].some(
           (text) => text?.toLowerCase().includes(needle),
         )) &&
-      (!filter || matchesSignalFilter(filter, row)),
+      (!match || match(row)),
   );
 }
 

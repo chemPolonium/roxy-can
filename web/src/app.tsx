@@ -25,20 +25,15 @@ import {
 } from "./api";
 import { triggerDownload } from "./download";
 import { filterSignalRows } from "./signalRows";
-import { measurementFilterMatches } from "./measurementFilter";
+import { measurementFilterPredicate } from "./measurementFilter";
 
 type FilterableKind = "values" | "state" | "signals" | "trace" | "messages";
-import {
-  emptySignalFilter,
-  matchesSignalFilter,
-} from "./signalFilter";
-import { emptyFilterGroup } from "./filterTree";
+import { emptySignalFilter, signalFilterPredicate } from "./signalFilter";
+import { emptyFilterGroup, filterActive } from "./filterTree";
 import type { FilterNode } from "./filterTree";
 import type { SavedFilter } from "./filterLibrary";
-import {
-  matchesMessageFilter,
-} from "./messageFilter";
-import { matchesStatsFilter } from "./statsFilter";
+import { messageFilterPredicate } from "./messageFilter";
+import { statsFilterPredicate } from "./statsFilter";
 import {
   buildTriggerFile,
   parseTriggerFile,
@@ -109,7 +104,7 @@ import {
   type LayoutId,
   type PanelId,
 } from "./dockLayout";
-import { traceQueryPredicate, matchesTraceFilter } from "./traceFilter";
+import { traceQueryPredicate, traceFilterPredicate } from "./traceFilter";
 import type { MeasurementFilter, StateRow, ValueRow } from "./types";
 import {
   catalogSignalCommand,
@@ -209,6 +204,14 @@ export function App() {
     workspaceRev: number | null;
     referenceRev: number | null;
   }>({ stateRev: null, configRev: null, workspaceRev: null, referenceRev: null });
+  const clientIdRef = useRef("");
+  if (!clientIdRef.current) {
+    clientIdRef.current =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+  const visiblePanelsRef = useRef("");
   const [online, setOnline] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1152,6 +1155,33 @@ export function App() {
     graphicSeries,
   ]);
 
+  // Dynamic state sections for panels that are not mounted on screen are
+  // omitted by the server. Modals that list Values/State instances ask for
+  // those sections too even when no such slot is currently visible.
+  const visiblePanels = new Set<string>();
+  if (shellMode !== "panel") {
+    for (const panel of panelsFor(dock)) visiblePanels.add(panelRefKind(panel));
+  }
+  if (pagesOpen) {
+    visiblePanels.add("values");
+    visiblePanels.add("state");
+  }
+  if (
+    valuesPicker !== null ||
+    valueStyle !== null ||
+    pendingNewPanel === "values"
+  ) {
+    visiblePanels.add("values");
+  }
+  if (
+    statePicker !== null ||
+    stateRule !== null ||
+    pendingNewPanel === "state"
+  ) {
+    visiblePanels.add("state");
+  }
+  visiblePanelsRef.current = [...visiblePanels].sort().join(",");
+
   useEffect(() => {
     let alive = true;
     let inFlight = false;
@@ -1170,6 +1200,8 @@ export function App() {
           meta.configRev,
           meta.workspaceRev,
           meta.referenceRev,
+          visiblePanelsRef.current,
+          clientIdRef.current,
         );
         if (!alive) return;
         if (next === null) {
@@ -3048,22 +3080,30 @@ export function App() {
     const filter = filterForWindow("messages", window);
     const rows = state?.messages ?? [];
     const view = messageViewFor(window);
+    const needle = view.query.trim().toLowerCase();
+    const measurement =
+      filter && filter.text.trim()
+        ? measurementFilterPredicate(filter.text)
+        : null;
+    const messageFilter = messageFilterPredicate(view.filter);
+    const hasMessageFilter = filterActive(view.filter);
+    if (view.bus === "all" && !measurement && !hasMessageFilter && !needle) {
+      return rows;
+    }
     const visible =
       view.bus === "all"
         ? rows
         : rows.filter((row) => row.busName === view.bus);
-    const needle = view.query.trim().toLowerCase();
     return visible.filter(
       (row) =>
-        (!filter ||
-          !filter.text.trim() ||
-          measurementFilterMatches(filter.text, {
+        (!measurement ||
+          measurement({
             kind: row.kind,
             ch: row.bus,
             id: row.id,
             ext: row.extended,
           })) &&
-        matchesMessageFilter(view.filter, row) &&
+        messageFilter(row) &&
         (!needle ||
           row.name.toLowerCase().includes(needle) ||
           row.addr.toLowerCase().includes(needle) ||
@@ -3074,6 +3114,7 @@ export function App() {
   const writeRows = useMemo(() => {
     const rows = state?.write ?? [];
     const needle = writeQuery.trim().toLowerCase();
+    if (writeKind === "all" && !needle) return rows;
     return rows.filter((row) => {
       if (writeKind !== "all" && row.kind !== writeKind) return false;
       return !needle || row.text.toLowerCase().includes(needle);
@@ -3083,9 +3124,11 @@ export function App() {
   const lowerStats = useMemo(() => {
     const rows = state?.stats ?? [];
     const needle = panelQuery.trim().toLowerCase();
+    const statsFilterMatch = statsFilterPredicate(statsFilter);
+    if (!needle && !filterActive(statsFilter)) return rows;
     return rows.filter(
       (row) =>
-        matchesStatsFilter(statsFilter, row) &&
+        statsFilterMatch(row) &&
         (!needle ||
           row.label.toLowerCase().includes(needle) ||
           row.bus.toLowerCase().includes(needle)),
@@ -3096,19 +3139,28 @@ export function App() {
     if (!windowConnected("trace", window)) return [];
     const filter = filterForWindow("trace", window);
     const view = traceViewFor(window);
+    const measurement =
+      filter && filter.text.trim()
+        ? measurementFilterPredicate(filter.text)
+        : null;
     const predicate = traceQueryPredicate(view.query);
+    const traceFilter = traceFilterPredicate(view.filter);
+    const hasTraceFilter = filterActive(view.filter);
+    const hasQuery = view.query.trim() !== "";
+    if (view.bus === "all" && !measurement && !hasTraceFilter && !hasQuery) {
+      return traceRows;
+    }
     return traceRows.filter(
       (frame) =>
         (view.bus === "all" || frame.busName === view.bus) &&
-        (!filter ||
-          !filter.text.trim() ||
-          measurementFilterMatches(filter.text, {
+        (!measurement ||
+          measurement({
             kind: frame.kind,
             ch: frame.bus,
             id: frame.id,
             ext: frame.extended,
           })) &&
-        matchesTraceFilter(view.filter, frame) &&
+        traceFilter(frame) &&
         predicate(frame),
     );
   };
@@ -3288,12 +3340,18 @@ export function App() {
     const needle = view.query.trim().toLowerCase();
     const filter = filterForWindow("signals", window);
     if (!windowConnected("signals", window)) return [];
+    const measurement =
+      filter && filter.text.trim()
+        ? measurementFilterPredicate(filter.text)
+        : null;
+    const signalFilter = signalFilterPredicate(view.filter);
+    if (!needle && !measurement && !filterActive(view.filter)) return series;
     return series.filter((signal) => {
-      if (filter && filter.text.trim()) {
+      if (measurement) {
         const hit = findCatalogSignal(catalog, signal.key);
         if (
           !hit ||
-          !measurementFilterMatches(filter.text, {
+          !measurement({
             kind: hit.channel.kind,
             ch: hit.channel.index,
             id: hit.message.id,
@@ -3319,7 +3377,7 @@ export function App() {
       ) {
         return false;
       }
-      return matchesSignalFilter(view.filter, row);
+      return signalFilter(row);
     });
   };
   const visibleChartSeriesFor = (window: number) =>
@@ -3415,12 +3473,13 @@ export function App() {
     new Set(valueRowsFor(window).map((row) => row.key));
   const visibleValueRowsFor = (window: number) => {
     const filter = filterForWindow("values", window);
-    const rows = filter
-      ? valueRowsFor(window).filter((row) =>
-          measurementFilterMatches(filter.text, row),
-        )
-      : valueRowsFor(window);
-    return filterSignalRows(rows, valuesQuery, valuesFilter);
+    const rows = valueRowsFor(window);
+    const measurement =
+      filter && filter.text.trim()
+        ? measurementFilterPredicate(filter.text)
+        : null;
+    const measured = measurement ? rows.filter((row) => measurement(row)) : rows;
+    return filterSignalRows(measured, valuesQuery, valuesFilter);
   };
   const valuesEnabledFor = (window: number) =>
     windowConnected("values", window);
@@ -3448,8 +3507,15 @@ export function App() {
   const visibleStateRowsFor = (window: number) => {
     const needle = stateQuery.trim().toLowerCase();
     const filter = filterForWindow("state", window);
-    return stateRowsFor(window).filter((row) => {
-      if (filter && !measurementFilterMatches(filter.text, row)) return false;
+    const rows = stateRowsFor(window);
+    const measurement =
+      filter && filter.text.trim()
+        ? measurementFilterPredicate(filter.text)
+        : null;
+    const stateFilterMatch = signalFilterPredicate(stateFilter);
+    if (!needle && !measurement && !filterActive(stateFilter)) return rows;
+    return rows.filter((row) => {
+      if (measurement && !measurement(row)) return false;
       const meta = signalMeta.get(row.key);
       const unit = meta?.unit;
       const frame = row.frame ?? meta?.frame;
@@ -3462,7 +3528,7 @@ export function App() {
       ) {
         return false;
       }
-      return matchesSignalFilter(stateFilter, {
+      return stateFilterMatch({
         name: row.name,
         bus: row.bus,
         unit,

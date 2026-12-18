@@ -47,6 +47,7 @@ fn app_loop(
         signals,
         catalog,
         scripts,
+        visibility,
     } = stores;
     let mut app = if project.is_none() && replay.is_none() {
         App::blank()
@@ -95,6 +96,10 @@ fn app_loop(
             let cmd = match req {
                 HostRequest::Range(req) => {
                     answer_range(&app, req);
+                    continue;
+                }
+                HostRequest::Refresh => {
+                    dirty = true;
                     continue;
                 }
                 HostRequest::Command(cmd) => *cmd,
@@ -1919,6 +1924,7 @@ fn app_loop(
                 fps,
                 &mut web_state_cache,
                 config_rev,
+                visibility.current(),
             );
             let next = std::sync::Arc::new(PublishedState::new(
                 std::sync::Arc::new(state),

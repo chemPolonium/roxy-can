@@ -389,7 +389,7 @@ fn state_bands_from(
 ) -> (String, Vec<WebStateBand>) {
     const COLS: usize = STATE_BAND_COLUMNS;
     let span = hi.saturating_sub(lo).max(1);
-    let mut values: Vec<Option<f64>> = vec![None; COLS];
+    let mut values = [None::<f64>; COLS];
     for &(t, v) in samples {
         let idx =
             (((t.saturating_sub(lo)) as u128 * COLS as u128 / span as u128) as usize).min(COLS - 1);

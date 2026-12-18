@@ -2,6 +2,91 @@
 /// column's right edge is needed from history.
 const STATE_BAND_COLUMNS: usize = 360;
 
+/// Dynamic state sections that only exist for a mounted panel. The browser
+/// reports its visible panel kinds with every poll; hidden sections are not
+/// built or serialized, and the client keeps the previous copy in its state
+/// patch until the panel is shown again.
+const PANEL_MESSAGES: u64 = 1 << 0;
+const PANEL_VALUES: u64 = 1 << 1;
+const PANEL_STATE: u64 = 1 << 2;
+const PANEL_STATS: u64 = 1 << 3;
+const PANEL_BUS_STATS: u64 = 1 << 4;
+const PANEL_SPEC: u64 = 1 << 5;
+const PANEL_SOMEIP: u64 = 1 << 6;
+const PANEL_WRITE: u64 = 1 << 7;
+const PANEL_ALL: u64 = PANEL_MESSAGES
+    | PANEL_VALUES
+    | PANEL_STATE
+    | PANEL_STATS
+    | PANEL_BUS_STATS
+    | PANEL_SPEC
+    | PANEL_SOMEIP
+    | PANEL_WRITE;
+
+fn parse_panel_mask(text: &str) -> u64 {
+    let mut mask = 0;
+    for name in text.split(',') {
+        mask |= match name.trim() {
+            "messages" => PANEL_MESSAGES,
+            "values" => PANEL_VALUES,
+            "state" => PANEL_STATE,
+            "statistics" => PANEL_STATS,
+            "bus" => PANEL_BUS_STATS,
+            "spec" => PANEL_SPEC,
+            "someip" => PANEL_SOMEIP,
+            "write" => PANEL_WRITE,
+            _ => 0,
+        };
+    }
+    mask
+}
+
+/// Union of the visible panel sets recently reported by live browser tabs.
+/// A hidden tab stops polling, so its entries expire and its hidden panels
+/// stop being built until the tab becomes visible again.
+struct PanelVisibility {
+    mask: std::sync::atomic::AtomicU64,
+    clients: Mutex<std::collections::HashMap<String, (u64, Instant)>>,
+}
+
+impl Default for PanelVisibility {
+    fn default() -> Self {
+        Self {
+            mask: std::sync::atomic::AtomicU64::new(PANEL_ALL),
+            clients: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+}
+
+impl PanelVisibility {
+    /// Records one poll's panel mask and returns whether the effective union
+    /// changed (so the core loop should publish a fresh state).
+    fn request(&self, client: Option<&str>, mask: u64) -> bool {
+        const TTL: Duration = Duration::from_secs(5);
+        let mut clients = self.clients.lock().unwrap_or_else(|p| p.into_inner());
+        let now = Instant::now();
+        clients.retain(|_, (_, seen)| now.duration_since(*seen) < TTL);
+        let key = client.unwrap_or("\u{0}api");
+        if let Some(entry) = clients.get_mut(key) {
+            entry.0 = mask;
+            entry.1 = now;
+        } else {
+            clients.insert(key.to_string(), (mask, now));
+        }
+        let effective = clients
+            .values()
+            .fold(0u64, |acc, (client_mask, _)| acc | *client_mask);
+        let previous = self
+            .mask
+            .swap(effective, std::sync::atomic::Ordering::AcqRel);
+        previous != effective
+    }
+
+    fn current(&self) -> u64 {
+        self.mask.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 fn build_catalog(app: &App) -> WebCatalog {
     let mut channels: Vec<WebCatalogChannel> = app
         .snap
@@ -184,8 +269,10 @@ struct WebState {
     workspace: Section<Option<serde_json::Value>>,
     #[serde(skip_serializing_if = "is_section_hidden")]
     panel_pages: Section<Vec<serde_json::Value>>,
-    someip: Vec<crate::eth::someip::SomeIpEvent>,
-    someip_subscriptions: Vec<crate::bus::SomeIpSubscriptionView>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    someip: Section<Vec<crate::eth::someip::SomeIpEvent>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    someip_subscriptions: Section<Vec<crate::bus::SomeIpSubscriptionView>>,
     #[serde(skip_serializing_if = "is_section_hidden")]
     someip_issues: Section<Vec<String>>,
     #[serde(skip_serializing_if = "is_section_hidden")]
@@ -218,23 +305,31 @@ struct WebState {
     sysvars: Vec<WebSysVar>,
     band_sets: Vec<crate::band::BandSet>,
     /// Values windows (Data + Monitor merged), one list each.
-    values: Vec<WebValuesWindow>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    values: Section<Vec<WebValuesWindow>>,
     /// State Tracker instances.
-    states: Vec<WebStateWindow>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    states: Section<Vec<WebStateWindow>>,
     /// First State instance, kept for older clients during the migration.
-    state_rows: Vec<WebStateRow>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    state_rows: Section<Vec<WebStateRow>>,
     state_window_s: f64,
     scripts: Vec<WebScriptInfo>,
-    stats: Vec<WebStatsRow>,
-    bus_stats: Vec<WebBusStats>,
-    spec_rows: Vec<WebSpecRow>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    stats: Section<Vec<WebStatsRow>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    bus_stats: Section<Vec<WebBusStats>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    spec_rows: Section<Vec<WebSpecRow>>,
     spec_tolerance: u64,
     spec_grace: u64,
     spec_periodic: usize,
     #[serde(skip_serializing_if = "is_section_hidden")]
     channels: Section<Vec<WebChannel>>,
-    messages: Vec<WebMessage>,
-    write: Vec<WebLine>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    messages: Section<Vec<WebMessage>>,
+    #[serde(skip_serializing_if = "is_section_hidden")]
+    write: Section<Vec<WebLine>>,
     series: Vec<WebSeriesPoint>,
 }
 
@@ -1093,6 +1188,13 @@ impl<T> Section<T> {
     fn cached(value: Arc<T>, include: bool) -> Self {
         Self { value, include }
     }
+
+    fn gate(value: T, include: bool) -> Self {
+        Self {
+            value: Arc::new(value),
+            include,
+        }
+    }
 }
 
 impl<T: Default> Default for Section<T> {
@@ -1625,7 +1727,7 @@ fn build_web_someip_static(app: &App) -> (Vec<String>, Vec<WebSomeIpService>) {
 #[cfg(test)]
 fn build_state(app: &App, series: &VecDeque<WebSeriesPoint>, fps: f64) -> WebState {
     let mut cache = WebStaticCache::default();
-    build_state_inner(app, series, fps, &mut cache, 0, true)
+    build_state_inner(app, series, fps, &mut cache, 0, true, PANEL_ALL)
 }
 
 fn build_state_incremental(
@@ -1634,8 +1736,9 @@ fn build_state_incremental(
     fps: f64,
     cache: &mut WebStaticCache,
     config_rev: u64,
+    visibility: u64,
 ) -> WebState {
-    build_state_inner(app, series, fps, cache, config_rev, false)
+    build_state_inner(app, series, fps, cache, config_rev, false, visibility)
 }
 
 fn build_state_inner(
@@ -1645,8 +1748,17 @@ fn build_state_inner(
     cache: &mut WebStaticCache,
     config_rev: u64,
     include_static: bool,
+    visibility: u64,
 ) -> WebState {
     let snap = &app.snap;
+    let show_messages = visibility & PANEL_MESSAGES != 0;
+    let show_values = visibility & PANEL_VALUES != 0;
+    let show_state = visibility & PANEL_STATE != 0;
+    let show_stats = visibility & PANEL_STATS != 0;
+    let show_bus_stats = visibility & PANEL_BUS_STATS != 0;
+    let show_spec = visibility & PANEL_SPEC != 0;
+    let show_someip = visibility & PANEL_SOMEIP != 0;
+    let show_write = visibility & PANEL_WRITE != 0;
     cache.ensure(app, config_rev);
     let mut tx: Vec<WebTx> = snap
         .tx
@@ -1746,79 +1858,84 @@ fn build_state_inner(
             "-".to_string()
         }
     };
-    let mut stats: Vec<WebStatsRow> = snap
-        .aggs
-        .iter()
-        .map(|agg| {
-            let name = snap
-                .model_frames
-                .get(&(agg.channel, agg.id, agg.extended))
-                .map(|frame| frame.name.as_str())
-                .or_else(|| {
-                    snap.channels
+    let stats: Vec<WebStatsRow> = if show_stats {
+        let mut stats: Vec<WebStatsRow> = snap
+            .aggs
+            .iter()
+            .map(|agg| {
+                let name = snap
+                    .model_frames
+                    .get(&(agg.channel, agg.id, agg.extended))
+                    .map(|frame| frame.name.as_str())
+                    .or_else(|| {
+                        snap.channels
+                            .get(agg.channel as usize)
+                            .and_then(|channel| channel.dbc.as_ref())
+                            .and_then(|db| db.message_name(agg.id))
+                    })
+                    .unwrap_or("-");
+                let id = if agg.extended {
+                    format!("{:08X}x", agg.id)
+                } else {
+                    format!("{:03X}", agg.id)
+                };
+                WebStatsRow {
+                    label: format!("{id}  {name}"),
+                    bus: snap
+                        .channels
                         .get(agg.channel as usize)
-                        .and_then(|channel| channel.dbc.as_ref())
-                        .and_then(|db| db.message_name(agg.id))
-                })
-                .unwrap_or("-");
-            let id = if agg.extended {
-                format!("{:08X}x", agg.id)
-            } else {
-                format!("{:03X}", agg.id)
-            };
-            WebStatsRow {
-                label: format!("{id}  {name}"),
-                bus: snap
-                    .channels
-                    .get(agg.channel as usize)
-                    .map(|channel| channel.name.clone())
-                    .unwrap_or_else(|| format!("CAN{}", agg.channel + 1)),
+                        .map(|channel| channel.name.clone())
+                        .unwrap_or_else(|| format!("CAN{}", agg.channel + 1)),
+                    count: agg.count,
+                    min_ms: ms(agg.min_us, agg.count),
+                    avg_ms: ms(agg.cycle_us, agg.count),
+                    max_ms: ms(agg.max_us, agg.count),
+                    jitter_ms: ms(agg.jitter_us, agg.count),
+                    share: share_text(agg.count),
+                    len: agg.len,
+                }
+            })
+            .collect();
+        for agg in &snap.fr_aggs {
+            let name = App::fr_frame_name(agg);
+            stats.push(WebStatsRow {
+                label: if name.is_empty() {
+                    format!("slot {}", agg.slot)
+                } else {
+                    format!("slot {}  {name}", agg.slot)
+                },
+                bus: app.fr_bus_name(agg.bus),
                 count: agg.count,
                 min_ms: ms(agg.min_us, agg.count),
                 avg_ms: ms(agg.cycle_us, agg.count),
                 max_ms: ms(agg.max_us, agg.count),
                 jitter_ms: ms(agg.jitter_us, agg.count),
                 share: share_text(agg.count),
-                len: agg.len,
-            }
-        })
-        .collect();
-    for agg in &snap.fr_aggs {
-        let name = App::fr_frame_name(agg);
-        stats.push(WebStatsRow {
-            label: if name.is_empty() {
-                format!("slot {}", agg.slot)
-            } else {
-                format!("slot {}  {name}", agg.slot)
-            },
-            bus: app.fr_bus_name(agg.bus),
-            count: agg.count,
-            min_ms: ms(agg.min_us, agg.count),
-            avg_ms: ms(agg.cycle_us, agg.count),
-            max_ms: ms(agg.max_us, agg.count),
-            jitter_ms: ms(agg.jitter_us, agg.count),
-            share: share_text(agg.count),
-            len: agg.payload.len().min(u8::MAX as usize) as u8,
-        });
-    }
-    for agg in &snap.eth_aggs {
-        let vlan = agg
-            .key
-            .vlan
-            .map(|vlan| format!("VLAN {vlan}  "))
-            .unwrap_or_default();
-        stats.push(WebStatsRow {
-            label: format!("{vlan}{}", app.eth_flow_name(&agg.key)),
-            bus: app.eth_bus_label(agg.key.bus),
-            count: agg.count,
-            min_ms: ms(agg.min_us, agg.count),
-            avg_ms: ms(agg.cycle_us, agg.count),
-            max_ms: ms(agg.max_us, agg.count),
-            jitter_ms: ms(agg.jitter_us, agg.count),
-            share: share_text(agg.count),
-            len: agg.key.len.min(u8::MAX as usize) as u8,
-        });
-    }
+                len: agg.payload.len().min(u8::MAX as usize) as u8,
+            });
+        }
+        for agg in &snap.eth_aggs {
+            let vlan = agg
+                .key
+                .vlan
+                .map(|vlan| format!("VLAN {vlan}  "))
+                .unwrap_or_default();
+            stats.push(WebStatsRow {
+                label: format!("{vlan}{}", app.eth_flow_name(&agg.key)),
+                bus: app.eth_bus_label(agg.key.bus),
+                count: agg.count,
+                min_ms: ms(agg.min_us, agg.count),
+                avg_ms: ms(agg.cycle_us, agg.count),
+                max_ms: ms(agg.max_us, agg.count),
+                jitter_ms: ms(agg.jitter_us, agg.count),
+                share: share_text(agg.count),
+                len: agg.key.len.min(u8::MAX as usize) as u8,
+            });
+        }
+        stats
+    } else {
+        Vec::new()
+    };
 
     let triggers: Vec<WebTrigger> = snap
         .triggers
@@ -2069,37 +2186,43 @@ fn build_state_inner(
         }
     };
 
-    let bus_stats: Vec<WebBusStats> = snap
-        .bus_loads
-        .iter()
-        .enumerate()
-        .filter_map(|(index, load)| {
-            let channel = snap.channels.get(index)?;
-            Some(WebBusStats {
-                name: channel.name.clone(),
-                kbps: channel.bitrate_kbps,
-                load_now: load.load(),
-                load_history: load.history().map(|(_, value)| value).collect(),
-                rows: bus_stat_rows(load),
+    let bus_stats: Vec<WebBusStats> = if show_bus_stats {
+        snap.bus_loads
+            .iter()
+            .enumerate()
+            .filter_map(|(index, load)| {
+                let channel = snap.channels.get(index)?;
+                Some(WebBusStats {
+                    name: channel.name.clone(),
+                    kbps: channel.bitrate_kbps,
+                    load_now: load.load(),
+                    load_history: load.history().map(|(_, value)| value).collect(),
+                    rows: bus_stat_rows(load),
+                })
             })
-        })
-        .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
 
-    let spec_rows: Vec<WebSpecRow> = app
-        .spec_rows()
-        .into_iter()
-        .map(|row| WebSpecRow {
-            name: row.name,
-            addr: row.addr,
-            bus: row.bus,
-            rule: row.kind.label().to_string(),
-            declared: crate::spec::qty(row.kind, row.declared),
-            measured: crate::spec::qty(row.kind, row.measured),
-            count: row.count,
-            first: format!("{:.3} s", row.first_t_us as f64 / 1e6),
-            last: format!("{:.3} s", row.last_t_us as f64 / 1e6),
-        })
-        .collect();
+    let spec_rows: Vec<WebSpecRow> = if show_spec {
+        app.spec_rows()
+            .into_iter()
+            .map(|row| WebSpecRow {
+                name: row.name,
+                addr: row.addr,
+                bus: row.bus,
+                rule: row.kind.label().to_string(),
+                declared: crate::spec::qty(row.kind, row.declared),
+                measured: crate::spec::qty(row.kind, row.measured),
+                count: row.count,
+                first: format!("{:.3} s", row.first_t_us as f64 / 1e6),
+                last: format!("{:.3} s", row.last_t_us as f64 / 1e6),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let spec_periodic: usize = snap
         .channels
         .iter()
@@ -2135,14 +2258,39 @@ fn build_state_inner(
         })
         .collect();
 
+    // Observer rows resolve their subscription for every row on every
+    // publish. With many rows and subscriptions the linear scan dominates,
+    // so index by the canonical series key once; small sets stay linear.
+    let observer_rows: usize = app
+        .values_windows
+        .iter()
+        .map(|window| window.rows.len())
+        .sum::<usize>()
+        + app
+            .state_trackers
+            .iter()
+            .map(|window| window.signals.len())
+            .sum::<usize>();
+    let sub_index: Option<std::collections::HashMap<String, &crate::bus::SubView>> =
+        if (show_values || show_state) && observer_rows > 16 && snap.subs.len() > 16 {
+            Some(
+                snap.subs
+                    .iter()
+                    .map(|sub| (series_key(&sub.key), sub))
+                    .collect(),
+            )
+        } else {
+            None
+        };
+
     // Values windows carry both old Data rows and old Monitor rows. Missing
     // values keep the row but print dashes, so a freshly added signal does
     // not flicker in and out before its first frame.
-    let values: Vec<WebValuesWindow> = app
-        .values_windows
-        .iter()
-        .enumerate()
-        .map(|(index, window)| {
+    let values: Vec<WebValuesWindow> = if show_values {
+        app.values_windows
+            .iter()
+            .enumerate()
+            .map(|(index, window)| {
             let rows = window
                 .rows
                 .iter()
@@ -2155,7 +2303,11 @@ fn build_state_inner(
                         frame,
                     } = row_address(app, &row.key);
                     let name = row.key.name().to_string();
-                    let sub = signal_sub(app, &row.key);
+                    let key_text = series_key(&row.key);
+                    let sub = match &sub_index {
+                        Some(index) => index.get(&key_text).copied(),
+                        None => signal_sub(app, &row.key),
+                    };
                     let (value, has_value, value_text, unit, raw, min, max, frac) =
                         match sub {
                             // An empty subscription has min = inf / max = -inf;
@@ -2220,7 +2372,7 @@ fn build_state_inner(
                         ext,
                         frame,
                         name,
-                        key: series_key(&row.key),
+                        key: key_text,
                         label: if row.label.is_empty() {
                             row.key.name().to_string()
                         } else {
@@ -2253,12 +2405,15 @@ fn build_state_inner(
                 } else {
                     window.id
                 },
-                name: window.name.clone(),
-                columns: window.columns.clamp(1, 2),
-                rows,
-            }
-        })
-        .collect();
+                    name: window.name.clone(),
+                    columns: window.columns.clamp(1, 2),
+                    rows,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let state_rows_for = |window: &crate::observe::StateWin| -> Vec<WebStateRow> {
         let tw = window.time_window_s.max(0.1);
@@ -2287,7 +2442,12 @@ fn build_state_inner(
                     _ => None,
                 };
                 let rule = window.rules.get(&signal.key).or(derived_rule.as_ref());
-                let (current, bands) = match signal_sub(app, &signal.key) {
+                let key_text = series_key(&signal.key);
+                let sub = match &sub_index {
+                    Some(index) => index.get(&key_text).copied(),
+                    None => signal_sub(app, &signal.key),
+                };
+                let (current, bands) = match sub {
                     Some(sub) => {
                         let held = sub.history.at(lo);
                         let samples = sub
@@ -2307,7 +2467,7 @@ fn build_state_inner(
                     ext,
                     frame,
                     name,
-                    key: series_key(&signal.key),
+                    key: key_text,
                     bus: signal_bus(app, &signal.key),
                     current,
                     bands,
@@ -2319,18 +2479,26 @@ fn build_state_inner(
             })
             .collect()
     };
-    let states: Vec<WebStateWindow> = app
+    let states: Vec<WebStateWindow> = if show_state {
+        app.state_trackers
+            .iter()
+            .map(|window| WebStateWindow {
+                id: window.id,
+                name: window.name.clone(),
+                time_window_s: window.time_window_s,
+                rows: state_rows_for(window),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let state_rows = if show_state {
+        states.first().map(|w| w.rows.clone()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let state_window_s = app
         .state_trackers
-        .iter()
-        .map(|window| WebStateWindow {
-            id: window.id,
-            name: window.name.clone(),
-            time_window_s: window.time_window_s,
-            rows: state_rows_for(window),
-        })
-        .collect();
-    let state_rows = states.first().map(|w| w.rows.clone()).unwrap_or_default();
-    let state_window_s = states
         .first()
         .map(|w| w.time_window_s)
         .unwrap_or(20.0);
@@ -2363,7 +2531,8 @@ fn build_state_inner(
     };
     let db = |bus: u8| snap.channels.get(bus as usize).and_then(|c| c.dbc.as_ref());
 
-    let mut messages: Vec<WebMessage> = snap
+    let messages: Vec<WebMessage> = if show_messages {
+        let mut messages: Vec<WebMessage> = snap
         .aggs
         .iter()
         .map(|m| {
@@ -2521,32 +2690,39 @@ fn build_state_inner(
                 .and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_dto)),
         });
     }
-    messages.sort_by_key(|m| {
-        let order = match m.kind.as_str() {
-            "can" => 0,
-            "fr" => 1,
-            _ => 2,
-        };
-        (order, m.bus, m.id)
-    });
+        messages.sort_by_key(|m| {
+            let order = match m.kind.as_str() {
+                "can" => 0,
+                "fr" => 1,
+                _ => 2,
+            };
+            (order, m.bus, m.id)
+        });
+        messages
+    } else {
+        Vec::new()
+    };
 
-    let write: Vec<WebLine> = snap
-        .write
-        .iter()
-        .rev()
-        .take(6)
-        .rev()
-        .map(|line| WebLine {
-            wall_us: line.wall_us,
-            kind: match line.kind {
-                crate::bus::WriteKind::Script => "script",
-                crate::bus::WriteKind::Info => "info",
-                crate::bus::WriteKind::Warning => "warn",
-                crate::bus::WriteKind::Error => "error",
-            },
-            text: line.text.clone(),
-        })
-        .collect();
+    let write: Vec<WebLine> = if show_write {
+        snap.write
+            .iter()
+            .rev()
+            .take(6)
+            .rev()
+            .map(|line| WebLine {
+                wall_us: line.wall_us,
+                kind: match line.kind {
+                    crate::bus::WriteKind::Script => "script",
+                    crate::bus::WriteKind::Info => "info",
+                    crate::bus::WriteKind::Warning => "warn",
+                    crate::bus::WriteKind::Error => "error",
+                },
+                text: line.text.clone(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     WebState {
         measuring: snap.measuring,
@@ -2651,8 +2827,9 @@ fn build_state_inner(
             .collect(),
         workspace: Section::cached(cache.workspace.clone(), include_static),
         panel_pages: Section::cached(cache.panel_pages.clone(), include_static),
-        someip: snap
-            .someip
+        someip: Section::gate(
+            if show_someip {
+                snap.someip
             .iter()
             .map(|event| {
                 let mut event = event.clone();
@@ -2704,8 +2881,20 @@ fn build_state_inner(
                 }
                 event
             })
-            .collect(),
-        someip_subscriptions: snap.someip_subscriptions.clone(),
+            .collect()
+            } else {
+                Vec::new()
+            },
+            show_someip,
+        ),
+        someip_subscriptions: Section::gate(
+            if show_someip {
+                snap.someip_subscriptions.clone()
+            } else {
+                Vec::new()
+            },
+            show_someip,
+        ),
         someip_issues: Section::cached(cache.someip_issues.clone(), include_static),
         someip_services: Section::cached(cache.someip_services.clone(), include_static),
         config_rev,
@@ -2769,32 +2958,33 @@ fn build_state_inner(
         },
         sysvars,
         band_sets: app.band_sets.clone(),
-        values,
-        states,
-        state_rows,
+        values: Section::gate(values, show_values),
+        states: Section::gate(states, show_state),
+        state_rows: Section::gate(state_rows, show_state),
         state_window_s,
         scripts,
-        stats,
-        bus_stats,
-        spec_rows,
+        stats: Section::gate(stats, show_stats),
+        bus_stats: Section::gate(bus_stats, show_bus_stats),
+        spec_rows: Section::gate(spec_rows, show_spec),
         spec_tolerance: app.spec_tol_pct,
         spec_grace: app.spec_grace,
         spec_periodic,
         channels: Section::cached(channels, include_static),
-        messages,
-        write,
+        messages: Section::gate(messages, show_messages),
+        write: Section::gate(write, show_write),
         series: series.iter().cloned().collect(),
     }
 }
 
 fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(bytes.len() * 3);
-    for (i, byte) in bytes.iter().enumerate() {
+    for (i, &byte) in bytes.iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
-        let _ = write!(out, "{byte:02X}");
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0F) as usize] as char);
     }
     out
 }

@@ -26,6 +26,7 @@ npx vitest run
 - `panelPage.ts`：Panel 控件注册表、页面序列化与校验。
 - `panelBinding.ts`：纯选择器；控件可用性/禁用原因在这里，不在渲染层。
 - `types.ts`：快照与 `Command` 类型，必须与 `src/web.rs` 同步。
+- `filterTree.ts` / `measurementFilter.ts` / `signalFilter.ts` / `messageFilter.ts` / `statsFilter.ts` / `traceFilter.ts`：行筛选器；表格循环用编译后的谓词，不在每行重解析条件。
 - `SomeIpPanel.tsx` / `someipView.ts` / `sdView.ts`：SOME/IP Events、Services、Availability 的纯视图逻辑。
 
 ## 约定

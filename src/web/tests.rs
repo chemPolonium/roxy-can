@@ -34,6 +34,7 @@ mod tests {
             signals: Arc::new(Mutex::new(SignalStore::default())),
             catalog: Arc::new(Mutex::new(WebCatalog::default())),
             scripts: Arc::new(Mutex::new(Vec::new())),
+            visibility: Arc::new(PanelVisibility::default()),
         };
         let shutdown = ShutdownSignal::default();
         let observed = shutdown.clone();
@@ -332,8 +333,9 @@ mod tests {
         let find = |app: &App| {
             build_state(app, &series, app.frame_rate)
                 .messages
-                .into_iter()
+                .iter()
                 .find(|message| message.kind == "can" && message.name == "EngineStatus")
+                .cloned()
                 .expect("EngineStatus aggregate")
         };
         let collapsed = find(&app);
@@ -2503,7 +2505,7 @@ mod tests {
         let app = App::headless();
         let series = VecDeque::new();
         let mut cache = WebStaticCache::default();
-        let state = build_state_incremental(&app, &series, 0.0, &mut cache, 1);
+        let state = build_state_incremental(&app, &series, 0.0, &mut cache, 1, PANEL_ALL);
         let buses = Arc::clone(&cache.buses);
         let json = serde_json::to_string(&state).unwrap();
         assert!(!json.contains("\"buses\":"), "static buses are omitted");
@@ -2548,11 +2550,82 @@ mod tests {
         assert!(value3.get("messages").is_none());
         assert_eq!(value3["traceEpoch"], 1);
 
-        let _again = build_state_incremental(&app, &series, 0.0, &mut cache, 1);
+        let _again = build_state_incremental(&app, &series, 0.0, &mut cache, 1, PANEL_ALL);
         assert!(
             Arc::ptr_eq(&buses, &cache.buses),
             "unchanged config reuses the cached bus DTOs"
         );
+    }
+
+    #[test]
+    fn panel_visibility_unions_clients_and_gates_dynamic_state_sections() {
+        let visibility = PanelVisibility::default();
+        assert_eq!(visibility.current(), PANEL_ALL);
+        assert!(visibility.request(Some("a"), PANEL_MESSAGES));
+        assert_eq!(visibility.current(), PANEL_MESSAGES);
+        assert!(visibility.request(Some("b"), PANEL_STATE));
+        assert_eq!(visibility.current(), PANEL_MESSAGES | PANEL_STATE);
+        assert!(!visibility.request(Some("a"), PANEL_MESSAGES));
+        assert!(!visibility.request(Some("b"), PANEL_STATE));
+        // An unresponsive/stale tab drops out of the union on the next poll.
+        {
+            let mut clients = visibility.clients.lock().unwrap();
+            let stale = Instant::now() - Duration::from_secs(10);
+            clients.insert("b".to_string(), (PANEL_STATE, stale));
+            clients.insert("old".to_string(), (PANEL_SPEC, stale));
+        }
+        assert!(visibility.request(Some("a"), PANEL_MESSAGES));
+        assert_eq!(visibility.current(), PANEL_MESSAGES);
+        assert_eq!(
+            parse_panel_mask("messages, state,unknown"),
+            PANEL_MESSAGES | PANEL_STATE
+        );
+        assert_eq!(parse_panel_mask(""), 0);
+
+        let mut app = App::headless();
+        seed_test_session(&mut app);
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(5));
+            app.update();
+        }
+        let series = VecDeque::new();
+        let mut cache = WebStaticCache::default();
+        let messages_only =
+            build_state_inner(&app, &series, 0.0, &mut cache, 1, false, PANEL_MESSAGES);
+        let json = serde_json::to_value(&messages_only).unwrap();
+        assert!(json.get("messages").is_some());
+        assert!(json.get("stats").is_none());
+        assert!(json.get("states").is_none());
+        assert!(json.get("values").is_none());
+        assert!(json.get("someip").is_none());
+        assert!(json.get("someipSubscriptions").is_none());
+        assert!(json.get("write").is_none());
+        assert!(json.get("busStats").is_none());
+        assert!(json.get("specRows").is_none());
+        assert!(json.get("buses").is_none(), "static sections stay cached");
+
+        let none = build_state_inner(&app, &series, 0.0, &mut cache, 1, false, 0);
+        let json = serde_json::to_value(&none).unwrap();
+        for key in [
+            "messages",
+            "stats",
+            "states",
+            "stateRows",
+            "values",
+            "someip",
+            "someipSubscriptions",
+            "write",
+            "busStats",
+            "specRows",
+        ] {
+            assert!(
+                json.get(key).is_none(),
+                "{key} omitted when no panel is visible"
+            );
+        }
+        assert!(json.get("measuring").is_some());
+        assert!(json.get("series").is_some());
+        assert_eq!(none.state_window_s, 20.0);
     }
 
     #[test]

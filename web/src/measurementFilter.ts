@@ -56,21 +56,32 @@ export function parseMeasurementFilter(text: string): FilterToken[] {
   return tokens;
 }
 
+export function measurementFilterPredicate(
+  text: string,
+): (target: MeasurementFilterTarget) => boolean {
+  const tokens = parseMeasurementFilter(text);
+  if (tokens.length === 0) return () => true;
+  return (target) =>
+    tokens.some((token) => {
+      if (token.kind === "fr") {
+        return (
+          target.kind === "fr" &&
+          target.ch === token.bus &&
+          target.id === token.slot
+        );
+      }
+      return (
+        target.kind === "can" &&
+        target.id === token.id &&
+        target.ext === token.ext &&
+        (token.channel === null || token.channel === target.ch)
+      );
+    });
+}
+
 export function measurementFilterMatches(
   text: string,
   target: MeasurementFilterTarget,
 ): boolean {
-  const tokens = parseMeasurementFilter(text);
-  if (tokens.length === 0) return true;
-  return tokens.some((token) => {
-    if (token.kind === "fr") {
-      return target.kind === "fr" && target.ch === token.bus && target.id === token.slot;
-    }
-    return (
-      target.kind === "can" &&
-      target.id === token.id &&
-      target.ext === token.ext &&
-      (token.channel === null || token.channel === target.ch)
-    );
-  });
+  return measurementFilterPredicate(text)(target);
 }

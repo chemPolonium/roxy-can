@@ -1,6 +1,6 @@
 import {
   emptyFilterGroup,
-  matchesFilter,
+  filterMatcher,
   type FilterFieldSpec,
   type FilterGroup,
   type FilterNode,
@@ -60,11 +60,17 @@ function fieldValue(row: SignalFilterRow, field: SignalFilterField): string {
   }
 }
 
+export function signalFilterPredicate(
+  filter: FilterNode | null,
+): (row: SignalFilterRow) => boolean {
+  const match = filterMatcher(filter);
+  return (row) =>
+    match((field) => fieldValue(row, field as SignalFilterField));
+}
+
 export function matchesSignalFilter(
   filter: FilterNode | null,
   row: SignalFilterRow,
 ): boolean {
-  return matchesFilter(filter, (field) =>
-    fieldValue(row, field as SignalFilterField),
-  );
+  return signalFilterPredicate(filter)(row);
 }

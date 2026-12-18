@@ -38,6 +38,8 @@ export async function fetchState(
   configRev: number | null,
   workspaceRev: number | null,
   referenceRev: number | null,
+  panels: string,
+  clientId: string,
 ): Promise<Snapshot | null> {
   const params = new URLSearchParams();
   if (epoch !== null) {
@@ -52,7 +54,11 @@ export async function fetchState(
   if (configRev !== null) params.set("config_rev", String(configRev));
   if (workspaceRev !== null) params.set("workspace_rev", String(workspaceRev));
   if (referenceRev !== null) params.set("reference_rev", String(referenceRev));
-  const query = params.size > 0 ? `?${params}` : "";
+  // The core skips building dynamic sections for panels this tab does not
+  // have mounted, and union-maps the masks of all live tabs by client id.
+  params.set("panels", panels);
+  params.set("client", clientId);
+  const query = `?${params}`;
   const response = await fetch(`/api/state${query}`, { cache: "no-store" });
   if (response.status === 304) {
     return null;

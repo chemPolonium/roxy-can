@@ -1,4 +1,4 @@
-import { matchesFilter, type FilterFieldSpec, type FilterNode } from "./filterTree";
+import { filterMatcher, type FilterFieldSpec, type FilterNode } from "./filterTree";
 import type { StatsRow } from "./types";
 
 export const STATS_FILTER_SPECS: FilterFieldSpec[] = [
@@ -29,9 +29,16 @@ function fieldValue(row: StatsRow, field: string): string {
   }
 }
 
+export function statsFilterPredicate(
+  filter: FilterNode | null,
+): (row: StatsRow) => boolean {
+  const match = filterMatcher(filter);
+  return (row) => match((field) => fieldValue(row, field));
+}
+
 export function matchesStatsFilter(
   filter: FilterNode | null,
   row: StatsRow,
 ): boolean {
-  return matchesFilter(filter, (field) => fieldValue(row, field));
+  return statsFilterPredicate(filter)(row);
 }

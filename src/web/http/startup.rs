@@ -244,6 +244,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
     let catalog = Arc::new(Mutex::new(WebCatalog::default()));
     let hardware = Arc::new(Mutex::new(HardwareCache::default()));
     let scripts = Arc::new(Mutex::new(Vec::new()));
+    let visibility = Arc::new(PanelVisibility::default());
     {
         let shutdown = shutdown.clone();
         let shared = shared.clone();
@@ -251,6 +252,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
         let signals = signals.clone();
         let catalog = catalog.clone();
         let scripts = scripts.clone();
+        let visibility = visibility.clone();
         std::thread::Builder::new()
             .name("roxy-web-core".to_string())
             .spawn(move || {
@@ -262,6 +264,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
                         signals,
                         catalog,
                         scripts,
+                        visibility,
                     },
                     project,
                     replay,
@@ -306,6 +309,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
                 catalog,
                 hardware,
                 scripts,
+                visibility,
                 host: tx,
             });
         let app = Router::new().nest("/api", api).fallback(static_file);

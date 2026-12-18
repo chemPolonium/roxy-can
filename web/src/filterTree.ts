@@ -177,12 +177,21 @@ export function filterSummary(
   return describe(active);
 }
 
+/// Compiles one filter tree into a row reader predicate. Long row loops
+/// should build this once instead of pruning the tree on every row.
+export function filterMatcher(
+  filter: FilterNode | null,
+): (read: (field: string) => string) => boolean {
+  const active = filter ? pruneFilter(filter) : null;
+  if (!active) return () => true;
+  return (read) => matchesNode(active, read);
+}
+
 export function matchesFilter(
   filter: FilterNode | null,
   read: (field: string) => string,
 ): boolean {
-  const active = filter ? pruneFilter(filter) : null;
-  return active ? matchesNode(active, read) : true;
+  return filterMatcher(filter)(read);
 }
 
 const TEXT_OPS: FilterOp[] = ["contains", "notContains", "equals", "notEquals"];

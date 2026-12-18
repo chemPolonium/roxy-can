@@ -1,5 +1,5 @@
 import type { Frame } from "./types";
-import { matchesFilter, type FilterFieldSpec, type FilterNode } from "./filterTree";
+import { filterMatcher, type FilterFieldSpec, type FilterNode } from "./filterTree";
 
 export const TRACE_FILTER_SPECS: FilterFieldSpec[] = [
   { key: "direction", label: "Direction (Rx/Tx)" },
@@ -32,12 +32,20 @@ function traceField(frame: Frame, field: string): string {
   }
 }
 
-/// Shared filter tree adapter for one Trace row.
+/// Shared filter tree adapter for Trace rows.
+export function traceFilterPredicate(
+  filter: FilterNode | null,
+): (frame: Frame) => boolean {
+  const match = filterMatcher(filter);
+  return (frame) => match((field) => traceField(frame, field));
+}
+
+/// Single-row form, kept for callers outside the table loop.
 export function matchesTraceFilter(
   filter: FilterNode | null,
   frame: Frame,
 ): boolean {
-  return matchesFilter(filter, (field) => traceField(frame, field));
+  return traceFilterPredicate(filter)(frame);
 }
 
 /// One parsed Trace filter token. `field` is null for a bare substring; a

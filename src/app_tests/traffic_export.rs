@@ -1037,6 +1037,38 @@ fn state_window_columns_keep_the_last_sample_of_each_column() {
 }
 
 #[test]
+fn state_window_columns_match_at_across_chunks_and_empty_ranges() {
+    let mut c = SampleCache::default();
+    let points: Vec<(u64, f64)> = (0..1200u64)
+        .map(|i| (i * 10_000, (i % 7) as f64))
+        .collect();
+    c.merge(&points, 1);
+    for (lo, hi, cols) in [
+        (0u64, 15_000_000u64, 360usize),
+        (1u64, 5u64, 360),
+        (2_500_000, 6_000_000, 17),
+        (20_000_000, 30_000_000, 32),
+        (0, 11_990_000, 1),
+    ] {
+        let got = c.window_columns(lo, hi, cols);
+        let span = u128::from(hi - lo);
+        let mut want = Vec::new();
+        for i in 0..cols {
+            let edge = if i + 1 == cols {
+                hi
+            } else {
+                let offset = (u128::from(i as u64 + 1) * span).div_ceil(cols as u128);
+                lo.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX) - 1)
+            };
+            if let Some(value) = c.at(edge) {
+                want.push((edge, value));
+            }
+        }
+        assert_eq!(got, want, "range {lo}..{hi} in {cols} columns");
+    }
+}
+
+#[test]
 fn sample_cache_trims_by_span_not_by_count() {
     let mut c = SampleCache::default();
     c.merge(
