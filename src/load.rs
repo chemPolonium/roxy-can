@@ -11,41 +11,72 @@ use std::collections::VecDeque;
 
 use crate::can::frame::{CanFrame, FrameFlags};
 
-/// Wire time of one frame in microseconds, from the bit counts below. An
-/// error frame carries no identifier; it is charged the standard-frame
-/// overhead only, which matches its dominant-flag behaviour closely enough
-/// for a load display.
-pub fn wire_time_us(f: &CanFrame, arb_kbps: u32, data_kbps: u32) -> f64 {
-    if f.is_error() {
-        return STD_ARBITRATION_BITS as f64 / kbits_per_us(arb_kbps);
-    }
-    let brs = f.flags.contains(FrameFlags::BRS) && f.flags.contains(FrameFlags::FD);
-    if f.flags.contains(FrameFlags::FD) {
-        let arb_bits = if f.extended {
-            EXT_ARBITRATION_BITS + FD_ARBITRATION_EXTRA
-        } else {
-            STD_ARBITRATION_BITS + FD_ARBITRATION_EXTRA
-        };
-        // The payload and the (longer) FD CRC clock out of the data phase at
-        // the data bitrate; frame tail (EOF/ACK/IFS) stays in arbitration.
-        let (arb_bits, data_bits) = if brs {
-            (arb_bits as f64, 8.0 * f.len as f64 + FD_DATA_PHASE_EXTRA)
-        } else {
-            ((arb_bits + 8 * f.len as u64) as f64, 0.0)
-        };
-        arb_bits / kbits_per_us(arb_kbps) + data_bits / kbits_per_us(data_kbps)
-    } else {
-        let bits = if f.extended {
-            EXT_ARBITRATION_BITS
-        } else {
-            STD_ARBITRATION_BITS
-        } + 8 * f.len as u64;
-        bits as f64 / kbits_per_us(arb_kbps)
+/// Precomputed microsecond-per-bit rates for one CAN bus. The hot ingest
+/// path computes load for every frame, so the divisions happen when the
+/// bitrates change rather than once per arrival.
+#[derive(Clone, Copy, Debug)]
+pub struct WireRates {
+    arb_us_per_bit: f64,
+    data_us_per_bit: f64,
+}
+
+impl Default for WireRates {
+    fn default() -> Self {
+        Self::new(
+            crate::model::CanParams::DEFAULT_BITRATE_KBPS,
+            crate::model::CanParams::DEFAULT_FD_DATA_KBPS,
+        )
     }
 }
 
-const fn kbits_per_us(kbps: u32) -> f64 {
-    kbps as f64 / 1_000.0
+impl WireRates {
+    pub fn new(arb_kbps: u32, data_kbps: u32) -> Self {
+        Self {
+            arb_us_per_bit: 1_000.0 / arb_kbps as f64,
+            data_us_per_bit: 1_000.0 / data_kbps as f64,
+        }
+    }
+
+    /// Wire time of one frame in microseconds, from the bit counts below.
+    /// An error frame carries no identifier; it is charged the standard-frame
+    /// overhead only, which matches its dominant-flag behaviour closely
+    /// enough for a load display.
+    #[inline]
+    pub fn wire_time_us(&self, f: &CanFrame) -> f64 {
+        if f.is_error() {
+            return STD_ARBITRATION_BITS as f64 * self.arb_us_per_bit;
+        }
+        let brs = f.flags.contains(FrameFlags::BRS) && f.flags.contains(FrameFlags::FD);
+        if f.flags.contains(FrameFlags::FD) {
+            let arb_bits = if f.extended {
+                EXT_ARBITRATION_BITS + FD_ARBITRATION_EXTRA
+            } else {
+                STD_ARBITRATION_BITS + FD_ARBITRATION_EXTRA
+            };
+            // The payload and the (longer) FD CRC clock out of the data phase
+            // at the data bitrate; frame tail (EOF/ACK/IFS) stays in
+            // arbitration.
+            let (arb_bits, data_bits) = if brs {
+                (arb_bits as f64, 8.0 * f.len as f64 + FD_DATA_PHASE_EXTRA)
+            } else {
+                ((arb_bits + 8 * f.len as u64) as f64, 0.0)
+            };
+            arb_bits * self.arb_us_per_bit + data_bits * self.data_us_per_bit
+        } else {
+            let bits = if f.extended {
+                EXT_ARBITRATION_BITS
+            } else {
+                STD_ARBITRATION_BITS
+            } + 8 * f.len as u64;
+            bits as f64 * self.arb_us_per_bit
+        }
+    }
+}
+
+/// Wire time of one frame in microseconds, from the bit counts below.
+#[cfg(test)]
+pub fn wire_time_us(f: &CanFrame, arb_kbps: u32, data_kbps: u32) -> f64 {
+    WireRates::new(arb_kbps, data_kbps).wire_time_us(f)
 }
 
 /// Stuff-bit-free frame overhead incl. EOF and intermission: an 8-byte
@@ -213,6 +244,7 @@ impl FrLoad {
 /// shared copy, and the live state is re-cloned only when a step changed it.
 #[derive(Clone)]
 pub struct BusLoad {
+    rates: WireRates,
     recent: VecDeque<(u64, f64, usize)>,
     window_wire_us: f64,
     /// (bucket start t_us, wire time within the bucket) at
@@ -280,6 +312,7 @@ impl std::fmt::Debug for BusLoad {
 impl BusLoad {
     pub fn new() -> Self {
         BusLoad {
+            rates: WireRates::default(),
             recent: VecDeque::new(),
             window_wire_us: 0.0,
             buckets: VecDeque::new(),
@@ -318,7 +351,42 @@ impl BusLoad {
         }
     }
 
+    /// Installs the bus's current bitrates; the next frames avoid recomputing
+    /// the reciprocal rates on every arrival.
+    pub fn set_bitrates(&mut self, arb_kbps: u32, data_kbps: u32) {
+        self.rates = WireRates::new(arb_kbps, data_kbps);
+    }
+
+    /// Folds one arrival using the cached bus bitrates.
+    #[inline]
+    pub fn note_frame(&mut self, f: &CanFrame) {
+        let wire_us = self.rates.wire_time_us(f);
+        self.note(f, wire_us);
+    }
+
+    /// Batch variant of [`Self::note_frame`]: the sliding-window prune is
+    /// deferred to [`Self::finish_deferred`] after the whole replay step, so
+    /// a fast log does not walk the window front on every arrival. Nothing
+    /// reads the windowed numbers between the calls.
+    #[inline]
+    pub fn note_frame_deferred(&mut self, f: &CanFrame) {
+        let wire_us = self.rates.wire_time_us(f);
+        self.note_values(f, wire_us);
+    }
+
+    pub fn finish_deferred(&mut self) {
+        self.prune_window(self.newest_t_us);
+    }
+
     pub fn note(&mut self, f: &CanFrame, wire_us: f64) {
+        self.note_values(f, wire_us);
+        if f.t_us >= self.newest_t_us {
+            self.prune_window(f.t_us);
+        }
+    }
+
+    #[inline]
+    fn note_values(&mut self, f: &CanFrame, wire_us: f64) {
         let t = f.t_us;
         if f.is_error() {
             self.errors += 1;
@@ -336,7 +404,6 @@ impl BusLoad {
         self.window_counts[class] += 1;
         self.recent.push_back((t, wire_us, class));
         self.window_wire_us += wire_us;
-        self.prune_window(t);
 
         // Buckets feed the (undrawn) history.
         match self.buckets.back() {
@@ -907,5 +974,33 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(fr_slot_wire_us(&no_slot), None);
+    }
+
+    #[test]
+    fn deferred_batch_pruning_matches_per_frame_notes() {
+        let mut per_frame = BusLoad::new();
+        let mut deferred = BusLoad::new();
+        for i in 0..300u64 {
+            let mut f = frame(i * 10_000, 8, i % 2 == 0, FrameFlags::NONE);
+            if i == 17 {
+                f.flags = FrameFlags::ERROR;
+                f.len = 0;
+            }
+            per_frame.note_frame(&f);
+            deferred.note_frame_deferred(&f);
+        }
+        deferred.finish_deferred();
+        assert!((per_frame.load() - deferred.load()).abs() < 1e-12);
+        assert_eq!(per_frame.frame_rate(), deferred.frame_rate());
+        assert_eq!(
+            per_frame.class_rate(FrameClass::StdData),
+            deferred.class_rate(FrameClass::StdData)
+        );
+        assert_eq!(
+            per_frame.class_rate(FrameClass::ExtData),
+            deferred.class_rate(FrameClass::ExtData)
+        );
+        assert_eq!(per_frame.errors, deferred.errors);
+        assert_eq!(per_frame.bursts_total(), deferred.bursts_total());
     }
 }

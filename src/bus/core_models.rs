@@ -14,7 +14,17 @@ impl BusCore {
         plans.get(frame).cloned()
     }
 
+    pub(super) fn refresh_e2e_any(&mut self) {
+        self.e2e_any = self
+            .model_plans
+            .iter()
+            .any(|plans| plans.as_ref().is_some_and(|plans| plans.has_e2e()));
+    }
+
     pub(super) fn track_e2e(&mut self, f: &CanFrame) {
+        if !self.e2e_any {
+            return;
+        }
         let ch = f.channel as usize;
         if !self
             .model_plans
@@ -115,8 +125,8 @@ impl BusCore {
 
     /// Rebuilds the CAN subscription index: for each subscribed signal, the
     /// `(cluster, id, class)` tuple of its message and the model's signal id.
-    /// Called once per step and after a subscription edit, so the hot decode
-    /// path can look up the few ids it wants instead of scanning all subs.
+    /// Called after a subscription or model edit, so the hot decode path can
+    /// look up the few ids it wants instead of scanning all subs.
     pub(super) fn rebuild_sub_index(&mut self) {
         self.sub_index.clear();
         for key in self.subs.keys() {
@@ -147,7 +157,15 @@ impl BusCore {
             let Some(plan) = plans.get(frame.id) else {
                 continue;
             };
-            let entry = self.sub_index.entry((*cluster, *id, *ext)).or_default();
+            let entry = self
+                .sub_index
+                .entry((*cluster, *id, *ext))
+                .or_insert_with(|| CanSubIndex {
+                    wanted: std::collections::HashSet::new(),
+                    targets: Vec::new(),
+                    needs_full_decode: false,
+                    plan: Arc::clone(plan),
+                });
             if plan.reads.iter().any(|read| !read.mux.is_empty()) {
                 entry.needs_full_decode = true;
             }
@@ -740,6 +758,7 @@ impl BusCore {
             self.subs.remove(&key);
         }
         self.rebuild_sub_index();
+        self.refresh_e2e_any();
         self.spec.drop_channel(ch as u8);
         self.tx_list.retain(|t| t.channel as usize != ch);
         for t in &mut self.tx_list {

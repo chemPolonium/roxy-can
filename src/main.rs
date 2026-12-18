@@ -15,6 +15,7 @@ mod decode;
 mod derived;
 mod eth;
 mod export;
+mod fast_hash;
 mod fr_db;
 mod generator;
 mod hw;

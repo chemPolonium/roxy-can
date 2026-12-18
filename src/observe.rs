@@ -179,6 +179,7 @@ impl SampleCache {
         if self.tail.len() >= SEAL_POINTS {
             let sealed = std::sync::Arc::new(std::mem::take(&mut self.tail));
             std::sync::Arc::make_mut(&mut self.chunks).push(sealed);
+            self.tail.reserve(SEAL_POINTS);
         }
     }
 
@@ -202,6 +203,7 @@ impl SampleCache {
     /// The gap rule matters: a re-delivered frame would otherwise inject a
     /// near-duplicate timestamp whose value differs, so the polyline zig-zags
     /// between the two and the curve reads as a thick band instead of a line.
+    #[cfg(test)]
     pub fn merge(&mut self, batch: &[(u64, f64)], min_gap: u64) -> Vec<f64> {
         let gap = min_gap.max(1);
         if batch.is_empty() {
@@ -269,6 +271,45 @@ impl SampleCache {
         }
         self.install(merged);
         taken
+    }
+
+    /// Single-point form of [`Self::merge`]. The live sampler feeds one point
+    /// per frame, so the append-only case must not allocate a temporary Vec
+    /// just to pass a one-element batch through the generic merge path.
+    /// Rewind/out-of-order points still take the ordered insert below.
+    pub fn push_single(&mut self, t: u64, v: f64, min_gap: u64) -> bool {
+        let gap = min_gap.max(1);
+        let Some(last) = self.last_t() else {
+            self.push_point((t, v));
+            return true;
+        };
+        if t > last && t < last.saturating_add(gap) {
+            return false;
+        }
+        if t >= last.saturating_add(gap) {
+            self.push_point((t, v));
+            return true;
+        }
+        // At or before the newest point: reject the common near-duplicate
+        // before flattening the cache, then do the same ordered insert rule
+        // as `merge(&[(t, v)], gap)`.
+        if t == last || t.saturating_add(gap) > last {
+            return false;
+        }
+        let mut old: Vec<(u64, f64)> = Vec::with_capacity(self.total + 1);
+        for c in self.chunks.iter() {
+            old.extend_from_slice(c);
+        }
+        old.extend_from_slice(&self.tail);
+        let at = old.partition_point(|&(ts, _)| ts < t);
+        let after_prev = at == 0 || t >= old[at - 1].0.saturating_add(gap);
+        let before_next = at == old.len() || t.saturating_add(gap) <= old[at].0;
+        if !(after_prev && before_next) {
+            return false;
+        }
+        old.insert(at, (t, v));
+        self.install(old);
+        true
     }
 
     /// Samples inside `[t_from, t_to]`, ascending. This is the only view the
@@ -554,7 +595,7 @@ impl Subscription {
         } else {
             min_gap.saturating_sub(min_gap / 5).max(1)
         };
-        if self.history.merge(&[(t_us, v)], gap).is_empty() {
+        if !self.history.push_single(t_us, v, gap) {
             return;
         }
         self.last_sample_us = t_us;
@@ -1247,6 +1288,43 @@ impl App {
                 .any(|w| w.signals.iter().any(|s| &s.key == key));
         if !in_use {
             self.send(crate::bus::BusCommand::Unsubscribe { key: key.clone() });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SampleCache;
+
+    /// The allocation-free single-point path must accept and place points
+    /// exactly like the generic one-point `merge` call it replaced.
+    #[test]
+    fn push_single_matches_the_one_point_merge_path() {
+        let points = [
+            (0u64, 1.0f64),
+            (100, 2.0),
+            (120, 3.0),
+            (500, 4.0),
+            (90, 5.0),
+            (499, 6.0),
+            (1_000, 7.0),
+            (1_000, 8.0),
+            (1_050, 9.0),
+            (1_200, 10.0),
+        ];
+        for gap in [0u64, 1, 50, 250] {
+            let mut single = SampleCache::default();
+            let mut merged = SampleCache::default();
+            for &(t, v) in &points {
+                let took_single = single.push_single(t, v, gap);
+                let took_merged = !merged.merge(&[(t, v)], gap).is_empty();
+                assert_eq!(took_single, took_merged, "gap {gap}, point {t}");
+                assert_eq!(
+                    single.iter().copied().collect::<Vec<_>>(),
+                    merged.iter().copied().collect::<Vec<_>>(),
+                    "gap {gap}, point {t}"
+                );
+            }
         }
     }
 }

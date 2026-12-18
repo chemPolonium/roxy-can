@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::*;
+use crate::fast_hash::FastMap;
 
 /// One immutable plan set for a communication model.
 #[derive(Clone, Debug, Default)]
@@ -17,7 +18,7 @@ pub struct PlanCache {
     /// Address -> frame id for CAN frames. The per-frame decode path runs on
     /// every arrival, so it must not walk the whole frame table to find the
     /// one it already addressed by id.
-    by_can_id: BTreeMap<(ClusterId, u32, bool), FrameId>,
+    by_can_id: FastMap<(ClusterId, u32, bool), FrameId>,
     /// FlexRay slot and case-insensitive frame name lookups. Generators and
     /// replay decoders resolve a frame on every emitted row.
     by_fr_slot: BTreeMap<(ClusterId, u16), FrameId>,
@@ -30,7 +31,7 @@ pub struct PlanCache {
 impl PlanCache {
     pub fn build(comm: &Comm, version: u32) -> (Self, Vec<Issue>) {
         let mut plans = BTreeMap::new();
-        let mut by_can_id = BTreeMap::new();
+        let mut by_can_id = FastMap::default();
         let mut by_fr_slot = BTreeMap::new();
         let mut by_name = BTreeMap::new();
         let mut has_e2e = false;

@@ -9,6 +9,7 @@ use crate::aggregate::MessageAgg;
 use crate::app::{Mode, SAMPLE_INTERVAL_US, TRACE_LIMIT};
 use crate::can::frame::{CanFrame, Direction};
 use crate::channel::NodeRole;
+use crate::fast_hash::FastMap;
 use crate::generator::{FrTxMsg, TxMsg};
 use crate::observe::{SigKey, Subscription};
 use crate::script::HostInput;
@@ -1731,13 +1732,15 @@ pub(crate) struct CanSubTarget {
 }
 
 /// All subscriptions sharing one CAN message identity.
-#[derive(Default)]
 pub(crate) struct CanSubIndex {
     pub(super) wanted: std::collections::HashSet<crate::model::SignalId>,
     pub(super) targets: Vec<CanSubTarget>,
     /// True when the message's plan uses multiplexing and must take the
     /// selector-aware decode path.
     pub(super) needs_full_decode: bool,
+    /// The frame plan resolved when this index was built. Keeping the Arc
+    /// here removes two plan-cache lookups from every subscribed frame.
+    pub(super) plan: Arc<crate::model::DecodePlan>,
 }
 
 pub struct BusCore {
@@ -1929,8 +1932,11 @@ pub struct BusCore {
     last_grace: u64,
     /// Frames received this run, for the run-total counter in the status bar.
     pub(crate) frame_counter: u64,
+    /// True when any CAN model plan carries E2E protection; lets ingest skip
+    /// the per-frame plan lookup on the common unprotected project.
+    pub(crate) e2e_any: bool,
     /// Per-(bus, id) aggregates behind the Messages / Statistics views.
-    pub(crate) aggs: HashMap<(crate::model::ClusterId, u32, bool), MessageAgg>,
+    pub(crate) aggs: FastMap<(crate::model::ClusterId, u32, bool), MessageAgg>,
     /// Messages rows whose signal children the frontend has open.
     pub(crate) expanded_messages: std::collections::HashSet<String>,
     /// Per-bus load / frame-rate / error rolling state, one entry per channel.
@@ -1955,12 +1961,12 @@ pub struct BusCore {
     /// True when `bus_loads` changed since `published_loads` was built.
     pub(crate) loads_dirty: bool,
     /// Subscribed signals: latest value, min/max/avg, sampled history.
-    pub(crate) subs: HashMap<SigKey, Subscription>,
-    /// Subscribed signals per CAN message, rebuilt at each step start and
-    /// after a subscription edit. Carries the target key and its static
-    /// display metadata so the per-frame decoder touches the subscription
-    /// directly without rebuilding keys or allocating.
-    pub(crate) sub_index: HashMap<(crate::model::ClusterId, u32, bool), CanSubIndex>,
+    pub(crate) subs: FastMap<SigKey, Subscription>,
+    /// Subscribed signals per CAN message, rebuilt after a subscription or
+    /// model edit. Carries the target key and its static display metadata so
+    /// the per-frame decoder touches the subscription directly without
+    /// rebuilding keys or allocating.
+    pub(crate) sub_index: FastMap<(crate::model::ClusterId, u32, bool), CanSubIndex>,
     /// Total points the signal histories may hold. Defaults to the 1 GB
     /// whole-measurement budget; tests set it lower.
     pub(crate) history_point_budget: usize,

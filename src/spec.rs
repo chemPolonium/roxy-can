@@ -9,7 +9,9 @@
 //! gone quiet -- and all four are verdicts about a message identity over time,
 //! so they are taken once per measurement step rather than per frame.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+use crate::fast_hash::FastMap;
 
 /// How far the observed period may stray from the declared one, in percent.
 /// Exactly this much is still clean; see [`cycle_offender`].
@@ -92,11 +94,11 @@ pub struct Spec {
     /// `last_t_us` of each message as of the previous step. Kept here rather
     /// than added to [`crate::app::MessageAgg`], which is the observers' shared
     /// ledger and should not grow a field for one consumer.
-    previous: HashMap<(u8, u32, bool), u64>,
+    previous: FastMap<(u8, u32, bool), u64>,
     /// The same for one FlexRay frame: `(cluster, slot, index into its
     /// description's frame list)`. Only resolved frames have an interval to
     /// measure, so the key needs no `Option`.
-    fr_previous: HashMap<(u8, u16, usize), u64>,
+    fr_previous: FastMap<(u8, u16, usize), u64>,
 }
 
 /// A FlexRay verdict's subject: the cluster, the slot, and the frame the

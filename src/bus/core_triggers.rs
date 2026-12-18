@@ -9,19 +9,35 @@ impl BusCore {
     /// period the frontend currently wants for signal history; everything
     /// else this touches is the bus's own state.
     pub(crate) fn ingest(&mut self, f: CanFrame, stride: u64) {
+        self.ingest_inner(f, stride);
+        self.trace.enforce_limit(self.trace_limit);
+    }
+
+    /// The body of [`Self::ingest`] without the per-frame ring trim. Batch
+    /// callers (the Fast replay direct path) trim once after the whole batch.
+    pub(super) fn ingest_inner(&mut self, f: CanFrame, stride: u64) {
+        self.ingest_inner_with(f, stride, false);
+    }
+
+    pub(super) fn ingest_inner_batched(&mut self, f: CanFrame, stride: u64) {
+        self.ingest_inner_with(f, stride, true);
+    }
+
+    fn ingest_inner_with(&mut self, f: CanFrame, stride: u64, defer_load_prune: bool) {
         self.frame_counter += 1;
         // Error frames included: they occupy the bus and the load view
         // counts them; per-message aggregation below skips them.
-        let (arb, data) = self.can_bitrates(f.channel as usize);
         if let Some(load) = self.bus_loads.get_mut(f.channel as usize) {
-            let wire = crate::load::wire_time_us(&f, arb, data);
-            load.note(&f, wire);
+            if defer_load_prune {
+                load.note_frame_deferred(&f);
+            } else {
+                load.note_frame(&f);
+            }
         }
         if f.is_error() {
             // Error frames carry no identifier and no payload; they are
             // intentionally kept out of per-message aggregation.
             self.trace.push(f);
-            self.trace.enforce_limit(self.trace_limit);
             return;
         }
         self.track_e2e(&f);
@@ -93,13 +109,15 @@ impl BusCore {
         agg.flags = f.flags;
         self.ingest_subscriptions(&f, stride);
         self.trace.push(f);
-        self.trace.enforce_limit(self.trace_limit);
     }
 
     /// Updates the subscriptions fed by this CAN frame directly from the
     /// pre-indexed decode targets: no key strings, decoded-signal structs or
     /// temporary vectors are allocated on the hot path.
     fn ingest_subscriptions(&mut self, f: &CanFrame, stride: u64) {
+        if self.sub_index.is_empty() {
+            return;
+        }
         let ch = f.channel as usize;
         let Some(cluster) = self.can_cluster_ids.get(ch).copied() else {
             return;
@@ -110,15 +128,7 @@ impl BusCore {
         if index.targets.is_empty() {
             return;
         }
-        let Some(plans) = self.model_plans.get(ch).and_then(|entry| entry.as_ref()) else {
-            return;
-        };
-        let Some(frame) = plans.frame_for_can(cluster, f.id, f.extended) else {
-            return;
-        };
-        let Some(plan) = plans.get(frame) else {
-            return;
-        };
+        let plan = index.plan.as_ref();
         let payload = &f.data[..f.len as usize];
         if index.needs_full_decode || index.targets.iter().any(|t| t.read_index.is_none()) {
             let Some(comm) = self.model_comms.get(ch).and_then(|entry| entry.as_ref()) else {

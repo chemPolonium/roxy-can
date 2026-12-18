@@ -6,7 +6,7 @@ use super::*;
 /// reference text list and resolved keys are parallel; derived definitions
 /// already keep both.
 struct DerivedLookup<'a> {
-    subs: &'a HashMap<SigKey, crate::observe::Subscription>,
+    subs: &'a FastMap<SigKey, crate::observe::Subscription>,
     refs: &'a [String],
     sources: &'a [SigKey],
 }
@@ -239,6 +239,10 @@ impl BusCore {
         if let Some(comm) = self.model_comms[ch].as_mut() {
             update(Arc::make_mut(comm));
         }
+        let (arb, data) = self.can_bitrates(ch);
+        if let Some(load) = self.bus_loads.get_mut(ch) {
+            load.set_bitrates(arb, data);
+        }
     }
 
     /// A CAN key carrying the channel's cluster id, for canonical wire text.
@@ -391,6 +395,7 @@ impl BusCore {
             return;
         };
         if !self.subs.contains_key(&key) {
+            let is_can = matches!(key, SigKey::Can { .. });
             let type_tag = self.signal_meta(&key);
             self.subs.insert(
                 key,
@@ -412,8 +417,10 @@ impl BusCore {
                     history_dirty: false,
                 },
             );
+            if is_can {
+                self.rebuild_sub_index();
+            }
         }
-        self.rebuild_sub_index();
     }
 
     /// The display type the database declares for a subscribed signal, used
@@ -980,6 +987,13 @@ impl BusCore {
         self.model_comms[ch] = Some(Arc::new(comm));
         self.model_plans[ch] = Some(Arc::new(plans));
         self.model_dbs[ch] = db;
+        if let Some(load) = self.bus_loads.get_mut(ch) {
+            load.set_bitrates(bitrate, fd);
+        }
+        // The CAN subscription index caches the plan Arc, so a rebuilt model
+        // must refresh it even when the subscription keys stay the same.
+        self.rebuild_sub_index();
+        self.refresh_e2e_any();
     }
 
     /// Writes model and plan issues once each into the Write log. The status

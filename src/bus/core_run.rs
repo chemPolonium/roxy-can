@@ -400,9 +400,8 @@ impl BusCore {
         self.last_stride_us = stride;
         self.last_tol_pct = tol_pct;
         self.last_grace = grace;
-        // Subscription edits can land between steps; refresh the per-message
-        // decode index once here rather than on every frame in the walk.
-        self.rebuild_sub_index();
+        // The CAN subscription index is rebuilt on subscription/model edits,
+        // not on every step: the hot frame walk only reads it.
         self.poll_replay_scan();
         // Every step moves the clock, so the load windows drain and resample
         // whether or not a frame arrived; publish the rollups after it.
@@ -848,41 +847,32 @@ impl BusCore {
 
         // ---- 3. Deliver timestamp-ordered events, run bus-time tasks, and
         // drain anything those tasks emit, all through the same queue. ----
-        let mut landed = false;
         if direct_can {
             for f in source_can.drain(..) {
-                self.ingest(f, stride);
-                landed = true;
+                self.ingest_inner_batched(f, stride);
+            }
+            self.trace.enforce_limit(self.trace_limit);
+            for load in &mut self.bus_loads {
+                load.finish_deferred();
             }
         }
         self.source_can_scratch = source_can;
         let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
         let mut node_inputs = self.take_node_inputs(sim);
         if !direct_can {
-            landed = self.drain_kernel_events(
-                drain_upto,
-                stride,
-                fr_listeners,
-                &mut node_inputs,
-                status,
-            );
+            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
         }
         // Node timers fire at the step's bus time so the frames they queue
         // join this same step through the kernel queue.
         self.run_node_timers(sim, &node_inputs);
         self.refresh_input_sysvars(&mut node_inputs);
-        landed |=
-            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
+        self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
         // Panel/trigger script actions run with the same host inputs; their
         // sends join the queue and are delivered in this same step.
         self.run_panel_actions(&node_inputs, status);
         self.refresh_input_sysvars(&mut node_inputs);
-        landed |=
-            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
+        self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
 
-        if landed {
-            self.publish_trace();
-        }
         self.enforce_history_budget();
         self.evaluate_derived();
         self.refresh_sub_histories();
@@ -968,7 +958,7 @@ impl BusCore {
     /// Drains every queued protocol event stamped at or before `upto` in
     /// `(timestamp, insertion order)` order, through one shared receive path:
     /// triggers, recording, ingest, and node dispatch, with reactions pushed
-    /// back onto the same queue. Returns true when any frame landed.
+    /// back onto the same queue.
     fn drain_kernel_events(
         &mut self,
         upto: u64,
@@ -976,7 +966,7 @@ impl BusCore {
         fr_listeners: bool,
         node_inputs: &mut HashMap<u8, HostInput>,
         status: &mut String,
-    ) -> bool {
+    ) {
         let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
         let record_window = self.pre_frames > 0
             && self.triggers.iter().any(|trigger| {
@@ -987,7 +977,6 @@ impl BusCore {
                     )
             });
         let mut input_sysvar_rev = self.sysvar_rev;
-        let mut landed = false;
         let mut fr_queued: Vec<CanFrame> = Vec::new();
         while let Some(next) = self.pending.next_t() {
             if next > upto {
@@ -998,7 +987,6 @@ impl BusCore {
             };
             match event {
                 kernel::BusFrame::Can(f) => {
-                    landed = true;
                     // Triggers judge the frame before anything else consumes
                     // it, so a trigger that starts a recording captures the
                     // very frame that fired it.
@@ -1082,7 +1070,6 @@ impl BusCore {
                     }
                 }
                 kernel::BusFrame::Fr(row) => {
-                    landed = true;
                     fr_queued.clear();
                     self.accept_fr_row(row, fr_listeners, node_inputs, &mut fr_queued, status);
                     for frame in fr_queued.drain(..) {
@@ -1092,7 +1079,6 @@ impl BusCore {
                     }
                 }
                 kernel::BusFrame::Eth { frame, send_guard } => {
-                    landed = true;
                     let previous_guard = self.someip_send_guard;
                     self.someip_send_guard = previous_guard || send_guard;
                     self.ingest_eth(frame);
@@ -1100,7 +1086,6 @@ impl BusCore {
                 }
             }
         }
-        landed
     }
 
     /// Compare what arrived against what the databases promise.

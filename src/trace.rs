@@ -63,6 +63,7 @@ impl FrRing {
         if self.tail.len() >= SEAL_FRAMES {
             let sealed = Arc::new(std::mem::take(&mut self.tail));
             self.chunks.push(sealed);
+            self.tail.reserve(SEAL_FRAMES);
         }
         self.enforce_limit(limit.max(1));
     }
@@ -307,6 +308,7 @@ impl TraceRing {
         if self.tail.len() >= SEAL_FRAMES {
             let sealed = Arc::new(std::mem::take(&mut self.tail));
             self.chunks.push(sealed);
+            self.tail.reserve(SEAL_FRAMES);
         }
     }
 
@@ -325,10 +327,14 @@ impl TraceRing {
         while overflow > 0 {
             let Some(head_len) = self.chunks.first().map(|c| c.len()) else {
                 let stale = overflow.min(self.tail.len());
-                let leaving: Vec<CanFrame> = self.tail[..stale].to_vec();
+                Self::note_dropped_parts(
+                    &mut self.dropped,
+                    &mut self.first_dropped_t_us,
+                    &mut self.archive,
+                    &self.tail[..stale],
+                );
                 self.tail.drain(..stale);
                 self.total -= stale;
-                self.note_dropped(&leaving);
                 return;
             };
             if head_len <= overflow {
@@ -338,26 +344,46 @@ impl TraceRing {
                 self.total -= dropped.len();
             } else {
                 let head = Arc::make_mut(self.chunks.first_mut().expect("checked above"));
-                let leaving: Vec<CanFrame> = head[..overflow].to_vec();
+                Self::note_dropped_parts(
+                    &mut self.dropped,
+                    &mut self.first_dropped_t_us,
+                    &mut self.archive,
+                    &head[..overflow],
+                );
                 head.drain(..overflow);
                 self.total -= overflow;
-                self.note_dropped(&leaving);
                 overflow = 0;
             }
         }
     }
 
     fn note_dropped(&mut self, frames: &[CanFrame]) {
+        Self::note_dropped_parts(
+            &mut self.dropped,
+            &mut self.first_dropped_t_us,
+            &mut self.archive,
+            frames,
+        );
+    }
+
+    /// Copies trimmed frames into the bounded archive without allocating a
+    /// temporary `Vec` for the slice being trimmed from the ring.
+    fn note_dropped_parts(
+        dropped: &mut u64,
+        first_dropped_t_us: &mut Option<u64>,
+        archive: &mut std::collections::VecDeque<CanFrame>,
+        frames: &[CanFrame],
+    ) {
         if frames.is_empty() {
             return;
         }
-        self.dropped += frames.len() as u64;
-        if self.first_dropped_t_us.is_none() {
-            self.first_dropped_t_us = Some(frames[0].t_us);
+        *dropped += frames.len() as u64;
+        if first_dropped_t_us.is_none() {
+            *first_dropped_t_us = Some(frames[0].t_us);
         }
-        self.archive.extend(frames.iter().copied());
-        while self.archive.len() > ARCHIVE_FRAMES {
-            self.archive.pop_front();
+        archive.extend(frames.iter().copied());
+        if archive.len() > ARCHIVE_FRAMES {
+            archive.drain(..archive.len() - ARCHIVE_FRAMES);
         }
     }
 

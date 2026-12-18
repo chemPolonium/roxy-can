@@ -46,6 +46,7 @@ impl EthRing {
         if self.tail.len() >= SEAL_FRAMES {
             let sealed = Arc::new(std::mem::take(&mut self.tail));
             self.chunks.push(sealed);
+            self.tail.reserve(SEAL_FRAMES);
         }
         self.enforce_limit();
     }
