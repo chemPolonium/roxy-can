@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  appendSignalPoints,
   globalShortcutsBlocked,
   normalizeView,
   panelMeta,
@@ -50,6 +51,34 @@ describe("signal display budget", () => {
     expect(out.length).toBeLessThanOrEqual(2_000);
     expect(out[out.length - 1]).toEqual(points[points.length - 1]);
     expect(out[0][0]).toBeLessThan(8);
+  });
+
+  it("appends short deltas in place and thins once the cap is crossed", () => {
+    const existing: [number, number][] = [
+      [0, 1],
+      [1, 2],
+    ];
+    const added: [number, number][] = [
+      [2, 3],
+      [3, 4],
+    ];
+    const appended = appendSignalPoints(existing, added, 100);
+    expect(appended).toBe(existing);
+    expect(appended).toEqual([
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+    ]);
+
+    const long: [number, number][] = Array.from(
+      { length: 10 },
+      (_, i) => [i, i % 3] as [number, number],
+    );
+    const thinned = appendSignalPoints(long, [[10, 1]], 8);
+    expect(thinned).not.toBe(long);
+    expect(thinned.length).toBeLessThanOrEqual(8);
+    expect(thinned[thinned.length - 1]).toEqual([10, 1]);
   });
 });
 

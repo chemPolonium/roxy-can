@@ -82,6 +82,25 @@ export function thinSignalPoints(
   return out.length > cap ? out.slice(-cap) : out;
 }
 
+/// Appends a live delta to a lane's display history. Below the thinning
+/// threshold the existing buffer is extended in place so a long measurement
+/// does not copy tens of thousands of points on every poll; once it crosses
+/// the threshold the min/max thinning allocates a fresh array.
+export function appendSignalPoints(
+  previous: [number, number][] | undefined,
+  added: [number, number][],
+  cap = SIGNAL_CAP,
+): [number, number][] {
+  if (!previous) return added;
+  if (added.length === 0) return previous;
+  const thinAt = cap + Math.floor(cap / 8);
+  if (previous.length + added.length <= thinAt) {
+    for (const point of added) previous.push(point);
+    return previous;
+  }
+  return thinSignalPoints([...previous, ...added], cap);
+}
+
 /// App-wide shortcuts stay out of typing fields and overlays. The script
 /// editor and dialogs then own their own keymaps (F9 breakpoint, Ctrl+S file).
 export function globalShortcutsBlocked(

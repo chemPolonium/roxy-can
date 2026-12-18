@@ -154,8 +154,8 @@ import {
 
 import {
   HISTORY_BUDGET_KEY,
+  appendSignalPoints,
   signalDisplayCap,
-  thinSignalPoints,
   TRACE_CAP,
   VIEW_KEY,
   baseName,
@@ -1264,9 +1264,11 @@ export function App() {
           const byKey = new Map(series.map((entry) => [entry.key, entry]));
           for (const delta of next.signalsDelta) {
             const previous = byKey.get(delta.key);
-            const points = previous
-              ? thinSignalPoints([...previous.points, ...delta.points], cap)
-              : delta.points;
+            const points = appendSignalPoints(
+              previous?.points,
+              delta.points,
+              cap,
+            );
             byKey.set(delta.key, { ...delta, points });
           }
           series = [...byKey.values()];
