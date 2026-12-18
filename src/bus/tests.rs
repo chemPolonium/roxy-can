@@ -2005,3 +2005,44 @@ fn kernel_replay_interleaves_can_flexray_and_ethernet_by_timestamp() {
     core.step_to(30_000, 0, 1, 1, &mut status);
     assert!(!core.measuring, "the replay finalizes after the last frame");
 }
+
+/// Analyze and Start share one index: a matching cached analysis supplies the
+/// generator-mute IDs without rescanning the file (or opening a scan worker).
+#[test]
+fn a_cached_analysis_is_reused_when_replay_starts() {
+    let path =
+        std::env::temp_dir().join(format!("roxy_can_cached_index_{}.asc", std::process::id()));
+    std::fs::write(
+        &path,
+        "base hex  timestamps absolute\n0.0 1 100 Rx d 1 AA\n",
+    )
+    .unwrap();
+    let path_str = path.to_string_lossy().to_string();
+    let meta = std::fs::metadata(&path).unwrap();
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_channel(&mut status);
+    core.replay_cache = Some(ReplayIndex {
+        path: path_str.clone(),
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        ids: (
+            [(1u8, 0x7FFu32)].into_iter().collect(),
+            std::collections::HashSet::new(),
+        ),
+        duration_us: Some(1),
+        frames: 1,
+        can: [0; 256],
+        fr: [0; 256],
+        eth: [0; 256],
+    });
+    core.start_replay(&path_str, 1.0, false, true, &mut status);
+    assert!(
+        core.log_ids_file.contains(&(1, 0x7FF)),
+        "the cached analysis supplied the mute IDs"
+    );
+    assert!(!core.log_ids_file.contains(&(0, 0x100)));
+    assert!(!core.replay_scan_pending, "no second scan was started");
+    drop(core);
+    std::fs::remove_file(&path).ok();
+}
