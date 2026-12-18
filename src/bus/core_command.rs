@@ -102,6 +102,7 @@ impl BusCore {
             applied_stride_us: SAMPLE_INTERVAL_US,
             measuring: false,
             pending: kernel::FrameQueue::default(),
+            source_can_scratch: Vec::new(),
             in_step: false,
             step_node_reactions: 0,
             step_reaction_warned: false,

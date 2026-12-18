@@ -615,6 +615,7 @@ dependencies = [
  "chrono",
  "flate2",
  "futures-util",
+ "memchr",
  "memmap2",
  "mime_guess",
  "roxmltree",

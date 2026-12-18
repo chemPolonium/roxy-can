@@ -352,6 +352,12 @@ pub fn decode_payload_only(
         .collect()
 }
 
+/// Decodes one plan read by index, for the pre-indexed subscription path.
+pub fn decode_plan_read(plan: &DecodePlan, payload: &[u8], index: usize) -> Option<DecodedSignal> {
+    let read = plan.reads.get(index)?;
+    decode_read(read, payload, (payload.len() as u64) * 8)
+}
+
 /// Writes the physical values into `payload`. Returns how many signals were
 /// written; signals outside every write plan are ignored.
 pub fn encode_payload(

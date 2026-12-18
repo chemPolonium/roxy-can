@@ -412,7 +412,8 @@ impl BusCore {
         self.step_reaction_warned = false;
 
         // ---- 1. Poll the frame source (log replay or idle virtual bus). ----
-        let mut source_can: Vec<CanFrame> = Vec::new();
+        let mut source_can = std::mem::take(&mut self.source_can_scratch);
+        source_can.clear();
         self.source.poll(now_us, &mut source_can);
         let mut source_fr: Vec<crate::trace::FrRow> = Vec::new();
         self.source.poll_fr(now_us, &mut source_fr);
@@ -432,25 +433,44 @@ impl BusCore {
         // "这个文件里有这几路、各多少条"，不必把文件再读一遍。
         if matches!(self.mode, Mode::Replay) {
             use crate::replay_map::LogBusKind;
-            let map = self.replay_map.clone();
-            let can_ids = self.can_cluster_ids.clone();
-            let fr_ids = self.fr_cluster_ids.clone();
-            let eth_ids = self.eth_cluster_ids.clone();
+            // Resolve the channel map once per batch (a 256-entry table)
+            // instead of asking the map for every frame on the log.
             let buses = self.can_count();
+            let mut can_target = [None::<u8>; 256];
+            let mut fr_target = [None::<u8>; 256];
+            let mut eth_target = [None::<u8>; 256];
+            for raw in 0..=255u8 {
+                can_target[raw as usize] = replay_bus_in(
+                    &self.replay_map,
+                    LogBusKind::Can,
+                    raw,
+                    &self.can_cluster_ids,
+                    &self.fr_cluster_ids,
+                    &self.eth_cluster_ids,
+                )
+                .filter(|t| (*t as usize) < buses);
+                fr_target[raw as usize] = replay_bus_in(
+                    &self.replay_map,
+                    LogBusKind::Fr,
+                    raw,
+                    &self.can_cluster_ids,
+                    &self.fr_cluster_ids,
+                    &self.eth_cluster_ids,
+                );
+                eth_target[raw as usize] = replay_bus_in(
+                    &self.replay_map,
+                    LogBusKind::Eth,
+                    raw,
+                    &self.can_cluster_ids,
+                    &self.fr_cluster_ids,
+                    &self.eth_cluster_ids,
+                );
+            }
             let census = &mut self.log_census;
             let mut unaimed: Vec<u8> = Vec::new();
             source_can.retain_mut(|f| {
                 census.bump(LogBusKind::Can, f.channel);
-                match replay_bus_in(
-                    &map,
-                    LogBusKind::Can,
-                    f.channel,
-                    &can_ids,
-                    &fr_ids,
-                    &eth_ids,
-                )
-                .filter(|t| (*t as usize) < buses)
-                {
+                match can_target[f.channel as usize] {
                     Some(t) => {
                         f.channel = t;
                         true
@@ -468,7 +488,7 @@ impl BusCore {
             // 不是错位的编号。
             source_fr.retain_mut(|r| {
                 census.bump(LogBusKind::Fr, r.bus);
-                match replay_bus_in(&map, LogBusKind::Fr, r.bus, &can_ids, &fr_ids, &eth_ids) {
+                match fr_target[r.bus as usize] {
                     Some(t) => {
                         r.bus = t;
                         true
@@ -483,7 +503,7 @@ impl BusCore {
             // is the only thing that drops it.
             source_eth.retain_mut(|f| {
                 census.bump(LogBusKind::Eth, f.bus);
-                match replay_bus_in(&map, LogBusKind::Eth, f.bus, &can_ids, &fr_ids, &eth_ids) {
+                match eth_target[f.bus as usize] {
                     Some(t) => {
                         f.bus = t;
                         true
@@ -502,22 +522,6 @@ impl BusCore {
             }
         }
 
-        // The log clock is primary while replaying: `sim_t_us` follows the
-        // newest log event's own stamp (across every protocol) and holds
-        // between frames, so simulated producers land on the same timeline
-        // the log carries and every consumer sees one clock.
-        if matches!(self.mode, Mode::Replay) {
-            let newest = source_can
-                .iter()
-                .map(|f| f.t_us)
-                .chain(source_fr.iter().map(|r| r.t_us))
-                .chain(source_eth.iter().map(|f| f.t_us))
-                .max();
-            if let Some(t) = newest {
-                self.sim_t_us = t;
-            }
-        }
-        let sim = self.sim_t_us;
         // A scripted test source may hand over frames stamped ahead of the
         // step's clock (a replay source never does: its permission bounds
         // them). Deliver the whole source batch in this step, as the old
@@ -525,13 +529,6 @@ impl BusCore {
         // frame while the bus-time tasks and watchdogs still run at `sim`.
         let source_delivered =
             !source_can.is_empty() || !source_fr.is_empty() || !source_eth.is_empty();
-        let source_newest = source_can
-            .iter()
-            .map(|f| f.t_us)
-            .chain(source_fr.iter().map(|r| r.t_us))
-            .chain(source_eth.iter().map(|f| f.t_us))
-            .max();
-        let drain_upto = source_newest.map_or(sim, |t| sim.max(t));
         if stride != self.applied_stride_us {
             self.applied_stride_us = stride;
         }
@@ -539,14 +536,62 @@ impl BusCore {
         // ---- 2. Enqueue every producer's events on the kernel timeline. ----
         // Source frames first: they carry their own protocol timestamps, and
         // the queue sorts by (timestamp, insertion order) regardless of
-        // protocol.
-        for f in source_can {
-            self.pending.push(f.t_us, kernel::BusFrame::Can(f));
+        // protocol. Track the newest source stamp during the same pass.
+        let mut source_newest: Option<u64> = None;
+        let mut note_source = |t: u64| {
+            source_newest = Some(source_newest.map_or(t, |cur| cur.max(t)));
+        };
+
+        // Pure replay Fast path: a sorted CAN-only log batch with no other
+        // due producer can go straight through the same receive pipeline
+        // without wrapping every frame in the generic merge queue. The
+        // delivery semantics are identical (`ingest` is the same call the
+        // queue's CAN arm makes); the guard is strict so any trigger, node,
+        // recorder, generator, intent or other protocol falls back to the
+        // unified queue.
+        let direct_can = matches!(self.mode, Mode::Replay)
+            && !source_can.is_empty()
+            && source_fr.is_empty()
+            && source_eth.is_empty()
+            && self.pending.is_empty()
+            && self.injected.is_empty()
+            && self.panel_frames.is_empty()
+            && self.panel_fr_frames.is_empty()
+            && self.pending_panel_actions.is_empty()
+            && self.triggers.is_empty()
+            && self.post_roll.is_none()
+            && self.nodes.is_empty()
+            && !self.recorder.recording
+            && self.extra_recorders.iter().all(|r| !r.recording)
+            && source_can
+                .windows(2)
+                .all(|pair| pair[0].t_us <= pair[1].t_us)
+            && (!self.replay_generators
+                || (self.tx_list.iter().all(|tx| {
+                    !tx.active
+                        || tx.cycle_us == 0
+                        || !self.generator_gate_open(tx.channel as usize, &tx.node)
+                }) && self
+                    .fr_tx_list
+                    .iter()
+                    .all(|tx| !tx.active || tx.cycle_us == 0)));
+
+        if direct_can {
+            if let Some(&last) = source_can.last() {
+                note_source(last.t_us);
+            }
+        } else {
+            for f in source_can.drain(..) {
+                note_source(f.t_us);
+                self.pending.push(f.t_us, kernel::BusFrame::Can(f));
+            }
         }
         for r in source_fr {
+            note_source(r.t_us);
             self.pending.push(r.t_us, kernel::BusFrame::Fr(r));
         }
         for f in source_eth {
+            note_source(f.t_us);
             self.pending.push(
                 f.t_us,
                 kernel::BusFrame::Eth {
@@ -555,6 +600,18 @@ impl BusCore {
                 },
             );
         }
+
+        // The log clock is primary while replaying: `sim_t_us` follows the
+        // newest log event's own stamp (across every protocol) and holds
+        // between frames, so simulated producers land on the same timeline
+        // the log carries and every consumer sees one clock.
+        if matches!(self.mode, Mode::Replay)
+            && let Some(t) = source_newest
+        {
+            self.sim_t_us = t;
+        }
+        let sim = self.sim_t_us;
+        let drain_upto = source_newest.map_or(sim, |t| sim.max(t));
 
         // Send-now requests are intents recorded by commands; building the
         // frames here stamps them with this step's bus clock, so a request
@@ -791,10 +848,25 @@ impl BusCore {
 
         // ---- 3. Deliver timestamp-ordered events, run bus-time tasks, and
         // drain anything those tasks emit, all through the same queue. ----
+        let mut landed = false;
+        if direct_can {
+            for f in source_can.drain(..) {
+                self.ingest(f, stride);
+                landed = true;
+            }
+        }
+        self.source_can_scratch = source_can;
         let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
         let mut node_inputs = self.take_node_inputs(sim);
-        let mut landed =
-            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
+        if !direct_can {
+            landed = self.drain_kernel_events(
+                drain_upto,
+                stride,
+                fr_listeners,
+                &mut node_inputs,
+                status,
+            );
+        }
         // Node timers fire at the step's bus time so the frames they queue
         // join this same step through the kernel queue.
         self.run_node_timers(sim, &node_inputs);
@@ -906,6 +978,14 @@ impl BusCore {
         status: &mut String,
     ) -> bool {
         let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
+        let record_window = self.pre_frames > 0
+            && self.triggers.iter().any(|trigger| {
+                trigger.enabled
+                    && matches!(
+                        trigger.action,
+                        crate::trigger::TriggerAction::StartRecording
+                    )
+            });
         let mut input_sysvar_rev = self.sysvar_rev;
         let mut landed = false;
         let mut fr_queued: Vec<CanFrame> = Vec::new();
@@ -942,9 +1022,11 @@ impl BusCore {
                     }
                     // Pre-trigger memory: a trigger that starts a recording drains
                     // this ring into the file first, so the event keeps its past.
-                    self.pre_buffer.push_back(f);
-                    if self.pre_buffer.len() > self.pre_frames {
-                        self.pre_buffer.pop_front();
+                    if record_window {
+                        self.pre_buffer.push_back(f);
+                        if self.pre_buffer.len() > self.pre_frames {
+                            self.pre_buffer.pop_front();
+                        }
                     }
                     // Post-roll: only the recorders targeted by the stop stay open
                     // for this many frames before they actually close.

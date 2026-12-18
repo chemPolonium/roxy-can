@@ -42,7 +42,8 @@ pub use import::{import_eth_db, import_eth_db_obj, import_fibex, import_fr_db};
 pub use plan::{PlanCache, build_decode_plan};
 #[allow(unused_imports)]
 pub use runtime::{
-    DecodedSignal, E2eReading, decode_e2e, decode_payload, decode_payload_only, encode_payload,
+    DecodedSignal, E2eReading, decode_e2e, decode_payload, decode_payload_only, decode_plan_read,
+    encode_payload,
 };
 #[allow(unused_imports)]
 pub use schema::{

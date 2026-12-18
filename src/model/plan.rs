@@ -22,6 +22,9 @@ pub struct PlanCache {
     /// replay decoders resolve a frame on every emitted row.
     by_fr_slot: BTreeMap<(ClusterId, u16), FrameId>,
     by_name: BTreeMap<(ClusterId, String), FrameId>,
+    /// Whether any frame carries E2E protection: lets the per-frame ingest
+    /// skip the plan lookup entirely on the common unprotected bus.
+    has_e2e: bool,
 }
 
 impl PlanCache {
@@ -30,6 +33,7 @@ impl PlanCache {
         let mut by_can_id = BTreeMap::new();
         let mut by_fr_slot = BTreeMap::new();
         let mut by_name = BTreeMap::new();
+        let mut has_e2e = false;
         let mut issues = Vec::new();
         for frame in comm.frames.values() {
             // The first frame in id order wins, matching the linear scan the
@@ -49,6 +53,9 @@ impl PlanCache {
                 _ => {}
             }
             let (plan, mut frame_issues) = build_decode_plan(comm, frame, version);
+            if !plan.e2e.is_empty() {
+                has_e2e = true;
+            }
             issues.append(&mut frame_issues);
             plans.insert(frame.id, Arc::new(plan));
         }
@@ -59,6 +66,7 @@ impl PlanCache {
                 by_can_id,
                 by_fr_slot,
                 by_name,
+                has_e2e,
             },
             issues,
         )
@@ -66,6 +74,11 @@ impl PlanCache {
 
     pub fn get(&self, frame: FrameId) -> Option<&Arc<DecodePlan>> {
         self.plans.get(&frame)
+    }
+
+    /// Whether any plan in this cache carries E2E protection.
+    pub fn has_e2e(&self) -> bool {
+        self.has_e2e
     }
 
     /// The frame one CAN address names in a cluster, if the model declares it.

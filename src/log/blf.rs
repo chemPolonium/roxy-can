@@ -419,10 +419,7 @@ fn next_object(bytes: &[u8], from: usize) -> Option<usize> {
     if from >= bytes.len() {
         return None;
     }
-    bytes[from..]
-        .windows(4)
-        .position(|w| w == OBJECT_SIGNATURE)
-        .map(|at| from + at)
+    memchr::memmem::find(&bytes[from..], OBJECT_SIGNATURE).map(|at| from + at)
 }
 
 /// Decode every recognised object inside one container. Objects with

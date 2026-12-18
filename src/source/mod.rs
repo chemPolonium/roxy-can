@@ -20,6 +20,21 @@ pub trait FrameStream: Send {
     /// Consumes the frame `peek_t` returned.
     fn next_frame(&mut self) -> Option<CanFrame>;
 
+    /// Appends across-CAN frames stamped `<= upto_t_us` up to `budget` total
+    /// frames in `out`. The default pulls one frame at a time; streaming
+    /// readers override it to parse straight into the caller's vector.
+    fn poll_can_frames(&mut self, upto_t_us: u64, budget: usize, out: &mut Vec<CanFrame>) {
+        while out.len() < budget {
+            match self.peek_t() {
+                Some(t) if t <= upto_t_us => match self.next_frame() {
+                    Some(frame) => out.push(frame),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+    }
+
     /// Total length of the log timeline in microseconds, relative to the
     /// same zero point the frames use.
     fn duration_us(&self) -> Option<u64> {

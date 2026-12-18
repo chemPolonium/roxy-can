@@ -9,7 +9,6 @@ use crate::aggregate::MessageAgg;
 use crate::app::{Mode, SAMPLE_INTERVAL_US, TRACE_LIMIT};
 use crate::can::frame::{CanFrame, Direction};
 use crate::channel::NodeRole;
-use crate::dbc::DecodedSignal;
 use crate::generator::{FrTxMsg, TxMsg};
 use crate::observe::{SigKey, Subscription};
 use crate::script::HostInput;
@@ -1718,6 +1717,29 @@ pub(crate) struct PostRoll {
     pub recorders: Vec<u32>,
 }
 
+/// One subscribed CAN signal decoded straight from its message's plan.
+#[derive(Clone)]
+pub(crate) struct CanSubTarget {
+    pub(super) signal: crate::model::SignalId,
+    pub(super) key: SigKey,
+    /// Index into the frame's decode plan when the plan has no multiplexed
+    /// reads, so a subscribed frame decodes only the wanted reads.
+    pub(super) read_index: Option<usize>,
+    unit: String,
+    type_tag: String,
+    values: Vec<(i64, String)>,
+}
+
+/// All subscriptions sharing one CAN message identity.
+#[derive(Default)]
+pub(crate) struct CanSubIndex {
+    pub(super) wanted: std::collections::HashSet<crate::model::SignalId>,
+    pub(super) targets: Vec<CanSubTarget>,
+    /// True when the message's plan uses multiplexing and must take the
+    /// selector-aware decode path.
+    pub(super) needs_full_decode: bool,
+}
+
 pub struct BusCore {
     /// Which timeline the bus runs on: Virtual generates against the sim
     /// clock, Replay follows a loaded log's own stamps.
@@ -1934,13 +1956,11 @@ pub struct BusCore {
     pub(crate) loads_dirty: bool,
     /// Subscribed signals: latest value, min/max/avg, sampled history.
     pub(crate) subs: HashMap<SigKey, Subscription>,
-    /// Signal ids per CAN message, rebuilt at each step start and after a
-    /// subscription edit. The per-frame decoder looks up this small index
-    /// instead of scanning every subscription for every arrival.
-    pub(crate) sub_index: HashMap<
-        (crate::model::ClusterId, u32, bool),
-        std::collections::HashSet<crate::model::SignalId>,
-    >,
+    /// Subscribed signals per CAN message, rebuilt at each step start and
+    /// after a subscription edit. Carries the target key and its static
+    /// display metadata so the per-frame decoder touches the subscription
+    /// directly without rebuilding keys or allocating.
+    pub(crate) sub_index: HashMap<(crate::model::ClusterId, u32, bool), CanSubIndex>,
     /// Total points the signal histories may hold. Defaults to the 1 GB
     /// whole-measurement budget; tests set it lower.
     pub(crate) history_point_budget: usize,
@@ -1971,6 +1991,9 @@ pub struct BusCore {
     /// and reaction. Between steps it holds command intents; during a step
     /// the delivery loop drains it in bus-time order.
     pub(crate) pending: kernel::FrameQueue,
+    /// Reused staging buffer for the source poll so Fast replay batches do
+    /// not allocate and regrow a 32k-frame vector every step.
+    pub(crate) source_can_scratch: Vec<CanFrame>,
     /// True while `step` is draining events. Used by Ethernet injection to
     /// queue during a step (ordered with the rest) while a command sent
     /// while idle still ingests synchronously.

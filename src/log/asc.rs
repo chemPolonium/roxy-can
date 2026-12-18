@@ -198,7 +198,7 @@ pub fn parse_asc_full(content: &str) -> (Vec<CanFrame>, Vec<crate::trace::FrRow>
     let mut fr = Vec::new();
     let mut base: u32 = 16;
     for raw in content.lines() {
-        match parse_asc_row(raw, &mut base) {
+        match parse_asc_bytes(raw.as_bytes(), &mut base) {
             Some(AscRow::Can(f)) => frames.push(f),
             Some(AscRow::Fr(r)) => fr.push(r),
             None => {}
@@ -333,10 +333,12 @@ fn parse_id(s: &str, base: u32) -> Option<(u32, bool)> {
 }
 
 fn parse_dir(s: &str) -> Option<Direction> {
-    match s.to_ascii_lowercase().as_str() {
-        "tx" => Some(Direction::Tx),
-        "rx" => Some(Direction::Rx),
-        _ => None,
+    if s.eq_ignore_ascii_case("tx") {
+        Some(Direction::Tx)
+    } else if s.eq_ignore_ascii_case("rx") {
+        Some(Direction::Rx)
+    } else {
+        None
     }
 }
 
@@ -355,6 +357,446 @@ fn read_data(toks: &[&str], base: u32, count: usize) -> ([u8; MAX_CAN_FD_LEN], u
     (data, n)
 }
 
+// ---- zero-allocation row parsing ------------------------------------------
+//
+// A replay walks every line of a capture, so per-frame allocations (`Vec<&str>`,
+// lowercase `String`s) and redundant token scans set the ceiling for the whole
+// reader. `AscCursor` parses the common ASCII classic-CAN rows in one pass over
+// the line; CAN FD, FlexRay, non-ASCII and unusual number forms still go
+// through `parse_asc_row` so their exact rules stay in one place.
+
+/// ASCII hex digit value, `0xFF` for anything else. A table turns the
+/// per-byte branch tree of the hot payload loop into one indexed load.
+const HEX_DIGITS: [u8; 256] = {
+    let mut table = [0xFFu8; 256];
+    let mut i = 0u8;
+    while i < 10 {
+        table[(b'0' + i) as usize] = i;
+        i += 1;
+    }
+    let mut i = 0u8;
+    while i < 6 {
+        table[(b'a' + i) as usize] = 10 + i;
+        table[(b'A' + i) as usize] = 10 + i;
+        i += 1;
+    }
+    table
+};
+
+#[inline]
+fn token_number_fast(token: &[u8], base: u32) -> Option<u32> {
+    if token.is_empty() {
+        return None;
+    }
+    let mut value = 0u32;
+    for &b in token {
+        let digit = match b {
+            b'0'..=b'9' => u32::from(b - b'0'),
+            b'a'..=b'f' => u32::from(b - b'a') + 10,
+            b'A'..=b'F' => u32::from(b - b'A') + 10,
+            _ => return None,
+        };
+        if digit >= base {
+            return None;
+        }
+        value = value.checked_mul(base)?.checked_add(digit)?;
+    }
+    Some(value)
+}
+
+#[inline]
+fn digit_value(b: u8, base: u32) -> Option<u32> {
+    let digit = match b {
+        b'0'..=b'9' => u32::from(b - b'0'),
+        b'a'..=b'f' => u32::from(b - b'a') + 10,
+        b'A'..=b'F' => u32::from(b - b'A') + 10,
+        _ => return None,
+    };
+    (digit < base).then_some(digit)
+}
+
+#[inline]
+fn parse_timestamp_us_slow(token: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(token).ok()?;
+    let value = text.parse::<f64>().ok()?;
+    Some((value * 1e6).round() as u64)
+}
+
+struct AscCursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> AscCursor<'a> {
+    #[inline]
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    #[inline]
+    fn skip_ws(&mut self) {
+        let bytes = self.bytes;
+        let mut pos = self.pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        self.pos = pos;
+    }
+
+    /// Parses one decimal (or base-16) token as `u32`, optionally accepting a
+    /// trailing `x`/`X` extended-id suffix. Falls back to the standard parser
+    /// for forms outside the plain-digit fast path.
+    #[inline]
+    fn radix(&mut self, base: u32, ext_suffix: bool) -> Option<(u32, bool)> {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let start = self.pos;
+        let mut i = start;
+        if i >= len {
+            return None;
+        }
+        let mut value = 0u32;
+        let mut digits = 0usize;
+        let mut extended = false;
+        let hex = base == 16;
+        while i < len && !bytes[i].is_ascii_whitespace() {
+            let b = bytes[i];
+            if ext_suffix
+                && digits > 0
+                && matches!(b, b'x' | b'X')
+                && (i + 1 == len || bytes[i + 1].is_ascii_whitespace())
+            {
+                extended = true;
+                i += 1;
+                break;
+            }
+            let digit = if hex {
+                let digit = HEX_DIGITS[b as usize];
+                (digit != 0xFF).then_some(u32::from(digit))
+            } else {
+                digit_value(b, base)
+            };
+            let Some(digit) = digit else {
+                // Slow path for signs or exotic radix spellings.
+                let mut end = i;
+                while end < len && !bytes[end].is_ascii_whitespace() {
+                    end += 1;
+                }
+                let token = &bytes[start..end];
+                let text = std::str::from_utf8(token).ok()?;
+                let (body, ext) = if ext_suffix {
+                    match text.strip_suffix(['x', 'X']) {
+                        Some(body) => (body, true),
+                        None => (text, false),
+                    }
+                } else {
+                    (text, false)
+                };
+                let value = u32::from_str_radix(body, base).ok()?;
+                self.pos = end;
+                return Some((value, ext));
+            };
+            value = value.checked_mul(base)?.checked_add(digit)?;
+            digits += 1;
+            i += 1;
+        }
+        if digits == 0 {
+            let mut end = start;
+            while end < len && !bytes[end].is_ascii_whitespace() {
+                end += 1;
+            }
+            let token = &bytes[start..end];
+            let text = std::str::from_utf8(token).ok()?;
+            let (body, ext) = if ext_suffix {
+                match text.strip_suffix(['x', 'X']) {
+                    Some(body) => (body, true),
+                    None => (text, false),
+                }
+            } else {
+                (text, false)
+            };
+            let value = u32::from_str_radix(body, base).ok()?;
+            self.pos = end;
+            return Some((value, ext));
+        }
+        self.pos = i;
+        Some((value, extended))
+    }
+
+    #[inline]
+    fn timestamp(&mut self) -> Option<u64> {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let start = self.pos;
+        let mut i = start;
+        let mut whole = 0u64;
+        let mut whole_digits = 0usize;
+        while i < len && bytes[i].is_ascii_digit() {
+            whole = whole * 10 + u64::from(bytes[i] - b'0');
+            whole_digits += 1;
+            i += 1;
+        }
+        if whole_digits == 0 {
+            return None;
+        }
+        let mut frac = 0u64;
+        let mut frac_digits = 0usize;
+        let mut simple = whole_digits <= 14;
+        if i < len && bytes[i] == b'.' {
+            i += 1;
+            while i < len && bytes[i].is_ascii_digit() {
+                if frac_digits >= 6 {
+                    simple = false;
+                } else {
+                    frac = frac * 10 + u64::from(bytes[i] - b'0');
+                    frac_digits += 1;
+                }
+                i += 1;
+            }
+        }
+        if i < len && !bytes[i].is_ascii_whitespace() {
+            simple = false;
+        }
+        while i < len && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        self.pos = i;
+        if !simple {
+            return parse_timestamp_us_slow(&bytes[start..i]);
+        }
+        while frac_digits < 6 {
+            frac *= 10;
+            frac_digits += 1;
+        }
+        Some(whole * 1_000_000 + frac)
+    }
+
+    #[inline]
+    fn direction(&mut self) -> Option<Direction> {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let i = self.pos;
+        let a = *bytes.get(i)? | 0x20;
+        let b = *bytes.get(i + 1)? | 0x20;
+        let dir = match (a, b) {
+            (b'r', b'x') => Direction::Rx,
+            (b't', b'x') => Direction::Tx,
+            _ => return None,
+        };
+        if i + 2 < bytes.len() && !bytes[i + 2].is_ascii_whitespace() {
+            return None;
+        }
+        self.pos = i + 2;
+        Some(dir)
+    }
+
+    #[inline]
+    fn frame_kind(&mut self) -> Option<u8> {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let i = self.pos;
+        let kind = *bytes.get(i)? | 0x20;
+        if !matches!(kind, b'd' | b'r' | b'e') {
+            return None;
+        }
+        if i + 1 < bytes.len() && !bytes[i + 1].is_ascii_whitespace() {
+            return None;
+        }
+        self.pos = i + 1;
+        Some(kind)
+    }
+
+    /// Fills the frame payload in the common hex representation. A token is
+    /// normally two characters; one-character and longer forms fall back to
+    /// the standard byte parser, and a malformed token leaves the remaining
+    /// bytes zero exactly as `read_data` did.
+    #[inline]
+    fn payload_hex(&mut self, len: usize, data: &mut [u8; MAX_CAN_FD_LEN]) {
+        let bytes = self.bytes;
+        let blen = bytes.len();
+        let mut pos = self.pos;
+        let mut written = 0usize;
+        let count = len.min(MAX_CAN_FD_LEN);
+        while written < count {
+            while pos < blen && bytes[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            if pos >= blen {
+                break;
+            }
+            let start = pos;
+            let first = HEX_DIGITS[bytes[pos] as usize];
+            if first == 0xFF {
+                break;
+            }
+            let mut value = u32::from(first);
+            pos += 1;
+            if pos < blen && !bytes[pos].is_ascii_whitespace() {
+                let second = HEX_DIGITS[bytes[pos] as usize];
+                if second == 0xFF {
+                    break;
+                }
+                value = (value << 4) | u32::from(second);
+                pos += 1;
+                if pos < blen && !bytes[pos].is_ascii_whitespace() {
+                    while pos < blen && !bytes[pos].is_ascii_whitespace() {
+                        pos += 1;
+                    }
+                    let token = &bytes[start..pos];
+                    let Ok(text) = std::str::from_utf8(token) else {
+                        break;
+                    };
+                    let Ok(byte) = u8::from_str_radix(text, 16) else {
+                        break;
+                    };
+                    data[written] = byte;
+                    written += 1;
+                    continue;
+                }
+            }
+            data[written] = value as u8;
+            written += 1;
+        }
+        self.pos = pos;
+    }
+
+    /// Parses one payload byte token; returns false without consuming on a
+    /// malformed token so the caller leaves the remaining bytes zero, matching
+    /// the old `read_data` break-on-first-failure rule.
+    #[inline]
+    fn payload_byte(&mut self, base: u32, out: &mut u8) -> bool {
+        self.skip_ws();
+        let bytes = self.bytes;
+        let len = bytes.len();
+        let start = self.pos;
+        let mut i = start;
+        if i >= len {
+            return false;
+        }
+        let mut value = 0u32;
+        let mut digits = 0usize;
+        while i < len && !bytes[i].is_ascii_whitespace() {
+            let Some(digit) = digit_value(bytes[i], base) else {
+                // Fall back to the standard byte parser for leading `+` etc.
+                let mut end = i;
+                while end < len && !bytes[end].is_ascii_whitespace() {
+                    end += 1;
+                }
+                let token = &bytes[start..end];
+                let Some(text) = std::str::from_utf8(token).ok() else {
+                    return false;
+                };
+                let Ok(byte) = u8::from_str_radix(text, base) else {
+                    return false;
+                };
+                *out = byte;
+                self.pos = end;
+                return true;
+            };
+            let Some(next) = value.checked_mul(base).and_then(|v| v.checked_add(digit)) else {
+                return false;
+            };
+            if next > 255 {
+                return false;
+            }
+            value = next;
+            digits += 1;
+            i += 1;
+        }
+        if digits == 0 {
+            return false;
+        }
+        *out = value as u8;
+        self.pos = i;
+        true
+    }
+}
+
+/// Parses one ASC line from bytes. The fast path covers classic CAN rows;
+/// headers, CAN FD, FlexRay, non-ASCII rows and unusual timestamps reuse
+/// [`parse_asc_row`] so their semantics stay shared with the string path.
+fn parse_asc_bytes(raw: &[u8], base: &mut u32) -> Option<AscRow> {
+    let mut cursor = AscCursor::new(raw);
+    cursor.skip_ws();
+    let first = *raw.get(cursor.pos)?;
+    if first.is_ascii_digit() {
+        let t_us = cursor.timestamp()?;
+        cursor.skip_ws();
+        let second = *raw.get(cursor.pos)?;
+        if !second.is_ascii_digit() {
+            let text = std::str::from_utf8(raw).ok()?;
+            return parse_asc_row(text, base);
+        }
+        return parse_classic_cursor(cursor, t_us, base);
+    }
+    if matches!(first, b'b' | b'B') {
+        let text = std::str::from_utf8(raw).ok()?;
+        let _ = parse_asc_row(text, base);
+        return None;
+    }
+    if matches!(first, b'.' | b'+' | b'-') {
+        let text = std::str::from_utf8(raw).ok()?;
+        return parse_asc_row(text, base);
+    }
+    None
+}
+
+#[inline]
+fn parse_classic_cursor(mut cursor: AscCursor<'_>, t_us: u64, base: &mut u32) -> Option<AscRow> {
+    let channel = cursor.radix(10, false)?.0;
+    let (id, extended) = cursor.radix(*base, true)?;
+    let dir = cursor.direction()?;
+    let kind = cursor.frame_kind()?;
+    let channel = channel.saturating_sub(1) as u8;
+    if kind == b'e' {
+        return Some(AscRow::Can(CanFrame {
+            t_us,
+            channel,
+            id: 0,
+            extended,
+            len: 0,
+            data: [0u8; MAX_CAN_FD_LEN],
+            dir,
+            flags: FrameFlags::ERROR,
+        }));
+    }
+    let code = cursor.radix(*base, false)?.0;
+    let len = dlc2len(code as u8);
+    if kind == b'r' {
+        return Some(AscRow::Can(CanFrame {
+            t_us,
+            channel,
+            id,
+            extended,
+            len,
+            data: [0u8; MAX_CAN_FD_LEN],
+            dir,
+            flags: FrameFlags::RTR,
+        }));
+    }
+    let mut data = [0u8; MAX_CAN_FD_LEN];
+    if *base == 16 {
+        cursor.payload_hex(usize::from(len), &mut data);
+    } else {
+        for slot in data.iter_mut().take(usize::from(len).min(MAX_CAN_FD_LEN)) {
+            if !cursor.payload_byte(*base, slot) {
+                break;
+            }
+        }
+    }
+    Some(AscRow::Can(CanFrame {
+        t_us,
+        channel,
+        id,
+        extended,
+        len,
+        data,
+        dir,
+        flags: FrameFlags::NONE,
+    }))
+}
 fn parse_classic(t_us: u64, toks: &[&str], base: u32) -> Option<CanFrame> {
     let channel: u32 = toks[1].parse().ok()?;
     let (id, extended) = parse_id(toks[2], base)?;
@@ -478,44 +920,46 @@ impl AscStream {
         }
     }
 
+    /// Parses the next non-empty row from the byte cursor, or `None` at EOF.
+    #[inline]
+    fn next_row(&mut self) -> Option<AscRow> {
+        loop {
+            let bytes = self.data.as_slice();
+            let len = bytes.len();
+            if self.pos >= len {
+                self.eof = true;
+                return None;
+            }
+            let start = self.pos;
+            let end = match memchr::memchr(b'\n', &bytes[start..]) {
+                Some(rel) => start + rel,
+                None => len,
+            };
+            self.pos = end.saturating_add(1).min(len);
+            let raw = &bytes[start..end];
+            // Non-UTF-8 bytes are rare (Vector writes ASCII), but a stray byte
+            // must not abort a whole capture; drop the line and keep going.
+            if let Some(row) = parse_asc_bytes(raw, &mut self.base) {
+                return Some(row);
+            }
+            if self.pos >= len {
+                self.eof = true;
+                return None;
+            }
+        }
+    }
+
     /// Reads forward until `front` holds a frame or the file is exhausted.
     /// Kept at one frame of lookahead so `peek_t` never over-consumes.
     /// FlexRay rows met on the way queue in `fr_pending`.
     fn fill(&mut self) {
         while self.front.is_none() && !self.eof {
-            let start = self.pos;
-            let len = self.data.len();
-            let end = match self.data.as_slice()[start..]
-                .iter()
-                .position(|&b| b == b'\n')
-            {
-                Some(rel) => start + rel,
-                None => len,
-            };
-            self.pos = end.saturating_add(1).min(len);
-            let raw = &self.data.as_slice()[start..end];
-            let Some(row) = Self::parse_line_bytes(raw, &mut self.base) else {
-                if self.pos >= len {
-                    self.eof = true;
-                }
-                continue;
-            };
-            match row {
-                AscRow::Can(frame) => {
-                    self.front = Some(frame);
-                }
-                AscRow::Fr(r) => self.fr_pending.push_back(r),
+            match self.next_row() {
+                Some(AscRow::Can(frame)) => self.front = Some(frame),
+                Some(AscRow::Fr(r)) => self.fr_pending.push_back(r),
+                None => break,
             }
         }
-    }
-
-    fn parse_line_bytes(bytes: &[u8], base: &mut u32) -> Option<AscRow> {
-        // Non-UTF-8 bytes are rare (Vector writes ASCII), but a stray byte
-        // must not abort a whole capture; drop the line and keep going.
-        let Ok(s) = std::str::from_utf8(bytes) else {
-            return None;
-        };
-        parse_asc_row(s, base)
     }
 }
 
@@ -536,6 +980,33 @@ impl FrameStream for AscStream {
             self.eof = true;
         }
         Some(f)
+    }
+
+    fn poll_can_frames(&mut self, upto_t_us: u64, budget: usize, out: &mut Vec<CanFrame>) {
+        while out.len() < budget {
+            if let Some(frame) = self.front.take() {
+                if frame.t_us > upto_t_us {
+                    self.front = Some(frame);
+                    break;
+                }
+                out.push(frame);
+                continue;
+            }
+            if self.eof {
+                break;
+            }
+            match self.next_row() {
+                Some(AscRow::Can(frame)) => {
+                    if frame.t_us > upto_t_us {
+                        self.front = Some(frame);
+                        break;
+                    }
+                    out.push(frame);
+                }
+                Some(AscRow::Fr(row)) => self.fr_pending.push_back(row),
+                None => break,
+            }
+        }
     }
 
     fn duration_us(&self) -> Option<u64> {
@@ -592,6 +1063,9 @@ pub(crate) struct AscIndex {
     pub eth: [u64; 256],
     pub can_ids: std::collections::HashSet<(u8, u32)>,
     pub fr_ids: std::collections::HashSet<(u8, u16)>,
+    /// Direct-mapped "already inserted" cache: busy logs repeat a few
+    /// hundred identifiers, so most rows avoid a HashSet probe entirely.
+    can_seen: [u64; 1024],
 }
 
 impl Default for AscIndex {
@@ -604,6 +1078,7 @@ impl Default for AscIndex {
             eth: [0; 256],
             can_ids: std::collections::HashSet::new(),
             fr_ids: std::collections::HashSet::new(),
+            can_seen: [u64::MAX; 1024],
         }
     }
 }
@@ -623,9 +1098,11 @@ fn next_token<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
 }
 
 fn token_number(token: &[u8], base: u32) -> Option<u32> {
-    let text = std::str::from_utf8(token).ok()?;
-    let text = text.strip_suffix(['x', 'X']).unwrap_or(text);
-    u32::from_str_radix(text, base).ok()
+    let token = match token.last() {
+        Some(b'x' | b'X') => &token[..token.len() - 1],
+        _ => token,
+    };
+    token_number_fast(token, base)
 }
 
 fn token_is(token: &[u8], word: &[u8]) -> bool {
@@ -665,7 +1142,12 @@ fn scan_index_line(line: &[u8], base: &mut u32, index: &mut AscIndex) {
         let channel = channel.saturating_sub(1) as usize;
         if channel < 256 {
             index.can[channel] += 1;
-            index.can_ids.insert((channel as u8, id));
+            let key = ((channel as u64) << 32) | u64::from(id);
+            let slot = (id as usize ^ channel.wrapping_mul(131)) & (index.can_seen.len() - 1);
+            if index.can_seen[slot] != key {
+                index.can_seen[slot] = key;
+                index.can_ids.insert((channel as u8, id));
+            }
             index.frames += 1;
         }
         return;
@@ -714,7 +1196,12 @@ fn scan_index_line(line: &[u8], base: &mut u32, index: &mut AscIndex) {
     let channel = channel.saturating_sub(1) as usize;
     if channel < 256 {
         index.can[channel] += 1;
-        index.can_ids.insert((channel as u8, id));
+        let key = ((channel as u64) << 32) | u64::from(id);
+        let slot = (id as usize ^ channel.wrapping_mul(131)) & (index.can_seen.len() - 1);
+        if index.can_seen[slot] != key {
+            index.can_seen[slot] = key;
+            index.can_ids.insert((channel as u8, id));
+        }
         index.frames += 1;
     }
 }
@@ -731,11 +1218,10 @@ pub(crate) fn scan_index(path: &Path, mut progress: impl FnMut(u64, u64)) -> Opt
     progress(0, total);
     while pos < bytes.len() {
         let start = pos;
-        let end = bytes[pos..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map(|rel| pos + rel)
-            .unwrap_or(bytes.len());
+        let end = match memchr::memchr(b'\n', &bytes[pos..]) {
+            Some(rel) => pos + rel,
+            None => bytes.len(),
+        };
         pos = end.saturating_add(1).min(bytes.len());
         scan_index_line(&bytes[start..end], &mut base, &mut index);
         lines += 1;
@@ -1317,6 +1803,31 @@ mod tests {
             keys(&drain(AscStream::from_bytes(truncated.as_bytes()))),
             unix
         );
+    }
+
+    #[test]
+    fn stream_polls_can_frames_in_bounded_batches() {
+        let text = "base hex  timestamps absolute\n\
+                    0.000100   1  1A4  Rx  d 2  AA BB\n\
+                    0.000200   1  1A5  Rx  d 2  CC DD\n\
+                    0.000300   1  1A6  Rx  d 2  EE FF\n";
+        let mut stream = AscStream::from_bytes(text.as_bytes());
+        let mut out = Vec::new();
+        stream.poll_can_frames(100, 1, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].id, 0x1A4, "budget one frame");
+        out.clear();
+        stream.poll_can_frames(200, 16, &mut out);
+        assert_eq!(out.len(), 1, "frame 200 is the boundary, 300 is held back");
+        assert_eq!(out[0].id, 0x1A5);
+        out.clear();
+        stream.poll_can_frames(300, 16, &mut out);
+        assert_eq!(
+            out.iter().map(|f| f.id).collect::<Vec<_>>(),
+            vec![0x1A6],
+            "the held-back frame resumes in order"
+        );
+        assert_eq!(stream.peek_t(), None);
     }
 
     #[test]

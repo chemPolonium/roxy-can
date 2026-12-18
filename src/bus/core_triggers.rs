@@ -91,31 +91,101 @@ impl BusCore {
         agg.len = f.len;
         agg.data = f.data;
         agg.flags = f.flags;
-        for (key, d) in self.subscribed_values(&f) {
-            let Some(entry) = self.subs.get_mut(&key) else {
-                continue;
-            };
-            entry.latest = d.phys;
-            entry.last_raw = d.raw;
-            entry.unit = d.unit;
-            entry.type_tag = d.type_tag;
-            entry.label = d.label;
-            entry.last_update_us = f.t_us;
-            entry.push_sample(f.t_us, d.phys, stride);
-        }
+        self.ingest_subscriptions(&f, stride);
         self.trace.push(f);
         self.trace.enforce_limit(self.trace_limit);
     }
 
-    /// The frames a frame carries for signals this run subscribes to, from
-    /// the model's plan for the channel. The per-message index built at step
-    /// start keeps this a lookup plus the wanted reads, not a scan of every
-    /// subscription on every frame.
-    pub(crate) fn subscribed_values(&self, f: &CanFrame) -> Vec<(SigKey, DecodedSignal)> {
-        if self.subs.is_empty() {
-            return Vec::new();
+    /// Updates the subscriptions fed by this CAN frame directly from the
+    /// pre-indexed decode targets: no key strings, decoded-signal structs or
+    /// temporary vectors are allocated on the hot path.
+    fn ingest_subscriptions(&mut self, f: &CanFrame, stride: u64) {
+        let ch = f.channel as usize;
+        let Some(cluster) = self.can_cluster_ids.get(ch).copied() else {
+            return;
+        };
+        let Some(index) = self.sub_index.get(&(cluster, f.id, f.extended)) else {
+            return;
+        };
+        if index.targets.is_empty() {
+            return;
         }
-        self.model_can_subscribed(f).unwrap_or_default()
+        let Some(plans) = self.model_plans.get(ch).and_then(|entry| entry.as_ref()) else {
+            return;
+        };
+        let Some(frame) = plans.frame_for_can(cluster, f.id, f.extended) else {
+            return;
+        };
+        let Some(plan) = plans.get(frame) else {
+            return;
+        };
+        let payload = &f.data[..f.len as usize];
+        if index.needs_full_decode || index.targets.iter().any(|t| t.read_index.is_none()) {
+            let Some(comm) = self.model_comms.get(ch).and_then(|entry| entry.as_ref()) else {
+                return;
+            };
+            let decoded = crate::model::decode_payload_only(comm, plan, payload, &index.wanted);
+            for value in decoded {
+                let Some(physical) = value.physical else {
+                    continue;
+                };
+                let Some(target) = index.targets.iter().find(|t| t.signal == value.signal) else {
+                    continue;
+                };
+                let Some(entry) = self.subs.get_mut(&target.key) else {
+                    continue;
+                };
+                Self::apply_sub_target(entry, target, physical, value.raw as i64, f.t_us, stride);
+            }
+            return;
+        }
+        for target in &index.targets {
+            let Some(read_index) = target.read_index else {
+                continue;
+            };
+            let Some(value) = crate::model::decode_plan_read(plan, payload, read_index) else {
+                continue;
+            };
+            let Some(physical) = value.physical else {
+                continue;
+            };
+            let Some(entry) = self.subs.get_mut(&target.key) else {
+                continue;
+            };
+            Self::apply_sub_target(entry, target, physical, value.raw as i64, f.t_us, stride);
+        }
+    }
+
+    /// Writes one decoded reading into its subscription, reusing the entry's
+    /// strings unless the model metadata or enum label actually changed.
+    fn apply_sub_target(
+        entry: &mut Subscription,
+        target: &CanSubTarget,
+        physical: f64,
+        raw: i64,
+        t_us: u64,
+        stride: u64,
+    ) {
+        entry.latest = physical;
+        entry.last_raw = raw;
+        entry.last_update_us = t_us;
+        if entry.unit != target.unit {
+            entry.unit.clear();
+            entry.unit.push_str(&target.unit);
+        }
+        if entry.type_tag != target.type_tag {
+            entry.type_tag.clear();
+            entry.type_tag.push_str(&target.type_tag);
+        }
+        let label = target
+            .values
+            .iter()
+            .find(|(code, _)| *code == raw)
+            .map(|(_, text)| text.as_str());
+        if entry.label.as_deref() != label {
+            entry.label = label.map(str::to_string);
+        }
+        entry.push_sample(t_us, physical, stride);
     }
 
     /// The FlexRay side of [`BusCore::eval_triggers`]: a row folds into the

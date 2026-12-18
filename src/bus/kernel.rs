@@ -136,54 +136,132 @@ impl Ord for QueuedFrame {
     }
 }
 
-/// Timestamp-ordered kernel event queue: a min-heap of protocol frames.
-/// Every producer (log/hardware source, generators, replay blocks, panel /
-/// script / trigger actions) pushes here, and the step drains it in bus-time
-/// order through one delivery path.
-#[derive(Default)]
+/// Timestamp-ordered kernel event queue: protocol frames ordered by
+/// `(t_us, seq)`. Every producer (log/hardware source, generators, replay
+/// blocks, panel / script / trigger actions) pushes here, and the step drains
+/// it in bus-time order through one delivery path.
+///
+/// Most batches arrive already nondecreasing (a log replay, a generator's
+/// slots, timer/source ticks), so the queue starts as a deque that appends in
+/// O(1). Only an out-of-order push converts it to a binary heap; replay Fast
+/// batches therefore never pay `O(log n)` moves for every frame.
 pub(crate) struct FrameQueue {
-    heap: std::collections::BinaryHeap<std::cmp::Reverse<QueuedFrame>>,
+    mode: QueueMode,
     next_seq: u64,
+}
+
+enum QueueMode {
+    Ordered {
+        deque: std::collections::VecDeque<QueuedFrame>,
+        last_t: u64,
+    },
+    Heap(std::collections::BinaryHeap<std::cmp::Reverse<QueuedFrame>>),
+}
+
+impl Default for FrameQueue {
+    fn default() -> Self {
+        Self {
+            mode: QueueMode::Ordered {
+                deque: std::collections::VecDeque::new(),
+                last_t: 0,
+            },
+            next_seq: 0,
+        }
+    }
 }
 
 impl FrameQueue {
     pub(crate) fn clear(&mut self) {
-        self.heap.clear();
+        self.mode = QueueMode::Ordered {
+            deque: std::collections::VecDeque::new(),
+            last_t: 0,
+        };
         self.next_seq = 0;
     }
 
+    #[inline]
     pub(crate) fn push(&mut self, t_us: u64, frame: BusFrame) {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
-        self.heap
-            .push(std::cmp::Reverse(QueuedFrame { t_us, seq, frame }));
+        let entry = QueuedFrame { t_us, seq, frame };
+        if let QueueMode::Ordered { deque, last_t } = &self.mode
+            && !deque.is_empty()
+            && t_us < *last_t
+        {
+            let old = std::mem::replace(
+                &mut self.mode,
+                QueueMode::Ordered {
+                    deque: std::collections::VecDeque::new(),
+                    last_t: 0,
+                },
+            );
+            let QueueMode::Ordered { deque: old, .. } = old else {
+                unreachable!();
+            };
+            let mut heap = std::collections::BinaryHeap::with_capacity(old.len() + 1);
+            for item in old {
+                heap.push(std::cmp::Reverse(item));
+            }
+            self.mode = QueueMode::Heap(heap);
+        }
+        match &mut self.mode {
+            QueueMode::Ordered { deque, last_t } => {
+                if t_us > *last_t {
+                    *last_t = t_us;
+                }
+                deque.push_back(entry);
+            }
+            QueueMode::Heap(heap) => heap.push(std::cmp::Reverse(entry)),
+        }
     }
 
+    #[inline]
     pub(crate) fn next_t(&self) -> Option<u64> {
-        self.heap.peek().map(|entry| entry.0.t_us)
+        match &self.mode {
+            QueueMode::Ordered { deque, .. } => deque.front().map(|entry| entry.t_us),
+            QueueMode::Heap(heap) => heap.peek().map(|entry| entry.0.t_us),
+        }
     }
 
+    #[inline]
     pub(crate) fn pop(&mut self) -> Option<(u64, BusFrame)> {
-        self.heap.pop().map(|entry| {
-            let entry = entry.0;
-            (entry.t_us, entry.frame)
-        })
+        let entry = match &mut self.mode {
+            QueueMode::Ordered { deque, .. } => deque.pop_front(),
+            QueueMode::Heap(heap) => heap.pop().map(|entry| entry.0),
+        }?;
+        let empty = self.is_empty();
+        if empty && matches!(self.mode, QueueMode::Heap(_)) {
+            // A drained batch starts fresh: the next step's producers are
+            // usually ordered again, so do not carry the heap fallback for
+            // the rest of the run.
+            self.mode = QueueMode::Ordered {
+                deque: std::collections::VecDeque::new(),
+                last_t: 0,
+            };
+        }
+        Some((entry.t_us, entry.frame))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.heap.is_empty()
+        match &self.mode {
+            QueueMode::Ordered { deque, .. } => deque.is_empty(),
+            QueueMode::Heap(heap) => heap.is_empty(),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.heap.len()
+        match &self.mode {
+            QueueMode::Ordered { deque, .. } => deque.len(),
+            QueueMode::Heap(heap) => heap.len(),
+        }
     }
 }
 
 impl BusCore {
     /// Whether a generator entry's node-role gate lets it transmit. Entries
     /// with no declared node are unconstrained.
-    fn generator_gate_open(&self, channel: usize, node: &str) -> bool {
+    pub(super) fn generator_gate_open(&self, channel: usize, node: &str) -> bool {
         node.is_empty()
             || Self::role_in(&self.can_cluster_ids, &self.can_node_roles, channel, node)
                 == NodeRole::Simulated

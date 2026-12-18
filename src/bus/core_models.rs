@@ -15,6 +15,15 @@ impl BusCore {
     }
 
     pub(super) fn track_e2e(&mut self, f: &CanFrame) {
+        let ch = f.channel as usize;
+        if !self
+            .model_plans
+            .get(ch)
+            .and_then(|plans| plans.as_ref())
+            .is_some_and(|plans| plans.has_e2e())
+        {
+            return;
+        }
         let Some(plan) = self.model_can_plan(f) else {
             return;
         };
@@ -135,9 +144,35 @@ impl BusCore {
             else {
                 continue;
             };
+            let Some(plan) = plans.get(frame.id) else {
+                continue;
+            };
             let entry = self.sub_index.entry((*cluster, *id, *ext)).or_default();
+            if plan.reads.iter().any(|read| !read.mux.is_empty()) {
+                entry.needs_full_decode = true;
+            }
             for signal in comm.signal_by_name(frame, name) {
-                entry.insert(signal.id);
+                if !entry.wanted.insert(signal.id) {
+                    continue;
+                }
+                let read_index = if entry.needs_full_decode {
+                    None
+                } else {
+                    plan.reads.iter().position(|read| read.signal == signal.id)
+                };
+                let type_tag = if signal.float {
+                    if signal.length == 32 { "f32" } else { "f64" }.to_string()
+                } else {
+                    format!("{}{}", if signal.signed { "i" } else { "u" }, signal.length)
+                };
+                entry.targets.push(CanSubTarget {
+                    signal: signal.id,
+                    key: key.clone(),
+                    read_index,
+                    unit: signal.unit.clone(),
+                    type_tag,
+                    values: signal.values.clone(),
+                });
             }
         }
     }
@@ -146,6 +181,7 @@ impl BusCore {
     /// every signal in the frame and then built a key per signal just to
     /// filter; a 200 MB replay with one or two watched signals spent most of
     /// its time on signals nobody asked for.
+    #[cfg(test)]
     pub(crate) fn model_can_subscribed(
         &self,
         f: &CanFrame,
@@ -161,12 +197,12 @@ impl BusCore {
         let cluster = *self.can_cluster_ids.get(f.channel as usize)?;
         let frame = plans.frame_for_can(cluster, f.id, f.extended)?;
         let plan = plans.get(frame)?;
-        let wanted = self.sub_index.get(&(cluster, f.id, f.extended))?;
-        if wanted.is_empty() {
+        let index = self.sub_index.get(&(cluster, f.id, f.extended))?;
+        if index.wanted.is_empty() {
             return Some(Vec::new());
         }
         let payload = &f.data[..f.len as usize];
-        let decoded = crate::model::decode_payload_only(comm, plan, payload, wanted);
+        let decoded = crate::model::decode_payload_only(comm, plan, payload, &index.wanted);
         let mut out = Vec::with_capacity(decoded.len());
         for value in decoded {
             let Some(signal) = comm.signals.get(&value.signal) else {

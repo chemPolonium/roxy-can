@@ -139,20 +139,10 @@ impl FrameSource for ReplaySource {
         } else {
             MAX_POLL_FRAMES
         };
-        while out.len() < budget {
-            match self.stream.peek_t() {
-                Some(t) if t <= permission => match self.stream.next_frame() {
-                    Some(f) => {
-                        self.delivered_us = Some(f.t_us);
-                        out.push(f);
-                    }
-                    // peek_t promised a frame; treat a miss as EOF but let
-                    // the FlexRay side below decide `done`.
-                    None => break,
-                },
-                Some(_) => break,
-                None => break, // CAN EOF; FR rows may still be due
-            }
+        let start_len = out.len();
+        self.stream.poll_can_frames(permission, budget, out);
+        if let Some(last) = out.get(start_len..).and_then(|slice| slice.last()) {
+            self.delivered_us = Some(last.t_us);
         }
         // The done latch fires only when neither stream side has
         // anything left, so a pure FlexRay replay runs its full length.
