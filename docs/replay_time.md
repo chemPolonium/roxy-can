@@ -72,10 +72,11 @@
 
 ### 3.3 Host（宿主）
 
-- Web 宿主当前用 `App::headless` 手摇：`TICK_EVERY = 5 ms`，每步排空命令、推进时钟；
-- 线程路径（`App::new`）睡到 `next_deadline`，与手摇路径共用同一套命令/快照边界；
+- 宿主统一按 `BusCore::next_deadline`（最早的总线事件、回放停止目标、静默看门狗映射成墙钟）或命令唤醒；空闲、停止或暂停时直接在请求/命令队列上阻塞，不做固定节拍轮询；
+- Web 宿主把命令与 Range 查询合并进一个请求队列，用 `App::headless` 手摇：排空请求 → 到点才推进时钟并执行一步 → 有变化或到发布节拍就发布快照；
+- 线程路径（`App::new`）阻塞等命令或睡到最近截止时间，与手摇路径共用同一套命令/快照边界；
 - 命令（暂停、调速、改目标、停止）在片边界处理；
-- Web 快照约 10 Hz（`PUBLISH_EVERY = 100 ms`），线程路径约 10 ms；发布不跟读取热路径绑定；
+- Web 快照约 10 Hz（`PUBLISH_EVERY = 100 ms`）；线程路径在事件步发布，Fast RX 轮询时按 10 ms 限流；发布不跟读取热路径绑定；
 - 不追求抢占读取器；单次读取有界即可。
 
 ## 4. 每步规则
@@ -137,7 +138,7 @@ Fast 是模式，不是无穷大：
 
 - 定时器/命令只置标志或投递消息；
 - 宿主在安全点处理；
-- 5 ms 是有限速度下的最大间隔；Fast 读满一批即让出，不等满 5 ms；
+- 宿主睡到最近的日志事件或停止目标；Fast 读满一批即让出，不等固定节拍；
 - 单次读取阻塞无法被阀门抢占，需要靠预算或独立读取线程解决。
 
 ## 9. 测试计划
@@ -154,15 +155,19 @@ Fast 是模式，不是无穷大：
 - 延迟宿主节拍：pacing clock 夹在 `until`，暂停位置等于目标，不越界；
 - EOF：停在末尾，不空转；
 - FR/ETH：与 CAN 共用 permission；
-- 发生器/触发器：不能在日志被挡住时自行前进。
+- 发生器/触发器：不能在日志被挡住时自行前进（脚本定时器与超时扫描按总线时间，日志静默时冻结）；
+- 空闲/暂停：`next_deadline` 返回 `None`，宿主不轮询；有下一个事件或停止目标时只在该墙钟时刻醒来；
+- 三协议排序：同一时间步内 CAN/FlexRay/Ethernet 帧按 `(t_us, 入队顺序)` 交付，触发器和脚本反应进入同一队列。
 
 ## 10. 与当前实现的对应
 
 - `ReplaySource`：一个类型同时承担 Reader 与 Valve；持有锚点、有限 `speed`、`fast`、`until`、cursor，不再使用 `f64::INFINITY`；
 - `set_speed(speed, fast)`：Fast 作为显式 bool，从 Fast 回到有限倍速时从 cursor 继续；
-- `ReplaySource::end_step`：严格数据优先回拉；CAN/FR/ETH 混排时以 `next_t` 为上界；
+- `ReplaySource::end_step`：严格数据优先回拉；CAN/FR/ETH 混排时以 `next_t` 为上界；FR/ETH 各轮询后都会刷新 `next_t` 与 EOF 锁存，截止时间不会停在已消费的事件上；
+- `next_event_us` / `wall_deadline_for` / `stop_deadline`：把下一个日志事件与 Play-to/Play-for 目标映射给内核和宿主；
 - `position()`：返回 cursor；
-- `BusCore::step`：轮询 CAN/FR/ETH 后调用 `end_step`，再做停止判断；
+- `BusCore::step`（`src/bus/kernel.rs` 的 `FrameQueue`）：轮询 CAN/FR/ETH 后调用 `end_step`；所有生产者（源、发生器、回放块、Panel/脚本/触发器发送及反应）进入按 `(t_us, 顺序)` 排序的同一队列，按时间戳顺序走同一条接收路径，再做停止判断；回放与仿真共用内核队列和 `Pacemaker`；
+- `BusCore::next_deadline` / `next_bus_deadline`：统一列出日志事件、CAN/FlexRay 发生器、回放块、脚本定时器（总线时间）、静默看门狗、SOME/IP 超时与停止目标；空闲或暂停返回 `None`，宿主据此阻塞休眠；
 - `poll_limit_reached(target)`：有限倍速看 cursor，Fast 看下一条未交付事件；
 - 停止判断使用“窗口是否读完”，不使用时钟大小；
 - `BusCommand` / `WebCommand`：Step 链路已删除，只剩 Play for / Play to；

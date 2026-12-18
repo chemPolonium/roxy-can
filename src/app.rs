@@ -2132,9 +2132,9 @@ impl App {
             // own pause edge.
             let stamp = self.now_us();
             if let CoreDrive::Manual(lane) = &mut self.drive
-                && lane.core.paused_at_us.is_none()
+                && !lane.core.pace.paused()
             {
-                lane.core.paused_at_us = Some(stamp);
+                lane.core.pace.note_pause(stamp);
             }
             return;
         }

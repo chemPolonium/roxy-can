@@ -1755,6 +1755,28 @@ fn a_message_that_went_silent_beyond_the_grace_is_reported_missing() {
     app.stop();
 }
 
+/// The kernel's sleep deadline includes the silence watchdog: after message
+/// 100 is seen, the next wake is the first microsecond past its grace, and a
+/// paused bus clears the deadline instead of spinning toward it.
+#[test]
+fn the_kernel_deadline_wakes_at_the_silence_grace_boundary() {
+    let mut app = spec_app();
+    receive(&mut app, 0, vec![frame_at(0, 100, 8, Direction::Rx)]);
+    let expected = 100_000 * app.spec_grace + 1;
+    assert_eq!(
+        app.next_deadline(0),
+        Some(expected),
+        "the next wake is the grace boundary"
+    );
+    app.trace_paused = true;
+    assert_eq!(app.next_deadline(expected), None, "paused clears it");
+    app.trace_paused = false;
+    // Stepping exactly on the deadline records the Missing verdict.
+    receive(&mut app, expected, Vec::new());
+    assert!(flagged(&app, 0, 100, Kind::Missing));
+    app.stop();
+}
+
 #[test]
 fn the_cycle_check_uses_the_last_interval_not_the_running_average() {
     let mut app = spec_app();

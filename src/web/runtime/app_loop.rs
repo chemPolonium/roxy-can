@@ -34,8 +34,7 @@ fn value_bar(text: &str) -> Option<crate::observe::ValueBar> {
 }
 
 fn app_loop(
-    inbox: Receiver<WebCommand>,
-    ranges: Receiver<RangeRequest>,
+    inbox: Receiver<HostRequest>,
     stores: SharedStores,
     project: Option<String>,
     replay: Option<String>,
@@ -79,15 +78,22 @@ fn app_loop(
     let mut last_trace_sync = Instant::now() - PUBLISH_EVERY;
     let mut fast_trace = false;
     let mut scripts_sig = u64::MAX;
+    let mut next_request: Option<HostRequest> = None;
 
     loop {
+        let mut dirty = false;
         // Visible-range queries use the live core history, not the thinned
-        // browser copy. They are rare (zoom/pan) and answered before the next
-        // step so the chart gets its detail back promptly.
-        while let Ok(req) = ranges.try_recv() {
-            answer_range(&app, req);
-        }
-        while let Ok(cmd) = inbox.try_recv() {
+        // browser copy. They are rare (zoom/pan) and share the command
+        // inbox so the host can block on one channel while idle.
+        while let Some(req) = next_request.take().or_else(|| inbox.try_recv().ok()) {
+            let cmd = match req {
+                HostRequest::Range(req) => {
+                    answer_range(&app, req);
+                    continue;
+                }
+                HostRequest::Command(cmd) => *cmd,
+            };
+            dirty = true;
             match cmd {
                 WebCommand::Shutdown => {
                     shutdown.request();
@@ -1794,8 +1800,12 @@ fn app_loop(
                 }
             }
         }
+        let scanning_before = app.replay_scan_active();
         app.update();
-        if last_publish.elapsed() >= PUBLISH_EVERY {
+        if scanning_before || app.replay_scan_active() {
+            dirty = true;
+        }
+        if dirty || last_publish.elapsed() >= PUBLISH_EVERY {
             let now = Instant::now();
             let mut fps = 0.0;
             // A stopped or paused measurement has no rate to report. Keep the
@@ -1888,16 +1898,49 @@ fn app_loop(
             }
             last_publish = now;
         }
-        // Fast replay is a bulk drain: the 5 ms UI cadence would leave the
-        // core idle between batches and halve the read rate. Yield instead
-        // (other threads still run) while a Fast replay is actually moving.
-        // Finite playback keeps the sleep so its clock and frame flow stay
-        // smooth on screen.
-        if app.replay_fast && app.snap.measuring && !app.snap.trace_paused {
+        // Fast replay is a bulk drain: yield between batches so the rest of
+        // the process still runs while the log is being read.
+        let fast_draining = app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
+        if fast_draining {
             std::thread::yield_now();
-        } else {
-            std::thread::sleep(TICK_EVERY);
         }
+        // Sleep until the next scheduled work, a presentation refresh, or
+        // an incoming command/range request. A stopped or paused host with
+        // nothing analyzing blocks until a request arrives.
+        let wall_now = app.now_us();
+        let mut wake: Option<u64> = None;
+        let mut note = |at: u64| {
+            wake = Some(wake.map_or(at, |cur| cur.min(at)));
+        };
+        if app.snap.measuring {
+            if let Some(deadline) = app.next_deadline(wall_now) {
+                note(deadline);
+            }
+            if !app.snap.trace_paused {
+                if fast_draining {
+                    note(wall_now);
+                } else {
+                    let left = PUBLISH_EVERY.saturating_sub(last_publish.elapsed());
+                    note(wall_now.saturating_add(left.as_micros() as u64));
+                }
+            }
+        } else if app.replay_scan_active() {
+            note(wall_now.saturating_add(SCAN_POLL_US));
+        }
+        let received = match wake {
+            Some(at) => {
+                match inbox.recv_timeout(Duration::from_micros(at.saturating_sub(wall_now))) {
+                    Ok(req) => Some(req),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            None => match inbox.recv() {
+                Ok(req) => Some(req),
+                Err(_) => return,
+            },
+        };
+        next_request = received;
     }
 }
 

@@ -1,3 +1,11 @@
+/// One request for the Web core thread. Commands and range queries share
+/// one inbox so the host can block on a single channel while idle and still
+/// answer either kind without a polling tick.
+enum HostRequest {
+    Command(Box<WebCommand>),
+    Range(RangeRequest),
+}
+
 /// A Graphics window's request for one visible time range. The HTTP handler
 /// sends it to the core thread and waits for the thinned reply; the chart
 /// uses that to restore detail after the global display cache has thinned.

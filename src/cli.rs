@@ -470,7 +470,21 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
             reason = "duration limit";
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        // Sleep until the next scheduled bus event, the replay/limit stop,
+        // or the --duration deadline instead of polling every millisecond.
+        let wait_now = t0.elapsed().as_micros() as u64;
+        let mut wake = app.next_deadline(wait_now);
+        if let Some(limit) = opts.duration_s {
+            let limit_us = (limit * 1e6) as u64;
+            wake = Some(wake.map_or(limit_us, |at| at.min(limit_us)));
+        }
+        let wait = match wake {
+            Some(at) => std::time::Duration::from_micros(at.saturating_sub(wait_now)),
+            // No scheduled work and no duration limit: keep the historical
+            // short nap so a stopped source is noticed promptly.
+            None => std::time::Duration::from_millis(1),
+        };
+        std::thread::sleep(wait);
     }
     if replaying && !saw_timeline {
         return Err("the replay never produced a timeline (is the log empty?)".to_string());

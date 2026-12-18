@@ -368,6 +368,9 @@ impl BusCore {
         data: [u8; crate::can::frame::MAX_CAN_FD_LEN],
         len: u8,
     ) -> Result<(), String> {
+        if !self.admit_node_reaction() {
+            return Ok(());
+        }
         let out = CanFrame {
             t_us: self.sim_t_us,
             channel,
@@ -385,7 +388,7 @@ impl BusCore {
         if allowed {
             self.hw.write_if_live(channel, &out);
         }
-        self.buf.push(out);
+        self.pending.push(out.t_us, kernel::BusFrame::Can(out));
         Ok(())
     }
 
@@ -395,6 +398,9 @@ impl BusCore {
         name: &str,
         frame: &crate::script::FrameInstance,
     ) -> Result<(), String> {
+        if !self.admit_node_reaction() {
+            return Ok(());
+        }
         let Some(db) = self.fr_dbs.get(&bus).cloned() else {
             return Err(format!("FR{bus} has no cluster description"));
         };
@@ -420,7 +426,7 @@ impl BusCore {
         } else {
             db.frame_index(ix).expect("index").triggering.base_cycle as u8
         };
-        self.panel_fr_frames.push((bus, slot, data, cycle));
+        self.emit_fr_row(bus, slot, cycle, data, self.sim_t_us);
         Ok(())
     }
 
@@ -430,6 +436,9 @@ impl BusCore {
         name: &str,
         frame: &crate::script::FrameInstance,
     ) -> Result<(), String> {
+        if !self.admit_node_reaction() {
+            return Ok(());
+        }
         let Some(db) = self.eth_dbs.get(&bus).cloned() else {
             return Err(format!("ETH{bus} has no matrix description"));
         };

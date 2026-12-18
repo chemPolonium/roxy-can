@@ -77,6 +77,18 @@ impl ReplaySource {
         self.next_t = [can, fr, eth].into_iter().flatten().min();
     }
 
+    /// Latches EOF once no stream kind has a frame left. Called after each
+    /// poll pass so the deadline and the done check see drained FR/ETH rows
+    /// without waiting for one more lap.
+    fn latch_done(&mut self) {
+        if self.stream.peek_t().is_none()
+            && self.stream.peek_fr_t().is_none()
+            && self.stream.peek_eth_t().is_none()
+        {
+            self.done = true;
+        }
+    }
+
     /// The log time this step may read up to. Fast has no wall-paced horizon,
     /// only the hard target (or EOF); finite playback is capped by both.
     fn permission(&self) -> u64 {
@@ -145,12 +157,7 @@ impl FrameSource for ReplaySource {
         // The done latch fires only when neither stream side has
         // anything left, so a pure FlexRay replay runs its full length.
         // The rows themselves drain through `poll_fr`.
-        if self.stream.peek_t().is_none()
-            && self.stream.peek_fr_t().is_none()
-            && self.stream.peek_eth_t().is_none()
-        {
-            self.done = true;
-        }
+        self.latch_done();
         self.refresh_next();
         if self.fast {
             self.settle_fast_cursor();
@@ -245,6 +252,8 @@ impl FrameSource for ReplaySource {
         if let Some(row) = out.last() {
             self.delivered_us = Some(row.t_us);
         }
+        self.refresh_next();
+        self.latch_done();
     }
 
     fn poll_eth(&mut self, _now_us: u64, out: &mut Vec<crate::eth::EthFrame>) {
@@ -253,27 +262,60 @@ impl FrameSource for ReplaySource {
         if let Some(frame) = out.last() {
             self.delivered_us = Some(frame.t_us);
         }
+        self.refresh_next();
+        self.latch_done();
     }
 
     fn duration(&self) -> Option<u64> {
         self.stream.duration_us()
     }
 
+    fn next_event_us(&self) -> Option<u64> {
+        if self.done { None } else { self.next_t }
+    }
+
+    fn wall_deadline_for(&self, bus_us: u64, now_us: u64) -> Option<u64> {
+        if self.done {
+            return None;
+        }
+        if self.fast {
+            // Fast has no wall pacing; keep reading in budgeted batches
+            // while events remain inside the hard target.
+            let permission = self.limit.unwrap_or(u64::MAX);
+            return (bus_us <= permission).then_some(now_us);
+        }
+        // Log time accrues at `speed` wall microseconds per log microsecond:
+        // the wall wait for the event is the remaining log span, scaled.
+        let base = self.last.unwrap_or(now_us);
+        let remaining = ((bus_us as f64 - self.pos_us).max(0.0)) / self.speed;
+        Some(base + remaining as u64)
+    }
+
+    fn stop_deadline(&self, now_us: u64) -> Option<u64> {
+        let target = self.limit?;
+        if self.fast {
+            // Fast has no pacing clock: the stop check runs as soon as the
+            // window's events are drained, so the next wake is immediate.
+            return Some(now_us);
+        }
+        self.wall_deadline_for(target, now_us).or(Some(now_us))
+    }
+}
+
+impl ReplaySource {
+    /// Wall-clock instant of the next undelivered log event (test helper and
+    /// the pre-kernel scheduling shape).
+    #[cfg(test)]
     fn next_deadline(&self, now_us: u64) -> Option<u64> {
         if self.done {
             return None;
         }
         let next_log = self.next_t?;
         if self.fast {
-            // Fast has no wall pacing; keep reading in budgeted batches
-            // while events remain inside the hard target.
             let permission = self.limit.unwrap_or(u64::MAX);
             return (next_log <= permission).then_some(now_us);
         }
-        // Log time accrues at `speed` wall microseconds per log microsecond:
-        // the wall wait for the next event is the remaining log span, scaled.
-        let remaining = ((next_log as f64 - self.pos_us).max(0.0)) / self.speed;
-        Some(self.last.unwrap_or(now_us) + remaining as u64)
+        self.wall_deadline_for(next_log, now_us)
     }
 }
 

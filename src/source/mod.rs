@@ -109,11 +109,25 @@ pub trait FrameSource: Send {
         None
     }
 
-    /// Wall-clock instant (same clock as `poll`'s `now_us`) at which this
-    /// source's next frame becomes due. `None` means nothing scheduled --
-    /// the event loop may sleep until a command arrives. Sources with no
-    /// timeline of their own are never due.
-    fn next_deadline(&self, _now_us: u64) -> Option<u64> {
+    /// Earliest undelivered event timestamp on this source's bus-time axis.
+    /// `None` when the source has nothing scheduled (an idle virtual bus, or
+    /// an exhausted log). This is the raw timeline time; a paced source maps
+    /// it to wall time with [`Self::wall_deadline_for`].
+    fn next_event_us(&self) -> Option<u64> {
+        None
+    }
+
+    /// Wall-clock instant (same clock as `poll`'s `now_us`) at which
+    /// `bus_us` of this source's timeline becomes deliverable, for a source
+    /// that owns its own pacing. Sources without a timeline leave scheduling
+    /// to the kernel.
+    fn wall_deadline_for(&self, _bus_us: u64, _now_us: u64) -> Option<u64> {
+        None
+    }
+
+    /// Wall-clock deadline of a pending stop target (Play-to / Play-for), so
+    /// a host wakes even when the target lies in a silent stretch.
+    fn stop_deadline(&self, _now_us: u64) -> Option<u64> {
         None
     }
 

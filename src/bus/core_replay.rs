@@ -140,6 +140,11 @@ impl BusCore {
         self.replay_fr_ids = fr;
     }
 
+    /// Whether a background Analyze scan or progress feed is still open.
+    pub(crate) fn replay_scan_active(&self) -> bool {
+        self.replay_scan.is_some() || self.replay_progress.is_some()
+    }
+
     /// Applies a finished ID scan. The result is cached even when it arrives
     /// before Start; the current replay applies it immediately when it is the
     /// same file.

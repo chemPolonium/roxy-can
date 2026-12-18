@@ -2737,22 +2737,24 @@ fn a_trigger_sends_a_whole_flexray_entry() {
         10_000,
         vec![rx_frame(10_000, 0x700, 8, FrameFlags::NONE)],
     );
-    assert_eq!(app.fr_from_scripts.len(), 1, "one whole entry was queued");
-    let queued = app.fr_from_scripts[0].clone();
-    assert_eq!((queued.1, queued.2), (0, 13));
-    assert_eq!(queued.3.len(), width, "the row's declared width is kept");
+    let row = app
+        .fr_trace
+        .iter()
+        .find(|row| row.bus == 0 && row.slot == 13)
+        .expect("the trigger's FR entry landed on the kernel timeline");
+    assert_eq!(
+        row.t_us, 10_000,
+        "the reaction carries the triggering frame's timestamp"
+    );
+    assert_eq!(row.payload.len(), width, "the row's declared width is kept");
 
-    app.advance_clock(20_000);
-    app.tick(20_000);
     app.refresh_snapshot();
     assert!(
         app.snap
             .fr_trace
             .iter()
             .any(|row| row.bus == 0 && row.slot == 13),
-        "the entry landed in the next generator block: queued={} trace={:?}",
-        app.fr_from_scripts.len(),
-        app.snap.fr_trace
+        "the entry reached the snapshot trace"
     );
     app.stop();
 }

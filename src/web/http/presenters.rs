@@ -334,8 +334,7 @@ struct ApiState {
     catalog: Arc<Mutex<WebCatalog>>,
     hardware: Arc<Mutex<HardwareCache>>,
     scripts: Arc<Mutex<Vec<WebScript>>>,
-    commands: Sender<WebCommand>,
-    ranges: Sender<RangeRequest>,
+    host: Sender<HostRequest>,
 }
 
 async fn catalog_handler(State(api): State<ApiState>) -> Json<WebCatalog> {
@@ -1857,14 +1856,14 @@ async fn signal_range_handler(
     let max_points = (query.max as usize).clamp(1, 100_000);
     let keys = query.keys.into_iter().take(64).collect();
     let (reply, wait) = std::sync::mpsc::channel();
-    api.ranges
-        .send(RangeRequest {
+    api.host
+        .send(HostRequest::Range(RangeRequest {
             keys,
             from_us,
             to_us,
             max_points,
             reply,
-        })
+        }))
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let series = tokio::task::spawn_blocking(move || {
         wait.recv_timeout(std::time::Duration::from_secs(5))
@@ -1889,7 +1888,7 @@ fn range_max_default() -> u32 {
 }
 
 async fn command(State(api): State<ApiState>, Json(cmd): Json<WebCommand>) -> StatusCode {
-    match api.commands.send(cmd) {
+    match api.host.send(HostRequest::Command(Box::new(cmd))) {
         Ok(()) => StatusCode::ACCEPTED,
         Err(_) => StatusCode::SERVICE_UNAVAILABLE,
     }

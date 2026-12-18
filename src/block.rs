@@ -176,6 +176,15 @@ impl ReplayBlock {
         }
     }
 
+    /// Bus-time instant of the next queued frame, for the kernel deadline.
+    pub fn next_due_us(&self) -> Option<u64> {
+        if !self.enabled {
+            return None;
+        }
+        let (rel_t, _) = self.queue.get(self.cursor)?;
+        Some(self.anchor_us.saturating_add(*rel_t))
+    }
+
     /// Rewinds to the run start without re-reading the file. The anchor
     /// goes to 0 with the clock: this runs inside `reset_run`, where the
     /// sim timeline restarts.

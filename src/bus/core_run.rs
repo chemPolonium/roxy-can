@@ -66,14 +66,13 @@ impl BusCore {
 
     pub(crate) fn reset_run(&mut self) {
         self.sim_t_us = 0;
-        self.sim_prev_us = 0;
+        self.pace.reset();
         for block in &mut self.replay_blocks {
             block.rewind();
         }
         // A fresh start must not inherit the previous run's pause state or
         // a play-to target.
         self.trace_paused = false;
-        self.paused_at_us = None;
         self.replay_stop_at = None;
         self.source.set_poll_limit(None);
         self.trace.clear();
@@ -113,12 +112,15 @@ impl BusCore {
         self.trigger_fires.clear();
         self.pre_buffer.clear();
         self.post_roll = None;
-        // Send-now intents recorded while the old run was winding down
-        // belong to it, not to the fresh one.
+        // Send-now intents and queued events recorded while the old run was
+        // winding down belong to it, not to the fresh one.
         self.injected.clear();
-        self.fr_from_scripts.clear();
         self.panel_fr_frames.clear();
         self.panel_frames.clear();
+        self.pending.clear();
+        self.in_step = false;
+        self.step_node_reactions = 0;
+        self.step_reaction_warned = false;
         for tx in &mut self.tx_list {
             tx.next_t_us = 0;
         }
@@ -194,6 +196,7 @@ impl BusCore {
 
     pub(super) fn stop_bus(&mut self, status: &mut String) {
         self.measuring = false;
+        self.in_step = false;
         self.replay_stop_at = None;
         self.source.set_poll_limit(None);
         for recorder in self.recorders_mut() {
@@ -338,50 +341,6 @@ impl BusCore {
         *status = format!("cleared {n} message counter(s)");
     }
 
-    /// The wall-clock instant the bus next has work due: the next replay
-    /// frame, or the next generator slot against the sim clock (which runs
-    /// 1:1 with the wall in Virtual). `None` means nothing is scheduled --
-    /// the event loop may sleep until a command arrives. Paused or stopped
-    /// buses are never due.
-    pub(crate) fn next_deadline(&self, now_us: u64) -> Option<u64> {
-        if !self.measuring || self.trace_paused {
-            return None;
-        }
-        let bus_due = match self.mode {
-            Mode::Replay => self.source.next_deadline(now_us),
-            Mode::Virtual => {
-                let min_next = self
-                    .tx_list
-                    .iter()
-                    // 角色开关与发送循环同规则：开关关闭的条目不产生发送时刻。
-                    .filter(|t| {
-                        t.active
-                            && t.cycle_us != 0
-                            && (t.node.is_empty()
-                                || self.can_role_of(t.channel as usize, &t.node)
-                                    == NodeRole::Simulated)
-                    })
-                    .map(|t| t.next_t_us)
-                    .min()?;
-                Some(now_us + min_next.saturating_sub(self.sim_t_us))
-            }
-        };
-        // Node timers are absolute wall-clock dues and never delay the
-        // bus past its own work, but the loop must wake for them.
-        let node_due = self
-            .nodes
-            .iter()
-            .filter(|n| n.running())
-            .flat_map(|n| n.timer_dues())
-            .min();
-        match (bus_due, node_due) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
-    }
-
     /// Advance the bus's own clocks to wall-clock `now_us`, before a step.
     /// A span spent frozen is skipped rather than accumulated: replay
     /// resumes in place instead of fast-forwarding through it, and the
@@ -391,14 +350,15 @@ impl BusCore {
     /// the generator march on while the log is quiet and snap back on the
     /// next frame.
     pub(crate) fn advance_clock(&mut self, now_us: u64) {
-        if let Some(t) = self.paused_at_us.take() {
-            self.source.shift_time(now_us.saturating_sub(t));
-            self.sim_prev_us = now_us;
+        let (paused_span, sim_delta) = self
+            .pace
+            .advance(now_us, matches!(self.mode, Mode::Virtual));
+        if let Some(span) = paused_span {
+            self.source.shift_time(span);
         }
-        if !matches!(self.mode, Mode::Replay) {
-            self.sim_t_us += now_us.saturating_sub(self.sim_prev_us);
+        if sim_delta > 0 {
+            self.sim_t_us = self.sim_t_us.saturating_add(sim_delta);
         }
-        self.sim_prev_us = now_us;
     }
 
     /// The event loop's unit of work: advance the clocks to `now_us`, then
@@ -447,19 +407,23 @@ impl BusCore {
         // Every step moves the clock, so the load windows drain and resample
         // whether or not a frame arrived; publish the rollups after it.
         self.loads_dirty = true;
-        self.buf.clear();
-        self.source.poll(now_us, &mut self.buf);
-        // FlexRay rows a BLF replay carries come through the same source;
-        // they skip the CAN pipeline and land in the FR ring directly.
-        let mut fr_replay: Vec<crate::trace::FrRow> = Vec::new();
-        self.source.poll_fr(now_us, &mut fr_replay);
-        let mut eth_replay: Vec<crate::eth::EthFrame> = Vec::new();
-        self.source.poll_eth(now_us, &mut eth_replay);
+        self.in_step = true;
+        self.step_node_reactions = 0;
+        self.step_reaction_warned = false;
+
+        // ---- 1. Poll the frame source (log replay or idle virtual bus). ----
+        let mut source_can: Vec<CanFrame> = Vec::new();
+        self.source.poll(now_us, &mut source_can);
+        let mut source_fr: Vec<crate::trace::FrRow> = Vec::new();
+        self.source.poll_fr(now_us, &mut source_fr);
+        let mut source_eth: Vec<crate::eth::EthFrame> = Vec::new();
+        self.source.poll_eth(now_us, &mut source_eth);
         // Strict data priority is settled once per step, after every event
         // kind has had its poll: if the budget stopped the read with due
         // events still inside the permission window, the source rebases its
         // pacing clock on delivered data before the stop check runs.
         self.source.end_step(now_us);
+
         // 日志的每条帧只带一个通道**编号**，那是录它的那个人工程里的编号，
         // 文件里没有总线名可对照。所以在进环之前换成本工程的第几路，让解码、
         // 负载、Trace、聚合看见的都是自己这几条路；对不上任何一路的不回放
@@ -475,7 +439,7 @@ impl BusCore {
             let buses = self.can_count();
             let census = &mut self.log_census;
             let mut unaimed: Vec<u8> = Vec::new();
-            self.buf.retain_mut(|f| {
+            source_can.retain_mut(|f| {
                 census.bump(LogBusKind::Can, f.channel);
                 match replay_bus_in(
                     &map,
@@ -502,7 +466,7 @@ impl BusCore {
             // FlexRay 一侧不给这样的兜底：一个没有定义的 cluster 号也能进环，
             // Buses 窗口会为它列一行"日志里有这路流量"，那是有用的信息，
             // 不是错位的编号。
-            fr_replay.retain_mut(|r| {
+            source_fr.retain_mut(|r| {
                 census.bump(LogBusKind::Fr, r.bus);
                 match replay_bus_in(&map, LogBusKind::Fr, r.bus, &can_ids, &fr_ids, &eth_ids) {
                     Some(t) => {
@@ -517,7 +481,7 @@ impl BusCore {
             // FlexRay side there is no bus-count fallback: an index with no
             // matrix is still a real flow, and an explicit "don't replay"
             // is the only thing that drops it.
-            eth_replay.retain_mut(|f| {
+            source_eth.retain_mut(|f| {
                 census.bump(LogBusKind::Eth, f.bus);
                 match replay_bus_in(&map, LogBusKind::Eth, f.bus, &can_ids, &fr_ids, &eth_ids) {
                     Some(t) => {
@@ -537,59 +501,92 @@ impl BusCore {
                 }
             }
         }
-        let fr_replayed = !fr_replay.is_empty();
-        let eth_landed = !eth_replay.is_empty();
-        // Ethernet frames enter their ring after the replay channel mapping,
-        // so the whole pipeline -- matrix match, subscriptions, Trace,
-        // aggregates -- sees the project's bus index, not the log's.
-        for frame in eth_replay {
-            self.ingest_eth(frame);
+
+        // The log clock is primary while replaying: `sim_t_us` follows the
+        // newest log event's own stamp (across every protocol) and holds
+        // between frames, so simulated producers land on the same timeline
+        // the log carries and every consumer sees one clock.
+        if matches!(self.mode, Mode::Replay) {
+            let newest = source_can
+                .iter()
+                .map(|f| f.t_us)
+                .chain(source_fr.iter().map(|r| r.t_us))
+                .chain(source_eth.iter().map(|f| f.t_us))
+                .max();
+            if let Some(t) = newest {
+                self.sim_t_us = t;
+            }
         }
-        // Send-now requests are intents recorded by commands; building the
-        // frames here stamps them with this step's clock, so a request that
-        // waited out a pause never sends a pre-pause timestamp.
-        let injected: Vec<(u8, u32)> = std::mem::take(&mut self.injected);
-        for (ch, id) in injected {
-            self.send_one_shot(ch, id, now_us, &HashMap::new());
-        }
-        let source_empty = self.buf.is_empty();
+        let sim = self.sim_t_us;
+        // A scripted test source may hand over frames stamped ahead of the
+        // step's clock (a replay source never does: its permission bounds
+        // them). Deliver the whole source batch in this step, as the old
+        // buffer walk did, by letting the drain reach the newest source
+        // frame while the bus-time tasks and watchdogs still run at `sim`.
+        let source_delivered =
+            !source_can.is_empty() || !source_fr.is_empty() || !source_eth.is_empty();
+        let source_newest = source_can
+            .iter()
+            .map(|f| f.t_us)
+            .chain(source_fr.iter().map(|r| r.t_us))
+            .chain(source_eth.iter().map(|f| f.t_us))
+            .max();
+        let drain_upto = source_newest.map_or(sim, |t| sim.max(t));
         if stride != self.applied_stride_us {
             self.applied_stride_us = stride;
         }
 
-        // The log clock is primary while replaying: `sim_t_us` follows the
-        // newest log frame's own stamp and holds between frames, so injected
-        // frames land on the same timeline the log carries and every
-        // consumer -- aggregates, plots, the spec check -- sees one clock.
-        // Live simulation keeps the wall-derived clock `update` maintains.
-        if matches!(self.mode, Mode::Replay)
-            && let Some(t) = self.buf.last().map(|f| f.t_us)
-        {
-            self.sim_t_us = t;
+        // ---- 2. Enqueue every producer's events on the kernel timeline. ----
+        // Source frames first: they carry their own protocol timestamps, and
+        // the queue sorts by (timestamp, insertion order) regardless of
+        // protocol.
+        for f in source_can {
+            self.pending.push(f.t_us, kernel::BusFrame::Can(f));
         }
-        let sim = self.sim_t_us;
+        for r in source_fr {
+            self.pending.push(r.t_us, kernel::BusFrame::Fr(r));
+        }
+        for f in source_eth {
+            self.pending.push(
+                f.t_us,
+                kernel::BusFrame::Eth {
+                    frame: f,
+                    send_guard: false,
+                },
+            );
+        }
 
-        // One-shot Panel frames join the same walk as generated traffic, so
+        // Send-now requests are intents recorded by commands; building the
+        // frames here stamps them with this step's bus clock, so a request
+        // that waited out a pause never sends a pre-pause timestamp.
+        let injected: Vec<(u8, u32)> = std::mem::take(&mut self.injected);
+        for (ch, id) in injected {
+            self.send_one_shot(ch, id, sim, &HashMap::new());
+        }
+        // One-shot Panel frames join the same queue as generated traffic, so
         // they are recorded, counted, decoded and sent to attached hardware
         // exactly like a generator frame.
         for (channel, id, extended, data) in std::mem::take(&mut self.panel_frames) {
             let len = data.len() as u8;
             let mut payload = [0u8; crate::can::frame::MAX_CAN_FD_LEN];
             payload[..data.len()].copy_from_slice(&data);
-            self.buf.push(CanFrame {
-                t_us: sim,
-                channel,
-                id,
-                extended,
-                len,
-                data: payload,
-                dir: crate::can::frame::Direction::Tx,
-                flags: if len > 8 {
-                    crate::can::frame::FrameFlags::FD
-                } else {
-                    crate::can::frame::FrameFlags::NONE
-                },
-            });
+            self.pending.push(
+                sim,
+                kernel::BusFrame::Can(CanFrame {
+                    t_us: sim,
+                    channel,
+                    id,
+                    extended,
+                    len,
+                    data: payload,
+                    dir: crate::can::frame::Direction::Tx,
+                    flags: if len > 8 {
+                        crate::can::frame::FrameFlags::FD
+                    } else {
+                        crate::can::frame::FrameFlags::NONE
+                    },
+                }),
+            );
         }
 
         // Generators transmit in every running mode: an active entry during
@@ -680,347 +677,138 @@ impl BusCore {
                 emitted.push(frame);
             }
         }
-        self.buf.extend(emitted);
-
-        // Steps that only received FlexRay frames publish too, or the FR
-        // section would freeze until the next CAN arrival.
-        let mut fr_landed = fr_replayed;
-        // A FlexRay log delivers a frame every macrotick, and a row clone is
-        // what keeping the arrival around for its handlers costs -- so the copy
-        // happens only when some node actually declared `on fr slot`.
-        let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
-        // One persistent host-input map serves every node dispatch path in
-        // this step. Only aggregates whose counter moved are decoded again.
-        let mut node_inputs = self.take_node_inputs(now_us);
-        let mut fr_queued: Vec<CanFrame> = Vec::new();
-        for row in fr_replay {
-            self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
+        for frame in emitted {
+            self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
         }
 
-        // Replay blocks stream their recorded traffic onto the same sim
+        // Replay blocks stream their recorded traffic onto the same bus
         // clock the generator uses. Replay mode is excluded: the whole log
         // already IS the source there, and doubling its frames up would
         // poison every aggregate, load figure, and spec verdict.
-        if !matches!(self.mode, Mode::Replay) {
+        let replaying = matches!(self.mode, Mode::Replay);
+        if !replaying {
             let mut block_out: Vec<CanFrame> = Vec::new();
             for block in &mut self.replay_blocks {
                 block.poll(sim, &mut block_out, MAX_TX_CATCHUP as usize);
             }
-            self.buf.extend(block_out);
+            for frame in block_out {
+                self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
+            }
 
             // Hardware RX: whatever an attached adapter received is real
             // bus traffic and ingests like everything else. Replay mode
             // stays wire-free for the same double-delivery reason.
             let mut hw_rx: Vec<CanFrame> = Vec::new();
             self.hw.poll_rx(sim, &mut hw_rx);
-            self.buf.extend(hw_rx);
-
-            // The FlexRay watch drains on the same cadence as the CAN
-            // adapters. Its rows skip the CAN pipeline: the ingest goes
-            // straight to the FR ring.
+            for frame in hw_rx {
+                self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
+            }
             let mut fr_rx: Vec<crate::trace::FrRow> = Vec::new();
             self.hw.poll_fr(sim, &mut fr_rx);
-            if !fr_rx.is_empty() {
-                fr_landed = true;
-                for row in fr_rx {
-                    self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
-                }
+            for row in fr_rx {
+                self.pending.push(row.t_us, kernel::BusFrame::Fr(row));
             }
             for frame in self.hw.poll_eth(sim) {
-                self.ingest_eth(frame);
+                self.pending.push(
+                    frame.t_us,
+                    kernel::BusFrame::Eth {
+                        frame,
+                        send_guard: false,
+                    },
+                );
             }
         }
+
         // FlexRay generator entries fill their slot on the same clock and with
         // the same catch-up discipline as the CAN ones, and stand down for a slot
         // the replayed log carries itself. Their rows enter through the receive
         // path like any other arrival; a live TX-capable watch also receives the
         // same payload, while a parked/missing port leaves the row session-only.
-        let mut fr_gen: Vec<crate::trace::FrRow> = Vec::new();
-        let dbs = &self.fr_dbs;
-        let fr_models: std::collections::BTreeMap<u8, ModelHandle> = self
-            .fr_models
-            .iter()
-            .filter_map(|(bus, runtime)| {
-                let cluster = *self.fr_cluster_ids.get(bus)?;
-                let current = self.fr_dbs.get(bus)?;
-                Arc::ptr_eq(&runtime.db, current).then(|| {
-                    (
-                        *bus,
+        let mut fr_rows: Vec<(u8, u16, u8, Vec<u8>, u64)> = Vec::new();
+        {
+            let dbs = &self.fr_dbs;
+            let fr_models: std::collections::BTreeMap<u8, ModelHandle> = self
+                .fr_models
+                .iter()
+                .filter_map(|(bus, runtime)| {
+                    let cluster = *self.fr_cluster_ids.get(bus)?;
+                    let current = self.fr_dbs.get(bus)?;
+                    Arc::ptr_eq(&runtime.db, current).then(|| {
                         (
-                            cluster,
-                            Arc::clone(&runtime.comm),
-                            Arc::clone(&runtime.plans),
-                        ),
-                    )
-                })
-            })
-            .collect();
-        let replaying = matches!(self.mode, Mode::Replay);
-        for tx in &mut self.fr_tx_list {
-            if replaying && tx.next_t_us == 0 {
-                // Log time has no slot zero: an entry picked up mid-log starts at
-                // the playhead rather than emitting one frame dated the epoch.
-                tx.next_t_us = sim;
-            }
-            let muted = replaying
-                && (!self.replay_generators
-                    || self.replay_scan_pending
-                    || self.replay_fr_ids.contains(&(tx.bus, tx.slot)));
-            let mut budget = MAX_TX_CATCHUP;
-            while budget > 0 && tx.active && !muted && tx.cycle_us != 0 && tx.next_t_us <= sim {
-                budget -= 1;
-                // Values are read at the slot's own stamp, exactly as on the CAN
-                // side: a frame dated `at` must carry the waveform at `at`.
-                let at = tx.next_t_us;
-                tx.next_t_us += tx.cycle_us;
-                let payload = fr_models
-                    .get(&tx.bus)
-                    .and_then(|(cluster, comm, plans)| {
-                        crate::generator::fr_tx_payload_with_model(*cluster, comm, plans, tx, at)
+                            *bus,
+                            (
+                                cluster,
+                                Arc::clone(&runtime.comm),
+                                Arc::clone(&runtime.plans),
+                            ),
+                        )
                     })
-                    // Without a model the description drives no signal; the
-                    // entry's stored bytes are sent unchanged.
-                    .unwrap_or_else(|| tx.data.clone());
-                tx.last_sent = payload.clone();
-                let cycle = dbs
-                    .get(&tx.bus)
-                    .map_or(0, |db| crate::generator::fr_cycle_at(db, at));
-                fr_gen.push(crate::trace::FrRow {
-                    bus: tx.bus,
-                    t_us: at,
-                    // Not a reception on a channel: 2 is the "unknown" the log
-                    // readers already use for a row that answers that question
-                    // nowhere.
-                    ab: 2,
-                    slot: tx.slot,
-                    cycle,
-                    payload,
-                    header_crc: 0,
-                    flags: 0,
-                    name: None,
-                });
+                })
+                .collect();
+            for tx in &mut self.fr_tx_list {
+                if replaying && tx.next_t_us == 0 {
+                    // Log time has no slot zero: an entry picked up mid-log starts at
+                    // the playhead rather than emitting one frame dated the epoch.
+                    tx.next_t_us = sim;
+                }
+                let muted = replaying
+                    && (!self.replay_generators
+                        || self.replay_scan_pending
+                        || self.replay_fr_ids.contains(&(tx.bus, tx.slot)));
+                let mut budget = MAX_TX_CATCHUP;
+                while budget > 0 && tx.active && !muted && tx.cycle_us != 0 && tx.next_t_us <= sim {
+                    budget -= 1;
+                    // Values are read at the slot's own stamp, exactly as on the CAN
+                    // side: a frame dated `at` must carry the waveform at `at`.
+                    let at = tx.next_t_us;
+                    tx.next_t_us += tx.cycle_us;
+                    let payload = fr_models
+                        .get(&tx.bus)
+                        .and_then(|(cluster, comm, plans)| {
+                            crate::generator::fr_tx_payload_with_model(
+                                *cluster, comm, plans, tx, at,
+                            )
+                        })
+                        // Without a model the description drives no signal; the
+                        // entry's stored bytes are sent unchanged.
+                        .unwrap_or_else(|| tx.data.clone());
+                    tx.last_sent = payload.clone();
+                    let cycle = dbs
+                        .get(&tx.bus)
+                        .map_or(0, |db| crate::generator::fr_cycle_at(db, at));
+                    fr_rows.push((tx.bus, tx.slot, cycle, payload, at));
+                }
             }
         }
-        // A script's `fr_send` joins the session through the same funnel a
-        // generator slot uses, so everything that sees an arrival sees it: Trace,
-        // Messages, load and spec, triggers, `on fr slot` handlers, the recording.
-        // The width is the description's, not the script's: a short payload is
-        // zero-padded to the slot, and one longer than the slot is refused with a
-        // line in that node's log rather than truncated into a frame nobody asked
-        // for. A handler that wakes on this step's own rows queues its frames for
-        // the next generator block, which is what keeps a script that answers
-        // itself to one round per step.
-        let from_scripts = std::mem::take(&mut self.fr_from_scripts);
-        for (node_id, bus, slot, data) in from_scripts {
-            // A script cannot invent a bus. `fr_send` to a cluster that carries
-            // neither a description nor a watch would otherwise conjure a row in
-            // the Buses table that reads "日志里有这路流量" -- traffic nobody
-            // received, named after a typo. What the 路 *is* is the frontend's
-            // `fr_buses` plus the watches, and this is the core-side reading of
-            // the same two facts (see `App::fr_bus_rows`).
-            let known = self.fr_dbs.contains_key(&bus) || self.hw.fr_watches.contains_key(&bus);
-            if !known {
-                if let Some(n) = self.nodes.iter_mut().find(|n| n.id == node_id) {
-                    n.note(format!(
-                        "[fr_send] dropped: FR{bus} is not a configured bus (load a cluster description or attach a watch first)"
-                    ));
-                }
-                continue;
-            }
-            let declared = self.fr_dbs.get(&bus).and_then(|db| {
-                db.frame_ix_of_slot(slot)
-                    .and_then(|ix| db.frame_index(ix))
-                    .map(|f| f.length as usize)
-            });
-            let payload = match declared {
-                Some(w) if data.len() > w => {
-                    if let Some(n) = self.nodes.iter_mut().find(|n| n.id == node_id) {
-                        n.note(format!(
-                            "[fr_send] dropped: FR{bus} slot {slot} declares {w} bytes, script supplied {}",
-                            data.len()
-                        ));
-                    }
-                    continue;
-                }
-                Some(w) => {
-                    let mut p = data;
-                    p.resize(w, 0);
-                    p
-                }
-                None => data,
-            };
-            let cycle = self
-                .fr_dbs
-                .get(&bus)
-                .map_or(0, |db| crate::generator::fr_cycle_at(db, sim));
-            fr_gen.push(crate::trace::FrRow {
-                bus,
-                t_us: sim,
-                ab: 2,
-                slot,
-                cycle,
-                payload,
-                header_crc: 0,
-                flags: 0,
-                name: None,
-            });
+        for (bus, slot, cycle, payload, at) in fr_rows {
+            self.emit_fr_row(bus, slot, cycle, payload, at);
         }
+        // Panel setpoint writes for FlexRay slots were encoded at command
+        // time; they land on the next step with their stored cycle.
         for (bus, slot, payload, cycle) in std::mem::take(&mut self.panel_fr_frames) {
-            fr_gen.push(crate::trace::FrRow {
-                bus,
-                t_us: sim,
-                ab: 2,
-                slot,
-                cycle,
-                payload,
-                header_crc: 0,
-                flags: 0,
-                name: None,
-            });
-        }
-        if !fr_gen.is_empty() {
-            if !replaying {
-                for row in &fr_gen {
-                    match self.hw.write_fr(row.bus, row.slot, &row.payload) {
-                        Ok(()) => {
-                            self.fr_tx_errors.remove(&row.bus);
-                        }
-                        Err(error) => {
-                            if self.fr_tx_errors.insert(row.bus) {
-                                self.write_push(
-                                    WriteKind::Warning,
-                                    format!("FR{} transmit refused: {error}", row.bus),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            fr_landed = true;
-            for row in fr_gen {
-                self.accept_fr_row(row, fr_listeners, &mut node_inputs, &mut fr_queued, status);
-            }
-        }
-        // Frames an `on fr slot` handler sent join this same step's walk, so a
-        // FlexRay arrival reacts on the tick it arrived -- not one later.
-        if !fr_queued.is_empty() {
-            self.buf.extend(fr_queued);
+            self.emit_fr_row(bus, slot, cycle, payload, sim);
         }
 
-        // Node timers fire before the ingest walk so the frames they
-        // queue join this same step. Their clock is the step's wall
-        // clock: periodic node behaviour keeps its cadence in replay too.
-        // `node_inputs` was refreshed before the FlexRay rows; the per-frame
-        // path below only folds in messages that actually arrived.
-        let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
-        self.run_node_timers(now_us, &node_inputs);
-        self.run_panel_actions(&node_inputs, status);
-        // Timer / Panel handlers may have written system variables; frame
-        // handlers later in this same step should read the new values.
+        // ---- 3. Deliver timestamp-ordered events, run bus-time tasks, and
+        // drain anything those tasks emit, all through the same queue. ----
+        let fr_listeners = self.nodes.iter().any(|n| n.waits_on_flexray());
+        let mut node_inputs = self.take_node_inputs(sim);
+        let mut landed =
+            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
+        // Node timers fire at the step's bus time so the frames they queue
+        // join this same step through the kernel queue.
+        self.run_node_timers(sim, &node_inputs);
         self.refresh_input_sysvars(&mut node_inputs);
-        let mut input_sysvar_rev = self.sysvar_rev;
+        landed |=
+            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
+        // Panel/trigger script actions run with the same host inputs; their
+        // sends join the queue and are delivered in this same step.
+        self.run_panel_actions(&node_inputs, status);
+        self.refresh_input_sysvars(&mut node_inputs);
+        landed |=
+            self.drain_kernel_events(drain_upto, stride, fr_listeners, &mut node_inputs, status);
 
-        let replay_done =
-            matches!(self.mode, Mode::Replay) && source_empty && self.source.is_done();
-
-        // Index walk rather than `for f in &self.buf`: a frame is copied
-        // out one at a time, and a `while`, not a `for` over `0..len()`:
-        // the range freezes its end before the loop, and a Send reaction
-        // pushing onto `buf` mid-loop must be processed by this same step,
-        // not wiped by the next one.
-        let mut i = 0;
-        let mut node_reactions = 0usize;
-        let mut reaction_limit_noted = false;
-        while i < self.buf.len() {
-            let f = self.buf[i];
-            i += 1;
-            // Triggers judge the frame before anything else consumes it,
-            // so a trigger that starts a recording captures the very
-            // frame that fired it.
-            self.eval_triggers(&f, status);
-            // A trigger action can write a system variable before this
-            // frame's handlers run; refresh only that half of the inputs.
-            if self.sysvar_rev != input_sysvar_rev {
-                self.refresh_input_sysvars(&mut node_inputs);
-                input_sysvar_rev = self.sysvar_rev;
-            }
-            // The record filter gates only what lands in the file. Trace,
-            // aggregates, and the spec always see the whole bus.
-            if self.recorder.recording && self.recorder.enabled && self.recorder.admits(&f) {
-                self.recorder.write_event(&BusEvent::Can(&f));
-            }
-            for recorder in &mut self.extra_recorders {
-                if recorder.recording && recorder.enabled && recorder.admits(&f) {
-                    recorder.write_event(&BusEvent::Can(&f));
-                }
-            }
-            // Pre-trigger memory: a trigger that starts a recording drains
-            // this ring into the file first, so the event keeps its past.
-            self.pre_buffer.push_back(f);
-            if self.pre_buffer.len() > self.pre_frames {
-                self.pre_buffer.pop_front();
-            }
-            // Post-roll: only the recorders targeted by the stop stay open
-            // for this many frames before they actually close.
-            if self.post_roll.as_ref().is_some_and(|roll| roll.left <= 1) {
-                let targets = self
-                    .post_roll
-                    .take()
-                    .map(|roll| roll.recorders)
-                    .unwrap_or_default();
-                for recorder in self.recorders_mut() {
-                    if targets.contains(&recorder.id) {
-                        recorder.close();
-                        recorder.recording = false;
-                    }
-                }
-                *status = "trigger post-roll finished".to_string();
-            } else if let Some(roll) = self.post_roll.as_mut() {
-                roll.left -= 1;
-            }
-            // Ingest first, then dispatch to nodes: `sig()` in node
-            // handlers reads the freshly-updated aggregates.
-            self.ingest(f, stride);
-            // Only the message that just arrived changed since the step's
-            // host inputs were built; folding it in is O(its signals), not
-            // O(every aggregate the project has seen).
-            if frame_nodes {
-                self.update_node_inputs(&mut node_inputs, &f);
-                if let Some(input) = node_inputs.get(&f.channel) {
-                    let queued = self.dispatch_node_frame(&f, input);
-                    if self.sysvar_rev != input_sysvar_rev {
-                        self.refresh_input_sysvars(&mut node_inputs);
-                        input_sysvar_rev = self.sysvar_rev;
-                    }
-                    for (id, ext, data, flags) in queued {
-                        if node_reactions >= MAX_NODE_REACTIONS_PER_STEP {
-                            if !reaction_limit_noted {
-                                reaction_limit_noted = true;
-                                self.write_push(
-                                    WriteKind::Warning,
-                                    format!(
-                                        "node reaction limit ({MAX_NODE_REACTIONS_PER_STEP}/step) reached; \
-                                         extra frames were dropped — a handler is probably sending the frame it receives"
-                                    ),
-                                );
-                            }
-                            continue;
-                        }
-                        node_reactions += 1;
-                        self.buf
-                            .push(Self::node_frame(f.channel, id, ext, &data, flags, f.t_us));
-                    }
-                }
-            } else if !self.nodes.is_empty() {
-                // No node runs on an arrival, but `expect_frame` still needs
-                // the bounded arrival history and the frame context.
-                let now_s = now_us as f64 / 1e6;
-                for node in &mut self.nodes {
-                    node.note_frame(f.channel, f.id, &f.data[..f.len as usize], now_s);
-                }
-            }
-        }
-        if i > 0 || fr_landed || eth_landed {
+        if landed {
             self.publish_trace();
         }
         self.enforce_history_budget();
@@ -1037,7 +825,10 @@ impl BusCore {
         }
 
         self.check_spec(tol_pct, grace);
-        self.eval_timeout_triggers(now_us, grace, status);
+        self.eval_timeout_triggers(sim, grace, status);
+        // SOME/IP request deadlines live on the bus clock; evaluate them at
+        // the step that reaches the deadline even if nothing was published.
+        self.expire_someip_requests(sim);
 
         // A wire that refuses writes says so once per bus, here at the end of
         // the step so every write of this lap is behind it. The count keeps
@@ -1064,6 +855,14 @@ impl BusCore {
             recorder.flush();
         }
 
+        // The step that delivered frames is not the one that finalizes the
+        // replay: a pending Play-to target must get the stop check first,
+        // and the next deadline returns immediately while the source is
+        // exhausted so the finalizing step still runs right away.
+        let replay_done = matches!(self.mode, Mode::Replay)
+            && !source_delivered
+            && self.source.is_done()
+            && self.pending.is_empty();
         if replay_done {
             self.measuring = false;
             self.replay_stop_at = None;
@@ -1090,7 +889,136 @@ impl BusCore {
         // makes the next refresh incremental.
         self.node_inputs = node_inputs;
         self.node_inputs_in_use = false;
+        self.in_step = false;
         replay_done
+    }
+
+    /// Drains every queued protocol event stamped at or before `upto` in
+    /// `(timestamp, insertion order)` order, through one shared receive path:
+    /// triggers, recording, ingest, and node dispatch, with reactions pushed
+    /// back onto the same queue. Returns true when any frame landed.
+    fn drain_kernel_events(
+        &mut self,
+        upto: u64,
+        stride: u64,
+        fr_listeners: bool,
+        node_inputs: &mut HashMap<u8, HostInput>,
+        status: &mut String,
+    ) -> bool {
+        let frame_nodes = self.nodes.iter().any(|node| node.waits_on_can_frame());
+        let mut input_sysvar_rev = self.sysvar_rev;
+        let mut landed = false;
+        let mut fr_queued: Vec<CanFrame> = Vec::new();
+        while let Some(next) = self.pending.next_t() {
+            if next > upto {
+                break;
+            }
+            let Some((_, event)) = self.pending.pop() else {
+                break;
+            };
+            match event {
+                kernel::BusFrame::Can(f) => {
+                    landed = true;
+                    // Triggers judge the frame before anything else consumes
+                    // it, so a trigger that starts a recording captures the
+                    // very frame that fired it.
+                    self.eval_triggers(&f, status);
+                    // A trigger action can write a system variable before this
+                    // frame's handlers run; refresh only that half of the inputs.
+                    if self.sysvar_rev != input_sysvar_rev {
+                        self.refresh_input_sysvars(node_inputs);
+                        input_sysvar_rev = self.sysvar_rev;
+                    }
+                    // The record filter gates only what lands in the file. Trace,
+                    // aggregates, and the spec always see the whole bus.
+                    if self.recorder.recording && self.recorder.enabled && self.recorder.admits(&f)
+                    {
+                        self.recorder.write_event(&BusEvent::Can(&f));
+                    }
+                    for recorder in &mut self.extra_recorders {
+                        if recorder.recording && recorder.enabled && recorder.admits(&f) {
+                            recorder.write_event(&BusEvent::Can(&f));
+                        }
+                    }
+                    // Pre-trigger memory: a trigger that starts a recording drains
+                    // this ring into the file first, so the event keeps its past.
+                    self.pre_buffer.push_back(f);
+                    if self.pre_buffer.len() > self.pre_frames {
+                        self.pre_buffer.pop_front();
+                    }
+                    // Post-roll: only the recorders targeted by the stop stay open
+                    // for this many frames before they actually close.
+                    if self.post_roll.as_ref().is_some_and(|roll| roll.left <= 1) {
+                        let targets = self
+                            .post_roll
+                            .take()
+                            .map(|roll| roll.recorders)
+                            .unwrap_or_default();
+                        for recorder in self.recorders_mut() {
+                            if targets.contains(&recorder.id) {
+                                recorder.close();
+                                recorder.recording = false;
+                            }
+                        }
+                        *status = "trigger post-roll finished".to_string();
+                    } else if let Some(roll) = self.post_roll.as_mut() {
+                        roll.left -= 1;
+                    }
+                    // Ingest first, then dispatch to nodes: `sig()` in node
+                    // handlers reads the freshly-updated aggregates.
+                    self.ingest(f, stride);
+                    // Only the message that just arrived changed since the step's
+                    // host inputs were built; folding it in is O(its signals), not
+                    // O(every aggregate the project has seen).
+                    if frame_nodes {
+                        self.update_node_inputs(node_inputs, &f);
+                        if let Some(input) = node_inputs.get(&f.channel) {
+                            let queued = self.dispatch_node_frame(&f, input);
+                            if self.sysvar_rev != input_sysvar_rev {
+                                self.refresh_input_sysvars(node_inputs);
+                                input_sysvar_rev = self.sysvar_rev;
+                            }
+                            for (id, ext, data, flags) in queued {
+                                if !self.admit_node_reaction() {
+                                    continue;
+                                }
+                                self.pending.push(
+                                    f.t_us,
+                                    kernel::BusFrame::Can(Self::node_frame(
+                                        f.channel, id, ext, &data, flags, f.t_us,
+                                    )),
+                                );
+                            }
+                        }
+                    } else if !self.nodes.is_empty() {
+                        // No node runs on an arrival, but `expect_frame` still needs
+                        // the bounded arrival history and the frame context.
+                        let now_s = f.t_us as f64 / 1e6;
+                        for node in &mut self.nodes {
+                            node.note_frame(f.channel, f.id, &f.data[..f.len as usize], now_s);
+                        }
+                    }
+                }
+                kernel::BusFrame::Fr(row) => {
+                    landed = true;
+                    fr_queued.clear();
+                    self.accept_fr_row(row, fr_listeners, node_inputs, &mut fr_queued, status);
+                    for frame in fr_queued.drain(..) {
+                        if self.admit_node_reaction() {
+                            self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
+                        }
+                    }
+                }
+                kernel::BusFrame::Eth { frame, send_guard } => {
+                    landed = true;
+                    let previous_guard = self.someip_send_guard;
+                    self.someip_send_guard = previous_guard || send_guard;
+                    self.ingest_eth(frame);
+                    self.someip_send_guard = previous_guard;
+                }
+            }
+        }
+        landed
     }
 
     /// Compare what arrived against what the databases promise.

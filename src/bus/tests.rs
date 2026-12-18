@@ -1001,7 +1001,7 @@ fn node_inputs_refresh_incrementally_between_steps() {
         })
         .expect("the sample DBC decodes EngineSpeed");
     core.ingest(frame, 1_000);
-    core.step(10_000, 1_000, 0, 0, &mut status);
+    core.step_to(10_000, 1_000, 0, 0, &mut status);
     let input = core.node_inputs.get(&0).expect("node channel input");
     assert_eq!(
         input.signals.get(&(0x100, "EngineSpeed".to_string())),
@@ -1010,7 +1010,7 @@ fn node_inputs_refresh_incrementally_between_steps() {
     );
     assert!((input.now_s - 0.010).abs() < 1e-9, "{}", input.now_s);
 
-    core.step(20_000, 1_000, 0, 0, &mut status);
+    core.step_to(20_000, 1_000, 0, 0, &mut status);
     let input = core.node_inputs.get(&0).expect("node channel input");
     assert_eq!(
         input.signals.get(&(0x100, "EngineSpeed".to_string())),
@@ -1036,7 +1036,7 @@ fn node_inputs_refresh_incrementally_between_steps() {
         })
         .expect("the sample DBC decodes EngineSpeed");
     core.ingest(frame, 1_000);
-    core.step(30_000, 1_000, 0, 0, &mut status);
+    core.step_to(30_000, 1_000, 0, 0, &mut status);
     let input = core.node_inputs.get(&0).expect("node channel input");
     assert_eq!(
         input.signals.get(&(0x100, "EngineSpeed".to_string())),
@@ -1045,7 +1045,7 @@ fn node_inputs_refresh_incrementally_between_steps() {
     );
 
     core.clear_aggregates(&mut status);
-    core.step(40_000, 1_000, 0, 0, &mut status);
+    core.step_to(40_000, 1_000, 0, 0, &mut status);
     let input = core.node_inputs.get(&0).expect("node channel input");
     assert!(
         !input
@@ -1481,7 +1481,9 @@ BA_ "GenSigStartValue" SG_ 512 Temp 80;
     frame.values.insert("Temp".to_string(), 20.0);
     core.send_script_can_frame(0, 0, "Status", false, &frame)
         .expect("the frame encodes");
-    let out = core.buf.last().expect("one frame queued");
+    let Some((_, super::kernel::BusFrame::Can(out))) = core.pending.pop() else {
+        panic!("one CAN frame queued");
+    };
     assert_eq!(
         out.payload(),
         [0xA0, 0x0F, 20, 0, 0, 0, 0, 0],
@@ -1696,4 +1698,310 @@ fn flexray_e2e_counters_are_tracked_from_the_plan() {
     assert_eq!(view.frames, 3);
     assert_eq!(view.counter, Some(1));
     assert_eq!(view.repeats, 1);
+}
+
+// ---- kernel pacing, deadlines and unified event ordering ----
+
+#[test]
+fn an_idle_bus_has_no_deadline_and_pausing_clears_one() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    core.start_virtual(&mut status);
+    assert_eq!(
+        core.next_deadline(1_000_000),
+        None,
+        "an idle bus schedules no wake-up"
+    );
+    core.add_entry(0, 0x100);
+    let tx = core.tx_list.last_mut().expect("entry added");
+    tx.node.clear();
+    tx.active = true;
+    tx.cycle_us = 100_000;
+    tx.next_t_us = 100_000;
+    assert_eq!(core.next_deadline(0), Some(100_000));
+    core.trace_paused = true;
+    assert_eq!(
+        core.next_deadline(100_000),
+        None,
+        "a paused bus is never due"
+    );
+}
+
+#[test]
+fn kernel_deadline_covers_flexray_generators_and_replay_blocks() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    core.start_virtual(&mut status);
+    core.fr_tx_list.push(crate::generator::FrTxMsg {
+        bus: 0,
+        slot: 5,
+        name: "F".to_string(),
+        node: String::new(),
+        len: 0,
+        data: Vec::new(),
+        data_text: String::new(),
+        cycle_us: 40_000,
+        active: true,
+        next_t_us: 40_000,
+        srcs: Vec::new(),
+        last_sent: Vec::new(),
+    });
+    assert_eq!(
+        core.next_deadline(0),
+        Some(40_000),
+        "a FlexRay generator slot wakes the host"
+    );
+
+    let path = std::env::temp_dir().join(format!("roxy_kernel_block_{}.asc", std::process::id()));
+    let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).unwrap();
+    writer.write(&frame_on(0, 0x100)).unwrap();
+    writer.finish().unwrap();
+    let mut block = crate::block::ReplayBlock::new(
+        1,
+        "b".to_string(),
+        0,
+        path.to_string_lossy().into_owned(),
+        None,
+        None,
+        Vec::new(),
+        true,
+    );
+    block.load_queue(None, 70_000);
+    assert!(
+        block.last_error.is_none(),
+        "test setup: replay block loads: {:?}",
+        block.last_error
+    );
+    core.replay_blocks.push(block);
+    let _ = std::fs::remove_file(&path);
+    core.fr_tx_list[0].active = false;
+    assert_eq!(
+        core.next_deadline(0),
+        Some(70_000),
+        "a replay block frame wakes the host"
+    );
+}
+
+#[test]
+fn kernel_deadline_wakes_for_script_timers() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    core.handle(
+        BusCommand::AddNode {
+            name: "timer".to_string(),
+            channel: 0,
+            attached: None,
+        },
+        &mut status,
+    );
+    let id = core.nodes[0].id;
+    core.handle(
+        BusCommand::SetNodeSource {
+            id,
+            source: "on timer 25 { }".to_string(),
+        },
+        &mut status,
+    );
+    core.start_virtual(&mut status);
+    // Lazy periodic timers arm on the first step at bus time 0.
+    assert_eq!(core.next_deadline(0), Some(0));
+    core.step_to(0, 0, 1, 1, &mut status);
+    assert_eq!(
+        core.next_deadline(0),
+        Some(25_000),
+        "the armed timer is the next wake"
+    );
+}
+
+#[test]
+fn kernel_pause_freezes_the_generator_deadline() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    core.start_virtual(&mut status);
+    core.add_entry(0, 0x123);
+    let tx = core.tx_list.last_mut().expect("entry added");
+    tx.node.clear();
+    tx.active = true;
+    tx.cycle_us = 100_000;
+    tx.next_t_us = 100_000;
+
+    core.advance_clock(20_000);
+    assert_eq!(core.next_deadline(20_000), Some(100_000));
+    core.trace_paused = true;
+    core.pace.note_pause(20_000);
+    assert_eq!(core.next_deadline(1_000_000), None, "paused never due");
+
+    core.trace_paused = false;
+    core.advance_clock(1_000_000);
+    assert_eq!(
+        core.sim_t_us, 20_000,
+        "the paused wall span did not move the bus clock"
+    );
+    assert_eq!(
+        core.next_deadline(1_000_000),
+        Some(1_080_000),
+        "the remaining 80 ms stays unchanged on resume"
+    );
+}
+
+#[test]
+fn kernel_queue_orders_by_timestamp_then_insertion() {
+    let mut queue = kernel::FrameQueue::default();
+    let frame = |t_us: u64, id: u32| {
+        let mut f = frame_on(0, id);
+        f.t_us = t_us;
+        kernel::BusFrame::Can(f)
+    };
+    queue.push(20_000, frame(20_000, 3));
+    queue.push(10_000, frame(10_000, 1));
+    queue.push(10_000, frame(10_000, 2));
+    let ids: Vec<u32> = std::iter::from_fn(|| queue.pop())
+        .filter_map(|(_, event)| match event {
+            kernel::BusFrame::Can(f) => Some(f.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ids,
+        vec![1, 2, 3],
+        "timestamp first, insertion order on ties"
+    );
+    assert_eq!(queue.len(), 0);
+}
+
+#[test]
+fn kernel_delivers_trigger_ethernet_events_in_the_same_timeline() {
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    core.eth_dbs.insert(
+        0,
+        Arc::new(crate::eth::db::EthDb {
+            clusters: vec![crate::eth::db::EthCluster {
+                name: "ETH1".into(),
+                vlans: vec![100],
+            }],
+            frames: vec![crate::eth::db::EthFrameDef {
+                name: "Payload".into(),
+                cluster: "ETH1".into(),
+                vlan: Some(100),
+                length: 4,
+                ethertype_hint: Some(0x88B5),
+                pdus: vec![],
+            }],
+            ..Default::default()
+        }),
+    );
+    core.triggers.push(crate::trigger::Trigger::new(
+        crate::trigger::TriggerCond::IdPresent { ch: 0, id: 0x100 },
+        crate::trigger::TriggerAction::SendEth {
+            bus: 0,
+            frame: "Payload".into(),
+            data: vec![1, 2, 3, 4],
+        },
+    ));
+    core.start_virtual(&mut status);
+    let mut f = frame_on(0, 0x100);
+    f.t_us = 10_000;
+    core.pending.push(10_000, kernel::BusFrame::Can(f));
+    core.step_to(10_000, 0, 1, 1, &mut status);
+    assert_eq!(core.frame_counter, 1, "the CAN frame landed");
+    assert_eq!(
+        core.eth_trace.len(),
+        1,
+        "the trigger's Ethernet frame landed"
+    );
+    let eth = core.eth_trace.iter().last().expect("Ethernet frame");
+    assert_eq!(eth.t_us, 10_000, "same bus time as the triggering frame");
+    assert_eq!(&eth.payload[..], &[1, 2, 3, 4]);
+    assert_eq!(
+        core.triggers[0].fired, 1,
+        "the trigger fired once on the kernel event"
+    );
+}
+
+#[test]
+fn kernel_delivers_a_generator_slot_like_a_replayed_frame() {
+    let mut status = String::new();
+    // Virtual simulation: a generator slot at 20 ms.
+    let mut virt = BusCore::new(Vec::new());
+    virt.add_empty_channel(&mut status);
+    virt.start_virtual(&mut status);
+    virt.add_entry(0, 0x321);
+    {
+        let tx = virt.tx_list.last_mut().expect("entry added");
+        tx.node.clear();
+        tx.active = true;
+        tx.cycle_us = 20_000;
+        tx.next_t_us = 20_000;
+    }
+    virt.step_to(20_000, 0, 1, 1, &mut status);
+    let generated = *virt.trace.iter().last().expect("generator frame");
+
+    // Replay: the same frame on the log timeline at 20 ms.
+    let mut rep = BusCore::new(Vec::new());
+    rep.add_empty_channel(&mut status);
+    let mut f = frame_on(0, 0x321);
+    f.t_us = 20_000;
+    f.dir = Direction::Tx;
+    rep.mode = Mode::Replay;
+    rep.source = Box::new(crate::source::replay::ReplaySource::new(Box::new(
+        crate::log::vec_stream::VecStream::new(vec![f]),
+    )));
+    rep.measuring = true;
+    rep.step_to(0, 0, 1, 1, &mut status);
+    rep.step_to(20_000, 0, 1, 1, &mut status);
+    let replayed = *rep.trace.iter().last().expect("replayed frame");
+
+    assert_eq!(generated.t_us, replayed.t_us);
+    assert_eq!(generated.channel, replayed.channel);
+    assert_eq!(generated.id, replayed.id);
+    assert_eq!(generated.len, replayed.len);
+    assert_eq!(generated.data, replayed.data);
+    assert_eq!(generated.dir, replayed.dir);
+}
+
+#[test]
+fn kernel_replay_interleaves_can_flexray_and_ethernet_by_timestamp() {
+    let mut status = String::new();
+    let mut core = BusCore::new(Vec::new());
+    core.add_empty_channel(&mut status);
+    let mut can = frame_on(0, 0x100);
+    can.t_us = 10_000;
+    let fr = fr_row(20_000, 5);
+    let eth = crate::eth::EthFrame::new(
+        5_000,
+        0,
+        Direction::Rx,
+        [9, 8, 7, 6, 5, 4],
+        [1, 2, 3, 4, 5, 6],
+        Some(100),
+        0x0800,
+        vec![0xAA; 4],
+    );
+    core.mode = Mode::Replay;
+    core.source = Box::new(crate::source::replay::ReplaySource::new(Box::new(
+        crate::log::vec_stream::VecStream::with_all(vec![can], vec![fr], vec![eth]),
+    )));
+    core.measuring = true;
+    core.step_to(0, 0, 1, 1, &mut status);
+    assert_eq!(
+        core.next_deadline(0),
+        Some(5_000),
+        "Ethernet is the earliest source event"
+    );
+    core.step_to(5_000, 0, 1, 1, &mut status);
+    assert_eq!(core.eth_trace.len(), 1);
+    assert_eq!(core.next_deadline(5_000), Some(10_000));
+    core.step_to(10_000, 0, 1, 1, &mut status);
+    assert_eq!(core.frame_counter, 1, "the CAN frame landed");
+    assert_eq!(core.next_deadline(10_000), Some(20_000));
+    core.step_to(20_000, 0, 1, 1, &mut status);
+    assert_eq!(core.fr_trace.iter().count(), 1, "the FlexRay row landed");
+    core.step_to(30_000, 0, 1, 1, &mut status);
+    assert!(!core.measuring, "the replay finalizes after the last frame");
 }

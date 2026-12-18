@@ -926,7 +926,7 @@ impl BusCore {
                 )
             })
             .unwrap_or_else(|| tx.data.clone());
-        self.fr_from_scripts.push((0, bus, slot, payload));
+        self.queue_fr_from_script(0, bus, slot, payload, at_us);
         true
     }
 }

@@ -208,7 +208,8 @@ const FAST_TRACE_SYNC_EVERY: Duration = Duration::from_millis(250);
 /// nothing after the run and keeps the bulk drain from converting 50k DTOs
 /// four times a second.
 const FAST_TRACE_ROWS: usize = 5_000;
-const TICK_EVERY: Duration = Duration::from_millis(5);
+/// How often Analyze progress is polled while a background scan is active.
+const SCAN_POLL_US: u64 = 20_000;
 
 /// Serve the web UI until the process is killed. `--port <n>` overrides the
 /// default, `--web` itself is already consumed by the caller.
@@ -229,7 +230,6 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
     }
 
     let (tx, rx) = std::sync::mpsc::channel();
-    let (range_tx, range_rx) = std::sync::mpsc::channel();
     let shutdown = ShutdownSignal::default();
     let shared = Arc::new(Mutex::new(Arc::new(WebState::default())));
     let trace = Arc::new(Mutex::new(TraceStore::default()));
@@ -249,7 +249,6 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
             .spawn(move || {
                 app_loop(
                     rx,
-                    range_rx,
                     SharedStores {
                         shared,
                         trace,
@@ -300,8 +299,7 @@ pub fn run(args: &[String], open: bool) -> Result<(), String> {
                 catalog,
                 hardware,
                 scripts,
-                commands: tx,
-                ranges: range_tx,
+                host: tx,
             });
         let app = Router::new().nest("/api", api).fallback(static_file);
         let http_shutdown = shutdown.clone();

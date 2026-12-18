@@ -28,6 +28,7 @@ mod core_send;
 mod core_someip;
 mod core_triggers;
 mod core_view;
+mod kernel;
 
 #[cfg(test)]
 mod tests;
@@ -1815,13 +1816,14 @@ pub struct BusCore {
     pub(crate) tx_list: Vec<TxMsg>,
     /// The same, for the FlexRay slots this tool fills.
     pub(crate) fr_tx_list: Vec<FrTxMsg>,
-    /// Simulation clock: accumulates only while measuring and unpaused.
+    /// Bus clock: simulation time in Virtual, the newest log stamp in Replay.
     /// Generator frames are stamped on it and their signal values are
     /// evaluated from it, so a pause freezes the bus in place instead of
-    /// letting it jump phase. Replay polling uses the wall clock.
+    /// letting it jump phase.
     pub(crate) sim_t_us: u64,
-    /// `now_us()` at the previous accepted tick, the reference for `sim_t_us`.
-    pub(crate) sim_prev_us: u64,
+    /// Wall-to-bus timing state shared by both modes: the wall anchor for the
+    /// simulation clock and the pause stamp that skips the paused wall span.
+    pub(crate) pace: kernel::Pacemaker,
     /// Frames received this run, capped at [`TRACE_LIMIT`] as a ring.
     pub(crate) trace: crate::trace::TraceRing,
     /// The ring as of the last publish, shared with snapshots. Rebuilt
@@ -1895,8 +1897,6 @@ pub struct BusCore {
     /// pause instant instead of their own time, so the view stays still and
     /// resuming does not dump a burst of backdated rows.
     pub(crate) trace_paused: bool,
-    /// Wall-clock instant the freeze started; None while not frozen.
-    pub(crate) paused_at_us: Option<u64>,
     /// Replay stops here (absolute log time) when the playhead reaches it;
     /// set by Play-for / Play-to, cleared by manual pause or a fresh run.
     pub(crate) replay_stop_at: Option<u64>,
@@ -1916,18 +1916,10 @@ pub struct BusCore {
     /// The same for each FlexRay cluster being watched, by cluster index.
     pub(crate) fr_loads: std::collections::BTreeMap<u8, crate::load::FrLoad>,
     /// Send-now requests recorded by commands, built into frames at the
-    /// next step. Kept apart from `buf` because `step` clears `buf` before
-    /// polling its source.
+    /// next step on the current bus clock.
     pub(crate) injected: Vec<(u8, u32)>,
-    /// The same "one frame now" intent for a FlexRay slot.
-    /// FlexRay frames queued by a script's `fr_send` during this step, with the
-    /// node that wrote them so a refusal can reach that node's log. They enter
-    /// the session at this step's generator block, or the next one's if the
-    /// handler woke after it -- taking the queue there (rather than inside the
-    /// dispatch) is what caps a self-answering script at one round per step.
-    pub(crate) fr_from_scripts: Vec<(u64, u8, u16, Vec<u8>)>,
     /// Panel setpoint writes for FlexRay slots, encoded at command time and
-    /// landed with the same generator block as script frames.
+    /// landed with the next step's kernel events.
     pub(crate) panel_fr_frames: Vec<(u8, u16, Vec<u8>, u8)>,
     /// One-shot CAN frames from Panel send buttons, built at the next step's
     /// sim clock so a queued click never carries a stale timestamp.
@@ -1975,9 +1967,19 @@ pub struct BusCore {
     /// True while the measurement runs: the clock advances, generators
     /// emit, replay polls. A pause stops all of it in place.
     pub(crate) measuring: bool,
-    /// Frames polled this step, plus frames pushed by Send reactions;
-    /// the tick loop walks it by index so late arrivals are processed.
-    pub(crate) buf: Vec<CanFrame>,
+    /// Timestamp-ordered kernel event queue shared by every frame producer
+    /// and reaction. Between steps it holds command intents; during a step
+    /// the delivery loop drains it in bus-time order.
+    pub(crate) pending: kernel::FrameQueue,
+    /// True while `step` is draining events. Used by Ethernet injection to
+    /// queue during a step (ordered with the rest) while a command sent
+    /// while idle still ingests synchronously.
+    pub(crate) in_step: bool,
+    /// Node-emitted frames admitted in the current step, shared across CAN,
+    /// FlexRay and Ethernet so one runaway handler cannot outrun the bound.
+    pub(crate) step_node_reactions: usize,
+    /// Whether the step already wrote the reaction-limit warning.
+    pub(crate) step_reaction_warned: bool,
     /// ASC recording state: the checkbox intent plus the open file.
     pub(crate) recorder: crate::recorder::Recorder,
     /// Extra record modules. The first recorder slot is just storage; no

@@ -477,7 +477,7 @@ impl BusCore {
         if self.hw.eth_device(frame.bus).is_some() {
             self.hw.send_eth(frame.bus, &frame)
         } else {
-            self.ingest_eth(frame);
+            self.inject_eth(frame);
             Ok(())
         }
     }
@@ -515,7 +515,7 @@ impl BusCore {
                 .unwrap_or(crate::eth::EthFrame::SESSION_ETHERTYPE),
             data.to_vec(),
         );
-        self.ingest_eth(injected);
+        self.inject_eth(injected);
         Ok(())
     }
 
@@ -587,16 +587,19 @@ impl BusCore {
         // 发送反应帧同样更新条目的最近发送载荷，显示与发送一致。
         self.tx_list[i].last_sent = data;
         self.tx_list[i].last_len = len;
-        self.buf.push(CanFrame {
-            t_us: at_us,
-            channel: tch,
-            id: tid,
-            extended: ext,
-            len,
-            data,
-            dir: crate::can::frame::Direction::Tx,
-            flags,
-        });
+        self.pending.push(
+            at_us,
+            kernel::BusFrame::Can(CanFrame {
+                t_us: at_us,
+                channel: tch,
+                id: tid,
+                extended: ext,
+                len,
+                data,
+                dir: crate::can::frame::Direction::Tx,
+                flags,
+            }),
+        );
         true
     }
 }

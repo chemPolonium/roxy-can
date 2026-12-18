@@ -409,6 +409,7 @@ impl BusCore {
         let mut nm_timings: Vec<crate::script::NmTiming> = Vec::new();
         let mut someip_tcp_sends: Vec<crate::script::SomeIpTcpSend> = Vec::new();
         let mut someip_offers: Vec<crate::script::SomeIpOffer> = Vec::new();
+        let mut pending_can: Vec<CanFrame> = Vec::new();
         let missing_input = HostInput::default();
         for node in &mut self.nodes {
             // Borrow the channel's published inputs; a HostInput carries every
@@ -426,7 +427,7 @@ impl BusCore {
                 ) == NodeRole::Simulated
             });
             // Value-change handlers see this step's published inputs; their
-            // sends join the same buffer as timer-driven ones.
+            // sends join the same kernel queue as timer-driven ones.
             let mut sends = node.dispatch_changes(input);
             sends.extend(node.run_timers(now_us, input));
             for (id, ext, data, flags) in sends {
@@ -434,7 +435,7 @@ impl BusCore {
                 // Real bus 模式下脚本帧与生成器帧一样经已连接的通道发出。
                 if script_allowed {
                     self.hw.write_if_live(node.channel, &frame);
-                    self.buf.push(frame);
+                    pending_can.push(frame);
                 }
             }
             Self::drain_node_fr(node, &mut fr_sends, &mut fr_sig_writes);
@@ -472,8 +473,14 @@ impl BusCore {
         for (ch, node_id, node_name, name, v) in derived {
             self.ingest_emitted(ch, node_id, &node_name, &name, v);
         }
+        for frame in pending_can {
+            if self.admit_node_reaction() {
+                self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
+            }
+        }
         self.apply_sys_writes(sys_writes);
-        self.fr_from_scripts.append(&mut fr_sends);
+        let at_us = self.sim_t_us;
+        self.queue_fr_sends(fr_sends, at_us);
         self.apply_fr_sig_writes(fr_sig_writes);
         self.send_node_frames(node_frames);
         for (node_name, line) in node_lines {
@@ -500,6 +507,7 @@ impl BusCore {
         let mut node_lines: Vec<(String, String)> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         let mut node_frames: Vec<(u64, u8, bool, crate::script::FrameInstance)> = Vec::new();
+        let mut pending_can: Vec<CanFrame> = Vec::new();
         let missing_input = HostInput::default();
         for (action, value) in actions {
             let mut ran = 0usize;
@@ -523,7 +531,7 @@ impl BusCore {
                         let frame =
                             Self::node_frame(node.channel, *id, *ext, data, *flags, self.sim_t_us);
                         self.hw.write_if_live(node.channel, &frame);
-                        self.buf.push(frame);
+                        pending_can.push(frame);
                     }
                 }
                 Self::drain_node_fr(node, &mut fr_sends, &mut fr_sig_writes);
@@ -553,8 +561,14 @@ impl BusCore {
         for (ch, node_id, node_name, name, v) in derived {
             self.ingest_emitted(ch, node_id, &node_name, &name, v);
         }
+        for frame in pending_can {
+            if self.admit_node_reaction() {
+                self.pending.push(frame.t_us, kernel::BusFrame::Can(frame));
+            }
+        }
         self.apply_sys_writes(sys_writes);
-        self.fr_from_scripts.append(&mut fr_sends);
+        let at_us = self.sim_t_us;
+        self.queue_fr_sends(fr_sends, at_us);
         self.apply_fr_sig_writes(fr_sig_writes);
         self.send_node_frames(node_frames);
         for (node_name, line) in node_lines {
@@ -653,7 +667,7 @@ impl BusCore {
             self.ingest_emitted(ch, node_id, &node_name, &name, v);
         }
         self.apply_sys_writes(sys_writes);
-        self.fr_from_scripts.append(&mut fr_sends);
+        self.queue_fr_sends(fr_sends, f.t_us);
         self.apply_fr_sig_writes(fr_sig_writes);
         self.send_node_frames(node_frames);
         for (node_name, line) in node_lines {
@@ -755,7 +769,7 @@ impl BusCore {
             self.ingest_emitted(ch, node_id, &node_name, &name, v);
         }
         self.apply_sys_writes(sys_writes);
-        self.fr_from_scripts.append(&mut fr_sends);
+        self.queue_fr_sends(fr_sends, row.t_us);
         self.apply_fr_sig_writes(fr_sig_writes);
         self.send_node_frames(node_frames);
         for (node_name, line) in node_lines {

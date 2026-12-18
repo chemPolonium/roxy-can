@@ -573,17 +573,25 @@ impl ScriptNode {
         }
     }
 
-    /// Wall-clock dues of every armed timer, for the core loop's sleep
-    /// deadline.
-    pub fn timer_dues(&self) -> Vec<u64> {
-        match &self.runtime {
-            Some(rt) if self.enabled && !self.errored => rt
-                .timers
-                .iter()
-                .filter(|t| t.next_due_us != 0 && !t.stopped)
-                .map(|t| t.next_due_us)
-                .collect(),
-            _ => Vec::new(),
+    /// Bus-time instant the node next has timer work, for the kernel's sleep
+    /// deadline. A periodic timer that has never run yet is armed at the
+    /// current bus instant, so it reports `bus_now_us` once and then its
+    /// scheduled beat. One-shots start stopped and only join when armed.
+    pub fn next_timer_due(&self, bus_now_us: u64) -> Option<u64> {
+        let rt = self.runtime.as_ref()?;
+        if !self.enabled || self.errored {
+            return None;
         }
+        rt.timers
+            .iter()
+            .filter(|t| !t.stopped)
+            .map(|t| {
+                if t.next_due_us == 0 {
+                    bus_now_us
+                } else {
+                    t.next_due_us
+                }
+            })
+            .min()
     }
 }

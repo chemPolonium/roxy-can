@@ -10,14 +10,11 @@ use std::time::{Duration, Instant};
 
 use crate::bus::{BusCommand, BusCore, SnapshotMailbox};
 
-/// Longest the core thread sleeps when no deadline is pending. Bounded so
-/// a stopped bus still answers commands promptly; deadlines (generator
-/// slots, replay frames) usually wake it well before this.
-const IDLE_SLEEP_US: u64 = 10_000;
-/// With a real adapter attached, drain its receive queue every millisecond.
-/// A busy CAN FD bus can fill the driver queue inside one 10 ms lap; the
-/// snapshot is still published on the slower cadence below.
-const FAST_RX_SLEEP_US: u64 = 1_000;
+/// How often Analyze progress is polled while a background scan is active.
+const SCAN_POLL_US: u64 = 20_000;
+/// Presentation cadence on a quiet running bus: the clock/playhead in the
+/// snapshot still advances, without stepping at the old idle poll cadence.
+const PRESENT_EVERY: Duration = Duration::from_millis(100);
 /// At most one snapshot per this interval on the fast RX path.
 const SNAPSHOT_EVERY: Duration = Duration::from_millis(10);
 
@@ -171,6 +168,11 @@ impl CoreLoop {
 /// publish. Exits when every sender is gone (the frontend dropped). The
 /// clock is the thread's own -- a fresh run (`StartVirtual`) re-anchors
 /// it, which is what keeps sim time and wall time in step.
+///
+/// Sleep is deadline-driven: with no measurement, scan or DBC sweep pending
+/// the thread blocks on the command inbox instead of polling; a quiet
+/// running bus wakes only for its next scheduled event (or the slow
+/// presentation cadence that keeps the snapshot clock live).
 pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
     let _ = std::thread::Builder::new()
         .name("bus-core".to_string())
@@ -180,14 +182,10 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
             #[cfg(windows)]
             let _wait_resolution = WaitResolution::raise();
             let mut clock_zero = Instant::now();
-            // Stamp for the current pause, fed to `advance_clock` on the
-            // first post-resume lap so replay shifts its log clock by the
-            // pause and sim time stays frozen across it.
-            let mut paused_at: Option<u64> = None;
             // Rate limit for the DBC auto-reload sweep: cheap stats, but
             // there is no reason to stat attached files every lap.
             let mut last_dbc_sweep = Instant::now();
-            let mut last_publish = Instant::now();
+            let mut last_publish = Instant::now() - SNAPSHOT_EVERY;
             loop {
                 let now = elapsed_us(clock_zero);
                 // The Analyze scan runs off-thread even while the bus is
@@ -197,45 +195,64 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                 }
                 let fast_rx =
                     lane.core.measuring && !lane.core.trace_paused && lane.core.wants_fast_rx();
-                let idle_us = if fast_rx {
-                    FAST_RX_SLEEP_US
-                } else {
-                    IDLE_SLEEP_US
+                // Earliest wall instant with work for this thread. `None`
+                // means nothing is scheduled and only a command can wake us.
+                let mut wake: Option<u64> = None;
+                let mut note = |at: u64| {
+                    wake = Some(wake.map_or(at, |cur| cur.min(at)));
                 };
-                let wait_us = lane
-                    .core
-                    .next_deadline(now)
-                    .map(|deadline| deadline.saturating_sub(now))
-                    .unwrap_or(idle_us)
-                    .min(idle_us);
-                let (mut any, mut clock_reset) = (false, false);
-                match lane.inbox.recv_timeout(Duration::from_micros(wait_us)) {
-                    Ok(cmd) => {
-                        any = true;
-                        let (reset, panicked) =
-                            catch_core_panic("command handling", || lane.apply(cmd));
-                        if panicked {
-                            lane.halt_after_internal_error("command handling");
-                        } else if let Some(reset) = reset {
-                            clock_reset = reset;
-                        }
-                        let (drained, panicked) =
-                            catch_core_panic("command queue drain", || lane.drain());
-                        if panicked {
-                            lane.halt_after_internal_error("command queue drain");
-                        } else if let Some((more, more_reset)) = drained {
-                            clock_reset |= more_reset;
-                            any |= more;
+                if let Some(deadline) = lane.core.next_deadline(now) {
+                    note(deadline);
+                }
+                if lane.core.replay_scan_active() {
+                    note(now.saturating_add(SCAN_POLL_US));
+                }
+                let sweep_left = Duration::from_secs(2).saturating_sub(last_dbc_sweep.elapsed());
+                note(now.saturating_add(sweep_left.as_micros() as u64));
+                if lane.core.measuring && !lane.core.trace_paused {
+                    let present_left = PRESENT_EVERY.saturating_sub(last_publish.elapsed());
+                    note(now.saturating_add(present_left.as_micros() as u64));
+                }
+                let received = match wake {
+                    Some(at) => {
+                        match lane
+                            .inbox
+                            .recv_timeout(Duration::from_micros(at.saturating_sub(now)))
+                        {
+                            Ok(cmd) => Some(cmd),
+                            Err(RecvTimeoutError::Timeout) => None,
+                            Err(RecvTimeoutError::Disconnected) => break,
                         }
                     }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
+                    // Truly idle: block until the frontend sends a command.
+                    None => match lane.inbox.recv() {
+                        Ok(cmd) => Some(cmd),
+                        Err(_) => break,
+                    },
+                };
+                let (mut any, mut clock_reset) = (false, false);
+                if let Some(cmd) = received {
+                    any = true;
+                    let (reset, panicked) =
+                        catch_core_panic("command handling", || lane.apply(cmd));
+                    if panicked {
+                        lane.halt_after_internal_error("command handling");
+                    } else if let Some(reset) = reset {
+                        clock_reset = reset;
+                    }
+                    let (drained, panicked) =
+                        catch_core_panic("command queue drain", || lane.drain());
+                    if panicked {
+                        lane.halt_after_internal_error("command queue drain");
+                    } else if let Some((more, more_reset)) = drained {
+                        clock_reset |= more_reset;
+                        any |= more;
+                    }
                 }
                 if clock_reset {
                     // The run restarted: sim time zeroed by the command,
                     // wall anchor re-set here, in the same stroke.
                     clock_zero = Instant::now();
-                    paused_at = None;
                 }
                 // External DBC edits flow back in without a manual reload:
                 // checksums are cheap, the sweep runs at most every 2 s.
@@ -248,9 +265,6 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                 }
                 if lane.core.measuring && !lane.core.trace_paused {
                     let now = elapsed_us(clock_zero);
-                    if let Some(at) = paused_at.take() {
-                        lane.core.paused_at_us = Some(at);
-                    }
                     let mut status = String::new();
                     let (_, panicked) = catch_core_panic("measurement step", || {
                         lane.core.step_to(
@@ -277,16 +291,18 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                         last_publish = Instant::now();
                     }
                 } else if lane.core.measuring {
-                    if paused_at.is_none() {
-                        paused_at = Some(elapsed_us(clock_zero));
+                    if !lane.core.pace.paused() {
+                        lane.core.pace.note_pause(elapsed_us(clock_zero));
                     }
                     if any {
                         lane.publish();
+                        last_publish = Instant::now();
                     }
                 } else if any {
                     // A stopped bus still owes the frontend its answers:
                     // command results ride the next published snapshot.
                     lane.publish();
+                    last_publish = Instant::now();
                 }
             }
         });
@@ -321,6 +337,7 @@ impl CoreLoop {
             format!("[core] internal error (panic): {what} -- measurement stopped; save your work and report the reproduction steps"),
         );
         self.core.measuring = false;
+        self.core.in_step = false;
         self.core.recorder.close();
         self.core.recorder.recording = false;
     }
