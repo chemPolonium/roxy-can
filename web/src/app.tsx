@@ -1971,6 +1971,10 @@ export function App() {
   // Explicit open actions (R menu, empty workspace, Run mode menu, drag-drop)
   // all start playback; picking the active source inside Replay setup only
   // swaps the parked source until Start.
+  const openLogPath = async (path: string) => {
+    if (await loadLog(path, true)) showToast(`Opened ${baseName(path)}`);
+  };
+
   const openRecordingPicker = async () => {
     try {
       const path = await pickHost({
@@ -1979,9 +1983,7 @@ export function App() {
         accept: ["asc", "blf", "pcap", "pcapng"],
         initialPath: projectFolder,
       });
-      if (path && (await loadLog(path, true))) {
-        showToast(`Opened ${baseName(path)}`);
-      }
+      if (path) await openLogPath(path);
     } catch (error) {
       reportFailure(describeError(error), true);
     }
@@ -3483,6 +3485,7 @@ export function App() {
       .filter((path, index) => all.indexOf(path) === index)
       .slice(0, 6);
   }, [state?.recentProjects, localRecentProjects]);
+  const recentLogs = (state?.recentLogs ?? []).filter(Boolean).slice(0, 6);
 
   const emptyWorkspace = (
     <EmptyState
@@ -3518,13 +3521,28 @@ export function App() {
     >
       {projectRecents.length > 0 && (
         <div class="empty-recent">
-          <span>Recent</span>
+          <span>Recent projects</span>
           {projectRecents.slice(0, 3).map((path) => (
             <button
               type="button"
               key={path}
               title={path}
               onClick={() => loadProject(path)}
+            >
+              {baseName(path)}
+            </button>
+          ))}
+        </div>
+      )}
+      {recentLogs.length > 0 && (
+        <div class="empty-recent">
+          <span>Recent recordings</span>
+          {recentLogs.slice(0, 3).map((path) => (
+            <button
+              type="button"
+              key={path}
+              title={path}
+              onClick={() => void openLogPath(path)}
             >
               {baseName(path)}
             </button>
@@ -4733,6 +4751,28 @@ export function App() {
                         <svg viewBox="0 0 16 16" aria-hidden="true">
                           <path d="M3 2.5h6l3 3v8H3z" />
                           <path d="M9 2.5v3h3" />
+                        </svg>
+                        <span class="brand-menu-name">{baseName(path)}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {recentLogs.length > 0 && (
+                  <>
+                    <div class="brand-menu-label">Recent recordings</div>
+                    {recentLogs.slice(0, 4).map((path) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        key={path}
+                        title={path}
+                        onClick={() => {
+                          close();
+                          void openLogPath(path);
+                        }}
+                      >
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                          <path d="M2 8h2l1.5-4 3 8 2-6 1.5 2H14" />
                         </svg>
                         <span class="brand-menu-name">{baseName(path)}</span>
                       </button>

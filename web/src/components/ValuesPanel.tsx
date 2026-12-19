@@ -73,6 +73,10 @@ export function ValuesPanel({
     setMenu({ row, x: event.clientX, y: event.clientY });
   };
 
+  const openMenuAt = (row: ValueRow, x: number, y: number) => {
+    setMenu({ row, x, y });
+  };
+
   const sideAt = (event: DragEvent, element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     return event.clientY >= rect.top + rect.height / 2;
@@ -160,19 +164,57 @@ export function ValuesPanel({
           : "drag-before"
         : ""
     } ${dragKey === row.key ? "dragging" : ""}`;
+  const menuIndex = menu
+    ? rows.findIndex((row) => row.key === menu.row.key)
+    : -1;
+  const moveTitle = (direction: "up" | "down") => {
+    if (filtered) return "Clear the filter to reorder rows";
+    if (direction === "up" && menuIndex <= 0) return "Already the first row";
+    if (direction === "down" && menuIndex >= rows.length - 1) {
+      return "Already the last row";
+    }
+    return direction === "up"
+      ? "Move this row up (Alt+↑)"
+      : "Move this row down (Alt+↓)";
+  };
 
   return (
     <>
       <div class="values-host">
         <div class={`data-list values-rows ${columns >= 2 ? "two-col" : ""}`}>
-          {rows.map((row) => (
+          {rows.map((row, index) => (
             <div
               class={`data-row values-row ${dragClass(row)}`}
               key={row.key}
+              tabIndex={0}
               title={`${row.bus}${
                 row.path ? ` · ${rowPathWithoutName(row.path, row.name)}` : ""
-              } · right-click for settings`}
+              } · right-click for settings${
+                sortable ? " · Alt+↑/↓ reorders" : ""
+              }`}
               onContextMenu={(event) => openMenu(event, row)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "ContextMenu" ||
+                  (event.shiftKey && event.key === "F10")
+                ) {
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  openMenuAt(row, rect.left + 16, rect.bottom);
+                  return;
+                }
+                if (
+                  sortable &&
+                  event.altKey &&
+                  (event.key === "ArrowUp" || event.key === "ArrowDown")
+                ) {
+                  const to = event.key === "ArrowUp" ? index - 1 : index + 1;
+                  if (to >= 0 && to < rows.length) {
+                    event.preventDefault();
+                    onMoveRow?.(row.key, to);
+                  }
+                }
+              }}
               {...dragProps(row)}
             >
               <div class="data-name" title={row.path}>
@@ -231,6 +273,25 @@ export function ValuesPanel({
               label: "Settings…",
               onSelect: () => onConfigure(menu.row),
             },
+            { label: "sep-order", separator: true },
+            {
+              label: "Move up",
+              title: moveTitle("up"),
+              disabled: !sortable || menuIndex <= 0,
+              onSelect: () =>
+                onMoveRow?.(menu.row.key, Math.max(0, menuIndex - 1)),
+            },
+            {
+              label: "Move down",
+              title: moveTitle("down"),
+              disabled: !sortable || menuIndex < 0 || menuIndex >= rows.length - 1,
+              onSelect: () =>
+                onMoveRow?.(
+                  menu.row.key,
+                  Math.min(rows.length - 1, menuIndex + 1),
+                ),
+            },
+            { label: "sep-remove", separator: true },
             {
               label: "Remove",
               danger: true,

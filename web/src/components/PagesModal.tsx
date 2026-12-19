@@ -10,6 +10,7 @@ import {
   type DockState,
 } from "../dockLayout";
 import { ModalHeader } from "./ModalHeader";
+import { ContextMenu } from "./ContextMenu";
 import { PanelIcon, type PanelInstanceInfo } from "./DockSlot";
 import type { MeasurementFilter, Recorder } from "../types";
 
@@ -190,6 +191,38 @@ export function PagesModal({
       return next;
     });
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [rowMenu, setRowMenu] = useState<{
+    row: Row;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const assignedFilterFor = (module: ModuleTarget) =>
+    module.kind === "record"
+      ? recorderFilters[String(module.id)] ?? ""
+      : module.filterKind
+        ? windowFilters[`${module.filterKind}:${module.id}`] ?? ""
+        : "";
+
+  const openRowMenu = (event: MouseEvent, row: Row) => {
+    if (!row.module) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    setSelected(row.key);
+    setRowMenu({
+      row,
+      x: event.clientX > 0 ? event.clientX : rect.left + 16,
+      y: event.clientY > 0 ? event.clientY : rect.bottom,
+    });
+  };
+
+  const openRowMenuAt = (row: Row, target: HTMLElement) => {
+    if (!row.module) return;
+    setSelected(row.key);
+    const rect = target.getBoundingClientRect();
+    setRowMenu({ row, x: rect.left + 16, y: rect.bottom });
+  };
 
   const readModule = (event: DragEvent): ModuleTarget | null => {
     const raw =
@@ -524,6 +557,11 @@ export function PagesModal({
         }`}
         style={{ paddingLeft: `${6 + depth * 16}px` }}
         aria-pressed={active}
+        title={
+          row.module
+            ? "Click to select · right-click or Shift+F10 to assign a filter · double-click to open"
+            : "Click to select"
+        }
         draggable={!!row.module}
         onDragStart={(event) => {
           if (!row.module) return;
@@ -556,6 +594,18 @@ export function PagesModal({
           setDropTarget(null);
         }}
         onClick={() => setSelected(row.key)}
+        onContextMenu={(event) => openRowMenu(event, row)}
+        onKeyDown={(event) => {
+          if (
+            event.key === "ContextMenu" ||
+            (event.shiftKey && event.key === "F10")
+          ) {
+            if (!row.module) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openRowMenuAt(row, event.currentTarget as HTMLElement);
+          }
+        }}
         onDblClick={() => {
           if (!row.recorder && !row.filter) onPick(row.key);
         }}
@@ -615,7 +665,9 @@ export function PagesModal({
             }
           />
           <span class="pages-hint">
-            Filters expand to their modules. Slots show {layoutInfo(dock.layout).label}; hidden pages stay here.
+            Filters expand to their modules. Drag a module to a filter, or
+            right-click it to assign one. Slots show {layoutInfo(dock.layout).label};
+            hidden pages stay here.
           </span>
         </div>
         <div class="pages-body">
@@ -1107,6 +1159,58 @@ export function PagesModal({
             Close
           </button>
         </div>
+        {rowMenu?.row.module && (
+          <ContextMenu
+            x={rowMenu.x}
+            y={rowMenu.y}
+            label="Assign filter"
+            heading={`Assign ${rowMenu.row.name} to filter`}
+            zIndex={120}
+            onClose={() => setRowMenu(null)}
+          >
+            {(() => {
+              const module = rowMenu.row.module;
+              const assigned = assignedFilterFor(module);
+              const choose = (filterId: string | null) => {
+                assignModule(module, filterId);
+                setRowMenu(null);
+              };
+              return (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => choose(null)}
+                  >
+                    {assigned ? "   No filter (unassigned)" : "✓ No filter (unassigned)"}
+                  </button>
+                  {measurementFilters.map((filter) => (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      role="menuitem"
+                      title={
+                        filter.text.trim()
+                          ? `Filter text: ${filter.text.trim()}`
+                          : "No id restriction"
+                      }
+                      onClick={() => choose(filter.id)}
+                    >
+                      {assigned === filter.id ? "✓ " : "   "}
+                      {filter.name}
+                      {filter.enabled ? "" : " (disconnected)"}
+                    </button>
+                  ))}
+                  {measurementFilters.length === 0 && (
+                    <button type="button" role="menuitem" disabled>
+                      Add a filter with + New Filter first
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+          </ContextMenu>
+        )}
       </div>
     </div>
   );

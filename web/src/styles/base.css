@@ -642,6 +642,8 @@ select:disabled {
   left: 0;
   z-index: 90;
   min-width: 178px;
+  max-height: calc(100vh - 44px);
+  overflow-y: auto;
 }
 
 .app-menu-top {

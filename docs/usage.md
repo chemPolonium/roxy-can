@@ -21,7 +21,7 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   自己维护。
 - **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开；状态条的 **Record** 格点击也会直接打开并选中 Measurement Setup 的 Recorder，方便从录制状态一步到录制器/Input filter。左侧先按 **Measurement Setup** 列出
   Filter：展开后能看到挂在该 Filter 下的 Recorder 与观测实例，未分配 Filter 的 Recorder
-  列在同一组末尾；把 Recorder 或实例行拖到 Filter 行即可分配，拖到底部 **Unassigned** 区即可解除，
+  列在同一组末尾；把 Recorder 或实例行拖到 Filter 行即可分配，也可在行上右键（或聚焦后按 Menu 键 / Shift+F10）打开 **Assign filter** 菜单直接选 Filter 或 **No filter (unassigned)**；拖到底部 **Unassigned** 区同样解除，
   该区同时显示未分配模块数。下面按 **Stream / Analysis** 两组列出所有实例和单例页面，显示信号数、
   所在槽位或 Hidden。右侧可改名、删除（至少保留一个同类型实例），或用 **Slot** 下拉直接分配到某个槽位；观测实例的 **Input filter** 也在这里改。实例处于 Disconnected 时，面板空状态里的 **Open Input filter in Layout → Pages** 链接会直接打开并选中该实例的 Input filter 设置。隐藏只是不在槽位里，实例、信号与工程配置都保留；
   槽位分配随 workspace 保存。
@@ -245,9 +245,9 @@ roxy-can -h                               完整帮助
 - **Values 页**（可从任意页眉菜单放到任意槽位）：同一份订阅列表，每个信号一行，统一使用行布局。选择器与 Graphic 同一棵树（数据库信号 / 派生信号 / 系统变量通吃）。
 - **每行固定显示**：标签 + 值/单位、raw、min/max 与可选 Bar；没有勾选框，也不再计算 avg。页眉 **1 col / 2 col** 切换单列或双列排列。Bar 只有显示/不显示；显示时若该行应用了 BandSet 就用区段颜色，否则按声明量程（缺失时用观察范围）填充；枚举或无范围信号不显示 Bar。
 - 页眉搜索框按信号名、帧、PDU、总线或单位过滤（F2 聚焦、Esc 清空），过滤时显示匹配数；旁边的漏斗打开高级 filter：AND/OR 组、NOT，条件可按 Signal / Label / Bus / Frame / PDU / Unit 做 contains、equals 或否定；空条件忽略，和搜索框同时生效，条件随工程保存。
-- **右键一行**：Show bar（开/关）、Settings…（小数位与 BandSet）、Remove。
+- **右键一行**：Show bar（开/关）、Settings…（小数位与 BandSet）、Move up / Move down、Remove。行可获得键盘焦点：Menu 键或 Shift+F10 打开同一菜单，Alt+↑/↓ 直接上移/下移一行。
 - **Input filter / 断开**：在 **Layout → Pages…** 的 Values/State/Graphic/Trace/Messages 详情里选命名 Filter；Values/State 只显示匹配行，Graphic 只保留匹配的曲线/读数，Trace/Messages 只显示匹配帧/报文。Filter 断开或页面 **Disconnect** 时页面显示 Disconnected 占位。Filter 文本和分配随 workspace 保存。
-- 整行可拖动排序（拖到目标行上半/下半），过滤生效时暂停拖动以免错位。行序、单/双列、Bar、标签、小数位与 BandSet 都随工程保存。垃圾桶图标（Clear）二次确认清空。
+- 整行可拖动排序（拖到目标行上半/下半），也可用右键菜单 Move up / Move down 或 Alt+↑/↓；过滤生效时拖动与菜单移动都停用以免错位。行序、单/双列、Bar、标签、小数位与 BandSet 都随工程保存。垃圾桶图标（Clear）二次确认清空。
 
 ## 过滤器
 
@@ -283,7 +283,7 @@ roxy-can -h                               完整帮助
 
 ## 回放与录制
 
-- **打开录制的统一语义**：**R → Open recording…**、空工作区的 **Open recording…**、**Run mode → Choose recording…** 与直接把 ASC/BLF/PCAP/PCAPNG 拖进窗口，都会上传/选定文件、切到 Replay 并立即开始播放（底层 `open_log play:true`）。**Setup → Replay setup** 的录制列表是换当前 Replay 源的位置：勾选 Active 只装载并停在起点（`open_log play:false`），点 ▶ 或 Play for/Go 才开始。
+- **打开录制的统一语义**：**R → Open recording…**、空工作区的 **Open recording…**、**Run mode → Choose recording…** 与直接把 ASC/BLF/PCAP/PCAPNG 拖进窗口，都会上传/选定文件、切到 Replay 并立即开始播放（底层 `open_log play:true`）。核心的 `recentLogs` 会出现在 **R** 菜单的 **Recent recordings** 和空工作区的 **Recent recordings** 里，点一下同样直接打开并播放；**Setup → Replay setup** 的录制列表也汇总这些最近日志，是换当前 Replay 源的位置：勾选 Active 只装载并停在起点（`open_log play:false`），点 ▶ 或 Play for/Go 才开始。
 - 回放按时间戳顺序调度，**不提供进度条随机跳转**（CANoe 的录制模式同样如此）：进度条只跟随不回跳，要向后赶用 **Fast**（一次读完剩余日志；有 **Play for / To** 目标时停在目标）。倍速用 **Speed** 下拉直选（0.5x / 1x / 2x / 4x / Fast）；暂停/恢复的边沿不产生重复帧。
 - **时间按容器原样显示**：ASC 从 `0.000000` 起算，录制起点晚于测量起点时，前面那段静默也照走；不归一化、不裁剪。分析结果里的时长也是日志末尾的绝对时间。Fast 是独立模式，仍受 **Play for / To** 的目标约束，分批读取后继续，不会只交一批就停。
 - **数据优先**：读取和统计跟不上时，回放会按已交付的数据降速，而不是把时间推到未处理的数据前面；因此高倍速下的实际速度可能低于选项，但不会跳帧或伪造时间。宿主按下一事件或停止目标的截止时间休眠，空闲或暂停时阻塞等待命令，不做固定节拍轮询。大文件的 Fast 也按批推进：Trace 环满后按批回收，回收的帧只留在内存归档（上限 100 万帧），不会因为回放去写临时文件。Fast 期间宿主读满一批就让出、不等发布节拍，Trace 窗口约 4 Hz 刷新，停止或暂停后立即补到最新。

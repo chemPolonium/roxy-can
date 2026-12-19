@@ -3373,6 +3373,11 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   height: 100%;
 }
 
+.values-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 /* Pages manager: slot tree on the left, selected page on the right. */
 .pages-modal {
   display: flex;
