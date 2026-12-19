@@ -361,22 +361,6 @@ fn edit_value_row(
     Ok(())
 }
 
-/// Six-significant-digit state identity, the same quantization the State
-/// Tracker uses: tiny numeric jitter does not split a band.
-fn quantize_state(v: f64) -> f64 {
-    const POW10: [f64; 10] = [
-        1.0, 10.0, 100.0, 1_000.0, 10_000.0, 100_000.0, 1_000_000.0, 10_000_000.0, 100_000_000.0,
-        1_000_000_000.0,
-    ];
-    if v == 0.0 || !v.is_finite() {
-        return v;
-    }
-    let mag = v.abs().log10().floor() as i32;
-    let digits = (5 - mag).clamp(0, 9) as usize;
-    let p = POW10[digits];
-    (v * p).round() / p
-}
-
 fn state_label(v: f64) -> String {
     format!("{v}")
 }
@@ -402,14 +386,14 @@ fn state_bands_from(
         let q = match last_quantized {
             Some((raw, q)) if raw == v => q,
             _ => {
-                let q = quantize_state(v);
+                let q = crate::state_seg::quantize(v);
                 last_quantized = Some((v, q));
                 q
             }
         };
         values[idx] = Some(q);
     }
-    let mut last = held.map(quantize_state);
+    let mut last = held.map(crate::state_seg::quantize);
     for slot in &mut values {
         if let Some(v) = *slot {
             last = Some(v);

@@ -1886,10 +1886,10 @@ fn app_loop(
                 }
             }
             // Only build Trace DTOs while some mounted tab actually shows the
-            // Trace panel; a hidden Trace must not pay for 5k-row fast deltas
-            // or the 50k-row final reseed.
-            let want_trace = visibility.current() & PANEL_TRACE != 0;
-            if want_trace {
+            // Trace panel; a hidden Trace must not pay for fast deltas or the
+            // 50k-row final reseed.
+            let trace_visible = visibility.current() & PANEL_TRACE != 0;
+            if trace_visible {
                 let fast_now =
                     app.replay_fast && app.snap.measuring && !app.snap.trace_paused;
                 if fast_now {
@@ -1899,18 +1899,14 @@ fn app_loop(
                         store.sync_fast(&app, FAST_TRACE_ROWS);
                         last_trace_sync = now;
                     }
-                } else {
-                    if fast_trace
-                        && let Ok(mut store) = trace.lock()
-                    {
+                } else if let Ok(mut store) = trace.lock() {
+                    if fast_trace {
                         // Fast skipped intermediate rows on purpose; rebuild
                         // the table from the ring now that the drain is over.
                         store.reset();
                     }
-                    if let Ok(mut store) = trace.lock() {
-                        store.sync(&app);
-                        last_trace_sync = now;
-                    }
+                    store.sync(&app);
+                    last_trace_sync = now;
                 }
                 fast_trace = fast_now;
             }

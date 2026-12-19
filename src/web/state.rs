@@ -15,7 +15,7 @@ const PANEL_SPEC: u64 = 1 << 5;
 const PANEL_SOMEIP: u64 = 1 << 6;
 const PANEL_WRITE: u64 = 1 << 7;
 /// The Trace panel consumes the frame ring stream; when no mounted tab wants
-/// it the host must not ship 50k-frame seeds or 5k-frame fast deltas.
+/// it the host must not ship 50k-frame seeds or fast delta rows.
 const PANEL_TRACE: u64 = 1 << 8;
 const PANEL_ALL: u64 = PANEL_MESSAGES
     | PANEL_VALUES
@@ -46,12 +46,24 @@ fn parse_panel_mask(text: &str) -> u64 {
     mask
 }
 
+/// One browser poller's last reported panel mask and poll time.
+#[derive(Clone, Copy)]
+struct ClientVisibility {
+    mask: u64,
+    seen: Instant,
+}
+
+/// Stateless callers (`curl`, tests) have no client id; they share one
+/// synthetic entry with the same short lifetime as a hidden tab.
+const API_CLIENT: &str = "\u{0}api";
+const PANEL_TTL: Duration = Duration::from_secs(5);
+
 /// Union of the visible panel sets recently reported by live browser tabs.
 /// A hidden tab stops polling, so its entries expire and its hidden panels
 /// stop being built until the tab becomes visible again.
 struct PanelVisibility {
     mask: std::sync::atomic::AtomicU64,
-    clients: Mutex<std::collections::HashMap<String, (u64, Instant)>>,
+    clients: Mutex<std::collections::HashMap<String, ClientVisibility>>,
 }
 
 impl Default for PanelVisibility {
@@ -67,20 +79,18 @@ impl PanelVisibility {
     /// Records one poll's panel mask and returns whether the effective union
     /// changed (so the core loop should publish a fresh state).
     fn request(&self, client: Option<&str>, mask: u64) -> bool {
-        const TTL: Duration = Duration::from_secs(5);
         let mut clients = self.clients.lock().unwrap_or_else(|p| p.into_inner());
         let now = Instant::now();
-        clients.retain(|_, (_, seen)| now.duration_since(*seen) < TTL);
-        let key = client.unwrap_or("\u{0}api");
+        clients.retain(|_, entry| now.duration_since(entry.seen) < PANEL_TTL);
+        let key = client.unwrap_or(API_CLIENT);
         if let Some(entry) = clients.get_mut(key) {
-            entry.0 = mask;
-            entry.1 = now;
+            *entry = ClientVisibility { mask, seen: now };
         } else {
-            clients.insert(key.to_string(), (mask, now));
+            clients.insert(key.to_string(), ClientVisibility { mask, seen: now });
         }
         let effective = clients
             .values()
-            .fold(0u64, |acc, (client_mask, _)| acc | *client_mask);
+            .fold(0u64, |acc, client| acc | client.mask);
         let previous = self
             .mask
             .swap(effective, std::sync::atomic::Ordering::AcqRel);
@@ -1175,7 +1185,6 @@ fn eth_message_key(key: &crate::aggregate::EthFlowKey) -> String {
 /// Test and performance hook: the byte size of the state JSON one browser
 /// poll receives for this app (empty live-series queue).
 #[cfg(test)]
-#[cfg(test)]
 pub(crate) fn state_json_size(app: &App) -> usize {
     let series = VecDeque::new();
     serde_json::to_vec(&build_state(app, &series, 0.0))
@@ -1292,6 +1301,20 @@ struct StaticFragments {
     config: Arc<String>,
     workspace: Arc<String>,
     reference: Arc<String>,
+}
+
+/// Which cached static fragments a poll still needs appended to its response.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct MissingFragments {
+    config: bool,
+    workspace: bool,
+    reference: bool,
+}
+
+impl MissingFragments {
+    fn any(self) -> bool {
+        self.config || self.workspace || self.reference
+    }
 }
 
 #[derive(Default)]
@@ -2296,25 +2319,24 @@ fn build_state_inner(
             .iter()
             .enumerate()
             .map(|(index, window)| {
-            let rows = window
-                .rows
-                .iter()
-                .map(|row| {
-                    let RowAddress {
-                        kind,
-                        ch,
-                        id,
-                        ext,
-                        frame,
-                    } = row_address(app, &row.key);
-                    let name = row.key.name().to_string();
-                    let key_text = series_key(&row.key);
-                    let sub = match &sub_index {
-                        Some(index) => index.get(&key_text).copied(),
-                        None => signal_sub(app, &row.key),
-                    };
-                    let (value, has_value, value_text, unit, raw, min, max, frac) =
-                        match sub {
+                let rows = window
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let RowAddress {
+                            kind,
+                            ch,
+                            id,
+                            ext,
+                            frame,
+                        } = row_address(app, &row.key);
+                        let name = row.key.name().to_string();
+                        let key_text = series_key(&row.key);
+                        let sub = match &sub_index {
+                            Some(index) => index.get(&key_text).copied(),
+                            None => signal_sub(app, &row.key),
+                        };
+                        let (value, has_value, value_text, unit, raw, min, max, frac) = match sub {
                             // An empty subscription has min = inf / max = -inf;
                             // a fresh row shows dashes until its first frame.
                             Some(sub) if sub.min <= sub.max => {
@@ -2322,10 +2344,9 @@ fn build_state_inner(
                                     Some((lo, hi)) if hi > lo => {
                                         ((sub.latest - lo) / (hi - lo)).clamp(0.0, 1.0)
                                     }
-                                    _ if sub.max > sub.min => {
-                                        ((sub.latest - sub.min) / (sub.max - sub.min))
-                                            .clamp(0.0, 1.0)
-                                    }
+                                    _ if sub.max > sub.min => ((sub.latest - sub.min)
+                                        / (sub.max - sub.min))
+                                        .clamp(0.0, 1.0),
                                     _ => 0.0,
                                 };
                                 (
@@ -2364,52 +2385,52 @@ fn build_state_inner(
                                 0.0,
                             ),
                         };
-                    let bands = row
-                        .band_set_id
-                        .as_ref()
-                        .and_then(|id| app.band_sets.iter().find(|set| &set.id == id))
-                        .map(|set| set.bands.clone())
-                        .unwrap_or_else(|| row.bands.clone());
-                    WebValueRow {
-                        kind: kind.to_string(),
-                        ch,
-                        id,
-                        ext,
-                        frame,
-                        name,
-                        key: key_text,
-                        label: if row.label.is_empty() {
-                            row.key.name().to_string()
-                        } else {
-                            row.label.clone()
-                        },
-                        bus: signal_bus(app, &row.key),
-                        path: signal_path(app, &row.key).unwrap_or_default(),
-                        value,
-                        has_value,
-                        value_text,
-                        unit,
-                        digits: row.digits,
-                        raw,
-                        min,
-                        max,
-                        frac,
-                        bands,
-                        band_set_id: row.band_set_id.clone(),
-                        bar: match row.bar {
-                            crate::observe::ValueBar::Range => "range".to_string(),
-                            crate::observe::ValueBar::Bands => "bands".to_string(),
-                            crate::observe::ValueBar::None => "none".to_string(),
-                        },
-                    }
-                })
-                .collect();
-            WebValuesWindow {
-                id: if window.id == 0 {
-                    index as u32 + 1
-                } else {
-                    window.id
-                },
+                        let bands = row
+                            .band_set_id
+                            .as_ref()
+                            .and_then(|id| app.band_sets.iter().find(|set| &set.id == id))
+                            .map(|set| set.bands.clone())
+                            .unwrap_or_else(|| row.bands.clone());
+                        WebValueRow {
+                            kind: kind.to_string(),
+                            ch,
+                            id,
+                            ext,
+                            frame,
+                            name,
+                            key: key_text,
+                            label: if row.label.is_empty() {
+                                row.key.name().to_string()
+                            } else {
+                                row.label.clone()
+                            },
+                            bus: signal_bus(app, &row.key),
+                            path: signal_path(app, &row.key).unwrap_or_default(),
+                            value,
+                            has_value,
+                            value_text,
+                            unit,
+                            digits: row.digits,
+                            raw,
+                            min,
+                            max,
+                            frac,
+                            bands,
+                            band_set_id: row.band_set_id.clone(),
+                            bar: match row.bar {
+                                crate::observe::ValueBar::Range => "range".to_string(),
+                                crate::observe::ValueBar::Bands => "bands".to_string(),
+                                crate::observe::ValueBar::None => "none".to_string(),
+                            },
+                        }
+                    })
+                    .collect();
+                WebValuesWindow {
+                    id: if window.id == 0 {
+                        index as u32 + 1
+                    } else {
+                        window.id
+                    },
                     name: window.name.clone(),
                     columns: window.columns.clamp(1, 2),
                     rows,
@@ -2538,31 +2559,84 @@ fn build_state_inner(
 
     let messages: Vec<WebMessage> = if show_messages {
         let mut messages: Vec<WebMessage> = snap
-        .aggs
-        .iter()
-        .map(|m| {
-            let addr = if m.extended {
-                format!("0x{:08X}", m.id)
-            } else {
-                format!("0x{:03X}", m.id)
+            .aggs
+            .iter()
+            .map(|m| {
+                let addr = if m.extended {
+                    format!("0x{:08X}", m.id)
+                } else {
+                    format!("0x{:03X}", m.id)
+                };
+                let key = format!("can:{}:{}:{}", m.channel, m.id, m.extended);
+                let channel_db = db(m.channel);
+                let model_frame = snap.model_frames.get(&(m.channel, m.id, m.extended));
+                let signal_count = if m.flags.contains(crate::can::frame::FrameFlags::ERROR)
+                    || m.flags.contains(crate::can::frame::FrameFlags::RTR)
+                {
+                    0
+                } else {
+                    model_frame
+                        .map(|frame| frame.signal_count)
+                        .unwrap_or_else(|| {
+                            channel_db
+                                .and_then(|d| d.messages.get(&(m.id, m.extended)))
+                                .map(|message| message.signals.len())
+                                .unwrap_or(0)
+                        })
+                };
+                let signals = if app.expanded_messages.contains(&key) {
+                    snap.expanded_signals
+                        .get(&key)
+                        .map(|rows| expanded_signal_dto(rows))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                WebMessage {
+                    key,
+                    kind: "can".to_string(),
+                    addr,
+                    bus: m.channel,
+                    bus_name: bus_name(m.channel),
+                    id: m.id,
+                    extended: m.extended,
+                    name: model_frame
+                        .map(|frame| frame.name.clone())
+                        .or_else(|| {
+                            channel_db
+                                .and_then(|d| d.message_name(m.id))
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_default(),
+                    count: m.count,
+                    cycle_ms: m.cycle_us / 1000.0,
+                    len: m.len,
+                    data: hex(m.payload()),
+                    signal_count,
+                    signals,
+                    e2e: snap.e2e.get(&(m.channel, m.id, m.extended)).map(e2e_dto),
+                }
+            })
+            .collect();
+        for m in &snap.fr_aggs {
+            let name = App::fr_frame_name(m).to_string();
+            let occupant = match &m.occupant {
+                crate::aggregate::FrOccupant::Frame(index) => format!("f{index}"),
+                crate::aggregate::FrOccupant::Logged(name) => format!("l:{name}"),
+                crate::aggregate::FrOccupant::Unknown => "u".to_string(),
             };
-            let key = format!("can:{}:{}:{}", m.channel, m.id, m.extended);
-            let channel_db = db(m.channel);
-            let model_frame = snap.model_frames.get(&(m.channel, m.id, m.extended));
-            let signal_count = if m.flags.contains(crate::can::frame::FrameFlags::ERROR)
-                || m.flags.contains(crate::can::frame::FrameFlags::RTR)
-            {
-                0
-            } else {
-                model_frame
-                    .map(|frame| frame.signal_count)
-                    .unwrap_or_else(|| {
-                        channel_db
-                            .and_then(|d| d.messages.get(&(m.id, m.extended)))
-                            .map(|message| message.signals.len())
-                            .unwrap_or(0)
-                    })
-            };
+            let key = format!("fr:{}:{}:{}", m.bus, m.slot, occupant);
+            let frame_ix = app.fr_described_frame(m);
+            let frame_db = app.fr_db(m.bus);
+            let signal_count = snap
+                .fr_model_frames
+                .get(&(m.bus, m.slot))
+                .map(|frame| frame.signal_count)
+                .unwrap_or_else(|| {
+                    frame_ix
+                        .and_then(|ix| frame_db.map(|db| db.signal_names(ix).len()))
+                        .unwrap_or(0)
+                });
             let signals = if app.expanded_messages.contains(&key) {
                 snap.expanded_signals
                     .get(&key)
@@ -2571,130 +2645,76 @@ fn build_state_inner(
             } else {
                 Vec::new()
             };
-            WebMessage {
+            messages.push(WebMessage {
                 key,
-                kind: "can".to_string(),
-                addr,
-                bus: m.channel,
-                bus_name: bus_name(m.channel),
-                id: m.id,
-                extended: m.extended,
-                name: model_frame
-                    .map(|frame| frame.name.clone())
-                    .or_else(|| {
-                        channel_db
-                            .and_then(|d| d.message_name(m.id))
-                            .map(str::to_string)
-                    })
-                    .unwrap_or_default(),
+                kind: "fr".to_string(),
+                addr: format!("slot {}", m.slot),
+                bus: m.bus,
+                bus_name: app.fr_bus_name(m.bus),
+                id: m.slot as u32,
+                extended: false,
+                name: if name.is_empty() {
+                    format!("slot {}", m.slot)
+                } else {
+                    name
+                },
                 count: m.count,
                 cycle_ms: m.cycle_us / 1000.0,
-                len: m.len,
-                data: hex(m.payload()),
+                len: m.payload.len().min(u8::MAX as usize) as u8,
+                data: hex(&m.payload),
                 signal_count,
                 signals,
-                e2e: snap.e2e.get(&(m.channel, m.id, m.extended)).map(e2e_dto),
-            }
-        })
-        .collect();
-    for m in &snap.fr_aggs {
-        let name = App::fr_frame_name(m).to_string();
-        let occupant = match &m.occupant {
-            crate::aggregate::FrOccupant::Frame(index) => format!("f{index}"),
-            crate::aggregate::FrOccupant::Logged(name) => format!("l:{name}"),
-            crate::aggregate::FrOccupant::Unknown => "u".to_string(),
-        };
-        let key = format!("fr:{}:{}:{}", m.bus, m.slot, occupant);
-        let frame_ix = app.fr_described_frame(m);
-        let frame_db = app.fr_db(m.bus);
-        let signal_count = snap
-            .fr_model_frames
-            .get(&(m.bus, m.slot))
-            .map(|frame| frame.signal_count)
-            .unwrap_or_else(|| {
-                frame_ix
-                    .and_then(|ix| frame_db.map(|db| db.signal_names(ix).len()))
-                    .unwrap_or(0)
+                e2e: snap.fr_e2e.get(&(m.bus, m.slot)).map(e2e_dto),
             });
-        let signals = if app.expanded_messages.contains(&key) {
-            snap.expanded_signals
-                .get(&key)
-                .map(|rows| expanded_signal_dto(rows))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        messages.push(WebMessage {
-            key,
-            kind: "fr".to_string(),
-            addr: format!("slot {}", m.slot),
-            bus: m.bus,
-            bus_name: app.fr_bus_name(m.bus),
-            id: m.slot as u32,
-            extended: false,
-            name: if name.is_empty() {
-                format!("slot {}", m.slot)
+        }
+        for a in &snap.eth_aggs {
+            let vlan = a
+                .key
+                .vlan
+                .map(|vlan| format!("VLAN {vlan}  "))
+                .unwrap_or_default();
+            let key = eth_message_key(&a.key);
+            let flow = a.key.flow();
+            let matched = app.eth_buses.get(&a.key.bus).and_then(|config| {
+                match config.match_flow(&flow, app.eth_length_includes_header) {
+                    crate::eth::db::EthMatch::Unique(index) => config.frames.get(index),
+                    _ => None,
+                }
+            });
+            let signal_count = matched
+                .map(|frame| {
+                    snap.eth_model_frames
+                        .get(&frame.name)
+                        .map(|model| model.signal_count)
+                        .unwrap_or_else(|| frame.pdus.iter().map(|pdu| pdu.signals.len()).sum())
+                })
+                .unwrap_or(0);
+            let signals = if app.expanded_messages.contains(&key) {
+                snap.expanded_signals
+                    .get(&key)
+                    .map(|rows| expanded_signal_dto(rows))
+                    .unwrap_or_default()
             } else {
-                name
-            },
-            count: m.count,
-            cycle_ms: m.cycle_us / 1000.0,
-            len: m.payload.len().min(u8::MAX as usize) as u8,
-            data: hex(&m.payload),
-            signal_count,
-            signals,
-            e2e: snap.fr_e2e.get(&(m.bus, m.slot)).map(e2e_dto),
-        });
-    }
-    for a in &snap.eth_aggs {
-        let vlan = a
-            .key
-            .vlan
-            .map(|vlan| format!("VLAN {vlan}  "))
-            .unwrap_or_default();
-        let key = eth_message_key(&a.key);
-        let flow = a.key.flow();
-        let matched = app.eth_buses.get(&a.key.bus).and_then(|config| {
-            match config.match_flow(&flow, app.eth_length_includes_header) {
-                crate::eth::db::EthMatch::Unique(index) => config.frames.get(index),
-                _ => None,
-            }
-        });
-        let signal_count = matched
-            .map(|frame| {
-                snap.eth_model_frames
-                    .get(&frame.name)
-                    .map(|model| model.signal_count)
-                    .unwrap_or_else(|| frame.pdus.iter().map(|pdu| pdu.signals.len()).sum())
-            })
-            .unwrap_or(0);
-        let signals = if app.expanded_messages.contains(&key) {
-            snap.expanded_signals
-                .get(&key)
-                .map(|rows| expanded_signal_dto(rows))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        messages.push(WebMessage {
-            key,
-            kind: "eth".to_string(),
-            addr: format!("0x{:04X}", a.key.ethertype),
-            bus: a.key.bus,
-            bus_name: app.eth_bus_label(a.key.bus),
-            id: a.key.ethertype as u32,
-            extended: false,
-            name: format!("{vlan}{}", app.eth_flow_name(&a.key)),
-            count: a.count,
-            cycle_ms: a.cycle_us / 1000.0,
-            len: a.key.len.min(u8::MAX as usize) as u8,
-            data: String::new(),
-            signal_count,
-            signals,
-            e2e: matched
-                .and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_dto)),
-        });
-    }
+                Vec::new()
+            };
+            messages.push(WebMessage {
+                key,
+                kind: "eth".to_string(),
+                addr: format!("0x{:04X}", a.key.ethertype),
+                bus: a.key.bus,
+                bus_name: app.eth_bus_label(a.key.bus),
+                id: a.key.ethertype as u32,
+                extended: false,
+                name: format!("{vlan}{}", app.eth_flow_name(&a.key)),
+                count: a.count,
+                cycle_ms: a.cycle_us / 1000.0,
+                len: a.key.len.min(u8::MAX as usize) as u8,
+                data: String::new(),
+                signal_count,
+                signals,
+                e2e: matched.and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_dto)),
+            });
+        }
         messages.sort_by_key(|m| {
             let order = match m.kind.as_str() {
                 "can" => 0,
@@ -2835,58 +2855,62 @@ fn build_state_inner(
         someip: Section::gate(
             if show_someip {
                 snap.someip
-            .iter()
-            .map(|event| {
-                let mut event = event.clone();
-                if event.sd.is_none() && event.decoded.is_empty() {
-                    match app.someip_services.service(event.service) {
-                        None => {
-                            event.decode_error =
-                                Some(format!("no ARXML service 0x{:04X}", event.service));
-                        }
-                        Some(service) => {
-                            let fields = service
-                                .events
-                                .iter()
-                                .find(|entry| entry.id == event.method)
-                                .map(|entry| entry.fields.as_slice())
-                                .or_else(|| {
-                                    service
-                                        .methods
+                    .iter()
+                    .map(|event| {
+                        let mut event = event.clone();
+                        if event.sd.is_none() && event.decoded.is_empty() {
+                            match app.someip_services.service(event.service) {
+                                None => {
+                                    event.decode_error =
+                                        Some(format!("no ARXML service 0x{:04X}", event.service));
+                                }
+                                Some(service) => {
+                                    let fields = service
+                                        .events
                                         .iter()
                                         .find(|entry| entry.id == event.method)
-                                        .map(|entry| {
-                                            if event.message_type == 0x80 {
-                                                entry.output.as_slice()
-                                            } else {
-                                                entry.input.as_slice()
+                                        .map(|entry| entry.fields.as_slice())
+                                        .or_else(|| {
+                                            service
+                                                .methods
+                                                .iter()
+                                                .find(|entry| entry.id == event.method)
+                                                .map(|entry| {
+                                                    if event.message_type == 0x80 {
+                                                        entry.output.as_slice()
+                                                    } else {
+                                                        entry.input.as_slice()
+                                                    }
+                                                })
+                                        });
+                                    match fields {
+                                        None => {
+                                            event.decode_error = Some(format!(
+                                                "no ARXML method/event 0x{:04X}",
+                                                event.method
+                                            ));
+                                        }
+                                        Some(fields) => {
+                                            match crate::eth::arxml_service::decode_values(
+                                                fields,
+                                                &event.payload,
+                                            ) {
+                                                Some(values) => event.decoded = values,
+                                                None => {
+                                                    event.decode_error = Some(
+                                                        "payload shorter than ARXML layout"
+                                                            .to_string(),
+                                                    );
+                                                }
                                             }
-                                        })
-                                });
-                            match fields {
-                                None => {
-                                    event.decode_error = Some(format!(
-                                        "no ARXML method/event 0x{:04X}",
-                                        event.method
-                                    ));
-                                }
-                                Some(fields) => match crate::eth::arxml_service::decode_values(
-                                    fields,
-                                    &event.payload,
-                                ) {
-                                    Some(values) => event.decoded = values,
-                                    None => {
-                                        event.decode_error =
-                                            Some("payload shorter than ARXML layout".to_string());
+                                        }
                                     }
-                                },
+                                }
                             }
                         }
-                    }
-                }
-                event
-            })
-            .collect()
+                        event
+                    })
+                    .collect()
             } else {
                 Vec::new()
             },

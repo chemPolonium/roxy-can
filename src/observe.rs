@@ -383,10 +383,10 @@ impl SampleCache {
         let span = u128::from(to_us - from_us);
         let mut out = Vec::with_capacity(cols);
         // Edges ascend, so the chunk cursor only moves forward instead of
-        // restarting the chunk binary search once per column.
+        // restarting the chunk binary search once per column. Very narrow
+        // spans can repeat the same edge across adjacent columns.
         let mut full = 0usize;
-        let mut first = true;
-        let mut last: Option<(u64, Option<f64>)> = None;
+        let mut previous_edge: Option<(u64, Option<f64>)> = None;
         for i in 0..cols {
             let edge = if i + 1 == cols {
                 to_us
@@ -394,19 +394,18 @@ impl SampleCache {
                 let offset = (u128::from(i as u64 + 1) * span).div_ceil(cols as u128);
                 from_us.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX) - 1)
             };
-            if let Some((previous_edge, value)) = last
-                && previous_edge == edge
+            if let Some((seen_edge, value)) = previous_edge
+                && seen_edge == edge
             {
                 if let Some(value) = value {
                     out.push((edge, value));
                 }
                 continue;
             }
-            if first {
+            if i == 0 {
                 full = self
                     .chunks
                     .partition_point(|c| c.last().is_some_and(|p| p.0 <= edge));
-                first = false;
             } else {
                 while full < self.chunks.len()
                     && self.chunks[full].last().is_some_and(|p| p.0 <= edge)
@@ -435,7 +434,7 @@ impl SampleCache {
             if let Some(value) = value {
                 out.push((edge, value));
             }
-            last = Some((edge, value));
+            previous_edge = Some((edge, value));
         }
         out
     }

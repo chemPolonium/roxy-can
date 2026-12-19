@@ -160,6 +160,8 @@ fn state_bands_custom(
     let mut open: Option<(usize, usize)> = None;
     let mut last_band: Option<(f64, usize)> = None;
     for (i, slot) in values.iter().enumerate() {
+        // Empty columns carry the previous value forward, so consecutive
+        // columns usually ask for the same band lookup.
         let band = slot.map(|v| match last_band {
             Some((raw, band)) if raw == v => band,
             _ => {
@@ -767,13 +769,12 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
         .lock()
         .map(|state| Arc::clone(&*state))
         .unwrap_or_default();
-    let need_config = query.config_rev != Some(snapshot.config_rev);
-    let need_workspace = query.workspace_rev != Some(snapshot.workspace_rev);
-    let need_reference = query.reference_rev != Some(snapshot.reference_rev);
-    let include_state = query.state_rev != Some(snapshot.rev)
-        || need_config
-        || need_workspace
-        || need_reference;
+    let missing = MissingFragments {
+        config: query.config_rev != Some(snapshot.config_rev),
+        workspace: query.workspace_rev != Some(snapshot.workspace_rev),
+        reference: query.reference_rev != Some(snapshot.reference_rev),
+    };
+    let include_state = query.state_rev != Some(snapshot.rev) || missing.any();
     let (epoch, seq, seed, delta) = if client_wants_trace {
         let store = api.trace.lock().unwrap_or_else(|p| p.into_inner());
         let epoch = store.epoch;
@@ -836,7 +837,7 @@ async fn state(State(api): State<ApiState>, Query(query): Query<TraceQuery>) -> 
     let body = merge_state_parts(
         include_state.then_some(state_json.as_str()),
         &snapshot.fragments,
-        (need_config, need_workspace, need_reference),
+        missing,
         &tail,
     );
     let mut response = axum::body::Body::from(body).into_response();
@@ -871,7 +872,7 @@ fn object_inner(bytes: &[u8]) -> &[u8] {
 fn merge_state_parts(
     state_json: Option<&str>,
     fragments: &StaticFragments,
-    (need_config, need_workspace, need_reference): (bool, bool, bool),
+    missing: MissingFragments,
     tail: &[u8],
 ) -> Vec<u8> {
     let mut body = Vec::with_capacity(
@@ -884,13 +885,13 @@ fn merge_state_parts(
         if let Ok(text) = std::str::from_utf8(inner) {
             append_json_inner(&mut body, &mut first, text);
         }
-        if need_config {
+        if missing.config {
             append_json_inner(&mut body, &mut first, &fragments.config);
         }
-        if need_workspace {
+        if missing.workspace {
             append_json_inner(&mut body, &mut first, &fragments.workspace);
         }
-        if need_reference {
+        if missing.reference {
             append_json_inner(&mut body, &mut first, &fragments.reference);
         }
     }

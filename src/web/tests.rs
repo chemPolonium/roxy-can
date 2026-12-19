@@ -2530,7 +2530,10 @@ mod tests {
         let body = merge_state_parts(
             Some(&json),
             &fragments,
-            (true, false, false),
+            MissingFragments {
+                config: true,
+                ..Default::default()
+            },
             &tail,
         );
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
@@ -2540,12 +2543,12 @@ mod tests {
         let body2 = merge_state_parts(
             Some(&json),
             &fragments,
-            (false, false, false),
+            MissingFragments::default(),
             &tail,
         );
         let value2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
         assert!(value2.get("buses").is_none());
-        let tail_only = merge_state_parts(None, &fragments, (false, false, false), &tail);
+        let tail_only = merge_state_parts(None, &fragments, MissingFragments::default(), &tail);
         let value3: serde_json::Value = serde_json::from_slice(&tail_only).unwrap();
         assert!(value3.get("messages").is_none());
         assert_eq!(value3["traceEpoch"], 1);
@@ -2571,8 +2574,20 @@ mod tests {
         {
             let mut clients = visibility.clients.lock().unwrap();
             let stale = Instant::now() - Duration::from_secs(10);
-            clients.insert("b".to_string(), (PANEL_STATE, stale));
-            clients.insert("old".to_string(), (PANEL_SPEC, stale));
+            clients.insert(
+                "b".to_string(),
+                ClientVisibility {
+                    mask: PANEL_STATE,
+                    seen: stale,
+                },
+            );
+            clients.insert(
+                "old".to_string(),
+                ClientVisibility {
+                    mask: PANEL_SPEC,
+                    seen: stale,
+                },
+            );
         }
         assert!(visibility.request(Some("a"), PANEL_MESSAGES));
         assert_eq!(visibility.current(), PANEL_MESSAGES);
@@ -2660,7 +2675,7 @@ mod tests {
         let merged = merge_state_parts(
             Some(&first),
             &StaticFragments::default(),
-            (false, false, false),
+            MissingFragments::default(),
             &tail,
         );
         let value: serde_json::Value = serde_json::from_slice(&merged).unwrap();

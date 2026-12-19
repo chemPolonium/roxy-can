@@ -169,6 +169,23 @@ function addBinPoint(
   bins.push({ t0, min: value, max: value, last: value });
 }
 
+export /// First bucket whose end is past `time`. Buckets are sorted by their start.
+function firstBinEndingAfter(
+  bins: MinMaxBin[],
+  step: number,
+  time: number,
+): number {
+  let lo = 0;
+  let hi = bins.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bins[mid].t0 + step <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Exported alongside updateBins for the cache regression test.
 export function rebuildBins(points: [number, number][], step: number): BinCache {
   const bins: MinMaxBin[] = [];
   for (const [t, value] of points) addBinPoint(bins, step, t, value);
@@ -199,16 +216,8 @@ export function updateBins(
     return rebuildBins(points, step);
   }
 
-  // Bins are sorted by time. Drop the expired prefix in one splice: a
-  // repeated shift() over tens of thousands of bins made a live ring trim
-  // quadratic on the UI thread.
-  let drop = 0;
-  let hi = cache.bins.length;
-  while (drop < hi) {
-    const mid = (drop + hi) >> 1;
-    if (cache.bins[mid].t0 + step <= firstT) drop = mid + 1;
-    else hi = mid;
-  }
+  // Drop the expired prefix in one splice instead of shifting every bucket.
+  const drop = firstBinEndingAfter(cache.bins, step, firstT);
   if (drop > 0) cache.bins.splice(0, drop);
   // The head bin may still contain samples that were trimmed from the ring.
   if (cache.bins.length && cache.bins[0].t0 < firstT) {
@@ -248,15 +257,9 @@ function visibleBinRange(
   start: number,
   end: number,
 ): [number, number] {
-  let lo = 0;
+  const from = firstBinEndingAfter(bins, step, start);
+  let lo = from;
   let hi = bins.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (bins[mid].t0 + step <= start) lo = mid + 1;
-    else hi = mid;
-  }
-  const from = lo;
-  hi = bins.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (bins[mid].t0 > end) hi = mid;

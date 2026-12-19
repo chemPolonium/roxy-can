@@ -162,7 +162,7 @@ export function StatsTable({
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [rows.length]);
+  }, [rows.length === 0]);
   useLayoutEffect(() => {
     const element = wrapRef.current;
     if (!element) return;

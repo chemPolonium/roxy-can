@@ -180,6 +180,18 @@ import {
 import { createPanelRenderers } from "./app/panels";
 import { HostStatus, ReplayBar, StatsBar } from "./app/StatsBar";
 
+/// Filtered Trace rows plus the inputs that produced them; a render reuses
+/// `result` only when every input is unchanged.
+interface VisibleRowsCacheEntry {
+  rows: Frame[];
+  query: string;
+  bus: string;
+  viewFilter: FilterNode | null;
+  measurementFilter: MeasurementFilter | null;
+  enabled: boolean;
+  result: Frame[];
+}
+
 export function App() {
   const pickHost = useFileBrowser();
   const [state, setState] = useState<State | null>(null);
@@ -483,20 +495,7 @@ export function App() {
   const [traceAtTop, setTraceAtTop] = useState(true);
   const [traceNewCount, setTraceNewCount] = useState(0);
   const traceTopRef = useRef<(() => void) | null>(null);
-  const visibleRowsCache = useRef(
-    new Map<
-      number,
-      {
-        rows: Frame[];
-        query: string;
-        bus: string;
-        viewFilter: FilterNode | null;
-        measurementFilter: MeasurementFilter | null;
-        enabled: boolean;
-        result: Frame[];
-      }
-    >(),
-  );
+  const visibleRowsCache = useRef(new Map<number, VisibleRowsCacheEntry>());
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [reference, setReference] = useState<ReferenceRun | null>(null);
   const [extraReferences, setExtraReferences] = useState<
