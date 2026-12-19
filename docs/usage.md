@@ -3,7 +3,7 @@
 各面板能做什么、数字按什么口径算、出错时说什么。界面是固定的 Web 外壳：
 Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每个槽位用页眉菜单
 选面板；顶栏 Standard / 页名切换工作区与 Panel 页。文中“窗口”指对应的 core 观测模型与页面。
-总览与快速上手见 `README.md`，脚本语法见 `docs/script_language.md`。左上角 **R** 菜单的 **Sample project** 会生成一份带两条 DBC、一条会周期发帧并响应 Panel 按钮的 `.rxcan` 脚本、一组可复用 BandSet 和一个含数值/条形/指示灯/按钮的 Panel 页的工程，可用来直接查看各功能。左上角 **R** 菜单的 **Exit**（Ctrl+Q）会先确认，再停止本地 Web 服务并退出程序（终端 Ctrl+C 同效）；未保存的工程改动不会自动写入磁盘。
+总览与快速上手见 `README.md`，脚本语法见 `docs/script_language.md`。左上角 **R** 菜单的 **Sample project** 会生成一份带两条 DBC、一条会周期发帧并响应 Panel 按钮的 `.rxcan` 脚本、一组可复用 BandSet 和一个含数值/条形/指示灯/按钮的 Panel 页的工程，可用来直接查看各功能。左上角 **R** 菜单的 **Exit**（Ctrl+Q）会先确认，再停止本地 Web 服务并退出程序（终端 Ctrl+C 同效）；未保存的工程改动不会自动写入磁盘。打开/新建其他工程、打开拖入的 `.rxproj` 或退出时如有未保存改动，会统一询问 **Save / Discard / Cancel**（没有工程路径时 Save 先走另存为）。
 
 ## 布局与槽位
 
@@ -42,7 +42,7 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
 
 - **Run mode**（顶栏，Start ▶ 左侧）：**Simulation** 运行生成器并分析总线/硬件流量；**Replay** 播放 **Setup → Replay setup** 选中的录制。它决定“这一趟数据从哪来”。
 - **测量状态**（状态栏左侧）：**STOPPED / MEASURING / PAUSED**。顶栏的 ▶ / ■ / ⏸ 只改变测量状态，不改变 Run mode。
-- 状态栏第二段写 `Simulation · <project/log>` 或 `Replay · <log>`，把运行模式和当前数据来源放在一起，避免把两者混成一个“模式”。
+- 状态栏第二段写 `Simulation · <project/log>` 或 `Replay · <log>`，把运行模式和当前数据来源放在一起，避免把两者混成一个“模式”。未测量时 Start 被禁用的话，原因（缺录制、缺总线、核心忙等）会作为一段黄色文字常驻状态栏，不只藏在悬停提示里。
 - 顶栏下的统计条一格一项：Frames / Frame rate / Trace ring / Sim time / **Record** / Bus。Run mode 只在顶栏显示，不在这里重复；**Record** 汇总所有 Recorder 模块的状态（`Off / Armed / REC`）。
 - 状态栏末尾只留服务地址；轮询频率与 UI 帧率收在它的悬停说明里，不再占一行常驻。
 
@@ -105,7 +105,7 @@ roxy-can -h                               完整帮助
 ## 总线与数据库（Buses 窗口）
 
 - `EV_` 环境变量的 min/max 若写成浮点或 `3.4E+038`，导入时会归一化为整数后再解析，不影响报文/信号。
-- 一条总线可加载**多个 DBC**：`Open...` 换主库（也接受只含一个 CAN cluster 的 ARXML），拖放或 `+` 附加扩展库；Buses 顶部可按名称/类型/来源过滤总线，也可把 DBC 或 ARXML/FIBEX 拖到弹窗里。解码按库序进行，重名报文先到先得。
+- 一条总线可加载**多个 DBC**：`Open...` 换主库（也接受只含一个 CAN cluster 的 ARXML），拖放或 `+` 附加扩展库；Buses 顶部可按名称/类型/来源过滤总线，也可把 DBC 或 ARXML/FIBEX 拖到弹窗里。把 DBC/ARXML/FIBEX 直接拖进工作区会打开 Buses 并在顶部保留绑定条：自动指向当前可用总线，可按需改选总线后点 **Bind**（DBC 只绑 CAN，FIBEX 绑 FlexRay/Ethernet，ARXML 扫描后按所选总线类型选 cluster），不用再拖第二次。解码按库序进行，重名报文先到先得。
 - **一次导入全部 ARXML cluster**：Buses 顶部的 `Import ARXML...` 扫描文件里的 `CAN-CLUSTER` / `FLEXRAY-CLUSTER` / `ETHERNET-CLUSTER`，每个 cluster 建自己的总线。CAN cluster 读成 CAN 路（标识符/帧类、帧长、帧→PDU、I-Signal、compu/单位、PDU 周期、ECU 端口的发送方），FlexRay/Ethernet 落在各自编号空间的下一个空索引；同一文件与 cluster 再次导入会刷新那一路的数据库，不会重复建路。多个 CAN cluster 可以共享同一份帧/PDU/信号定义，地址以各 cluster 自己的 triggering 为准；triggering 放在 cluster 外时按 `/Cluster/<名>/...` 引用归属。CAN 行的 `Open...` 可换成 DBC 或只含一个 CAN cluster 的 ARXML（会离开当前 ARXML 源）。Container/Multiplexed/Secured PDU 不在此读取范围。
 - **比特率是选的不是输的**：仲裁段下拉给 `10/50/100/125/250/500/800/1000` kbit/s，FD 数据段给 `0（无 FD 段）/1000/2000/4000/5000/8000`。选错比特率不会报错，只会把整条总线的帧全部解错。工程里已存的值一定在列表里。
 - **DBC 自动重载**：每 2 秒比对校验和，外部修改自动生效（测量停止时同样比对）；库里新增的发送报文会出现为生成器条目，但**不自动发送**。
@@ -264,8 +264,8 @@ roxy-can -h                               完整帮助
 
 ## Write 窗口
 
-- **Write 页**：整系统一条滚动输出——节点 `print`（带归属）、装配检查 `[check]`/`[info]`、告警、节点停止的错误（红）、命令消息（蓝）。
-- 每行带墙钟时间戳；停在底部时自动跟随新行，向上滚动阅读时不被拽回。顶部按类别过滤。**导出**写当前过滤视图（与屏幕同形）；全被滤掉时拒绝导出而不写空文件。**清空**只清这个窗口，不动测量与录制。
+- **Write 页**：整系统一条滚动输出——节点 `print`（带归属）、装配检查 `[check]`/`[info]`、告警、节点停止的错误（红）、命令消息（蓝）。浏览器端保留最近 500 行并虚拟滚动，只有视口附近的行走 DOM。
+- 每行带墙钟时间戳；停在底部时自动跟随新行，向上滚动阅读时不被拽回。顶部按类别过滤。**导出**写当前过滤视图（与屏幕同形）；全被滤掉时拒绝导出而不写空文件。
 - **状态栏只留最后一条，这里才是记录**：步进中出现的新消息（回放到达末尾、触发命中、post-roll 结束）与前端的失败（工程读不到、导出失败、描述装载失败）都同步写入 Write。
 - **命令失败也留痕**：导出没给路径、保存缺工程路径、脚本写盘失败、未知命令类别、面板写值被拒……凡是会在状态栏报一条的执行失败，同样以红色整句写入 Write——状态栏被下一条消息刷掉后，这里仍能查到"刚才为什么失败"。
 - 打开缺文件的项目时，状态栏只说"loaded · N 项未能载入（Write 窗口有明细）"，逐条原因（红色）在 Write 里——能恢复的部分照常恢复。
@@ -286,7 +286,7 @@ roxy-can -h                               完整帮助
 - **数据优先**：读取和统计跟不上时，回放会按已交付的数据降速，而不是把时间推到未处理的数据前面；因此高倍速下的实际速度可能低于选项，但不会跳帧或伪造时间。宿主按下一事件或停止目标的截止时间休眠，空闲或暂停时阻塞等待命令，不做固定节拍轮询。大文件的 Fast 也按批推进：Trace 环满后按批回收，回收的帧只留在内存归档（上限 100 万帧），不会因为回放去写临时文件。Fast 期间宿主读满一批就让出、不等发布节拍，Trace 窗口约 4 Hz 刷新，停止或暂停后立即补到最新。
 - **SOME/IP**：回放 PCAP/PCAPNG 或 BLF 时，IPv4/IPv6 的 SOME/IP 消息会解码到 **SOME/IP** 页，分 **Events / Services / Availability / Database**：Database 是不需要流量的 ARXML 视图，可按 service/instance/eventgroup/endpoint 过滤，instance 显示 endpoint，并在下方列出远端订阅者；Events 默认只列时间、service、method、type 和字段摘要，点一行展开 L4/方向、client/session、return、endpoint、SD 与完整 payload，不靠横向滚动；Services 按 service 汇总消息数、method 列表、类型、SD offer 给出的 endpoint、平均周期、抖动和时间跨度；Availability 按 service/instance 给出 Offered / Stopped / Expired、TTL、endpoint 与订阅数（按抓包最后一帧判断 TTL 过期）。UDP 要求长度字段与 datagram 严格一致；TCP 按方向做顺序重组；IPv4/IPv6 分片按 offset/more 重组；IPv6 的 Hop-by-Hop / Routing / Destination / Fragment / AH 扩展头会逐跳跳过。Service Discovery 解析 entry 类型、service/instance、版本、TTL、IPv4/IPv6 endpoint、eventgroup 与 configuration option（按 SD 头里的 entry/option 长度读取，不猜布局）。SOME/IP-TP 按 offset / more-segments 重组为一条消息；ARXML 固定/动态数组（发送可写 `name.$count`）、record、FIELD notifier、service instance/eventgroup、application→implementation 映射、TEXTTABLE 枚举、string/union 已能展开，string/union/struct/array 的长度字段与 alignment 由 SOMEIP-TRANSFORMATION-PROPS 驱动。ARXML 解出的 SOME/IP 字段会以 `SOMEIP 0x1234/0x8001` 这样的合成 Ethernet 帧出现在 Signals 选择器里，record/array 展开为 `Details.Speed`、`Wheel[0]` 等叶子，枚举保留数值供曲线使用，单位与量程从 `UNIT-REF`/`DATA-CONSTR` 读取，可像普通信号一样 Plot/Read、进 Values/State。Events 详情可复制 payload；缺 ARXML、方法/事件未定义或 payload 短于布局时会就地显示原因。本地 Offer 收到 `type=0x00` method 请求时，按 ARXML output 字段自动回 `0x80` 响应（字段填 0）。Panel/Trigger 以 `type=0x00` 发请求、`session=0` 自动编号时，核心会把同 service/method/client/session 的 `0x80` 响应记到 Write；5 秒内没有响应会写超时告警。
 - **以太网抓包回放**：`.pcap`、`.pcapng` 与 BLF Ethernet 对象可直接作为回放源（经典 PCAP / PCAPNG / BLF 类型 71/120/121）。抓包的绝对时间戳会重基到第一帧，帧进入 Trace/Messages stats 并参与解码；PCAPNG 多接口按接口编号作为文件里的 ETH 路号，可由 Channel map 指到本工程的路。非 Ethernet 链路类型的包会被跳过，不阻止整个文件打开。
-- **前向导航**：回放条的 **Play for** 选 10 ms–60 s，按钮显示 `Play N s` / `Play N ms`，从当前位置播放该时长后自动暂停；**To** 输入绝对日志时间（秒）并 **Go**，播放到该时刻后暂停。两种都走正常回放步进，统计/观察器与连续播放一致；目标在播放头之前会被拒绝（向前有效）。停止位置夹在目标时刻，读取器只交付目标之前的帧，宿主在目标截止时间醒来后停止，不会因固定节拍多走一段。
+- **前向导航**：回放条的 **Play for** 选 10 ms–60 s，按钮显示 `Play N s` / `Play N ms`，从当前位置播放该时长后自动暂停；**To** 输入绝对日志时间（秒）并 **Go**，播放到该时刻后暂停。停止状态点这两个按钮会先自动 Start 再执行目标，不必先手动点 ▶。两种都走正常回放步进，统计/观察器与连续播放一致；目标在播放头之前会被拒绝（向前有效）。停止位置夹在目标时刻，读取器只交付目标之前的帧，宿主在目标截止时间醒来后停止，不会因固定节拍多走一段。
 - **别人的日志靠编号对上**：日志里每条帧只带一个通道**编号**，那是录它的那个人工程里的编号，文件里没有总线名可对照。**Setup → Replay setup** 里的 **Channel map** 列出当前录制里有哪几路、各带多少条（CAN、FlexRay、以太网各一组）；**Analyze 完成后立即用分析结果填好这些行**，不必先播放一遍再过，每行下拉指到本工程的某一路，或选 **No replay**。**As-is** 表示"文件里的编号就当本工程的路号"，表里不留条目；编号在工程里落不到任何一路时，行上直接写 **not replayed**。改动立即生效（已经进 Trace 的帧不动），随工程保存。回放条上的 **Channels** 按钮打开同一张表，有帧被丢掉时直接标出来。
 - 编号在本工程对不上任何一路的 CAN 通道不会冒充第 n 路：它先被挡在门外，状态行说一句（每个通道只说一次，同时进 Write 窗口），Channel map 把它的条数照列，等你指过去。FlexRay 一侧不同——没有描述的 cluster 号也照常进 Trace，Buses 的行上标"日志里有这路流量"。
 - **分析录制是手动的**：在 **Setup → Replay setup** 选中录制后点 **Analyze**。完成后状态行显示录制末尾时间、总帧数，以及 CAN / FlexRay / Ethernet 各几路；分析在后台进行，不自动启动，也不影响回放；Analyze 按钮上的 **Analyzing… 37%** 按文件字节读取进度更新，停止状态下也会实时刷新。ASC 的分析走轻量行扫描：只取每行的通道、ID 和文件末尾时间，不构建完整帧、不解析 payload，所以长日志也能快速出通道数、ID 集合和总时长。
@@ -311,7 +311,7 @@ roxy-can -h                               完整帮助
 - **垃圾桶图标（Clear）** 清空显示与归档，测量照常进行（录制与逐报文计数都不动），过滤器不重置。
 - FR 子行是否展开、Trace 选中行与 A/B 游标是会话状态；高级 filter 与列宽随工程保存。
 - **快捷键**：全局 F9 启动/停止，F10 暂停/继续，F2 聚焦当前过滤框（Esc 清空），Alt+1…4 切布局（Standard），Alt+Shift+1…2 在聚焦槽位显示 Trace / Messages，Alt+Shift+P 切 Standard / Panel 模式（避开浏览器占用的 Ctrl+1…3）；Ctrl+K 命令面板、Ctrl+O 打开工程、Ctrl+S 保存工程、Ctrl+Shift+S 另存、Ctrl+E 导出、Ctrl+G 跳时间、Ctrl+Q 退出确认，**?** 打开完整快捷键列表。**弹窗或菜单打开时全局快捷键暂停**；脚本编辑器内 F9 是断点、Ctrl+S 保存 `.rxcan`，与全局含义不同。
-- **拖放**：DBC Explorer 的信号可拖到 Graphic / Values 页；目标页当前是哪个面板就加到哪个观察器。工程、ASC/BLF/PCAP/PCAPNG 与 `.rxpanel` 可直接拖进窗口；DBC/ARXML/FIBEX 拖到 Buses 弹窗。
+- **拖放**：DBC Explorer 的信号可拖到 Graphic / Values 页；目标页当前是哪个面板就加到哪个观察器。工程、ASC/BLF/PCAP/PCAPNG 与 `.rxpanel` 可直接拖进窗口；DBC/ARXML/FIBEX 拖进工作区或 Buses 弹窗都会打开 Buses 并显示顶部绑定条，确认目标总线后一次 Bind，不用二次拖放。
 
 ## 工程文件
 

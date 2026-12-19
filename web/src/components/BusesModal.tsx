@@ -10,7 +10,14 @@ import { HostPathPick, fileBrowserOpen } from "./FileBrowser";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ContextMenu } from "./ContextMenu";
 import { ModalHeader } from "./ModalHeader";
-import { uploadFile } from "../api";
+
+/// An uploaded description dropped onto Buses (or queued before Buses opened)
+/// waiting for the user to confirm the target bus.
+export interface DroppedDescription {
+  name: string;
+  path: string;
+  kind: "dbc" | "arxml" | "fibex";
+}
 
 interface Props {
   buses: Bus[];
@@ -50,6 +57,9 @@ interface Props {
   onAttachEth: (bus: number, device: string) => void;
   onDetachEth: (bus: number) => void;
   onSetReal: (real: boolean) => void;
+  pendingDescription: DroppedDescription | null;
+  onClearPendingDescription: () => void;
+  onDropDescription: (file: File) => Promise<void>;
   onClose: () => void;
 }
 
@@ -79,6 +89,14 @@ function slotLabel(bus: Bus): string {
     : bus.kind === "ethernet"
       ? `ETH${bus.index}`
       : `CAN${bus.index + 1}`;
+}
+
+function busKindLabel(kind: string): string {
+  return kind === "can"
+    ? "CAN"
+    : kind === "flexray"
+      ? "FlexRay"
+      : "Ethernet";
 }
 
 function busKey(bus: Bus): string {
@@ -544,12 +562,18 @@ export function BusesModal({
   onAttachEth,
   onDetachEth,
   onSetReal,
+  pendingDescription,
+  onClearPendingDescription,
+  onDropDescription,
   onClose,
 }: Props) {
   const [addOpen, setAddOpen] = useState(false);
   const [addPos, setAddPos] = useState({ x: 0, y: 0 });
   const [selected, setSelected] = useState<string | null>(null);
   const [busQuery, setBusQuery] = useState("");
+  const [bindError, setBindError] = useState<string | null>(null);
+  const [scanTimedOut, setScanTimedOut] = useState(false);
+  const scannedPath = useRef<string | null>(null);
   const [confirm, setConfirm] = useState<{
     title: string;
     message: string;
@@ -561,6 +585,31 @@ export function BusesModal({
   const selectedCanBus = selectedBus?.kind === "can" ? selectedBus : null;
   const selectedFrBus = selectedBus?.kind === "flexray" ? selectedBus : null;
   const selectedEthBus = selectedBus?.kind === "ethernet" ? selectedBus : null;
+  const pendingScanned =
+    pendingDescription?.kind === "arxml" &&
+    arxmlScan?.path === pendingDescription.path
+      ? arxmlScan
+      : null;
+  const pendingClusters =
+    pendingScanned && selectedBus
+      ? pendingScanned.clusters.filter(
+          (cluster) => cluster.kind === selectedBus.kind,
+        )
+      : [];
+  const pendingBusError =
+    !pendingDescription || !selectedBus
+      ? ""
+      : pendingDescription.kind === "dbc" && selectedBus.kind !== "can"
+        ? "DBC files can only bind to a CAN bus."
+        : pendingDescription.kind === "fibex" && selectedBus.kind === "can"
+          ? "FIBEX binds to a FlexRay or Ethernet bus."
+          : "";
+  const pendingCanBind =
+    Boolean(pendingDescription && selectedBus) &&
+    !pendingBusError &&
+    (pendingDescription?.kind === "dbc" ||
+      pendingDescription?.kind === "fibex" ||
+      (pendingScanned !== null && pendingClusters.length === 1));
   const busNeedle = busQuery.trim().toLowerCase();
   const visibleBuses = busNeedle
     ? buses.filter(
@@ -572,31 +621,83 @@ export function BusesModal({
     : buses;
 
   const dropDescription = async (file: File) => {
-    if (!selectedBus) {
-      onError("Select a bus before dropping a description");
-      return;
-    }
-    const name = file.name.toLowerCase();
+    setBindError(null);
     try {
-      if (name.endsWith(".dbc")) {
-        if (!selectedCanBus) {
-          onError("DBC files can only be attached to a CAN bus");
-          return;
-        }
-        const path = await uploadFile(file);
-        onAddDescription(selectedCanBus.index, "dbc", path);
-        return;
-      }
-      if (/\.(arxml|xml|fibex)$/.test(name)) {
-        const path = await uploadFile(file);
-        onScanArxml(path);
-        return;
-      }
-      onError("Drop a DBC or ARXML/FIBEX file here");
+      await onDropDescription(file);
     } catch (error) {
-      onError(error instanceof Error ? error.message : String(error));
+      setBindError(error instanceof Error ? error.message : String(error));
     }
   };
+
+  const finishPending = () => {
+    setBindError(null);
+    setScanTimedOut(false);
+    onClearPendingDescription();
+  };
+
+  const bindPendingCluster = (cluster: string) => {
+    if (!pendingDescription || !selectedBus) return;
+    onAddDescription(
+      selectedBus.index,
+      selectedBus.kind,
+      pendingDescription.path,
+      cluster,
+    );
+    finishPending();
+  };
+
+  const bindPending = () => {
+    if (!pendingDescription || !selectedBus) return;
+    if (pendingBusError) {
+      setBindError(pendingBusError);
+      return;
+    }
+    if (pendingDescription.kind === "dbc") {
+      onAddDescription(selectedBus.index, "can", pendingDescription.path);
+      finishPending();
+      return;
+    }
+    if (pendingDescription.kind === "fibex") {
+      onAddDescription(
+        selectedBus.index,
+        selectedBus.kind,
+        pendingDescription.path,
+      );
+      finishPending();
+      return;
+    }
+    if (!pendingScanned) {
+      if (scanTimedOut) {
+        setBindError("Could not scan this ARXML; see the status line.");
+      }
+      return;
+    }
+    if (pendingClusters.length === 1) {
+      bindPendingCluster(pendingClusters[0].name);
+    } else if (pendingClusters.length === 0) {
+      setBindError(
+        `This ARXML declares no ${busKindLabel(selectedBus.kind)} cluster for ${selectedBus.name}.`,
+      );
+    }
+  };
+
+  const pendingCopy = !pendingDescription
+    ? ""
+    : !selectedBus
+      ? "Add a bus below, then bind this file."
+      : pendingBusError
+        ? pendingBusError
+        : pendingDescription.kind === "arxml"
+          ? !pendingScanned
+            ? scanTimedOut
+              ? "Scan did not finish. See the status line for the reason."
+              : `Scanning ${busKindLabel(selectedBus.kind)} clusters…`
+            : pendingClusters.length === 0
+              ? `No ${busKindLabel(selectedBus.kind)} cluster in this ARXML. Select another bus or add one.`
+              : pendingClusters.length > 1
+                ? `Choose a ${busKindLabel(selectedBus.kind)} cluster to bind to ${selectedBus.name}:`
+                : `Bind to ${selectedBus.name}?`
+          : `Bind to ${selectedBus.name}?`;
 
   const wireFor = (bus: Bus) => {
     if (bus.kind === "can") {
@@ -662,6 +763,41 @@ export function BusesModal({
       document.getElementById(id)?.scrollIntoView({ block: "nearest" });
     }, 0);
   };
+
+  useEffect(() => {
+    setBindError(null);
+    setScanTimedOut(false);
+    if (!pendingDescription) {
+      scannedPath.current = null;
+      return;
+    }
+    if (pendingDescription.kind === "dbc") {
+      if (selectedBus?.kind !== "can") {
+        const canBus = buses.find((bus) => bus.kind === "can");
+        if (canBus) setSelected(busKey(canBus));
+      }
+      return;
+    }
+    if (pendingDescription.kind === "fibex" && selectedBus?.kind === "can") {
+      const target = buses.find((bus) => bus.kind !== "can");
+      if (target) setSelected(busKey(target));
+      return;
+    }
+    if (
+      pendingDescription.kind === "arxml" &&
+      scannedPath.current !== pendingDescription.path
+    ) {
+      scannedPath.current = pendingDescription.path;
+      onScanArxml(pendingDescription.path);
+    }
+  }, [pendingDescription]);
+
+  useEffect(() => {
+    if (!pendingDescription || pendingDescription.kind !== "arxml") return;
+    if (arxmlScan?.path === pendingDescription.path) return;
+    const timer = window.setTimeout(() => setScanTimedOut(true), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingDescription, arxmlScan?.path]);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
@@ -765,6 +901,73 @@ export function BusesModal({
               />
             )}
         </ModalHeader>
+
+        {pendingDescription && (
+          <section
+            class="bus-drop-bind"
+            role="status"
+            aria-label="Dropped description"
+          >
+            <div class="bus-drop-copy">
+              <strong>{pendingDescription.name}</strong>
+              <span>{pendingCopy}</span>
+              {bindError && (
+                <em class="bus-drop-error" role="alert">
+                  {bindError}
+                </em>
+              )}
+            </div>
+            <div class="bus-drop-actions">
+              {pendingDescription.kind === "arxml" &&
+              pendingScanned &&
+              pendingClusters.length > 1 ? (
+                pendingClusters.map((cluster) => (
+                  <button
+                    type="button"
+                    class="mini primary"
+                    key={cluster.name}
+                    title={`Bind ${cluster.name} to ${selectedBus?.name ?? "this bus"}`}
+                    onClick={() => bindPendingCluster(cluster.name)}
+                  >
+                    {cluster.name}
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  class="mini primary"
+                  disabled={!pendingCanBind}
+                  title={
+                    !selectedBus
+                      ? "Add and select a bus first"
+                      : pendingBusError ||
+                        (pendingDescription.kind === "arxml" && !pendingScanned
+                          ? "Scanning clusters…"
+                          : "")
+                  }
+                  onClick={bindPending}
+                >
+                  Bind to {selectedBus?.name ?? "bus"}
+                </button>
+              )}
+              <button type="button" class="mini" onClick={finishPending}>
+                Dismiss
+              </button>
+            </div>
+          </section>
+        )}
+        {!pendingDescription && bindError && (
+          <div class="bus-drop-error-strip" role="alert">
+            <span>{bindError}</span>
+            <button
+              type="button"
+              class="mini"
+              onClick={() => setBindError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {buses.length > 0 && (
           <section class="buses-clusters" aria-label="Buses">

@@ -40,11 +40,12 @@ import {
   resolveTriggerFile,
   triggerEditOf,
 } from "./triggerFile";
-import { BusesModal } from "./components/BusesModal";
+import { BusesModal, type DroppedDescription } from "./components/BusesModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { ContextMenu } from "./components/ContextMenu";
 import { ModalHeader } from "./components/ModalHeader";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { UnsavedDialog } from "./components/UnsavedDialog";
 import { MenuButton } from "./components/MenuButton";
 import type { PaletteCommand } from "./components/CommandPalette";
 import { EmptyState } from "./components/EmptyState";
@@ -190,6 +191,14 @@ interface VisibleRowsCacheEntry {
   measurementFilter: MeasurementFilter | null;
   enabled: boolean;
   result: Frame[];
+}
+
+interface PendingUnsavedAction {
+  title: string;
+  message: string;
+  saveLabel?: string;
+  discardLabel?: string;
+  proceed: () => unknown;
 }
 
 export function App() {
@@ -356,6 +365,13 @@ export function App() {
   // Panel pages only enter the project on Save, so their edits are dirty even
   // when the core's project flag is still clean.
   const [panelDirty, setPanelDirty] = useState(false);
+  const dirty = Boolean(state?.dirty) || panelDirty;
+  const [pendingUnsaved, setPendingUnsaved] =
+    useState<PendingUnsavedAction | null>(null);
+  const [unsavedBusy, setUnsavedBusy] = useState(false);
+  const [unsavedError, setUnsavedError] = useState("");
+  const [pendingDescription, setPendingDescription] =
+    useState<DroppedDescription | null>(null);
   const [maximizedSlot, setMaximizedSlot] = useState<number | null>(null);
   const [focusedSlot, setFocusedSlot] = useState(0);
   const [dockDrag, setDockDrag] = useState<DockDrag>(null);
@@ -1895,13 +1911,47 @@ export function App() {
     setReference(null);
   };
 
+  const proceedPending = (pending: PendingUnsavedAction) => {
+    void Promise.resolve()
+      .then(() => pending.proceed())
+      .catch((error) => {
+        const message = describeError(error);
+        setError(message);
+        showToast(message);
+      });
+  };
+
+  const confirmUnsaved = (
+    title: string,
+    message: string,
+    proceed: () => unknown,
+    labels?: Pick<PendingUnsavedAction, "saveLabel" | "discardLabel">,
+  ) => {
+    const action: PendingUnsavedAction = { title, message, proceed, ...labels };
+    if (!dirty) {
+      proceedPending(action);
+      return;
+    }
+    setUnsavedError("");
+    setPendingUnsaved(action);
+  };
+
+  const openProjectPath = async (path: string) => {
+    resetChartTools();
+    const opened = await run({ type: "open_project", path });
+    setSessionOpen(false);
+    setScriptsOpen(false);
+    return opened;
+  };
+
   const loadProject = (path: string) => {
     const value = path.trim();
     if (!value) return;
-    void run({ type: "open_project", path: value });
-    resetChartTools();
-    setSessionOpen(false);
-    setScriptsOpen(false);
+    confirmUnsaved(
+      "Open project",
+      `Open “${baseName(value)}”? Unsaved changes to the current project will be lost.`,
+      () => openProjectPath(value),
+    );
   };
 
   const loadLog = (path: string, play = true) => {
@@ -1936,7 +1986,7 @@ export function App() {
 
   const saveProject = (path: string | null) => writeProject(path);
 
-  const saveProjectAs = async () => {
+  const saveProjectAs = async (): Promise<boolean> => {
     const base = (state?.project || "roxy-can").replace(/\.rxproj$/i, "");
     const path = await pickHost({
       mode: "save",
@@ -1945,7 +1995,7 @@ export function App() {
       initialPath: projectFolder,
       initialName: `${base}.rxproj`,
     });
-    if (path) await writeProject(path);
+    return path ? writeProject(path) : false;
   };
 
   // Shortcuts are registered once per dependency change; this keeps Ctrl+S on
@@ -1955,13 +2005,77 @@ export function App() {
   const saveProjectAsRef = useRef(saveProjectAs);
   saveProjectAsRef.current = saveProjectAs;
 
+  const saveUnsavedAndContinue = async () => {
+    if (!pendingUnsaved || unsavedBusy) return;
+    setUnsavedBusy(true);
+    setUnsavedError("");
+    try {
+      const saved = state?.projectPath
+        ? await saveProject(null)
+        : await saveProjectAs();
+      if (!saved) {
+        setUnsavedError("The project was not saved, so the action was cancelled.");
+        return;
+      }
+      const pending = pendingUnsaved;
+      setPendingUnsaved(null);
+      proceedPending(pending);
+    } finally {
+      setUnsavedBusy(false);
+    }
+  };
+
+  const discardUnsavedAndContinue = () => {
+    if (!pendingUnsaved || unsavedBusy) return;
+    const pending = pendingUnsaved;
+    setPendingUnsaved(null);
+    setUnsavedError("");
+    proceedPending(pending);
+  };
+
+  const cancelUnsaved = () => {
+    if (unsavedBusy) return;
+    setPendingUnsaved(null);
+    setUnsavedError("");
+  };
+
+  const rememberDroppedDescription = async (file: File) => {
+    const lower = file.name.toLowerCase();
+    if (!/\.(dbc|arxml|xml|fibex)$/.test(lower)) {
+      throw new Error("Drop a DBC, ARXML or FIBEX description here");
+    }
+    const path = await uploadFile(file);
+    setPendingDescription({
+      name: file.name,
+      path,
+      kind: lower.endsWith(".dbc")
+        ? "dbc"
+        : lower.endsWith(".arxml")
+          ? "arxml"
+          : "fibex",
+    });
+  };
+
+  const uploadAndOpenProject = async (file: File) => {
+    try {
+      const path = await uploadFile(file);
+      if (await openProjectPath(path)) showToast(`Opened ${file.name}`);
+    } catch (error) {
+      const message = describeError(error);
+      setError(message);
+      showToast(`Drop failed: ${message}`);
+    }
+  };
+
   const handleDroppedFile = async (file: File) => {
     const name = file.name.toLowerCase();
     try {
       if (name.endsWith(".rxproj")) {
-        const path = await uploadFile(file);
-        await run({ type: "open_project", path });
-        showToast(`Opened ${file.name}`);
+        confirmUnsaved(
+          "Open project",
+          `Open “${file.name}”? Unsaved changes to the current project will be lost.`,
+          () => uploadAndOpenProject(file),
+        );
         return;
       }
       if (/\.(asc|blf|pcap|pcapng)$/.test(name)) {
@@ -1993,10 +2107,17 @@ export function App() {
         showToast(`Imported ${added.page.name}`);
         return;
       }
+      if (/\.(dbc|arxml|xml|fibex)$/.test(name)) {
+        openBuses();
+        await rememberDroppedDescription(file);
+        return;
+      }
       openBuses();
       showToast("Drop DBC / ARXML / FIBEX inside Buses to bind it");
     } catch (error) {
-      showToast(`Drop failed: ${describeError(error)}`);
+      const message = describeError(error);
+      setError(message);
+      showToast(`Drop failed: ${message}`);
     }
   };
 
@@ -2007,23 +2128,37 @@ export function App() {
     void handleDroppedFile(file);
   };
 
-  const openProjectPicker = async () => {
-    const path = await pickHost({
-      mode: "file",
-      title: "Open roxy-can project",
-      accept: ["rxproj"],
-      initialPath: projectFolder,
-    });
-    if (path) void run({ type: "open_project", path });
+  const openProjectPicker = () => {
+    confirmUnsaved(
+      "Open project",
+      "Open another project? Unsaved changes to the current project will be lost.",
+      async () => {
+        const path = await pickHost({
+          mode: "file",
+          title: "Open roxy-can project",
+          accept: ["rxproj"],
+          initialPath: projectFolder,
+        });
+        if (path) await openProjectPath(path);
+      },
+    );
   };
 
-  const createSampleProject = async () => {
-    const folder = await pickHost({
-      mode: "folder",
-      title: "Choose a folder for the sample project",
-      initialPath: projectFolder,
-    });
-    if (folder) void run({ type: "create_sample_project", parent: folder });
+  const createSampleProject = () => {
+    confirmUnsaved(
+      "Create sample project",
+      "Creating a sample project replaces the current project. Unsaved changes will be lost.",
+      async () => {
+        const folder = await pickHost({
+          mode: "folder",
+          title: "Choose a folder for the sample project",
+          initialPath: projectFolder,
+        });
+        if (folder) {
+          await run({ type: "create_sample_project", parent: folder });
+        }
+      },
+    );
   };
 
   const addReplayFile = async () => {
@@ -2529,6 +2664,7 @@ export function App() {
     setSessionOpen(false);
     setScriptsOpen(false);
     setBusesOpen(false);
+    setPendingDescription(null);
     setPickerOpen(false);
     setValuesPicker(null);
     setStatePicker(null);
@@ -2540,6 +2676,21 @@ export function App() {
     setPagesOpen(false);
     setStateRule(null);
     setValueStyle(null);
+  };
+
+  const requestExit = () => {
+    if (dirty) {
+      confirmUnsaved(
+        "Exit roxy-can",
+        "Unsaved project changes will not be saved. Stop the web server and exit?",
+        () => {
+          void run({ type: "shutdown" });
+        },
+        { saveLabel: "Save and exit", discardLabel: "Discard and exit" },
+      );
+      return;
+    }
+    setConfirmExit(true);
   };
 
   const openPages = () => {
@@ -3270,7 +3421,6 @@ export function App() {
         : "";
   const recordActive = Boolean(state?.recording) && measuring;
   const recordArmed = Boolean(state?.recording) && !measuring;
-  const dirty = Boolean(state?.dirty) || panelDirty;
   const projectFolder = (() => {
     const path = state?.projectPath;
     if (!path) return null;
@@ -3278,6 +3428,18 @@ export function App() {
     return cut > 0 ? path.slice(0, cut) : null;
   })();
   const busLive = !replaying && Boolean(state?.realBus) && attachedBuses > 0;
+  const startReplayIfNeeded = async (): Promise<boolean> => {
+    if (measuring) return true;
+    return run({ type: "start" });
+  };
+  const playReplayFor = async (durationUs: number) => {
+    if (!(await startReplayIfNeeded())) return;
+    await run({ type: "replay_play_for", duration_us: durationUs });
+  };
+  const playReplayTo = async (targetUs: number) => {
+    if (!(await startReplayIfNeeded())) return;
+    await run({ type: "replay_play_to", target_us: targetUs });
+  };
   const chooseRunMode = (offline: boolean) => {
     const target = offline ? "replay" : "simulation";
     if (state?.runMode !== target) {
@@ -4618,7 +4780,7 @@ export function App() {
                   title="Stop the roxy-can web server and exit"
                   onClick={() => {
                     close();
-                    setConfirmExit(true);
+                    requestExit();
                   }}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -5225,16 +5387,10 @@ export function App() {
           }
           onForChange={setReplayForS}
           onPlayFor={() =>
-            void run({
-              type: "replay_play_for",
-              duration_us: Math.round(replayForS * 1_000_000),
-            })
+            void playReplayFor(Math.round(replayForS * 1_000_000))
           }
           onPlayTo={(secs) =>
-            void run({
-              type: "replay_play_to",
-              target_us: Math.round(secs * 1_000_000),
-            })
+            void playReplayTo(Math.round(secs * 1_000_000))
           }
           onToChange={setReplayTo}
           onOpenChannels={openReplayChannels}
@@ -5300,6 +5456,15 @@ export function App() {
                   ? `Ready · ${state.project}`
                   : "No project")}
         </span>
+        {!measuring && startBlocked && (
+          <span
+            class="status-blocked"
+            role="status"
+            title={`Start is disabled: ${startBlocked}`}
+          >
+            {startBlocked}
+          </span>
+        )}
         <span class="spacer" />
         {toast && (
           <span class="toast" role="status" title={toast}>
@@ -5515,7 +5680,13 @@ export function App() {
           }
           onDetachEth={(bus) => void run({ type: "detach_eth_port", bus })}
           onSetReal={(real) => void run({ type: "set_bus_mode", real })}
-          onClose={() => setBusesOpen(false)}
+          pendingDescription={pendingDescription}
+          onClearPendingDescription={() => setPendingDescription(null)}
+          onDropDescription={rememberDroppedDescription}
+          onClose={() => {
+            setBusesOpen(false);
+            setPendingDescription(null);
+          }}
         />
       )}
 
@@ -6369,6 +6540,19 @@ export function App() {
           maxS={traceRows.length > 0 ? traceRows[0].tUs / 1e6 : null}
           onGo={(seconds) => goToTimeUs(Math.round(seconds * 1e6))}
           onClose={() => setTimeJumpOpen(false)}
+        />
+      )}
+      {pendingUnsaved && (
+        <UnsavedDialog
+          title={pendingUnsaved.title}
+          message={pendingUnsaved.message}
+          error={unsavedError}
+          busy={unsavedBusy}
+          saveLabel={pendingUnsaved.saveLabel}
+          discardLabel={pendingUnsaved.discardLabel}
+          onSave={() => void saveUnsavedAndContinue()}
+          onDiscard={discardUnsavedAndContinue}
+          onCancel={cancelUnsaved}
         />
       )}
       {confirmExit && (

@@ -597,6 +597,11 @@ button.mini.on {
   border-top: 1px solid var(--line);
 }
 
+.confirm-error {
+  margin-top: 8px;
+  color: var(--error);
+}
+
 .buses-modal {
   display: flex;
   flex-direction: column;
@@ -615,6 +620,65 @@ button.mini.on {
   overflow: auto;
   padding: 4px 12px 8px;
   border-bottom: 1px solid var(--line);
+}
+
+.bus-drop-bind {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.bus-drop-copy {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 11px;
+}
+
+.bus-drop-copy strong {
+  color: #dfe8f2;
+  font-weight: 600;
+}
+
+.bus-drop-copy span {
+  color: var(--muted);
+}
+
+.bus-drop-error {
+  color: var(--error);
+  font-style: normal;
+}
+
+.bus-drop-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.bus-drop-error-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--error);
+  font-size: 11px;
+}
+
+.bus-drop-error-strip span {
+  flex: 1;
+  min-width: 0;
 }
 
 .buses-clusters table {

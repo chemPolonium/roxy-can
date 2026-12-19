@@ -1,6 +1,8 @@
 /// A state strip is one band per column, so only the carried value at each
 /// column's right edge is needed from history.
 const STATE_BAND_COLUMNS: usize = 360;
+/// Recent Write lines sent to the browser (the core ring keeps 1000).
+const WRITE_UI_LINES: usize = 500;
 
 /// Dynamic state sections that only exist for a mounted panel. The browser
 /// reports its visible panel kinds with every poll; hidden sections are not
@@ -2732,7 +2734,7 @@ fn build_state_inner(
         snap.write
             .iter()
             .rev()
-            .take(6)
+            .take(WRITE_UI_LINES)
             .rev()
             .map(|line| WebLine {
                 wall_us: line.wall_us,

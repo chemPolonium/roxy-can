@@ -198,8 +198,7 @@ export function ReplayBar({
         </label>
         <button
           type="button"
-          disabled={!state.measuring}
-          title={`Play ${replayForS >= 1 ? `${replayForS} s` : `${Math.round(replayForS * 1000)} ms`}, then pause`}
+          title={`Play ${replayForS >= 1 ? `${replayForS} s` : `${Math.round(replayForS * 1000)} ms`}, then pause${state.measuring ? "" : " (starts replay first)"}`}
           onClick={onPlayFor}
         >
           Play{" "}
@@ -226,12 +225,8 @@ export function ReplayBar({
           </label>
           <button
             type="submit"
-            disabled={
-              !state.measuring ||
-              !replayTo.trim() ||
-              !Number.isFinite(Number(replayTo))
-            }
-            title="Play forward to this absolute log time, then pause"
+            disabled={!replayTo.trim() || !Number.isFinite(Number(replayTo))}
+            title={`Play forward to this absolute log time, then pause${state.measuring ? "" : " (starts replay first)"}`}
           >
             Go
           </button>

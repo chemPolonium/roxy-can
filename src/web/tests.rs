@@ -1148,6 +1148,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn write_section_keeps_recent_ui_history() {
+        let mut app = App::headless();
+        let total = WRITE_UI_LINES + 25;
+        for i in 0..total {
+            app.send(crate::bus::BusCommand::LogStatus {
+                kind: crate::bus::WriteKind::Info,
+                text: format!("line {i}"),
+            });
+        }
+        let state = build_state(&app, &VecDeque::new(), 0.0);
+        assert_eq!(state.write.len(), WRITE_UI_LINES);
+        assert_eq!(state.write[0].text, "line 25");
+        assert_eq!(
+            state.write.last().unwrap().text,
+            format!("line {}", total - 1)
+        );
+        let hidden = build_state_inner(
+            &app,
+            &VecDeque::new(),
+            0.0,
+            &mut WebStaticCache::default(),
+            0,
+            false,
+            0,
+        );
+        assert!(hidden.write.is_empty(), "write history stays lazy");
+    }
+
     /// Chart selection is also Graphics-window state, so it survives a
     /// project save and seeds the lanes when the project is opened again.
     #[test]
