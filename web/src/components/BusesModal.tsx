@@ -27,7 +27,6 @@ interface Props {
   hardware: Hardware | null;
   loading: boolean;
   error: string;
-  onError: (message: string) => void;
   onRefresh: () => void;
   onAddBus: (kind: "can" | "flexray" | "ethernet") => void;
   onRemoveBus: (bus: number) => void;
@@ -315,7 +314,7 @@ function BusCard({
   const role = attached
     ? realBus
       ? `Real · ${attached.driver} ch${attached.adapter}`
-      : "Attached · sim mode"
+      : "Attached · parked"
     : nodes.length > 0
       ? `${simulated}/${nodes.length} simulated`
       : "No hardware";
@@ -350,9 +349,9 @@ function BusCard({
             attached
               ? realBus
                 ? "Attached adapter is used on the wire"
-                : "Adapter configured; Real bus is off"
+                : "Adapter configured; Bus mode is Local only"
               : nodes.length > 0
-                ? "These nodes generate traffic in simulation"
+                ? "These nodes generate traffic in this session"
                 : "No adapter attached and no DBC nodes"
           }
         >
@@ -542,7 +541,6 @@ export function BusesModal({
   hardware,
   loading,
   error,
-  onError,
   onRefresh,
   onAddBus,
   onRemoveBus,
@@ -572,6 +570,9 @@ export function BusesModal({
   const [selected, setSelected] = useState<string | null>(null);
   const [busQuery, setBusQuery] = useState("");
   const [bindError, setBindError] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(
+    null,
+  );
   const [scanTimedOut, setScanTimedOut] = useState(false);
   const scannedPath = useRef<string | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -622,6 +623,7 @@ export function BusesModal({
 
   const dropDescription = async (file: File) => {
     setBindError(null);
+    setDescriptionError(null);
     try {
       await onDropDescription(file);
     } catch (error) {
@@ -631,6 +633,7 @@ export function BusesModal({
 
   const finishPending = () => {
     setBindError(null);
+    setDescriptionError(null);
     setScanTimedOut(false);
     onClearPendingDescription();
   };
@@ -712,7 +715,7 @@ export function BusesModal({
         cls: realBus ? "live" : "off",
         title: realBus
           ? "Attached adapter is on the wire"
-          : "Adapter configured; Real bus is off",
+          : "Adapter configured; Bus mode is Local only",
       };
     }
     if (bus.kind === "flexray") {
@@ -725,7 +728,7 @@ export function BusesModal({
         cls: realBus ? "live" : "off",
         title: realBus
           ? "Attached FlexRay port is on the wire"
-          : "Port configured; Real bus is off",
+          : "Port configured; Bus mode is Local only",
       };
     }
     if (bus.ethernet?.attached) {
@@ -734,7 +737,7 @@ export function BusesModal({
         cls: realBus ? "live" : "off",
         title: realBus
           ? `Live port: ${bus.ethernet.attached}`
-          : `Port configured (${bus.ethernet.attached}); Real bus is off`,
+          : `Port configured (${bus.ethernet.attached}); Bus mode is Local only`,
       };
     }
     return {
@@ -911,9 +914,9 @@ export function BusesModal({
             <div class="bus-drop-copy">
               <strong>{pendingDescription.name}</strong>
               <span>{pendingCopy}</span>
-              {bindError && (
+              {(bindError || descriptionError) && (
                 <em class="bus-drop-error" role="alert">
-                  {bindError}
+                  {bindError || descriptionError}
                 </em>
               )}
             </div>
@@ -956,13 +959,16 @@ export function BusesModal({
             </div>
           </section>
         )}
-        {!pendingDescription && bindError && (
+        {!pendingDescription && (bindError || descriptionError) && (
           <div class="bus-drop-error-strip" role="alert">
-            <span>{bindError}</span>
+            <span>{bindError || descriptionError}</span>
             <button
               type="button"
               class="mini"
-              onClick={() => setBindError(null)}
+              onClick={() => {
+                setBindError(null);
+                setDescriptionError(null);
+              }}
             >
               Dismiss
             </button>
@@ -1114,7 +1120,7 @@ export function BusesModal({
 
         <div class="buses-tools">
           <div class="wire-mode" role="group" aria-label="Bus mode">
-            <span>Wire</span>
+            <span>Bus mode</span>
             <button
               type="button"
               class={`mini ${realBus ? "on" : ""}`}
@@ -1137,19 +1143,19 @@ export function BusesModal({
               title={
                 wireLocked
                   ? "Replay is wire-free; switch Run mode to Simulation first"
-                  : "Keep adapters attached but parked"
+                  : "Keep adapters attached but parked; session traffic only"
               }
               onClick={() => onSetReal(false)}
             >
-              Simulated
+              Local only
             </button>
           </div>
           <span class="hint">
             {wireLocked
-              ? "Replay is wire-free; switch Run mode to Simulation to change the wire mode."
+              ? "Replay is wire-free; switch Run mode to Simulation to change Bus mode."
               : realBus
                 ? "Attached adapters receive and transmit on the wire."
-                : "Adapters stay parked; generators run only in this session."}
+                : "Adapters stay parked; generators run in this session only."}
           </span>
           <button
             type="button"
@@ -1202,7 +1208,7 @@ export function BusesModal({
               onAddDescription={onAddDescription}
               onRemoveDescription={onRemoveDescription}
               onSetNodeRole={onSetNodeRole}
-              onError={onError}
+              onError={setDescriptionError}
             />
           )}
 
@@ -1282,7 +1288,7 @@ export function BusesModal({
                 onScan={onScanArxml}
                 onAdd={onAddDescription}
                 onRemove={onRemoveDescription}
-                onError={onError}
+                onError={setDescriptionError}
                 accept=".xml,.arxml,.fibex"
                 allowCluster
                 initialPath={projectFolder}
@@ -1417,7 +1423,7 @@ export function BusesModal({
                 onScan={onScanArxml}
                 onAdd={onAddDescription}
                 onRemove={onRemoveDescription}
-                onError={onError}
+                onError={setDescriptionError}
                 accept=".arxml,.xml,.fibex"
                 allowCluster
                 initialPath={projectFolder}

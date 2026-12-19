@@ -188,7 +188,6 @@ export function PagePanel({
   const [pageNotice, setPageNotice] = useState("");
   const noticeError = (message: string) => {
     setPageNotice(message);
-    onNotice(message);
   };
   const noticeDone = (message: string) => {
     setPageNotice("");

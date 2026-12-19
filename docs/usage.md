@@ -3,7 +3,7 @@
 各面板能做什么、数字按什么口径算、出错时说什么。界面是固定的 Web 外壳：
 Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每个槽位用页眉菜单
 选面板；顶栏 Standard / 页名切换工作区与 Panel 页。文中“窗口”指对应的 core 观测模型与页面。
-总览与快速上手见 `README.md`，脚本语法见 `docs/script_language.md`。左上角 **R** 菜单的 **Sample project** 会生成一份带两条 DBC、一条会周期发帧并响应 Panel 按钮的 `.rxcan` 脚本、一组可复用 BandSet 和一个含数值/条形/指示灯/按钮的 Panel 页的工程，可用来直接查看各功能。左上角 **R** 菜单的 **Exit**（Ctrl+Q）会先确认，再停止本地 Web 服务并退出程序（终端 Ctrl+C 同效）；未保存的工程改动不会自动写入磁盘。打开/新建其他工程、打开拖入的 `.rxproj` 或退出时如有未保存改动，会统一询问 **Save / Discard / Cancel**（没有工程路径时 Save 先走另存为）。
+总览与快速上手见 `README.md`，脚本语法见 `docs/script_language.md`。左上角 **R** 菜单的 **Sample project** 会生成一份带两条 DBC、一条会周期发帧并响应 Panel 按钮的 `.rxcan` 脚本、一组可复用 BandSet 和一个含数值/条形/指示灯/按钮的 Panel 页的工程，可用来直接查看各功能。**R → Open recording…**（空工作区也有同名按钮；拖入日志和 **Run mode → Choose recording…** 等价）选 ASC/BLF/PCAP/PCAPNG 后立即切到 Replay 并开始播放。**R → Exit**（Ctrl+Q）会先确认，再停止本地 Web 服务并退出程序（终端 Ctrl+C 同效）；未保存的工程改动不会自动写入磁盘。打开/新建其他工程、打开拖入的 `.rxproj` 或退出时如有未保存改动，会统一询问 **Save / Discard / Cancel**（没有工程路径时 Save 先走另存为）。
 
 ## 布局与槽位
 
@@ -19,11 +19,11 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
   各自保存信号选择、时间窗口、游标、搜索、高级 filter、Y 轴模式、Reference CSV、Input filter
   与 Disconnect 状态。Input filter 只决定哪些数据能进入该实例，Plot / Read 的信号表由 Graphic
   自己维护。
-- **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开。左侧先按 **Measurement Setup** 列出
+- **Pages 管理器**：顶栏 **▦ Layout → Pages…** 打开；状态条的 **Record** 格点击也会直接打开并选中 Measurement Setup 的 Recorder，方便从录制状态一步到录制器/Input filter。左侧先按 **Measurement Setup** 列出
   Filter：展开后能看到挂在该 Filter 下的 Recorder 与观测实例，未分配 Filter 的 Recorder
   列在同一组末尾；把 Recorder 或实例行拖到 Filter 行即可分配，拖到底部 **Unassigned** 区即可解除，
   该区同时显示未分配模块数。下面按 **Stream / Analysis** 两组列出所有实例和单例页面，显示信号数、
-  所在槽位或 Hidden。右侧可改名、删除（至少保留一个同类型实例），或用 **Slot** 下拉直接分配到某个槽位。隐藏只是不在槽位里，实例、信号与工程配置都保留；
+  所在槽位或 Hidden。右侧可改名、删除（至少保留一个同类型实例），或用 **Slot** 下拉直接分配到某个槽位；观测实例的 **Input filter** 也在这里改。实例处于 Disconnected 时，面板空状态里的 **Open Input filter in Layout → Pages** 链接会直接打开并选中该实例的 Input filter 设置。隐藏只是不在槽位里，实例、信号与工程配置都保留；
   槽位分配随 workspace 保存。
 - **Move to**：页面菜单里的 Move to 把当前页整体移到另一个槽位，同样与目标页交换，
   不会出现重复页或丢页。
@@ -40,10 +40,12 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
 
 ## 运行模式与测量状态
 
-- **Run mode**（顶栏，Start ▶ 左侧）：**Simulation** 运行生成器并分析总线/硬件流量；**Replay** 播放 **Setup → Replay setup** 选中的录制。它决定“这一趟数据从哪来”。
+- **Run mode**（顶栏，Start ▶ 左侧）：**Simulation** 由生成器供流量并分析总线/硬件流量；**Replay** 由当前录制供流量。它决定“这一趟数据从哪来”。菜单里的 **Choose recording…** 可直接选日志并开始回放，不必先开 Setup。
+- **Bus mode**（Buses 的 Bus mode 开关，以及统计条上的 `Bus mode` 格）与 Run mode 正交，只在 Simulation 下决定硬件适配器是否上线：**Local only** 保持挂载但不收不发（仅本会话流量），**Real bus** 让挂载的适配器真正收发线上的帧；Replay 期间固定为 **Wire-free**。它和 DBC 节点角色 `Simulated`（本工具以该节点名义发帧）也不是同一个概念。
 - **测量状态**（状态栏左侧）：**STOPPED / MEASURING / PAUSED**。顶栏的 ▶ / ■ / ⏸ 只改变测量状态，不改变 Run mode。
 - 状态栏第二段写 `Simulation · <project/log>` 或 `Replay · <log>`，把运行模式和当前数据来源放在一起，避免把两者混成一个“模式”。未测量时 Start 被禁用的话，原因（缺录制、缺总线、核心忙等）会作为一段黄色文字常驻状态栏，不只藏在悬停提示里。
-- 顶栏下的统计条一格一项：Frames / Frame rate / Trace ring / Sim time / **Record** / Bus。Run mode 只在顶栏显示，不在这里重复；**Record** 汇总所有 Recorder 模块的状态（`Off / Armed / REC`）。
+- 顶栏下的统计条一格一项：Frames / Frame rate / Trace ring / Sim time / **Record** / **Bus mode**。Run mode 只在顶栏显示，不在这里重复；**Record** 汇总所有 Recorder 模块的状态（`Off / Armed / REC`），点击打开 Measurement Setup；**Bus mode** 显示 `Local only`、`Real bus · N` 或回放时的 `Wire-free`，悬停说明与 Buses 开关一致。
+- Toasts 只做短暂的完成/状态确认；命令、文件选择、导入等失败会留在顶栏下的红色错误条里直到点 × 关闭；命令类失败旁有 **Open Write** 可直接跳到 Write 查详情。Panel 控件校验和弹窗内的导入失败留在控件或弹窗内就地显示。
 - 状态栏末尾只留服务地址；轮询频率与 UI 帧率收在它的悬停说明里，不再占一行常驻。
 
 ## 命令行（无头模式）
@@ -135,8 +137,8 @@ roxy-can -h                               完整帮助
 ## 硬件联动（Kvaser / Vector）
 
 - **连接**：Buses 里选中总线，在硬件通道下拉里选本机通道再点 **Attach**（前缀 `[K]` / `[V]` 标明驱动），**Detach** 随时可做。挂上后卡片显示用的是哪个端口。
-- **总线模式（Simulated / Real bus）是模拟流量是否经硬件发出的唯一开关**。Simulated 下硬件连接保留但不收不发（行上标"未启用"）；Real bus 下 RX 进入总线，"模拟"节点的一切发送（生成器、脚本、触发反应帧）经硬件发出。想只听不发，把所有节点角色留在"离线"。
-- 状态栏 `MEASURING (…)` 括号里说明**帧的走向**：`simulation`（未连接硬件）、`real bus · N`（N 个 CAN/FlexRay/Ethernet 端口已连接硬件）、`simulation · hardware parked`（已连接但总线模式为 Simulated）。
+- **Bus mode（Local only / Real bus）是流量是否经硬件发出的唯一开关**。Local only 下硬件连接保留但不收不发（行上标"未启用"）；Real bus 下 RX 进入总线，"模拟"节点的一切发送（生成器、脚本、触发反应帧）经硬件发出。想只听不发，把所有节点角色留在"离线"。
+- 统计条的 **Bus mode** 格说明**帧的走向**：`Local only`（未挂载硬件或未启用）、`Real bus · N`（N 个 CAN/FlexRay/Ethernet 端口已连接硬件）、`Local only · N`（已挂载 N 个端口但保持停放），Replay 时是 `Wire-free`。
 - **CAN FD**：按总线的 FD 数据段波特率申请 FD 能力；Kvaser 与 Vector 都配置数据段，无匹配预设或硬件不支持时**降级为经典模式**并如实标注（Vector 会带上驱动返回的原因）。
 - **USB 重新插拔后的恢复**：程序每秒检查一次 Windows PnP；设备拔出或重新插入时，会自动关闭 Vector 连接、重开 XL 驱动并刷新通道列表，不需要手动点 Refresh，重新插入后的 FD 能力也随之恢复。`Refresh channels` 仍可手动强制重扫。Kvaser 连接不受影响。
 - **离线通道**：VN1610 通道按 Windows PnP 的存在性过滤（VID_1248/PID_1050），驱动留下的空名字离线记录也会被清掉；尚未建立型号映射的 Vector 设备仍以驱动配置列表为准。同型号多台设备在通道名重复时会附加 `S/N` 或 `dev N` 以便区分。
@@ -168,11 +170,11 @@ roxy-can -h                               完整帮助
 ## 车载以太网
 
 - **数据来源**：PCAP/PCAPNG 与 BLF 的 Ethernet 对象（类型 71/120/121）都可回放；录制时 `.asc`、`.blf` 与 `.pcap` 都会写 Ethernet（ASC 用 CANoe 的 `ETH` 行），PCAP 仍是通用交换格式。
-- **实时口**：Buses 选中 ETH 路，在 **Live port…** 里选 Npcap 接口并挂载；RX 帧进入 Trace/Messages stats/触发/录制，Panel/Trigger/脚本发出的 Ethernet 与 SOME/IP 帧走该端口；Real bus 关闭时端口仍挂着但不收发。Npcap 未安装或没有接口时下拉为空，错误写在行内。
+- **实时口**：Buses 选中 ETH 路，在 **Live port…** 里选 Npcap 接口并挂载；RX 帧进入 Trace/Messages stats/触发/录制，Panel/Trigger/脚本发出的 Ethernet 与 SOME/IP 帧走该端口；Bus mode 为 Local only 时端口仍挂着但不收发。Npcap 未安装或没有接口时下拉为空，错误写在行内。
 - **矩阵**：Buses 加载 AUTOSAR Ethernet 矩阵（ARXML）或 FIBEX（Vector 导出的 FIBEX 扩展名通常是 `.xml`，不是 `.fibex`）的 CHANNEL/FRAME/PDU/SIGNAL；没有 frame 的 PDU-only ARXML 也会保留 PDU triggerings 与 socket/endpoint，显示 cluster/VLAN、PDU、endpoint 清单（含 endpoint→PDU 关联），并明确提示帧解码不可用。收到匹配 endpoint 的 UDP NM 帧时，PDU 信号解码后按变化写入 Write（重复值不刷屏），并按 RepeatMessageRequest / sleep-ready 信号给出 RepeatMessage / NormalOperation / ReadySleep / PrepareBusSleep / BusSleep 状态（3s/5s 超时）。官方 XSD 校验可运行 `pwsh scripts/validate-arxml.ps1 <arxml>`（默认用 `target/refs/AUTOSAR_00052.xsd` + `xml.xsd`，该 schema 是 R23-11，不是 4.2.2）。捕获 flow 按 VLAN、payload 长度和 IEEE1722 EtherType 打分匹配；多个候选或无候选都不猜，Name 列退回 MAC 对。`FRAME-LENGTH 含 L2 头` 是项目开关（随工程保存）：打开时按「声明长度 − 14」与捕获 payload 比较。
 - **解码**：`I-SIGNAL-I-PDU` 里的 I-Signal 位偏移、大小、字节序、符号、factor/offset、单位和值表；同一 I-SIGNAL 被多个 PDU 复用时，按每个 PDU mapping 的 `START-POSITION` / 字节序分别解码，不丢第二个 PDU。Container / Multiplexed / Secured PDU 不在当前范围内。
 - **Trace**：以太网帧与 CAN/FlexRay 按时间混排。Bus 列 `ETHn`，ID 列 EtherType，Name 列矩阵帧名（无唯一匹配时是 MAC 对）；右键可把该 L2 flow 加入本窗口的 Manual 选择。作用域多一档 `Ethernet: ETHn`。
-- **实时 vs 会话**：没有挂实时口时，Panel 的 **Send message** 只注入本会话并进入当前录制；挂了实时口且 Real bus 打开时，帧走线上，Trace 里由 Npcap 回读。
+- **实时 vs 会话**：没有挂实时口时，Panel 的 **Send message** 只注入本会话并进入当前录制；挂了实时口且 Bus mode 为 Real bus 时，帧走线上，Trace 里由 Npcap 回读。
 - **Messages stats**：每个 L2 flow 一行，MAC、VLAN、EtherType、计数与周期；CSV 导出同样包含。
 - **订阅**：以太网信号进 Graphic / Values / State，身份是 `(ETH 路, 帧名, 信号名)`，随工程保存；作用域为某个 Ethernet 路或 Manual flow 时 Messages stats 也按同一规则收窄。
 - **Channel map**：抓包工具的以太网 channel 有单独一张表，先映射到工程的 `ETHn` 再匹配矩阵、解码和聚合。
@@ -266,8 +268,8 @@ roxy-can -h                               完整帮助
 
 - **Write 页**：整系统一条滚动输出——节点 `print`（带归属）、装配检查 `[check]`/`[info]`、告警、节点停止的错误（红）、命令消息（蓝）。浏览器端保留最近 500 行并虚拟滚动，只有视口附近的行走 DOM。
 - 每行带墙钟时间戳；停在底部时自动跟随新行，向上滚动阅读时不被拽回。顶部按类别过滤。**导出**写当前过滤视图（与屏幕同形）；全被滤掉时拒绝导出而不写空文件。
-- **状态栏只留最后一条，这里才是记录**：步进中出现的新消息（回放到达末尾、触发命中、post-roll 结束）与前端的失败（工程读不到、导出失败、描述装载失败）都同步写入 Write。
-- **命令失败也留痕**：导出没给路径、保存缺工程路径、脚本写盘失败、未知命令类别、面板写值被拒……凡是会在状态栏报一条的执行失败，同样以红色整句写入 Write——状态栏被下一条消息刷掉后，这里仍能查到"刚才为什么失败"。
+- **状态栏只留最后一条，这里才是记录**：步进中出现的新消息（回放到达末尾、触发命中、post-roll 结束）与后端的执行失败（工程读不到、导出失败、描述装载失败、面板写值被拒）都同步写入 Write。前端在发命令前就能拦下的失败（文件选择、导入校验、没有可复制信号等）则留在顶栏下的错误条或弹窗/面板内。
+- **命令失败也留痕**：导出没给路径、保存缺工程路径、脚本写盘失败、未知命令类别……凡是会在状态栏报一条的执行失败，同样以红色整句写入 Write——状态栏被下一条消息刷掉后，这里仍能查到"刚才为什么失败"；顶栏错误条的 **Open Write** 按钮直接打开 Write。
 - 打开缺文件的项目时，状态栏只说"loaded · N 项未能载入（Write 窗口有明细）"，逐条原因（红色）在 Write 里——能恢复的部分照常恢复。
 
 ## 总线统计与规格监视（口径）
@@ -281,6 +283,7 @@ roxy-can -h                               完整帮助
 
 ## 回放与录制
 
+- **打开录制的统一语义**：**R → Open recording…**、空工作区的 **Open recording…**、**Run mode → Choose recording…** 与直接把 ASC/BLF/PCAP/PCAPNG 拖进窗口，都会上传/选定文件、切到 Replay 并立即开始播放（底层 `open_log play:true`）。**Setup → Replay setup** 的录制列表是换当前 Replay 源的位置：勾选 Active 只装载并停在起点（`open_log play:false`），点 ▶ 或 Play for/Go 才开始。
 - 回放按时间戳顺序调度，**不提供进度条随机跳转**（CANoe 的录制模式同样如此）：进度条只跟随不回跳，要向后赶用 **Fast**（一次读完剩余日志；有 **Play for / To** 目标时停在目标）。倍速用 **Speed** 下拉直选（0.5x / 1x / 2x / 4x / Fast）；暂停/恢复的边沿不产生重复帧。
 - **时间按容器原样显示**：ASC 从 `0.000000` 起算，录制起点晚于测量起点时，前面那段静默也照走；不归一化、不裁剪。分析结果里的时长也是日志末尾的绝对时间。Fast 是独立模式，仍受 **Play for / To** 的目标约束，分批读取后继续，不会只交一批就停。
 - **数据优先**：读取和统计跟不上时，回放会按已交付的数据降速，而不是把时间推到未处理的数据前面；因此高倍速下的实际速度可能低于选项，但不会跳帧或伪造时间。宿主按下一事件或停止目标的截止时间休眠，空闲或暂停时阻塞等待命令，不做固定节拍轮询。大文件的 Fast 也按批推进：Trace 环满后按批回收，回收的帧只留在内存归档（上限 100 万帧），不会因为回放去写临时文件。Fast 期间宿主读满一批就让出、不等发布节拍，Trace 窗口约 4 Hz 刷新，停止或暂停后立即补到最新。
@@ -293,7 +296,7 @@ roxy-can -h                               完整帮助
 - 回放默认只播放日志，不运行发生器。需要注入时在 **Setup → Replay setup** 勾选 **Run generators during replay**：注入仍落在日志时基上（日志静默段随之冻结），与日志重叠的条目保持静音。日志 ID 索引由 **Analyze** 生成，并按路径/大小/修改时间缓存；未分析就启用发生器时，Start 会在后台补扫，完成前发生器暂停。回放期间不录制，注入帧不写入文件。
 - **录制后端随扩展名**：`.asc` 写 Vector ASC v8 文本（CAN / CAN FD / FlexRay / Ethernet；Ethernet 用 CANoe 的 `ETH <ch> <dir> <len>:<L2 hex>` 行），`.blf` 写 Vector 二进制容器（经典 / FD / 远程 / 错误帧、FlexRay 收帧与 Ethernet 类型 71 都在主文件里）；有以太网帧时才生成 `.eth.pcap` sidecar（纯 CAN/FlexRay 不留空文件，sidecar 给 Wireshark/回放）。`.pcap` 只写 Ethernet PCAP。
 - **边录边写**：ASC/BLF 与以太网 PCAP 都在录制过程中增长，不用等停止；进程被中止也不会把整段丢掉。以太网 sidecar 与主文件同目录，可直接作为回放源加入 Replay。
-- **多 Recorder 模块**：**Layout → Pages… → Measurement Setup** 里的 Recorder 全部独立；每个有自己的名称、文件、**Input filter** 和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。没有主 Recorder，也没有顶栏 Record 按钮；每行可 **Disconnect**，断开后不再写入，但配置保留。
+- **多 Recorder 模块**：**Layout → Pages… → Measurement Setup** 里的 Recorder 全部独立；每个有自己的名称、文件、**Input filter** 和 Start/Stop，可并行运行，例如 `CAN1:100` 一份、`CAN2:200` 一份、`FR0:13` 一份。没有主 Recorder；状态条的 **Record** 只是汇总状态（`Off / Armed / REC`），点击会打开 Pages 并选中 Recorder；每行可 **Disconnect**，断开后不再写入，但配置保留。
 - **命名 Filter 模块**：Pages 的 **Measurement Setup** 里可建可复用过滤（如 `CAN1:100`、`FR0:13`），Recorder 详情里选 **Input filter** 应用；改 filter 文本会同步到所有已分配 Recorder，**Disconnected** 会停掉所有下游 Recorder。Filter 只作用于文件，Trace/统计/规格仍看全总线；当前 Ethernet 录制还不会按 flow/domain 过滤。
 - Recorder 模块、filter 文本、连接状态与分派关系都随工程/workspace 保存；旧工程没有 Recorder 列表时恢复一个默认 Record 1。所有 Recorder 平等，最后一个不可删除；Filter 可接到 Recorder 或观测窗口。
 - **录制位置**：Recorder 的 **File** 框填**文件名或路径**（默认 `record`，自动加日期后缀），相对路径存到打开工程的 `Record/` 下；填绝对路径则按它保存；没开工程时落到程序工作目录。**Field codes…** 可插入 `{date}`、`{time}`、`{index}`，开录时展开为日期、时间和会话内序号；开录时状态行显示完整路径。
@@ -311,7 +314,7 @@ roxy-can -h                               完整帮助
 - **垃圾桶图标（Clear）** 清空显示与归档，测量照常进行（录制与逐报文计数都不动），过滤器不重置。
 - FR 子行是否展开、Trace 选中行与 A/B 游标是会话状态；高级 filter 与列宽随工程保存。
 - **快捷键**：全局 F9 启动/停止，F10 暂停/继续，F2 聚焦当前过滤框（Esc 清空），Alt+1…4 切布局（Standard），Alt+Shift+1…2 在聚焦槽位显示 Trace / Messages，Alt+Shift+P 切 Standard / Panel 模式（避开浏览器占用的 Ctrl+1…3）；Ctrl+K 命令面板、Ctrl+O 打开工程、Ctrl+S 保存工程、Ctrl+Shift+S 另存、Ctrl+E 导出、Ctrl+G 跳时间、Ctrl+Q 退出确认，**?** 打开完整快捷键列表。**弹窗或菜单打开时全局快捷键暂停**；脚本编辑器内 F9 是断点、Ctrl+S 保存 `.rxcan`，与全局含义不同。
-- **拖放**：DBC Explorer 的信号可拖到 Graphic / Values 页；目标页当前是哪个面板就加到哪个观察器。工程、ASC/BLF/PCAP/PCAPNG 与 `.rxpanel` 可直接拖进窗口；DBC/ARXML/FIBEX 拖进工作区或 Buses 弹窗都会打开 Buses 并显示顶部绑定条，确认目标总线后一次 Bind，不用二次拖放。
+- **拖放**：DBC Explorer 的信号可拖到 Graphic / Values 页；目标页当前是哪个面板就加到哪个观察器。工程、ASC/BLF/PCAP/PCAPNG 与 `.rxpanel` 可直接拖进窗口（拖入录制的行为与 **Open recording…** 相同：开始播放）；DBC/ARXML/FIBEX 拖进工作区或 Buses 弹窗都会打开 Buses 并显示顶部绑定条，确认目标总线后一次 Bind，不用二次拖放。不支持的文件会留在顶栏错误条里说明原因，不再只弹短暂 toast。
 
 ## 工程文件
 

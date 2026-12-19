@@ -19,7 +19,7 @@
 界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**
 四种布局，每个槽位用页眉菜单选面板或移动；顶栏 **Standard / 页名** 切换工作区与 Panel 页。
 Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load /
-Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Messages / Graphic 可多实例**。**Layout → Pages…** 集中管理实例、命名、删除与槽位，并以 Filter 为父节点展示 Measurement Setup；模块可拖到 Filter 分配，拖到 Unassigned 解除。入口与操作见
+Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Messages / Graphic 可多实例**。**Layout → Pages…**（或点状态条 **Record** 直达 Recorder）集中管理实例、命名、删除与槽位，并以 Filter 为父节点展示 Measurement Setup；模块可拖到 Filter 分配，拖到 Unassigned 解除，断开的面板空状态可直接跳到该实例的 Input filter。入口与操作见
 [docs/usage.md](docs/usage.md)。下文的“窗口”指 core 的观测模型，Web 用对应页面呈现。
 
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX 描述；删除总线时观测器、过滤器与生成器条目自动跟着重映射。
@@ -43,8 +43,8 @@ Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Mes
 - **系统变量**：CANoe 式的命名空间变量（初值 / 界限 / 工程级 BandSet 引用 / 单位 / 备注），专用窗口管理，脚本读写，同时发布为可观测流；每次测量开始复位为初值。每套 Bands 由 `<` / `≤` 上限段组成，每段可选文字和颜色，Panel 控件按 Source 选择使用哪一套，底层仍是数值。BandSet 管理页和所有选择下拉都可按名称/id 输入过滤。
 - **Values**：每个信号一行，显示物理值/单位、raw、min/max 与可选 Bar；页眉 **1 col / 2 col** 切换单列或双列排列。右键行切换 **Show bar**、打开 Settings（小数位、BandSet）或移除；应用了 BandSet 时 Bar 自动用区段颜色，否则按量程填充；行可拖动排序，行序与每行设置随工程保存。
 - **State Tracker**：对订阅信号的历史做状态分段——枚举标签、二进制方波、会话稳定配色，支持 Bands 区间（`<` / `≤`）与固定颜色，短区段按最短显示时长合并，区段表可导出 CSV。
-- **Write 窗口**：整系统一条滚动输出——节点 `print`、装配层检查与告警、节点停止的错误、命令事件分色带时间戳；浏览器保留最近 500 行并虚拟滚动，命令执行失败同样以红色整句留痕，状态栏刷掉后仍可回查；可按类别过滤、导出文本。
-- **录制与回放**：读写 Vector ASC 与 BLF（经典 / FD / 错误 / 远程帧、FlexRay 收帧与 Ethernet 对象）；**Layout → Pages…** 的 Measurement Setup 可开多个 Recorder 模块，用可复用命名 Filter（含 `CAN1:100` 通道过滤）分别并行录；每个模块独立 Start/Stop，可单独断开/连接；有以太网帧时另写同名 `.eth.pcap`（ASC/BLF 自身都已含 Ethernet，sidecar 是给 Wireshark/回放用的），也可选 PCAP 格式只录 Ethernet；自家录的文件放回去是同一批帧；`--convert` 纯流式转码。播放器式控制——倍速直选、**Fast**（一次读到末尾）、按选定时长前播或到指定时间后自动暂停（都只向前）；**Setup → Replay setup** 的 **Analyze** 手动统计录制末尾时间、帧数与通道数；按时间戳顺序调度（CAN/FlexRay/Ethernet 与发生器、脚本、触发器共用内核事件队列，宿主按截止时间休眠，空闲或暂停时不轮询），不做进度条随机跳转；时间按容器原样（ASC 的起点偏移与静默照走），读取跟不上时按已交付数据降速而不是越过数据。别人的日志只带通道编号，**Setup → Replay setup** 里的 **Channel map** 把那些编号指到本工程的各路（CAN、FlexRay、以太网各一组，随工程保存）；**Analyze 完成后通道行立即出现**，不必先播放一遍。录制过滤通过命名 Filter 模块设置（CAN 写 hex、FlexRay 写 `FR0:13`）。
+- **Write 窗口**：整系统一条滚动输出——节点 `print`、装配层检查与告警、节点停止的错误、命令事件分色带时间戳；浏览器保留最近 500 行并虚拟滚动，命令执行失败同样以红色整句留痕，状态栏刷掉后仍可回查；可按类别过滤、导出文本。前端命令、文件选择与导入失败留在顶栏下的可关闭错误条里（命令错误带 **Open Write** 跳转），toast 只做完成/状态确认。
+- **录制与回放**：读写 Vector ASC 与 BLF（经典 / FD / 错误 / 远程帧、FlexRay 收帧与 Ethernet 对象）；**Layout → Pages…**（或点状态条 **Record**）的 Measurement Setup 可开多个 Recorder 模块，用可复用命名 Filter（含 `CAN1:100` 通道过滤）分别并行录；每个模块独立 Start/Stop，可单独断开/连接；有以太网帧时另写同名 `.eth.pcap`（ASC/BLF 自身都已含 Ethernet，sidecar 是给 Wireshark/回放用的），也可选 PCAP 格式只录 Ethernet；自家录的文件放回去是同一批帧；`--convert` 纯流式转码。**R → Open recording…**、空工作区按钮、**Run mode → Choose recording…** 和拖入日志都会选完即切到 Replay 并播放；**Setup → Replay setup** 的 Active 行只更换回放源并停住，点 ▶ / Play for / Go 才开始。播放器式控制——倍速直选、**Fast**（一次读到末尾）、按选定时长前播或到指定时间后自动暂停（都只向前）；**Setup → Replay setup** 的 **Analyze** 手动统计录制末尾时间、帧数与通道数；按时间戳顺序调度（CAN/FlexRay/Ethernet 与发生器、脚本、触发器共用内核事件队列，宿主按截止时间休眠，空闲或暂停时不轮询），不做进度条随机跳转；时间按容器原样（ASC 的起点偏移与静默照走），读取跟不上时按已交付数据降速而不是越过数据。别人的日志只带通道编号，**Setup → Replay setup** 里的 **Channel map** 把那些编号指到本工程的各路（CAN、FlexRay、以太网各一组，随工程保存）；**Analyze 完成后通道行立即出现**，不必先播放一遍。录制过滤通过命名 Filter 模块设置（CAN 写 hex、FlexRay 写 `FR0:13`）。
 - **工程文件（.rxproj）**：总线与描述文件、CAN 硬件挂载、Recorder 与命名 Filter、观测窗口及各实例视图、信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源、Panel 页与窗口布局存一个 JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。浏览器标签页标题跟随工程名，未保存时带 `*`。
 - **中文字体**：Web UI 不内嵌中文字体，按系统字体显示。
 
@@ -75,9 +75,9 @@ cargo test
 ## 上手
 
 1. 品牌菜单 **Open project…**（Ctrl+O）打开工程，或 **Sample project** 生成示例（带两条 DBC、一条会周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个有控件的 Panel 页）；在 **Buses** 里加总线、加载 DBC 或 ARXML/FIBEX
-2. 顶栏 **Run mode** 选 **Simulation** 或 **Replay** 后点 **▶**；Replay 先在 **Setup → Replay setup** 选录制
-3. **Buses** 里把 DBC 节点切到 **Simulated**，在 **Setup → Generator** 里逐条打开发送的报文、调数值、加激励
-4. 要录制时在 **Layout → Pages… → Measurement Setup** 里给 Recorder 选文件与 **Input filter**，用该行的 **Start / Stop** 单独控制；按 **Ctrl+S** 保存工程
+2. 顶栏 **Run mode** 选 **Simulation** 或 **Replay** 后点 **▶**；回放可直接用 **Run mode → Choose recording…**（选完即播），或先在 **Setup → Replay setup** 选录制再点 ▶
+3. **Buses** 里把 DBC 节点切到 **Simulated**（节点角色），并用 **Bus mode** 选 **Local only**（仅本会话，适配器停放）或 **Real bus**（适配器上线收发）；Run mode 决定数据来自 Simulation/Replay，Bus mode 只决定硬件是否上线。在 **Setup → Generator** 里逐条打开发送的报文、调数值、加激励
+4. 要录制时在 **Layout → Pages… → Measurement Setup**（或直接点状态条 **Record**）里给 Recorder 选文件与 **Input filter**，用该行的 **Start / Stop** 单独控制；按 **Ctrl+S** 保存工程
 5. **Spec** 页看实测流量与数据库声明的对账结果
 
 ## 命令行

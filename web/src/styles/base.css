@@ -898,6 +898,30 @@ select:disabled {
   color: var(--accent);
 }
 
+.stats .stat-action {
+  border: 0;
+  border-left: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.stats .stat-action:hover:not(:disabled) {
+  background: #131b24;
+}
+
+.stats .stat-action:focus-visible {
+  outline: 1px solid #2f4a64;
+  outline-offset: -1px;
+}
+
+.stats .stat-action:disabled {
+  cursor: default;
+}
+
 .error-pill {
   align-self: center;
   max-width: 280px;
@@ -913,7 +937,7 @@ select:disabled {
   text-overflow: ellipsis;
 }
 
-/* Import failures stay visible under the page tabs until dismissed. */
+/* Action, command and import failures stay visible under the top bar until dismissed. */
 .app-error-strip {
   display: flex;
   flex: 0 0 auto;
@@ -940,6 +964,18 @@ select:disabled {
   border: 0;
   color: inherit;
   background: transparent;
+}
+
+.app-error-strip button.strip-action {
+  padding: 1px 6px;
+  border: 1px solid #7a3b3b;
+  color: inherit;
+  background: transparent;
+}
+
+.app-error-strip button.strip-action:hover {
+  border-color: inherit;
+  background: rgb(255 255 255 / 8%);
 }
 
 .workspace {

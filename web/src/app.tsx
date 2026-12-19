@@ -61,7 +61,7 @@ import { fileBrowserOpen, useFileBrowser } from "./components/FileBrowser";
 import { GeneratorModal } from "./components/GeneratorModal";
 import { HelpModal } from "./components/HelpModal";
 import { HistoryBudgetModal } from "./components/HistoryBudgetModal";
-import { PagesModal } from "./components/PagesModal";
+import { PagesModal, type PagesFocus } from "./components/PagesModal";
 import { TriggersModal } from "./components/TriggersModal";
 import { ValueRowModal } from "./components/ValueRowModal";
 import { PagePanel } from "./components/PagePanel";
@@ -389,6 +389,7 @@ export function App() {
   const [historyBudgetOpen, setHistoryBudgetOpen] = useState(false);
   const historyBudgetSynced = useRef(false);
   const [pagesOpen, setPagesOpen] = useState(false);
+  const [pagesFocus, setPagesFocus] = useState<PagesFocus | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [valuesPicker, setValuesPicker] = useState<number | null>(null);
   const [statePicker, setStatePicker] = useState<number | null>(null);
@@ -438,7 +439,12 @@ export function App() {
     null,
   );
   const [triggerImportError, setTriggerImportError] = useState("");
-  const [panelImportError, setPanelImportError] = useState("");
+  // Action/file/command failures stay above the workspace until dismissed;
+  // the status-bar toast is reserved for short confirmations.
+  const [appFailure, setAppFailure] = useState<{
+    message: string;
+    openWrite: boolean;
+  } | null>(null);
   useModalFocus();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [timeJumpOpen, setTimeJumpOpen] = useState(false);
@@ -617,6 +623,14 @@ export function App() {
       toastTimer.current = null;
     }, 2600);
   };
+
+  const reportFailure = (message: string, openWrite = false) => {
+    const text = message.trim();
+    if (!text) return;
+    setAppFailure({ message: text, openWrite });
+  };
+
+  const dismissFailure = () => setAppFailure(null);
 
   const panelContentSignature = (book: PanelBook) =>
     book.pages.map((page) => exportPanelFile(page)).join("\n");
@@ -1416,9 +1430,7 @@ export function App() {
       setError("");
       return true;
     } catch (e) {
-      const message = describeError(e);
-      setError(message);
-      showToast(message);
+      reportFailure(describeError(e), true);
       return false;
     } finally {
       setBusy(false);
@@ -1592,7 +1604,7 @@ export function App() {
     setPickerOpen(false);
     const keys = chartKeysFor(pickerGraphicWindow);
     if (keys.length === 0) {
-      showToast("No plotted signals to copy");
+      reportFailure("No plotted signals to copy");
       return;
     }
     setBusy(true);
@@ -1608,9 +1620,7 @@ export function App() {
         `Copied ${keys.length} signal(s) to ${target === "values" ? "Values" : "State"}`,
       );
     } catch (e) {
-      const message = describeError(e);
-      setError(message);
-      showToast(message);
+      reportFailure(describeError(e), true);
     } finally {
       setBusy(false);
     }
@@ -1694,14 +1704,14 @@ export function App() {
       }
       const message = catalogMessageFor(frame, source);
       if (!message || message.signals.length === 0) {
-        showToast("No decoded signals in this frame");
+        reportFailure("No decoded signals in this frame");
         return;
       }
       const selected = onlyName
         ? message.signals.filter((signal) => signal.name === onlyName)
         : message.signals;
       if (selected.length === 0) {
-        showToast(`No catalog signal named "${onlyName}"`);
+        reportFailure(`No catalog signal named "${onlyName}"`);
         return;
       }
       const graphicWindow = activeGraphicWindow();
@@ -1716,7 +1726,7 @@ export function App() {
       if (pending.length === 0) {
         const place =
           target === "chart" ? "on the chart" : `in ${target === "state" ? "State" : "Values"}`;
-        showToast(
+        reportFailure(
           onlyName
             ? `Signal "${onlyName}" is already ${place}`
             : `This message is already ${place}`,
@@ -1761,9 +1771,7 @@ export function App() {
         }`,
       );
     } catch (e) {
-      const text = describeError(e);
-      setError(text);
-      showToast(text);
+      reportFailure(describeError(e), true);
     } finally {
       setBusy(false);
     }
@@ -1915,9 +1923,7 @@ export function App() {
     void Promise.resolve()
       .then(() => pending.proceed())
       .catch((error) => {
-        const message = describeError(error);
-        setError(message);
-        showToast(message);
+        reportFailure(describeError(error));
       });
   };
 
@@ -1954,11 +1960,31 @@ export function App() {
     );
   };
 
-  const loadLog = (path: string, play = true) => {
+  const loadLog = async (path: string, play = true): Promise<boolean> => {
     const value = path.trim();
-    if (!value) return;
-    void run({ type: "open_log", path: value, play });
+    if (!value) return false;
+    const opened = await run({ type: "open_log", path: value, play });
     resetChartTools();
+    return opened;
+  };
+
+  // Explicit open actions (R menu, empty workspace, Run mode menu, drag-drop)
+  // all start playback; picking the active source inside Replay setup only
+  // swaps the parked source until Start.
+  const openRecordingPicker = async () => {
+    try {
+      const path = await pickHost({
+        mode: "file",
+        title: "Open recording",
+        accept: ["asc", "blf", "pcap", "pcapng"],
+        initialPath: projectFolder,
+      });
+      if (path && (await loadLog(path, true))) {
+        showToast(`Opened ${baseName(path)}`);
+      }
+    } catch (error) {
+      reportFailure(describeError(error), true);
+    }
   };
 
   const pushWorkspace = () =>
@@ -2061,9 +2087,7 @@ export function App() {
       const path = await uploadFile(file);
       if (await openProjectPath(path)) showToast(`Opened ${file.name}`);
     } catch (error) {
-      const message = describeError(error);
-      setError(message);
-      showToast(`Drop failed: ${message}`);
+      reportFailure(`Could not open ${file.name}: ${describeError(error)}`);
     }
   };
 
@@ -2080,8 +2104,10 @@ export function App() {
       }
       if (/\.(asc|blf|pcap|pcapng)$/.test(name)) {
         const path = await uploadFile(file);
-        await run({ type: "open_log", path, play: true });
-        showToast(`Opened ${file.name}`);
+        if (await run({ type: "open_log", path, play: true })) {
+          resetChartTools();
+          showToast(`Opened ${file.name}`);
+        }
         return;
       }
       if (name.endsWith(".rxpanel")) {
@@ -2089,18 +2115,15 @@ export function App() {
         try {
           raw = JSON.parse(await file.text());
         } catch {
-          const message = "That Panel file is not valid JSON";
-          setPanelImportError(message);
-          showToast(message);
+          reportFailure("That Panel file is not valid JSON");
           return;
         }
         const result = importPanelFile(raw);
         if ("error" in result) {
-          setPanelImportError(result.error);
-          showToast(result.error);
+          reportFailure(result.error);
           return;
         }
-        setPanelImportError("");
+        dismissFailure();
         const added = addPanelPageFromFile(panelBook, result.page);
         updatePanelBook(added.book);
         setShellMode("panel");
@@ -2108,16 +2131,15 @@ export function App() {
         return;
       }
       if (/\.(dbc|arxml|xml|fibex)$/.test(name)) {
-        openBuses();
         await rememberDroppedDescription(file);
+        openBuses();
         return;
       }
-      openBuses();
-      showToast("Drop DBC / ARXML / FIBEX inside Buses to bind it");
+      reportFailure(
+        `Unsupported file “${file.name}”. Drop a .rxproj, a recording, a .rxpanel page, or a DBC/ARXML/FIBEX description.`,
+      );
     } catch (error) {
-      const message = describeError(error);
-      setError(message);
-      showToast(`Drop failed: ${message}`);
+      reportFailure(`Drop failed: ${describeError(error)}`);
     }
   };
 
@@ -2693,8 +2715,9 @@ export function App() {
     setConfirmExit(true);
   };
 
-  const openPages = () => {
+  const openPages = (focus: PagesFocus | null = null) => {
     closeDialogs();
+    setPagesFocus(focus);
     setPagesOpen(true);
   };
 
@@ -2705,6 +2728,13 @@ export function App() {
   const openScripts = () => {
     closeDialogs();
     setScriptsOpen(true);
+  };
+
+  const openWindowFilter = (
+    instanceKind: FilterableKind,
+    instanceId: number,
+  ) => {
+    openPages({ kind: "window", instanceKind, instanceId });
   };
 
   const openReplay = () => {
@@ -2950,9 +2980,7 @@ export function App() {
       setError("");
       return true;
     } catch (e) {
-      const text = describeError(e);
-      setError(text);
-      showToast(text);
+      reportFailure(describeError(e), true);
       return false;
     } finally {
       setBusy(false);
@@ -3184,15 +3212,12 @@ export function App() {
     try {
       raw = JSON.parse(text);
     } catch {
-      const message = "That file is not valid JSON";
-      setTriggerImportError(message);
-      showToast(message);
+      setTriggerImportError("That file is not valid JSON");
       return;
     }
     const parsed = parseTriggerFile(raw);
     if ("error" in parsed) {
       setTriggerImportError(parsed.error);
-      showToast(parsed.error);
       return;
     }
     const resolved = resolveTriggerFile(
@@ -3200,9 +3225,9 @@ export function App() {
       state?.buses ?? [],
     );
     if (resolved.rules.length === 0) {
-      const message = resolved.skipped[0] ?? "No rules could be imported";
-      setTriggerImportError(message);
-      showToast(message);
+      setTriggerImportError(
+        resolved.skipped[0] ?? "No rules could be imported",
+      );
       return;
     }
     setTriggerImportError("");
@@ -3233,7 +3258,7 @@ export function App() {
       addTrigger("eth_flow", { bus: frame.bus, id: frame.id });
       showToast("Trigger added for this Ethernet flow");
     } else {
-      showToast("This frame type has no trigger condition");
+      reportFailure("This frame type has no trigger condition");
       return;
     }
     openTriggers();
@@ -3246,7 +3271,7 @@ export function App() {
       !key.startsWith("derived:") &&
       !key.startsWith("sysvar:")
     ) {
-      showToast("This signal has no trigger condition");
+      reportFailure("This signal has no trigger condition");
       return;
     }
     addTrigger("signal", { signal_key: key });
@@ -3463,7 +3488,7 @@ export function App() {
     <EmptyState
       workspace
       title="No buses yet"
-      hint="Open a project, create a sample, or add a bus to get started."
+      hint="Open a project or recording, create a sample, or add a bus to get started."
       actions={
         <>
           <button
@@ -3472,6 +3497,12 @@ export function App() {
             onClick={() => void openProjectPicker()}
           >
             Open project…
+          </button>
+          <button
+            type="button"
+            onClick={() => void openRecordingPicker()}
+          >
+            Open recording…
           </button>
           <button
             type="button"
@@ -3861,19 +3892,19 @@ export function App() {
     }
   };
 
-  const applyReference = (data: ReferenceData) => {
+  const applyReference = (data: ReferenceData): string | null => {
     const mapped = mapReferenceColumns(
       data.columns,
       chartSeriesFor(referenceWindow),
     );
     const count = Object.keys(mapped).length;
     if (count === 0) {
-      showToast("Reference has no columns matching the chart signals");
-      return;
+      return "Reference has no columns matching the chart signals";
     }
     setReferenceFor(referenceWindow, { ...data, series: mapped });
     setReferenceOpen(false);
     showToast(`Reference ${data.name} · ${count} signals`);
+    return null;
   };
 
   const clearReference = () => {
@@ -3902,7 +3933,7 @@ export function App() {
 
   const addPaletteCursor = () => {
     if (cursorSeries.length === 0) {
-      showToast("No signals to measure");
+      reportFailure("No signals to measure");
       return;
     }
     let last = 0;
@@ -4377,7 +4408,9 @@ export function App() {
     setShellMode,
     setPanelEditing,
     updatePanelBook,
-    onPanelImportError: setPanelImportError,
+    reportError: reportFailure,
+    clearError: dismissFailure,
+    openWindowFilter,
     panelBook,
     activePage,
     setPageConfirmDelete,
@@ -4668,6 +4701,20 @@ export function App() {
                     <path d="M10 9.5l2 2 2-2M12 11.5v-4" />
                   </svg>
                   <span>Open project…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  title="Choose an ASC, BLF or PCAP recording and play it"
+                  onClick={() => {
+                    close();
+                    void openRecordingPicker();
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M2 8h2l1.5-4 3 8 2-6 1.5 2H14" />
+                  </svg>
+                  <span>Open recording…</span>
                 </button>
                 {projectRecents.length > 0 && (
                   <>
@@ -5010,7 +5057,7 @@ export function App() {
                   <span class="layout-check" />
                   <span class="menu-copy">
                     <strong>Pages…</strong>
-                    <small>Instances, slots and visibility</small>
+                    <small>Instances, filters and recorders</small>
                   </span>
                 </button>
                 <button
@@ -5058,8 +5105,8 @@ export function App() {
             disabled={!online}
             title={
               replaying
-                ? "Replay plays the active recording; choose files in Setup"
-                : "Simulation runs generators and follows the bus mode"
+                ? "Run mode: Replay — the active recording supplies traffic; Bus mode is wire-free in replay"
+                : "Run mode: Simulation — generators supply traffic; Bus mode (Local only / Real bus) controls the wire"
             }
             label={
               <>
@@ -5086,7 +5133,7 @@ export function App() {
                   </span>
                   <span class="menu-copy">
                     <strong>Simulation</strong>
-                    <small>Run generators and analyse live bus traffic.</small>
+                    <small>Generators supply traffic; Bus mode is Local only or Real bus.</small>
                   </span>
                 </button>
                 <button
@@ -5103,7 +5150,23 @@ export function App() {
                   </span>
                   <span class="menu-copy">
                     <strong>Replay</strong>
-                    <small>Play the active recording; choose files in Setup.</small>
+                    <small>The active recording supplies traffic; Bus mode is wire-free.</small>
+                  </span>
+                </button>
+                <div class="app-menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  title="Choose an ASC, BLF or PCAP recording and play it"
+                  onClick={() => {
+                    close();
+                    void openRecordingPicker();
+                  }}
+                >
+                  <span class="menu-check" aria-hidden="true" />
+                  <span class="menu-copy">
+                    <strong>Choose recording…</strong>
+                    <small>Pick a log file and start playback</small>
                   </span>
                 </button>
               </>
@@ -5227,15 +5290,28 @@ export function App() {
           </button>
         </div>
       </header>
-      {panelImportError && (
+      {appFailure && (
         <div class="app-error-strip" role="alert">
-          <span title={panelImportError}>{panelImportError}</span>
+          <span title={appFailure.message}>{appFailure.message}</span>
+          {appFailure.openWrite && (
+            <button
+              type="button"
+              class="mini strip-action"
+              title="Open the Write log for details"
+              onClick={() => {
+                revealPanel("write");
+                dismissFailure();
+              }}
+            >
+              Open Write
+            </button>
+          )}
           <button
             type="button"
             class="mini"
             title="Dismiss this message"
-            aria-label="Dismiss Panel import error"
-            onClick={() => setPanelImportError("")}
+            aria-label="Dismiss error"
+            onClick={dismissFailure}
           >
             ×
           </button>
@@ -5371,6 +5447,7 @@ export function App() {
         replaying={replaying}
         attachedBuses={attachedBuses}
         busLive={busLive}
+        onOpenRecorders={() => openPages({ kind: "recorders" })}
       />
 
       {state?.runMode === "Replay" && state.log && (
@@ -5656,7 +5733,6 @@ export function App() {
           hardware={hardware}
           loading={hardwareLoading}
           error={hardwareError}
-          onError={setError}
           onRefresh={refreshHardware}
           onAddBus={addBus}
           onRemoveBus={removeBus}
@@ -6049,6 +6125,7 @@ export function App() {
       {pagesOpen && (
         <PagesModal
           dock={dock}
+          focus={pagesFocus}
           instances={panelInstances}
           recorders={state?.recorders ?? []}
           measurementFilters={measurementFilters}
@@ -6408,14 +6485,14 @@ export function App() {
                                 <input
                                   type="checkbox"
                                   checked={active}
-                                  aria-label={`Play ${file.name}`}
+                                  aria-label={`Use ${file.name} as the Replay source`}
                                   title={
                                     active
-                                      ? "Active recording"
-                                      : "Make this the Replay source"
+                                      ? "Active recording (press Start to play)"
+                                      : "Use this recording as the Replay source; Start plays it"
                                   }
                                   onChange={() => {
-                                    if (!active) loadLog(file.path, false);
+                                    if (!active) void loadLog(file.path, false);
                                   }}
                                   onClick={(event) => {
                                     if (active) event.preventDefault();

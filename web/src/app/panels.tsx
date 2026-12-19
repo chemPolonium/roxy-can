@@ -282,7 +282,12 @@ export interface PanelRenderContext {
   setShellMode: (value: StateUpdater<ShellMode>) => void;
   setPanelEditing: (value: StateUpdater<boolean>) => void;
   updatePanelBook: (book: PanelBook) => void;
-  onPanelImportError: (message: string) => void;
+  reportError: (message: string, openWrite?: boolean) => void;
+  clearError: () => void;
+  openWindowFilter: (
+    kind: "values" | "state" | "signals" | "trace" | "messages",
+    instanceId: number,
+  ) => void;
   panelBook: PanelBook;
   activePage: PanelPage;
   setPageConfirmDelete: (value: StateUpdater<string | null>) => void;
@@ -453,7 +458,9 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     setShellMode,
     setPanelEditing,
     updatePanelBook,
-    onPanelImportError,
+    reportError,
+    clearError,
+    openWindowFilter,
     panelBook,
     activePage,
     setPageConfirmDelete,
@@ -574,6 +581,23 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     />
   );
 
+  const disconnectedPanel = (
+    kind: "values" | "state" | "signals" | "trace" | "messages",
+    window: number,
+  ) => (
+    <div class="pages-empty">
+      Disconnected.{" "}
+      <button
+        type="button"
+        class="inline-link"
+        onClick={() => openWindowFilter(kind, window)}
+      >
+        Open Input filter in Layout → Pages
+      </button>{" "}
+      or choose another input filter.
+    </div>
+  );
+
   const renderTracePanel = (slot: number, window: number) => {
     const rows = visibleRowsFor(window);
     const query = traceQueryFor(window);
@@ -686,10 +710,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onQuery={(value) => setTraceQueryFor(window, value)}
         empty={
           !traceEnabledFor(window) ? (
-            <div class="pages-empty">
-              Disconnected. Reconnect Trace in Layout → Pages → Filters, or
-              choose another input filter.
-            </div>
+            disconnectedPanel("trace", window)
           ) : state && state.buses.length === 0 ? (
             emptyWorkspace
           ) : rows.length === 0 &&
@@ -856,10 +877,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         onColumnWidthsChange={(next) => setMessageColumnsFor(window, next)}
         empty={
           !messagesEnabledFor(window) ? (
-            <div class="pages-empty">
-              Disconnected. Reconnect Messages in Layout → Pages → Filters, or
-              choose another input filter.
-            </div>
+            disconnectedPanel("messages", window)
           ) : state && state.buses.length === 0 ? (
             emptyWorkspace
           ) : messages.length === 0 &&
@@ -1088,10 +1106,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
         <div class="signal-stack">
           {!signalsEnabledFor(window) ? (
             <div class="values-host">
-              <div class="pages-empty">
-                Disconnected. Reconnect this page in Layout → Pages → Filters,
-                or choose another input filter.
-              </div>
+              {disconnectedPanel("signals", window)}
             </div>
           ) : state && state.buses.length === 0 ? (
             emptyWorkspace
@@ -1223,10 +1238,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       })}
       {!valuesEnabledFor(window) && (
         <div class="values-host">
-          <div class="pages-empty">
-            Disconnected. Reconnect this page in Layout → Pages → Filters, or
-            choose another input filter.
-          </div>
+          {disconnectedPanel("values", window)}
         </div>
       )}
       {valuesEnabledFor(window) && <ValuesPanel
@@ -1326,10 +1338,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
       })}
       {!stateEnabledFor(window) && (
         <div class="values-host">
-          <div class="pages-empty">
-            Disconnected. Reconnect this page in Layout → Pages → Filters, or
-            choose another input filter.
-          </div>
+          {disconnectedPanel("state", window)}
         </div>
       )}
       {stateEnabledFor(window) && <StatePanel
@@ -1738,7 +1747,7 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
   const duplicatePage = (id: string) => {
     const copy = duplicatePanelPage(panelBook, id);
     if (!copy) {
-      showToast("Cannot duplicate this page");
+      reportError("Cannot duplicate this page");
       return;
     }
     updatePanelBook(copy.book);
@@ -1766,18 +1775,15 @@ export function createPanelRenderers(ctx: PanelRenderContext) {
     try {
       raw = JSON.parse(await file.text());
     } catch {
-      const message = "That Panel file is not valid JSON";
-      onPanelImportError(message);
-      showToast(message);
+      reportError("That Panel file is not valid JSON");
       return;
     }
     const result = importPanelFile(raw);
     if ("error" in result) {
-      onPanelImportError(result.error);
-      showToast(result.error);
+      reportError(result.error);
       return;
     }
-    onPanelImportError("");
+    clearError();
     const added = addPanelPageFromFile(panelBook, result.page);
     updatePanelBook(added.book);
     setShellMode("panel");

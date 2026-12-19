@@ -661,7 +661,7 @@ impl BusCore {
                 *status = if real {
                     "Bus mode: Real bus -- attached hardware enabled (RX reaches the bus, directed TX is sent)".into()
                 } else {
-                    "Bus mode: Simulated -- hardware attachments kept but inactive (simulation only)".into()
+                    "Bus mode: Local only -- hardware attachments kept but inactive (session traffic only)".into()
                 };
             }
             BusCommand::AddReplayBlock {

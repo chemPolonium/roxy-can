@@ -44,7 +44,8 @@ export function ReferenceModal({
   onClose,
 }: {
   current: ReferenceData | null;
-  onApply: (data: ReferenceData) => void;
+  /// Returns a problem to keep the dialog open and show inline; null closes it.
+  onApply: (data: ReferenceData) => string | null;
   onClear: () => void;
   onLoadLog?: (path: string) => void;
   onClose: () => void;
@@ -206,14 +207,15 @@ export function ReferenceModal({
               type="button"
               class="primary"
               disabled={!canApply}
-              onClick={() =>
-                columns &&
-                onApply({
+              onClick={() => {
+                if (!columns) return;
+                const problem = onApply({
                   name: name || "reference.csv",
                   offsetS: Number.isFinite(parsed) ? parsed : 0,
                   columns,
-                })
-              }
+                });
+                if (problem) setError(problem);
+              }}
             >
               Apply
             </button>

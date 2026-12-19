@@ -3649,6 +3649,23 @@ body:has(.cm-tooltip-autocomplete) .script-signature {
   font-size: 10px;
 }
 
+.pages-empty .inline-link {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+}
+
+.pages-empty .inline-link:hover:not(:disabled) {
+  border: 0;
+  background: transparent;
+  color: #8fc8ff;
+}
+
 .pages-footer {
   display: flex;
   align-items: center;

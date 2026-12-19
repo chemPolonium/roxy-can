@@ -47,10 +47,15 @@ interface Props {
     id: number,
     enabled: boolean,
   ) => void;
+  focus?: PagesFocus | null;
   onClose: () => void;
 }
 
 type FilterableKind = "values" | "state" | "signals" | "trace" | "messages";
+
+export type PagesFocus =
+  | { kind: "recorders" }
+  | { kind: "window"; instanceKind: FilterableKind; instanceId: number };
 type InstanceKind = "values" | "state" | "trace" | "messages" | "signals";
 
 function isFilterableKind(kind: string): kind is FilterableKind {
@@ -125,10 +130,17 @@ export function PagesModal({
   onAssignFilter,
   onAssignWindowFilter,
   onSetWindowEnabled,
+  focus = null,
   onClose,
 }: Props) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string>(() => {
+    if (focus?.kind === "recorders") {
+      const first = recorders[0];
+      if (first) return `record#${first.id}`;
+    } else if (focus?.kind === "window") {
+      return panelRef(focus.instanceKind, focus.instanceId);
+    }
     const first = instances[0];
     return first ? panelRef(first.kind, first.id) : "messages";
   });
@@ -137,14 +149,39 @@ export function PagesModal({
   const [filterDraft, setFilterDraft] = useState("");
   const [filterTextDraft, setFilterTextDraft] = useState("");
   const pathInputRef = useRef<HTMLInputElement>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () =>
-      new Set(
-        measurementFilters.length > 0
-          ? [`filter#${measurementFilters[0].id}`]
-          : [],
-      ),
-  );
+  const [expanded, setExpanded] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    if (measurementFilters.length > 0) {
+      initial.add(`filter#${measurementFilters[0].id}`);
+    }
+    if (focus?.kind === "recorders") {
+      const first = recorders[0];
+      const filterId = first ? recorderFilters[String(first.id)] : undefined;
+      if (filterId) initial.add(`filter#${filterId}`);
+    } else if (focus?.kind === "window") {
+      const filterId =
+        windowFilters[`${focus.instanceKind}:${focus.instanceId}`];
+      if (filterId) initial.add(`filter#${filterId}`);
+    }
+    return initial;
+  });
+  useEffect(() => {
+    if (!focus) return;
+    let inner = 0;
+    const outer = window.requestAnimationFrame(() => {
+      // The dialog and expanded filter rows mount after the state change;
+      // wait two frames before bringing the focused row into view.
+      inner = window.requestAnimationFrame(() => {
+        document
+          .querySelector(".pages-modal .pages-row.on")
+          ?.scrollIntoView({ block: "nearest" });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outer);
+      window.cancelAnimationFrame(inner);
+    };
+  }, [focus]);
   const toggleExpanded = (key: string) =>
     setExpanded((old) => {
       const next = new Set(old);

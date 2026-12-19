@@ -23,6 +23,7 @@ export interface StatsBarProps {
   replaying: boolean;
   attachedBuses: number;
   busLive: boolean;
+  onOpenRecorders: () => void;
 }
 
 export function StatsBar({
@@ -33,6 +34,7 @@ export function StatsBar({
   replaying,
   attachedBuses,
   busLive,
+  onOpenRecorders,
 }: StatsBarProps) {
   return (
     <section class="stats">
@@ -52,9 +54,11 @@ export function StatsBar({
         <span>Sim time</span>
         <strong>{state ? `${seconds(state.simTimeUs, 2)} s` : "—"}</strong>
       </div>
-      <div
-        class="stat"
-        title={
+      <button
+        type="button"
+        class="stat stat-action"
+        disabled={!state}
+        title={`${
           recordActive
             ? `Recording to ${
                 state?.recordFile ? baseName(state.recordFile) : "a new file"
@@ -62,25 +66,35 @@ export function StatsBar({
             : recordArmed
               ? "Recording is armed; Start opens a new file"
               : "Recording is off"
-        }
+        } · Click to manage recorders and filters`}
+        onClick={onOpenRecorders}
       >
         <span>Record</span>
         <strong class={recordActive ? "rec" : recordArmed ? "armed" : ""}>
           {!state ? "—" : recordActive ? "REC" : recordArmed ? "Armed" : "Off"}
         </strong>
-      </div>
-      <div class="stat">
-        <span>Bus</span>
+      </button>
+      <div
+        class="stat"
+        title={
+          replaying
+            ? "Bus mode is wire-free during replay; independent of Run mode"
+            : busLive
+              ? "Bus mode: Real bus — attached adapters send and receive on the wire"
+              : "Bus mode: Local only — attached adapters stay parked; independent of Run mode"
+        }
+      >
+        <span>Bus mode</span>
         <strong>
           {!state
             ? "—"
             : replaying
-              ? "—"
+              ? "Wire-free"
               : attachedBuses === 0
-                ? "Simulated"
+                ? "Local only"
                 : busLive
-                  ? `Real · ${attachedBuses}`
-                  : `Simulated · ${attachedBuses}`}
+                  ? `Real bus · ${attachedBuses}`
+                  : `Local only · ${attachedBuses}`}
         </strong>
       </div>
       {error && <div class="error-pill">{error}</div>}

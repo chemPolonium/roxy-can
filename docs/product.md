@@ -47,7 +47,7 @@ roxy-can 是一个免费的、轻量的 CAN / FlexRay / 车载以太网**监测�
 5. **术语统一。**
    - bus = 一路物理/虚拟总线；channel 只用于硬件通道。
    - frame = 线上帧；message = DBC 报文。
-   - measurement = 一次 Start 到 Stop；run mode = Simulation / Replay。
+   - measurement = 一次 Start 到 Stop；run mode = Simulation / Replay；bus mode = Local only / Real bus（回放时 wire-free）。
    - service / method / event 只用于 SOME/IP。
    界面、文档、错误文案共用同一套词。
 6. **表格先减列，再加行详情。**
@@ -55,7 +55,7 @@ roxy-can 是一个免费的、轻量的 CAN / FlexRay / 车载以太网**监测�
 7. **空状态要告诉用户下一步。**
    “没有数据”后面必须跟一句“先打开工程 / 先 Start / 先导入 ARXML”。
 8. **状态必须可见。**
-   当前是 Simulation 还是 Replay、是否在测量、日志来自哪里、发送是否只进会话，都要在状态栏或控件附近说清楚。
+   当前是 Simulation 还是 Replay、Bus mode 是 Local only 还是 Real bus（回放时 wire-free）、是否在测量、日志来自哪里、发送是否只进会话，都要在状态栏或控件附近说清楚。
 9. **文档与代码同改。**
    功能变了，`README.md`、`docs/usage.md`、`TODO.md` 同一次提交更新；过时说法直接删，不保留“历史遗留”段落。
 10. **界面风格保持窄边距、直角、无装饰阴影/渐变。**
