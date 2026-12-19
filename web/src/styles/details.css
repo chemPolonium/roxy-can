@@ -253,6 +253,7 @@
 }
 
 .replay-option input {
+  flex: 0 0 auto;
   margin: 2px 0 0;
   accent-color: var(--accent);
 }
@@ -424,9 +425,13 @@
   gap: 6px;
 }
 
-.session-body input {
+.session-body input:not([type="checkbox"]) {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.session-body .replay-option input {
+  flex: 0 0 auto;
 }
 
 .record-settings {
