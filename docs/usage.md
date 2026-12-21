@@ -198,9 +198,9 @@
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
   回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
   再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
-  工程 workspace 保存恢复。页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前窗口画面离屏
-  渲染为 PNG（canvat `save_buffer_png`，保存对话框选路径）；Reference offset 编辑与最大化
-  读数统计/区间 CSV 尚未迁入原生。
+  工程 workspace 保存恢复。页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前 Graphic 面板
+  画面离屏渲染并裁剪为 PNG（canvat `render_buffer` / `save_png`，保存对话框选路径）；
+  Reference offset 编辑与最大化读数统计/区间 CSV 尚未迁入原生。
 - **Values**：每个信号一张卡片，显示标签、值/单位、raw、min/max 与可选 Bar；页眉调节列数、
   清空；`+ Add` 选择信号，右键行可切换 Bar、上移/下移、移除或打开行设置（小数位/BandSet）。
   大数字用 `big_text` 图层。

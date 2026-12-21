@@ -5250,8 +5250,53 @@ impl NativeApp {
         }
         let p = super::theme::palette();
         let options = canvat::RenderOptions::default().background(p.bg);
-        canvat::save_buffer_png(&buffer, &options, path)
-            .map_err(|error| format!("chart export failed: {error}"))
+        let image = canvat::render_buffer(&buffer, &options)
+            .map_err(|error| format!("chart export failed: {error}"))?;
+        // Prefer just the visible Graphic panel (without its slot header); if
+        // no Graphic slot is visible, fall back to the whole window frame.
+        let slot = self.ui.slots[self.ui.layout.index()]
+            .iter()
+            .position(|pref| pref.kind == PanelKind::Graphic)
+            .and_then(|slot| {
+                self.ui
+                    .dock_geometry
+                    .as_ref()
+                    .and_then(|geometry| geometry.slots.get(slot).copied())
+            });
+        let cropped = slot.and_then(|rect| {
+            if rect.h <= 1 {
+                return None;
+            }
+            let cell_w = image.width() / u32::from(width);
+            let cell_h = image.height() / u32::from(height);
+            if cell_w == 0 || cell_h == 0 {
+                return None;
+            }
+            let x = u32::from(rect.x) * cell_w;
+            let y = u32::from(rect.y + 1) * cell_h;
+            let w = u32::from(rect.w) * cell_w;
+            let h = u32::from(rect.h - 1) * cell_h;
+            if x + w > image.width() || y + h > image.height() || w == 0 || h == 0 {
+                return None;
+            }
+            let rgba = image.to_rgba();
+            let stride = image.width() as usize * 4;
+            let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+            for row in 0..h {
+                let start = (y + row) as usize * stride + x as usize * 4;
+                let end = start + w as usize * 4;
+                pixels.extend_from_slice(&rgba[start..end]);
+            }
+            canvat::Image::from_rgba(w, h, pixels).ok()
+        });
+        match cropped {
+            Some(cropped) => cropped
+                .save_png(path)
+                .map_err(|error| format!("chart export failed: {error}")),
+            None => image
+                .save_png(path)
+                .map_err(|error| format!("chart export failed: {error}")),
+        }
     }
 
     fn load_chart_reference_csv(&mut self, ctx: &mut Context, window: usize) {
