@@ -192,13 +192,17 @@ mod tests {
             let out = text(&buffer, 112, 40);
             assert!(out.contains(layout.label()) || out.contains(" ▾ "), "{out}");
         }
-        native.ui.modal = Some(super::app::Modal::Buses(super::app::BusModal {
-            selected: 0,
-            scroll: canvat::ScrollState::new(),
-        }));
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Buses(Box::new(
+            super::app::BusModal::new(),
+        )));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Buses"), "{out}");
-        assert!(out.contains("Bind description"), "{out}");
+        assert!(out.contains("Add description"), "{out}");
+        assert!(out.contains("Bitrate"), "{out}");
+        assert!(out.contains("Descriptions"), "{out}");
+        assert!(out.contains("Hardware"), "{out}");
     }
 }

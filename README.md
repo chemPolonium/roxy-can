@@ -21,7 +21,7 @@ Layout / Setup / View / Help 菜单与 Start / Pause / Record 工具条，Focus 
 Quad 四种布局、可拖动分隔条，槽位页眉 **▾** 选择或移动面板；Trace / Messages / Rate / Graphic /
 Values / State / Messages stats / Bus load / Spec / SOME/IP / Write 主面板均可显示实时数据。
 Values 的大数字使用 `canvat::View::big_text` 图层；`+ Add` 打开可搜索信号选择器，右键行 / 图例
-有对应操作；Graphic 点击设 A 游标，右键设 B / 清除；Buses 弹窗可增删基础总线与绑定 DBC/ARXML/FIBEX；
+有对应操作；Graphic 点击设 A 游标，右键设 B / 清除；Buses 弹窗支持增删 CAN/FlexRay/Ethernet 总线、切换 CAN 费率、改名、绑定/移除 DBC/ARXML/FIBEX（多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach CAN/FlexRay/Ethernet 硬件通道、切换 `FRAME-LENGTH` 约定与 Bus mode；
 Open project / Sample project / Open recording / Start / Stop / Pause / Record / Replay speed/Fast、
 Buses 与模糊输入失败都留在状态栏，未保存改动在打开工程或退出前询问 Save / Discard / Cancel。
 `Ctrl+T` 切换深/浅主题，窗口位置与大小写入 `%LOCALAPPDATA%\roxy-can\window.state`。

@@ -7,14 +7,15 @@
 use canvat::{
     Align, BigTextOptions, Color, Fill, Line, Rect, SortState, SplitLayout, SplitStyle, Stroke,
     Style, TableColumn, TableState, TextInputOptions, TextInputState, VAlign, View, text_width,
+    wrap_text,
 };
 
 use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    ChartArea, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
-    PanelKind, PanelRef, PickerLayout, TraceCache, Ui, bus_entries, compute_dock, instance_index,
+    BusHit, ChartArea, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
+    PanelKind, PanelRef, PickerLayout, TraceCache, Ui, compute_dock, instance_index,
     message_display_rows, panel_queries, panel_title,
 };
 use super::model::{
@@ -34,6 +35,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     ui.chart_areas.clear();
     ui.overlay_hit_start = 0;
     ui.modal_list = None;
+    ui.modal_detail = None;
     ui.picker_layout = None;
 
     if w < 40 || h < 8 {
@@ -2413,9 +2415,45 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     ui.hits.push((rect, Hit::CloseModal));
 }
 
+struct BusDetailLine {
+    text: String,
+    style: Style,
+    hit_all: Option<BusHit>,
+    tail: Option<(&'static str, BusHit)>,
+    edit_name: bool,
+}
+
+impl BusDetailLine {
+    fn plain(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            hit_all: None,
+            tail: None,
+            edit_name: false,
+        }
+    }
+
+    fn action(mut self, hit: BusHit) -> Self {
+        self.hit_all = Some(hit);
+        self
+    }
+
+    fn tail(mut self, label: &'static str, hit: BusHit) -> Self {
+        self.tail = Some((label, hit));
+        self
+    }
+}
+
+fn push_wrapped_detail(lines: &mut Vec<BusDetailLine>, text: &str, style: Style, width: u16) {
+    for row in wrap_text(text, width.max(8)) {
+        lines.push(BusDetailLine::plain(format!("  {row}"), style));
+    }
+}
+
 fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
-    let width = view.width().saturating_sub(8).clamp(48, 86);
-    let height = view.height().saturating_sub(4).min(24);
+    let width = view.width().saturating_sub(4).clamp(60, 112);
+    let height = view.height().saturating_sub(2).clamp(16, 34);
     let rect = Rect::new(
         view.width().saturating_sub(width) / 2,
         view.height().saturating_sub(height) / 2,
@@ -2424,115 +2462,740 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
+    let buses = model::bus_views(app);
+    let attached = buses.iter().filter(|bus| bus.attached()).count();
     view.print(
         rect.x + 1,
         rect.y,
         " Buses ",
         Style::new().fg(p.bright).bg(p.panel).bold(),
     );
-    view.print(
-        rect.x + 9,
-        rect.y,
-        "select a bus · Enter/right-click binds a description · Esc closes",
-        st(p.muted),
+    let summary = format!(
+        "{} bus{} · {attached} attached",
+        buses.len(),
+        if buses.len() == 1 { "" } else { "es" }
     );
-    let entries = bus_entries(app);
-    let list = Rect::new(
-        rect.x + 2,
-        rect.y + 2,
-        rect.w.saturating_sub(4),
-        rect.h.saturating_sub(6),
-    );
-    ui.modal_list = Some(list);
-    view.fill_bg(list, p.table_bg);
-    let (selected, scroll_offset) = match ui.modal.as_mut() {
-        Some(Modal::Buses(state)) => {
-            state.selected = state.selected.min(entries.len().saturating_sub(1));
-            state.scroll.set_len(entries.len());
-            state.scroll.set_viewport(list.h);
-            state.scroll.ensure_visible(state.selected);
-            (state.selected, state.scroll.offset())
+    view.print(rect.x + 9, rect.y, &summary, st(p.muted));
+    let esc = " Esc close ";
+    let esc_w = text_width(esc) as u16;
+    if rect.right() > esc_w + 12 {
+        view.print_aligned(
+            rect.right().saturating_sub(esc_w + 1),
+            rect.y,
+            esc_w,
+            esc,
+            Align::Right,
+            st(p.muted),
+        );
+    }
+
+    // Toolbar row.
+    let toolbar_y = rect.y + 1;
+    let toolbar_buttons: [(&str, BusHit); 5] = [
+        ("+ CAN", BusHit::AddCan),
+        ("+ FR", BusHit::AddFr),
+        ("+ ETH", BusHit::AddEth),
+        ("Probe hardware", BusHit::RefreshHardware),
+        ("Close", BusHit::Close),
+    ];
+    let mut bx = rect.x + 1;
+    for (label, action) in toolbar_buttons {
+        let bw = (text_width(label) + 2) as u16;
+        if bx + bw > rect.right().saturating_sub(1) {
+            break;
         }
-        _ => (0, 0),
+        draw_button(
+            ui,
+            view,
+            Rect::new(bx, toolbar_y, bw, 1),
+            label,
+            Style::new().fg(p.text).bg(p.btn_bg),
+            Some(Hit::Bus(action)),
+        );
+        bx += bw + 1;
+    }
+
+    let main_y = rect.y + 2;
+    let footer_y = rect.bottom().saturating_sub(2);
+    let main_h = footer_y.saturating_sub(main_y);
+    let list_w = 30u16.min(rect.w / 3);
+    let list = Rect::new(rect.x + 1, main_y, list_w, main_h);
+    let divider_x = list.right() + 1;
+    let detail_x = divider_x + 2;
+    let detail = Rect::new(
+        detail_x,
+        main_y,
+        rect.right().saturating_sub(detail_x + 1),
+        main_h,
+    );
+    view.vline(divider_x, main_y, main_h, Line::thin(p.border_soft));
+    ui.modal_list = Some(list);
+    ui.modal_detail = Some(detail);
+
+    let selected = match &ui.modal {
+        Some(Modal::Buses(state)) => state.selected.min(buses.len().saturating_sub(1)),
+        _ => 0,
     };
-    if entries.is_empty() {
+    let (scroll_offset, visible_rows, list_can_scroll) = {
+        if let Some(Modal::Buses(state)) = ui.modal.as_mut() {
+            state.selected = selected;
+            state.scroll.set_len(buses.len());
+            state.scroll.set_viewport(list.h);
+            (
+                state.scroll.offset(),
+                state.scroll.visible_range(),
+                state.scroll.can_scroll(),
+            )
+        } else {
+            (0, 0..0, false)
+        }
+    };
+    view.fill_bg(list, p.table_bg);
+    if buses.is_empty() {
         draw_empty(
             view,
             list,
             "No buses yet",
-            "Add a CAN, FlexRay or Ethernet bus with the buttons below.",
+            "Use + CAN / + FR / + ETH above.",
             p,
         );
     } else {
-        for (row, (index, entry)) in entries
+        for (index, bus) in buses
             .iter()
             .enumerate()
-            .skip(scroll_offset)
-            .take(list.h as usize)
-            .enumerate()
+            .skip(visible_rows.start)
+            .take(visible_rows.len())
         {
-            let y = list.y + row as u16;
-            let selectable = Rect::new(list.x, y, list.w, 1);
-            ui.hits.push((
-                selectable,
-                Hit::Row {
-                    key: PanelKey {
-                        kind: PanelKind::Bus,
-                        id: 0,
-                    },
-                    index,
-                },
-            ));
-            if index == selected {
-                view.fill_bg(selectable, p.row_sel);
+            let y = list.y + (index - scroll_offset) as u16;
+            if y >= list.bottom() {
+                break;
             }
-            let text = format!(" {}  {}", entry.label, entry.detail);
+            let row_rect = Rect::new(list.x, y, list.w.saturating_sub(1), 1);
+            if index == selected {
+                view.fill_bg(row_rect, p.row_sel);
+            }
+            let dot = if bus.attached() { "●" } else { "○" };
             view.print(
                 list.x,
                 y,
-                &TableState::clip_text(&text, list.w),
+                dot,
+                Style::new().fg(if bus.attached() { p.accent } else { p.dim }),
+            );
+            let text = if bus.label == bus.name {
+                format!(" {}", bus.label)
+            } else {
+                format!(" {}  {}", bus.label, bus.name)
+            };
+            view.print(
+                list.x + 1,
+                y,
+                &TableState::clip_text(&text, row_rect.w.saturating_sub(1)),
                 if index == selected {
                     Style::new().fg(p.bright).bold()
                 } else {
                     st(p.text)
                 },
             );
+            ui.hits.push((row_rect, Hit::Bus(BusHit::Select(index))));
         }
     }
-    let detail_y = rect.y + rect.h.saturating_sub(4);
-    if let Some(entry) = entries.get(selected) {
-        let text = format!(" {} ({}): {}", entry.label, entry.kind, entry.detail);
-        view.print(
-            rect.x + 2,
-            detail_y,
-            &TableState::clip_text(&text, rect.w.saturating_sub(4)),
-            st(p.muted),
+    if list_can_scroll && let Some(Modal::Buses(state)) = ui.modal.as_ref() {
+        state.scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(list.right() - 1, list.y, 1, list.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
         );
     }
-    let buttons: [(&str, ModalAction); 6] = [
-        ("+ CAN", ModalAction::BusesAddCan),
-        ("+ FR", ModalAction::BusesAddFr),
-        ("+ ETH", ModalAction::BusesAddEth),
-        ("Bind description…", ModalAction::BusesBindDescription),
-        ("Simulate nodes", ModalAction::BusesSimulateNodes),
-        ("Close", ModalAction::BusesClose),
-    ];
-    let y = rect.y + rect.h.saturating_sub(2);
-    let mut x = rect.x + 2;
-    for (label, action) in buttons {
-        let width = (text_width(label) + 2) as u16;
-        if x + width > rect.right().saturating_sub(2) {
+
+    let selected_bus = buses.get(selected).cloned();
+    let detail_width = detail.w.saturating_sub(3);
+    let mut lines: Vec<BusDetailLine> = Vec::new();
+    let accent = Style::new().fg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bold();
+    let push_header = |lines: &mut Vec<BusDetailLine>, text: String| {
+        lines.push(BusDetailLine::plain(text, accent));
+    };
+    if let Some(bus) = &selected_bus {
+        let header = if bus.label == bus.name {
+            format!(
+                " {}  ·  {}  ·  {} frames",
+                bus.label,
+                bus_kind_label(bus.kind),
+                bus.frames
+            )
+        } else {
+            format!(
+                " {}  {}  ·  {}  ·  {} frames",
+                bus.label,
+                bus.name,
+                bus_kind_label(bus.kind),
+                bus.frames
+            )
+        };
+        lines.push(BusDetailLine::plain(
+            header,
+            Style::new().fg(p.bright).bold(),
+        ));
+        let editing_name = matches!(
+            &ui.modal,
+            Some(Modal::Buses(state)) if state.edit_name.is_some()
+        );
+        match bus.kind {
+            "can" | "flexray" => {
+                if editing_name {
+                    lines.push(BusDetailLine {
+                        text: "  Name           ".to_string(),
+                        style: st(p.text),
+                        hit_all: None,
+                        tail: None,
+                        edit_name: true,
+                    });
+                } else {
+                    lines.push(
+                        BusDetailLine::plain(format!("  Name           {}", bus.name), st(p.text))
+                            .tail("[Rename]", BusHit::RenameStart),
+                    );
+                }
+            }
+            _ => {}
+        }
+        if let Some(can) = &bus.can {
+            push_header(&mut lines, " Rates".to_string());
+            lines.push(
+                BusDetailLine::plain(
+                    format!("  Bitrate        {} kbit/s", can.bitrate_kbps),
+                    st(p.text),
+                )
+                .action(BusHit::CycleBitrate)
+                .tail("[cycle]", BusHit::CycleBitrate),
+            );
+            lines.push(
+                BusDetailLine::plain(
+                    format!("  FD data phase  {} kbit/s", can.fd_data_kbps),
+                    st(p.text),
+                )
+                .action(BusHit::CycleFdRate)
+                .tail("[cycle]", BusHit::CycleFdRate),
+            );
+        } else if let Some(fr) = &bus.flexray {
+            push_header(&mut lines, " FlexRay".to_string());
+            lines.push(BusDetailLine::plain(
+                format!(
+                    "  Cluster        {}",
+                    if fr.cluster.is_empty() {
+                        "(unnamed)"
+                    } else {
+                        fr.cluster.as_str()
+                    }
+                ),
+                st(p.text),
+            ));
+            if fr.cycle_us > 0 {
+                lines.push(BusDetailLine::plain(
+                    format!("  Cycle          {:.1} ms", fr.cycle_us as f64 / 1000.0),
+                    st(p.text),
+                ));
+            }
+        } else if let Some(eth) = &bus.ethernet {
+            push_header(&mut lines, " Ethernet".to_string());
+            lines.push(BusDetailLine::plain(
+                format!(
+                    "  {} clusters · {} frames · {} PDUs · {} endpoints",
+                    eth.clusters, bus.frames, eth.pdus, eth.endpoints
+                ),
+                st(p.text),
+            ));
+        }
+
+        push_header(
+            &mut lines,
+            format!(" Descriptions ({})", bus.descriptions.len()),
+        );
+        if bus.descriptions.is_empty() {
+            lines.push(BusDetailLine::plain(
+                "  None bound; frames stay raw.",
+                st(p.dim),
+            ));
+        }
+        for desc in &bus.descriptions {
+            let cluster = if desc.cluster.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", desc.cluster)
+            };
+            let kind = desc.kind.to_ascii_uppercase();
+            lines.push(
+                BusDetailLine::plain(
+                    format!("  [{kind}] {}{cluster}", desc.file_name()),
+                    st(p.text),
+                )
+                .tail(
+                    "[remove]",
+                    BusHit::RemoveDescription {
+                        kind: desc.kind,
+                        path: desc.path.clone(),
+                        cluster: desc.cluster.clone(),
+                    },
+                ),
+            );
+        }
+        let pending_here = match &ui.modal {
+            Some(Modal::Buses(state)) => state
+                .pending
+                .as_ref()
+                .filter(|pending| pending.bus == bus.index && pending.kind == bus.kind)
+                .map(|pending| {
+                    (
+                        pending.file_name(),
+                        pending.clusters.clone(),
+                        pending.error.clone(),
+                    )
+                }),
+            _ => None,
+        };
+        if let Some((file, clusters, error)) = pending_here {
+            lines.push(BusDetailLine::plain(
+                format!("  Bind {file} to {}: choose cluster", bus.label),
+                Style::new().fg(p.warn).bold(),
+            ));
+            if !error.is_empty() {
+                push_wrapped_detail(
+                    &mut lines,
+                    &format!("error: {error}"),
+                    st(p.error),
+                    detail_width,
+                );
+            }
+            for (index, cluster) in clusters.iter().enumerate() {
+                lines.push(
+                    BusDetailLine::plain(format!("  › {cluster}"), Style::new().fg(p.accent))
+                        .action(BusHit::BindCluster(index)),
+                );
+            }
+            lines.push(BusDetailLine::plain("  Cancel", st(p.muted)).action(BusHit::CancelPending));
+        }
+        lines.push(
+            BusDetailLine::plain("  + Add description…", Style::new().fg(p.accent))
+                .action(BusHit::AddDescription),
+        );
+
+        if let Some(can) = &bus.can {
+            push_header(&mut lines, " Nodes (click to toggle simulated)".to_string());
+            if can.nodes.is_empty() {
+                lines.push(BusDetailLine::plain(
+                    "  No DBC nodes (bind a DBC).",
+                    st(p.dim),
+                ));
+            }
+            for node in &can.nodes {
+                let tag = if node.simulated { "[sim]" } else { "[off]" };
+                let style = if node.simulated {
+                    Style::new().fg(p.accent).bold()
+                } else {
+                    st(p.dim)
+                };
+                lines.push(
+                    BusDetailLine::plain(
+                        format!("  {tag} {}  ({} entries)", node.name, node.entries),
+                        style,
+                    )
+                    .action(BusHit::ToggleNode(node.name.clone())),
+                );
+            }
+        }
+
+        push_header(&mut lines, " Hardware".to_string());
+        if let Some(can) = &bus.can {
+            match &can.attached {
+                Some(attached) => {
+                    lines.push(
+                        BusDetailLine::plain(
+                            format!(
+                                "  {} ch{} · {} kbit/s{} · {}{}",
+                                attached.driver,
+                                attached.adapter,
+                                attached.kbps,
+                                if attached.fd { " FD" } else { "" },
+                                if attached.can_tx { "TX" } else { "RX" },
+                                attached
+                                    .tx_fail
+                                    .as_ref()
+                                    .map(|fail| format!(" · {fail}"))
+                                    .unwrap_or_default()
+                            ),
+                            st(p.text),
+                        )
+                        .tail("[Detach]", BusHit::DetachCan),
+                    );
+                }
+                None => lines.push(BusDetailLine::plain(
+                    "  Adapter: none (select a channel below)",
+                    st(p.dim),
+                )),
+            }
+        } else if let Some(fr) = &bus.flexray {
+            if fr.attached {
+                lines.push(
+                    BusDetailLine::plain(format!("  Watch: ch{}", fr.channel), st(p.text))
+                        .tail("[Detach]", BusHit::DetachFr),
+                );
+            } else {
+                lines.push(BusDetailLine::plain("  Watch: none", st(p.dim)));
+            }
+        } else if let Some(eth) = &bus.ethernet {
+            if let Some(device) = &eth.attached {
+                lines.push(
+                    BusDetailLine::plain(format!("  Live port: {device}"), st(p.text))
+                        .tail("[Detach]", BusHit::DetachEth),
+                );
+            } else {
+                lines.push(BusDetailLine::plain("  Live port: none", st(p.dim)));
+            }
+            let header = if app.eth_length_includes_header {
+                "  FRAME-LENGTH includes L2 header: yes"
+            } else {
+                "  FRAME-LENGTH includes L2 header: no"
+            };
+            lines.push(
+                BusDetailLine::plain(header, st(p.text))
+                    .action(BusHit::ToggleEthHeader)
+                    .tail("[toggle]", BusHit::ToggleEthHeader),
+            );
+        }
+        let hardware = match &ui.modal {
+            Some(Modal::Buses(state)) => Some(&state.hardware),
+            _ => None,
+        };
+        if let Some(hardware) = hardware {
+            match bus.kind {
+                "can" => {
+                    if !hardware.can_error.is_empty() {
+                        push_wrapped_detail(
+                            &mut lines,
+                            &format!("hardware: {}", hardware.can_error),
+                            st(p.warn),
+                            detail_width,
+                        );
+                    }
+                    if hardware.can.is_empty() {
+                        lines.push(BusDetailLine::plain(
+                            "  No CAN hardware channels found.",
+                            st(p.dim),
+                        ));
+                    }
+                    for channel in &hardware.can {
+                        let tag = if channel.driver == "Vector" { "V" } else { "K" };
+                        let detail = channel
+                            .detail
+                            .as_ref()
+                            .map(|detail| format!(" · {detail}"))
+                            .unwrap_or_default();
+                        lines.push(
+                            BusDetailLine::plain(
+                                format!("  [{tag}] ch{} {} {detail}", channel.index, channel.name),
+                                st(p.text),
+                            )
+                            .action(BusHit::AttachCan {
+                                driver: channel.driver.clone(),
+                                index: channel.index,
+                            }),
+                        );
+                    }
+                }
+                "flexray" => {
+                    if !hardware.fr_error.is_empty() {
+                        push_wrapped_detail(
+                            &mut lines,
+                            &format!("hardware: {}", hardware.fr_error),
+                            st(p.warn),
+                            detail_width,
+                        );
+                    }
+                    if hardware.fr.is_empty() {
+                        lines.push(BusDetailLine::plain(
+                            "  No FlexRay hardware channels found.",
+                            st(p.dim),
+                        ));
+                    }
+                    for channel in &hardware.fr {
+                        let detail = channel
+                            .detail
+                            .as_ref()
+                            .map(|detail| format!(" · {detail}"))
+                            .unwrap_or_default();
+                        lines.push(
+                            BusDetailLine::plain(
+                                format!("  [V] ch{} {}{detail}", channel.index, channel.name),
+                                st(p.text),
+                            )
+                            .action(BusHit::AttachFr(channel.index)),
+                        );
+                    }
+                }
+                "ethernet" => {
+                    if !hardware.eth_error.is_empty() {
+                        push_wrapped_detail(
+                            &mut lines,
+                            &format!("hardware: {}", hardware.eth_error),
+                            st(p.warn),
+                            detail_width,
+                        );
+                    }
+                    if hardware.eth.is_empty() {
+                        lines.push(BusDetailLine::plain(
+                            "  No Npcap Ethernet interfaces found.",
+                            st(p.dim),
+                        ));
+                    }
+                    for channel in &hardware.eth {
+                        lines.push(
+                            BusDetailLine::plain(format!("  [N] {}", channel.name), st(p.text))
+                                .action(BusHit::AttachEth(channel.device.clone())),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        lines.push(BusDetailLine::plain("", st(p.text)));
+        lines.push(BusDetailLine::plain("  [Remove bus]", danger).action(BusHit::RemoveBus));
+    } else {
+        lines.push(BusDetailLine::plain(
+            " No buses in this session.",
+            st(p.muted),
+        ));
+        lines.push(BusDetailLine::plain(
+            " Add a CAN, FlexRay or Ethernet bus above.",
+            st(p.dim),
+        ));
+    }
+
+    let (detail_offset, detail_visible, detail_can_scroll) = {
+        if let Some(Modal::Buses(state)) = ui.modal.as_mut() {
+            state.detail_scroll.set_len(lines.len());
+            state.detail_scroll.set_viewport(detail.h);
+            (
+                state.detail_scroll.offset(),
+                state.detail_scroll.visible_range(),
+                state.detail_scroll.can_scroll(),
+            )
+        } else {
+            (0, 0..0, false)
+        }
+    };
+    view.fill_bg(detail, p.panel);
+    let row_x = detail.x + 1;
+    let row_w = detail.w.saturating_sub(2);
+    for (index, line) in lines
+        .iter()
+        .enumerate()
+        .skip(detail_visible.start)
+        .take(detail_visible.len())
+    {
+        let y = detail.y + (index - detail_offset) as u16;
+        if y >= detail.bottom() {
             break;
         }
+        let row_rect = Rect::new(row_x, y, row_w, 1);
+        if line.edit_name {
+            let prefix = line.text.as_str();
+            view.print(row_x, y, prefix, line.style);
+            let input_x = row_x + text_width(prefix) as u16;
+            let input_rect = Rect::new(
+                input_x,
+                y,
+                row_w.saturating_sub(text_width(prefix) as u16),
+                1,
+            );
+            if input_rect.w > 2
+                && let Some(Modal::Buses(state)) = ui.modal.as_mut()
+            {
+                if let Some(input) = state.edit_name.as_mut() {
+                    let options = TextInputOptions::default()
+                        .styles(
+                            Style::new().fg(p.text),
+                            Style::new().fg(p.bright).bg(p.accent_bg),
+                            Style::new().fg(p.dim),
+                            Style::new().fg(p.bright).bg(p.accent),
+                        )
+                        .placeholder("bus name · Enter apply · Esc cancel")
+                        .background(Style::new().fg(p.text).bg(p.input_bg));
+                    input.render(view, input_rect, ui.ticks, &options);
+                }
+            } else if input_rect.w > 0 {
+                // No input state: show placeholder-free empty field.
+                view.fill_bg(input_rect, p.input_bg);
+            }
+            continue;
+        }
+        let tail_w = line
+            .tail
+            .as_ref()
+            .map(|(label, _)| text_width(label) as u16 + 1)
+            .unwrap_or(0);
+        let text_w = row_w.saturating_sub(tail_w);
+        view.print(
+            row_x,
+            y,
+            &TableState::clip_text(&line.text, text_w),
+            line.style,
+        );
+        if let Some((label, hit)) = &line.tail {
+            let tw = text_width(label) as u16;
+            let tx = row_x + row_w.saturating_sub(tw);
+            view.print(tx, y, label, Style::new().fg(p.accent));
+            if matches!(hit, BusHit::RemoveBus | BusHit::RemoveDescription { .. }) {
+                view.print(tx, y, label, Style::new().fg(p.warn));
+            }
+            ui.hits
+                .push((Rect::new(tx, y, tw, 1), Hit::Bus(hit.clone())));
+        }
+        if let Some(hit) = &line.hit_all {
+            ui.hits.push((row_rect, Hit::Bus(hit.clone())));
+        }
+    }
+    if detail_can_scroll && let Some(Modal::Buses(state)) = ui.modal.as_ref() {
+        state.detail_scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(detail.right().saturating_sub(1), detail.y, 1, detail.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+
+    // Footer: bus mode and persistent inline error/hint.
+    let wire_locked = app.snap.run_mode == crate::app::Mode::Replay;
+    let real_bus = app.snap.real_bus;
+    let mut fx = rect.x + 1;
+    view.print(fx, footer_y, " Bus mode ", st(p.muted));
+    fx += 10;
+    for (label, real, enabled) in [
+        ("Local only", false, !wire_locked),
+        ("Real bus", true, !wire_locked && !app.snap.hw.is_empty()),
+    ] {
+        let bw = (text_width(label) + 2) as u16;
+        let active = real == real_bus;
+        let style = if !enabled {
+            Style::new().fg(p.dim).bg(p.btn_bg)
+        } else if active {
+            Style::new().fg(p.bright).bg(p.accent).bold()
+        } else {
+            Style::new().fg(p.text).bg(p.btn_bg)
+        };
         draw_button(
             ui,
             view,
-            Rect::new(x, y, width, 1),
+            Rect::new(fx, footer_y, bw, 1),
             label,
-            Style::new().fg(p.text).bg(p.btn_bg),
-            Some(Hit::ModalAction(action)),
+            style,
+            Some(Hit::Bus(BusHit::BusMode(real))),
         );
-        x += width + 1;
+        fx += bw + 1;
+    }
+    let hint = if wire_locked {
+        "Replay is wire-free; switch Run mode to Simulation to change Bus mode."
+    } else if app.snap.hw.is_empty() {
+        "Attach an adapter first; adapters stay parked in Local only."
+    } else if real_bus {
+        "Attached adapters receive and transmit on the wire."
+    } else {
+        "Adapters stay parked; session traffic only."
+    };
+    if fx + 4 < rect.right() {
+        view.print(
+            fx + 1,
+            footer_y,
+            &TableState::clip_text(hint, rect.right().saturating_sub(fx + 2)),
+            st(p.dim),
+        );
+    }
+    let error = match &ui.modal {
+        Some(Modal::Buses(state)) => state.error.clone(),
+        _ => String::new(),
+    };
+    let footer_text_y = rect.bottom().saturating_sub(1);
+    if !error.is_empty() {
+        view.print(
+            rect.x + 1,
+            footer_text_y,
+            &TableState::clip_text(&format!("error: {error}"), rect.w.saturating_sub(2)),
+            Style::new().fg(p.error).bold(),
+        );
+    } else {
+        let hint = "Up/Down select bus · Enter adds description · F5 probes hardware · Esc closes";
+        view.print(
+            rect.x + 1,
+            footer_text_y,
+            &TableState::clip_text(hint, rect.w.saturating_sub(2)),
+            st(p.dim),
+        );
+    }
+
+    // Confirm remove overlay.
+    let confirm = match &ui.modal {
+        Some(Modal::Buses(state)) => state
+            .confirm_remove
+            .as_ref()
+            .map(|confirm| (confirm.kind, confirm.bus, confirm.label.clone())),
+        _ => None,
+    };
+    if let Some((kind, _bus, label)) = confirm {
+        let box_w = (rect.w.saturating_sub(8)).clamp(32, 54);
+        let box_h = 6u16.min(rect.h);
+        let box_rect = Rect::new(
+            rect.x + rect.w.saturating_sub(box_w) / 2,
+            rect.y + rect.h.saturating_sub(box_h) / 2,
+            box_w,
+            box_h,
+        );
+        view.cover(box_rect, Style::new().fg(p.text).bg(p.panel));
+        view.outline(box_rect, Line::thin(p.error));
+        view.print(
+            box_rect.x + 1,
+            box_rect.y,
+            &format!(" Remove {label}? "),
+            Style::new().fg(p.bright).bold(),
+        );
+        let message = if kind == "can" {
+            "Its attachments, signals and trace rows are removed."
+        } else {
+            "The bus is removed from the project."
+        };
+        view.print(
+            box_rect.x + 2,
+            box_rect.y + 2,
+            &TableState::clip_text(message, box_rect.w.saturating_sub(4)),
+            st(p.muted),
+        );
+        let buttons_w = 10 + 1 + 8;
+        let start_x = box_rect.x + box_rect.w.saturating_sub(buttons_w + 2);
+        let y = box_rect.y + box_rect.h.saturating_sub(2);
+        draw_button(
+            ui,
+            view,
+            Rect::new(start_x, y, 10, 1),
+            "Remove",
+            Style::new().fg(Color::hex(0xffffff)).bg(p.error).bold(),
+            Some(Hit::Bus(BusHit::ConfirmRemove)),
+        );
+        draw_button(
+            ui,
+            view,
+            Rect::new(start_x + 11, y, 8, 1),
+            "Cancel",
+            Style::new().fg(p.text).bg(p.btn_bg),
+            Some(Hit::Bus(BusHit::CancelRemove)),
+        );
+    }
+}
+
+fn bus_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "can" => "CAN",
+        "flexray" => "FlexRay",
+        "ethernet" => "Ethernet",
+        _ => "bus",
     }
 }
 
@@ -2576,9 +3239,9 @@ fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palet
         _ => 0,
     };
     let buttons: [(&str, ModalAction); 3] = [
-        ("Save", ModalAction::UnsavedSave),
-        ("Discard", ModalAction::UnsavedDiscard),
-        ("Cancel", ModalAction::UnsavedCancel),
+        ("Save", ModalAction::Save),
+        ("Discard", ModalAction::Discard),
+        ("Cancel", ModalAction::Cancel),
     ];
     let y = rect.y + rect.h.saturating_sub(2);
     let mut x = rect.x + 2;

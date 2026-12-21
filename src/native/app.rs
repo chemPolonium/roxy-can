@@ -407,20 +407,15 @@ pub(super) enum Hit {
     Row { key: PanelKey, index: usize },
     ChartLegend { key: PanelKey, index: usize },
     ModalAction(ModalAction),
+    Bus(BusHit),
     CloseModal,
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum ModalAction {
-    BusesAddCan,
-    BusesAddFr,
-    BusesAddEth,
-    BusesBindDescription,
-    BusesSimulateNodes,
-    BusesClose,
-    UnsavedSave,
-    UnsavedDiscard,
-    UnsavedCancel,
+    Save,
+    Discard,
+    Cancel,
 }
 
 pub(super) struct PopupMenu {
@@ -486,21 +481,95 @@ pub(super) struct PickerLayout {
     pub(super) rows: u16,
 }
 
-pub(super) struct BusEntry {
+#[derive(Clone)]
+pub(super) struct BusPending {
     pub(super) kind: &'static str,
-    pub(super) index: u8,
+    pub(super) bus: u8,
+    pub(super) path: String,
+    pub(super) clusters: Vec<String>,
+    pub(super) error: String,
+}
+
+impl BusPending {
+    pub(super) fn file_name(&self) -> String {
+        std::path::Path::new(&self.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.path.clone())
+    }
+}
+
+pub(super) struct BusRemoveConfirm {
+    pub(super) kind: &'static str,
+    pub(super) bus: u8,
     pub(super) label: String,
-    pub(super) detail: String,
 }
 
 pub(super) struct BusModal {
     pub(super) selected: usize,
     pub(super) scroll: canvat::ScrollState,
+    pub(super) detail_scroll: canvat::ScrollState,
+    pub(super) hardware: model::HardwareView,
+    pub(super) pending: Option<BusPending>,
+    pub(super) edit_name: Option<TextInputState>,
+    pub(super) confirm_remove: Option<BusRemoveConfirm>,
+    pub(super) error: String,
+}
+
+impl BusModal {
+    pub(super) fn new() -> Self {
+        Self {
+            selected: 0,
+            scroll: canvat::ScrollState::new(),
+            detail_scroll: canvat::ScrollState::new(),
+            hardware: model::probe_hardware(),
+            pending: None,
+            edit_name: None,
+            confirm_remove: None,
+            error: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum BusHit {
+    AddCan,
+    AddFr,
+    AddEth,
+    Select(usize),
+    RenameStart,
+    CycleBitrate,
+    CycleFdRate,
+    ToggleNode(String),
+    AddDescription,
+    RemoveDescription {
+        kind: &'static str,
+        path: String,
+        cluster: String,
+    },
+    BindCluster(usize),
+    CancelPending,
+    AttachCan {
+        driver: String,
+        index: i32,
+    },
+    DetachCan,
+    AttachFr(i32),
+    DetachFr,
+    AttachEth(String),
+    DetachEth,
+    ToggleEthHeader,
+    RemoveBus,
+    ConfirmRemove,
+    CancelRemove,
+    RefreshHardware,
+    BusMode(bool),
+    Close,
 }
 
 pub(super) enum Modal {
     Help,
-    Buses(BusModal),
+    Buses(Box<BusModal>),
     Unsaved {
         pending: PendingAction,
         focus: usize,
@@ -546,9 +615,11 @@ pub(super) struct Ui {
     pub(super) workspace: Rect,
     pub(super) picker_layout: Option<PickerLayout>,
     pub(super) modal_list: Option<Rect>,
+    pub(super) modal_detail: Option<Rect>,
     pub(super) last_title: String,
     pub(super) project_label: String,
     pub(super) project_dirty: bool,
+    pub(super) window_handle: Option<usize>,
 }
 
 impl Ui {
@@ -583,9 +654,11 @@ impl Ui {
             workspace: Rect::new(0, 0, 0, 0),
             picker_layout: None,
             modal_list: None,
+            modal_detail: None,
             last_title: String::new(),
             project_label: "Untitled".to_string(),
             project_dirty: false,
+            window_handle: None,
         }
     }
 
@@ -818,6 +891,14 @@ impl NativeApp {
     }
 
     fn pick_open_path(ctx: &Context, title: &str, filters: Vec<(&str, &str)>) -> Option<PathBuf> {
+        Self::pick_open_path_owner(ctx.raw_window_handle(), title, filters)
+    }
+
+    fn pick_open_path_owner(
+        owner: Option<usize>,
+        title: &str,
+        filters: Vec<(&str, &str)>,
+    ) -> Option<PathBuf> {
         #[cfg(windows)]
         {
             let mut dialog = OpenFileDialog::new().title(title);
@@ -825,14 +906,14 @@ impl NativeApp {
                 dialog = dialog.filter(name, pattern);
             }
             dialog
-                .show(ctx.raw_window_handle())
+                .show(owner)
                 .ok()
                 .flatten()
                 .and_then(|paths| paths.into_iter().next())
         }
         #[cfg(not(windows))]
         {
-            let _ = (ctx, title, filters);
+            let _ = (owner, title, filters);
             None
         }
     }
@@ -1308,10 +1389,7 @@ impl NativeApp {
                 theme::toggle_theme();
             }
             MenuAction::Buses => {
-                self.ui.modal = Some(Modal::Buses(BusModal {
-                    selected: 0,
-                    scroll: canvat::ScrollState::new(),
-                }));
+                self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
             }
             MenuAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
@@ -1767,142 +1845,7 @@ impl NativeApp {
 
     fn execute_modal_action(&mut self, ctx: &mut Context, action: ModalAction) {
         match action {
-            ModalAction::BusesAddCan => {
-                if self.session.snap.measuring {
-                    self.session.stop();
-                }
-                self.session.add_empty_channel();
-                self.session.status = format!(
-                    "CAN{} added; bind a DBC or ARXML description",
-                    self.session.snap.channel_count
-                );
-            }
-            ModalAction::BusesAddFr => {
-                if self.session.snap.measuring {
-                    self.session.stop();
-                }
-                match self.session.add_flexray_bus() {
-                    Some(bus) => {
-                        self.session.status =
-                            format!("FR{bus} added; bind a FIBEX/ARXML description")
-                    }
-                    None => self.session.fail("no free FlexRay bus slot"),
-                }
-            }
-            ModalAction::BusesAddEth => {
-                if self.session.snap.measuring {
-                    self.session.stop();
-                }
-                match self.session.add_eth_bus() {
-                    Some(bus) => {
-                        self.session.status = format!("ETH{bus} added; bind an ARXML description")
-                    }
-                    None => self.session.fail("no free Ethernet bus slot"),
-                }
-            }
-            ModalAction::BusesBindDescription => {
-                let entries = bus_entries(&self.session);
-                let Some(entry) = entries.get(match &self.ui.modal {
-                    Some(Modal::Buses(state)) => state.selected,
-                    _ => 0,
-                }) else {
-                    self.session.fail("select a bus first");
-                    return;
-                };
-                let kind = entry.kind;
-                let bus = entry.index;
-                let Some(path) = Self::pick_open_path(
-                    ctx,
-                    &format!("Bind description to {}", entry.label),
-                    vec![
-                        (
-                            "Descriptions (*.dbc *.arxml *.xml *.fibex)",
-                            "*.dbc;*.arxml;*.xml;*.fibex",
-                        ),
-                        ("DBC (*.dbc)", "*.dbc"),
-                        ("ARXML / FIBEX", "*.arxml;*.xml;*.fibex"),
-                    ],
-                ) else {
-                    return;
-                };
-                if self.session.snap.measuring {
-                    self.session.stop();
-                }
-                let path_text = path.to_string_lossy().into_owned();
-                let lower = path_text.to_ascii_lowercase();
-                match kind {
-                    "can" if lower.ends_with(".dbc") => {
-                        self.session.add_can_dbc(bus, &path_text);
-                    }
-                    "can" => {
-                        self.session.scan_arxml(&path_text);
-                        if let Some(scan) = self.session.arxml_scan.clone()
-                            && let Some((_, cluster)) =
-                                scan.clusters.iter().find(|(kind, _)| kind == "can")
-                        {
-                            if let Err(error) =
-                                self.session.load_can_arxml_on_bus(&path_text, cluster, bus)
-                            {
-                                self.session.fail(format!("CAN{}: {error}", bus + 1));
-                            }
-                        } else {
-                            self.session.fail("no CAN cluster found in that ARXML");
-                        }
-                    }
-                    "flexray" => {
-                        let cluster = self.pick_arxml_cluster(&path_text, "flexray");
-                        let source =
-                            crate::channel::description_source(&path_text, cluster.as_deref());
-                        if let Err(error) = self.session.add_fr_description(bus, source) {
-                            self.session.fail(format!("FR{bus}: {error}"));
-                        }
-                    }
-                    "ethernet" => {
-                        let cluster = self.pick_arxml_cluster(&path_text, "ethernet");
-                        let source =
-                            crate::channel::description_source(&path_text, cluster.as_deref());
-                        if let Err(error) = self.session.add_eth_description(bus, source) {
-                            self.session.fail(format!("ETH{bus}: {error}"));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            ModalAction::BusesSimulateNodes => {
-                let entries = bus_entries(&self.session);
-                let Some(entry) = entries.get(match &self.ui.modal {
-                    Some(Modal::Buses(state)) => state.selected,
-                    _ => 0,
-                }) else {
-                    return;
-                };
-                if entry.kind != "can" {
-                    self.session
-                        .fail("only CAN DBC nodes have simulation roles");
-                    return;
-                }
-                let nodes: Vec<String> = self
-                    .session
-                    .snap
-                    .channels
-                    .get(entry.index as usize)
-                    .and_then(|channel| channel.dbc.as_ref())
-                    .map(|db| db.nodes.clone())
-                    .unwrap_or_default();
-                if nodes.is_empty() {
-                    self.session.fail("that bus has no DBC nodes");
-                    return;
-                }
-                for node in &nodes {
-                    self.session
-                        .set_node_role(entry.index, node, crate::app::NodeRole::Simulated);
-                }
-                self.session.status = format!("{} node(s) simulated", nodes.len());
-            }
-            ModalAction::BusesClose => {
-                self.ui.modal = None;
-            }
-            ModalAction::UnsavedSave => {
+            ModalAction::Save => {
                 let pending = match &self.ui.modal {
                     Some(Modal::Unsaved { pending, .. }) => pending.clone(),
                     _ => PendingAction::None,
@@ -1912,7 +1855,7 @@ impl NativeApp {
                     self.run_pending(ctx, pending);
                 }
             }
-            ModalAction::UnsavedDiscard => {
+            ModalAction::Discard => {
                 let pending = match &self.ui.modal {
                     Some(Modal::Unsaved { pending, .. }) => pending.clone(),
                     _ => PendingAction::None,
@@ -1920,26 +1863,606 @@ impl NativeApp {
                 self.ui.modal = None;
                 self.run_pending(ctx, pending);
             }
-            ModalAction::UnsavedCancel => {
+            ModalAction::Cancel => {
                 self.ui.modal = None;
             }
         }
     }
 
-    fn pick_arxml_cluster(&mut self, path: &str, kind: &str) -> Option<String> {
-        let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".fibex") || lower.ends_with(".xml") && !lower.contains("arxml") {
-            return None;
+    fn bus_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+            state.error = message.clone();
         }
-        self.session.scan_arxml(path);
-        let scan = self.session.arxml_scan.clone()?;
-        scan.clusters
-            .iter()
-            .find(|(cluster_kind, _)| {
-                cluster_kind == kind || kind == "ethernet" && cluster_kind == "eth"
-            })
-            .or_else(|| scan.clusters.first())
-            .map(|(_, cluster)| cluster.clone())
+        self.session.fail(message);
+    }
+
+    fn selected_bus_view(&self) -> Option<model::BusView> {
+        let selected = match &self.ui.modal {
+            Some(Modal::Buses(state)) => state.selected,
+            _ => return None,
+        };
+        model::bus_views(&self.session).get(selected).cloned()
+    }
+
+    fn commit_bus_rename(&mut self) {
+        let Some(Modal::Buses(state)) = self.ui.modal.as_mut() else {
+            return;
+        };
+        let Some(input) = state.edit_name.take() else {
+            return;
+        };
+        let name = input.text().trim().to_string();
+        if name.is_empty() {
+            state.error = "bus name must not be empty".to_string();
+            return;
+        }
+        let selected = state.selected;
+        state.error.clear();
+        let Some(bus) = model::bus_views(&self.session).get(selected).cloned() else {
+            return;
+        };
+        match bus.kind {
+            "can" => {
+                self.session.send(crate::bus::BusCommand::SetChannelConfig {
+                    ch: bus.index,
+                    name: Some(name),
+                    dbc_path: None,
+                    bitrate_kbps: None,
+                    fd_data_kbps: None,
+                    node_roles: None,
+                });
+            }
+            "flexray" => {
+                self.session.set_flexray_name(bus.index, &name);
+                self.session.status = format!("FR{} renamed to {name}", bus.index);
+            }
+            _ => {}
+        }
+    }
+
+    fn bind_bus_description(
+        &mut self,
+        kind: &'static str,
+        bus: u8,
+        path: &str,
+        cluster: Option<&str>,
+    ) -> Result<(), String> {
+        let lower = path.to_ascii_lowercase();
+        match kind {
+            "can" if lower.ends_with(".dbc") => {
+                self.session.add_can_dbc(bus, path);
+                Ok(())
+            }
+            "can" => {
+                let Some(cluster) = cluster.filter(|cluster| !cluster.is_empty()) else {
+                    return Err("choose a CAN cluster in this ARXML".to_string());
+                };
+                self.session
+                    .load_can_arxml_on_bus(path, cluster, bus)
+                    .map_err(|error| format!("CAN{}: {error}", bus + 1))
+            }
+            "flexray" => {
+                let source = crate::channel::description_source(path, cluster);
+                self.session
+                    .add_fr_description(bus, source)
+                    .map(|_| ())
+                    .map_err(|error| format!("FR{bus}: {error}"))
+            }
+            "ethernet" => {
+                let source = crate::channel::description_source(path, cluster);
+                self.session
+                    .add_eth_description(bus, source)
+                    .map(|_| ())
+                    .map_err(|error| format!("ETH{bus}: {error}"))
+            }
+            _ => Err("unknown bus kind".to_string()),
+        }
+    }
+
+    fn execute_bus_action(&mut self, action: BusHit) {
+        if !matches!(action, BusHit::RenameStart | BusHit::Close)
+            && matches!(&self.ui.modal, Some(Modal::Buses(state)) if state.edit_name.is_some())
+        {
+            self.commit_bus_rename();
+        }
+        match action {
+            BusHit::AddCan => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                self.session.add_empty_channel();
+                self.session.status = format!(
+                    "CAN{} added; bind a DBC or ARXML description",
+                    self.session.snap.channel_count
+                );
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.selected = model::bus_views(&self.session).len().saturating_sub(1);
+                    state.error.clear();
+                    state.pending = None;
+                }
+            }
+            BusHit::AddFr => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match self.session.add_flexray_bus() {
+                    Some(bus) => {
+                        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                            state.selected = model::bus_views(&self.session)
+                                .iter()
+                                .position(|entry| entry.kind == "flexray" && entry.index == bus)
+                                .unwrap_or(0);
+                            state.error.clear();
+                            state.pending = None;
+                        }
+                    }
+                    None => self.bus_error("no free FlexRay bus slot"),
+                }
+            }
+            BusHit::AddEth => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match self.session.add_eth_bus() {
+                    Some(bus) => {
+                        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                            state.selected = model::bus_views(&self.session)
+                                .iter()
+                                .position(|entry| entry.kind == "ethernet" && entry.index == bus)
+                                .unwrap_or(0);
+                            state.error.clear();
+                            state.pending = None;
+                        }
+                    }
+                    None => self.bus_error("no free Ethernet bus slot"),
+                }
+            }
+            BusHit::Select(index) => {
+                let buses = model::bus_views(&self.session);
+                let current = buses.get(index).cloned();
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.selected = index.min(buses.len().saturating_sub(1));
+                    state.error.clear();
+                    state.edit_name = None;
+                    state.detail_scroll = canvat::ScrollState::new();
+                    let pending_mismatch = match (state.pending.as_ref(), current.as_ref()) {
+                        (Some(pending), Some(bus)) => {
+                            pending.kind != bus.kind || pending.bus != bus.index
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if pending_mismatch {
+                        state.pending = None;
+                    }
+                }
+            }
+            BusHit::RenameStart => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.edit_name = Some(TextInputState::with_text(bus.name));
+                    state.error.clear();
+                }
+            }
+            BusHit::CycleBitrate => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                let Some(can) = bus.can else {
+                    return;
+                };
+                let next = next_rate(&[10, 50, 100, 125, 250, 500, 800, 1000], can.bitrate_kbps);
+                self.session.send(crate::bus::BusCommand::SetChannelConfig {
+                    ch: bus.index,
+                    name: None,
+                    dbc_path: None,
+                    bitrate_kbps: Some(next),
+                    fd_data_kbps: None,
+                    node_roles: None,
+                });
+                self.session.status = format!("{} bitrate {next} kbit/s", bus.name);
+            }
+            BusHit::CycleFdRate => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                let Some(can) = bus.can else {
+                    return;
+                };
+                let next = next_rate(&[0, 1000, 2000, 4000, 5000, 8000], can.fd_data_kbps);
+                self.session.send(crate::bus::BusCommand::SetChannelConfig {
+                    ch: bus.index,
+                    name: None,
+                    dbc_path: None,
+                    bitrate_kbps: None,
+                    fd_data_kbps: Some(next),
+                    node_roles: None,
+                });
+                self.session.status = format!("{} FD data phase {next} kbit/s", bus.name);
+            }
+            BusHit::ToggleNode(node) => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                let Some(can) = bus.can else {
+                    return;
+                };
+                let Some(node_view) = can.nodes.iter().find(|entry| entry.name == node) else {
+                    return;
+                };
+                let role = if node_view.simulated {
+                    crate::app::NodeRole::Absent
+                } else {
+                    crate::app::NodeRole::Simulated
+                };
+                self.session.set_node_role(bus.index, &node, role);
+            }
+            BusHit::AddDescription => {
+                let Some(bus) = self.selected_bus_view() else {
+                    self.bus_error("select a bus first");
+                    return;
+                };
+                let filters = match bus.kind {
+                    "can" => vec![
+                        (
+                            "Descriptions (*.dbc *.arxml *.xml)".to_string(),
+                            "*.dbc;*.arxml;*.xml".to_string(),
+                        ),
+                        ("DBC (*.dbc)".into(), "*.dbc".into()),
+                        ("ARXML (*.arxml *.xml)".into(), "*.arxml;*.xml".into()),
+                    ],
+                    _ => vec![(
+                        "ARXML / FIBEX (*.arxml *.xml *.fibex)".into(),
+                        "*.arxml;*.xml;*.fibex".into(),
+                    )],
+                };
+                let filter_refs: Vec<(&str, &str)> = filters
+                    .iter()
+                    .map(|(name, pattern)| (name.as_str(), pattern.as_str()))
+                    .collect();
+                let Some(path) = Self::pick_open_path_owner(
+                    self.ui.window_handle,
+                    &format!("Bind description to {}", bus.label),
+                    filter_refs,
+                ) else {
+                    return;
+                };
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                let path_text = path.to_string_lossy().into_owned();
+                let lower = path_text.to_ascii_lowercase();
+                if lower.ends_with(".fibex") {
+                    if bus.kind == "can" {
+                        self.bus_error("FIBEX binds to a FlexRay or Ethernet bus, not CAN");
+                        return;
+                    }
+                    if let Err(error) =
+                        self.bind_bus_description(bus.kind, bus.index, &path_text, None)
+                    {
+                        self.bus_error(error);
+                    } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error.clear();
+                        state.pending = None;
+                    }
+                    return;
+                }
+                if lower.ends_with(".dbc") {
+                    if bus.kind != "can" {
+                        self.bus_error("DBC files only bind to a CAN bus");
+                        return;
+                    }
+                    self.session.add_can_dbc(bus.index, &path_text);
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error.clear();
+                        state.pending = None;
+                    }
+                    return;
+                }
+                // ARXML (or .xml): scan clusters for the bus kind.
+                self.session.scan_arxml(&path_text);
+                let scan = self.session.arxml_scan.clone();
+                let mut clusters: Vec<String> = scan
+                    .filter(|scan| scan.path == path_text)
+                    .map(|scan| {
+                        scan.clusters
+                            .into_iter()
+                            .filter(|(kind, _)| kind == bus.kind)
+                            .map(|(_, name)| name)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                clusters.dedup();
+                if clusters.is_empty() {
+                    self.bus_error(format!(
+                        "{}: no {} cluster found in this ARXML",
+                        short_name(&path_text),
+                        bus_kind_label(bus.kind)
+                    ));
+                    return;
+                }
+                if clusters.len() == 1 {
+                    let cluster = clusters.remove(0);
+                    if let Err(error) =
+                        self.bind_bus_description(bus.kind, bus.index, &path_text, Some(&cluster))
+                    {
+                        self.bus_error(error);
+                    } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error.clear();
+                        state.pending = None;
+                    }
+                    return;
+                }
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.pending = Some(BusPending {
+                        kind: bus.kind,
+                        bus: bus.index,
+                        path: path_text,
+                        clusters,
+                        error: String::new(),
+                    });
+                    state.error.clear();
+                }
+            }
+            BusHit::BindCluster(index) => {
+                let pending = match &self.ui.modal {
+                    Some(Modal::Buses(state)) => state.pending.clone(),
+                    _ => None,
+                };
+                let Some(pending) = pending else {
+                    return;
+                };
+                let Some(cluster) = pending.clusters.get(index).cloned() else {
+                    return;
+                };
+                match self.bind_bus_description(
+                    pending.kind,
+                    pending.bus,
+                    &pending.path,
+                    Some(&cluster),
+                ) {
+                    Ok(()) => {
+                        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                            state.pending = None;
+                            state.error.clear();
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                            if let Some(pending) = state.pending.as_mut() {
+                                pending.error = error.clone();
+                            } else {
+                                state.error = error.clone();
+                            }
+                        }
+                        self.session.fail(error);
+                    }
+                }
+            }
+            BusHit::CancelPending => {
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.pending = None;
+                    state.error.clear();
+                }
+            }
+            BusHit::RemoveDescription {
+                kind,
+                path,
+                cluster,
+            } => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match bus.kind {
+                    "can" if kind == "dbc" => self.session.remove_can_dbc(bus.index, &path),
+                    "can" => self.session.remove_can_arxml(bus.index, &path, &cluster),
+                    "flexray" => self
+                        .session
+                        .remove_fr_description(bus.index, &path, &cluster),
+                    "ethernet" => self
+                        .session
+                        .remove_eth_description(bus.index, &path, &cluster),
+                    _ => {}
+                }
+                let status = self.session.status.clone();
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    if status.to_lowercase().contains("attached")
+                        || status.to_lowercase().contains("fail")
+                    {
+                        state.error = status;
+                    } else {
+                        state.error.clear();
+                    }
+                }
+            }
+            BusHit::AttachCan { driver, index } => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                let Some(can) = bus.can else {
+                    return;
+                };
+                let Some(driver) = crate::hw::HwDriver::parse(&driver) else {
+                    self.bus_error(format!("unknown hardware driver: {driver}"));
+                    return;
+                };
+                self.session.hw_pick.insert(bus.index, (driver, index));
+                self.session.set_hardware_channel(
+                    bus.index,
+                    driver,
+                    index,
+                    can.bitrate_kbps,
+                    Some(can.fd_data_kbps),
+                );
+                let status = self.session.status.clone();
+                if status.to_lowercase().contains("fail")
+                    || status.to_lowercase().contains("error")
+                    || status.to_lowercase().contains("unable")
+                    || status.to_lowercase().contains("refus")
+                {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error = status;
+                    }
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::DetachCan => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                self.session.detach_hardware(bus.index);
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::AttachFr(index) => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                self.session.attach_fr_watch_on(bus.index, index);
+                let status = self.session.status.clone();
+                if status.to_lowercase().contains("fail")
+                    || status.to_lowercase().contains("error")
+                    || status.to_lowercase().contains("no cluster")
+                {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error = status;
+                    }
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::DetachFr => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                self.session.detach_flexray_watch(bus.index);
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::AttachEth(device) => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                self.session.send(crate::bus::BusCommand::AttachEthPort {
+                    bus: bus.index,
+                    device,
+                });
+                let status = self.session.status.clone();
+                if status.to_lowercase().contains("fail")
+                    || status.to_lowercase().contains("error")
+                    || status.to_lowercase().contains("unable")
+                {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.error = status;
+                    }
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::DetachEth => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                self.session
+                    .send(crate::bus::BusCommand::DetachEthPort { bus: bus.index });
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::ToggleEthHeader => {
+                self.session
+                    .set_eth_length_includes_header(!self.session.eth_length_includes_header);
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::RemoveBus => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.confirm_remove = Some(BusRemoveConfirm {
+                        kind: bus.kind,
+                        bus: bus.index,
+                        label: bus.name,
+                    });
+                }
+            }
+            BusHit::ConfirmRemove => {
+                let confirm = match &mut self.ui.modal {
+                    Some(Modal::Buses(state)) => state.confirm_remove.take(),
+                    _ => None,
+                };
+                let Some(confirm) = confirm else {
+                    return;
+                };
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match confirm.kind {
+                    "can" => self.session.remove_channel(confirm.bus as usize),
+                    "flexray" => self.session.remove_fr_bus(confirm.bus),
+                    "ethernet" => self.session.remove_eth_bus(confirm.bus),
+                    _ => {}
+                }
+                self.session.clear_message_expanded();
+                self.session.send(crate::bus::BusCommand::ClearTrace);
+                self.ui.trace_cache.clear();
+                self.ui.chart_areas.clear();
+                self.session.send(crate::bus::BusCommand::ClearAggregates);
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    let count = model::bus_views(&self.session).len();
+                    state.selected = state.selected.min(count.saturating_sub(1));
+                    state.pending = None;
+                    state.edit_name = None;
+                    state.error.clear();
+                    state.detail_scroll = canvat::ScrollState::new();
+                }
+            }
+            BusHit::CancelRemove => {
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.confirm_remove = None;
+                }
+            }
+            BusHit::RefreshHardware => {
+                self.session.send(crate::bus::BusCommand::RefreshHardware);
+                let hardware = model::probe_hardware();
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.hardware = hardware;
+                    state.error.clear();
+                }
+            }
+            BusHit::BusMode(real) => {
+                if self.session.snap.run_mode == crate::app::Mode::Replay {
+                    self.bus_error(
+                        "Replay is wire-free; switch Run mode to Simulation to change Bus mode",
+                    );
+                    return;
+                }
+                let attached = self.session.snap.hw.len();
+                if real && attached == 0 {
+                    self.bus_error("Attach an adapter first");
+                    return;
+                }
+                self.session
+                    .send(crate::bus::BusCommand::SetBusMode { real });
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            BusHit::Close => {
+                self.ui.modal = None;
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -2123,9 +2646,9 @@ impl NativeApp {
                         Key::Enter | Key::Char(' ') => {
                             let focus = *focus;
                             let action = match focus {
-                                0 => ModalAction::UnsavedSave,
-                                1 => ModalAction::UnsavedDiscard,
-                                _ => ModalAction::UnsavedCancel,
+                                0 => ModalAction::Save,
+                                1 => ModalAction::Discard,
+                                _ => ModalAction::Cancel,
                             };
                             self.execute_modal_action(ctx, action);
                         }
@@ -2134,22 +2657,68 @@ impl NativeApp {
                 }
             }
             Some(Modal::Buses(_)) => {
-                if ev.key == Key::Esc {
-                    self.ui.modal = None;
-                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                    let count = bus_entries(&self.session).len();
+                let editing = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Buses(state)) if state.edit_name.is_some()
+                );
+                if editing {
+                    if ev.key == Key::Esc {
+                        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                            state.edit_name = None;
+                            state.error.clear();
+                        }
+                        return;
+                    }
+                    if ev.key == Key::Enter {
+                        self.commit_bus_rename();
+                        return;
+                    }
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+                        && let Some(input) = state.edit_name.as_mut()
+                    {
+                        input.handle_key(ev, self.ui.ticks);
+                    }
+                    return;
+                }
+                let confirming = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Buses(state)) if state.confirm_remove.is_some()
+                );
+                if confirming {
                     match ev.key {
-                        Key::Up if count > 0 => {
-                            state.selected = state.selected.saturating_sub(1);
-                        }
-                        Key::Down if count > 0 => {
-                            state.selected = (state.selected + 1).min(count - 1);
-                        }
-                        Key::Enter => {
-                            self.execute_modal_action(ctx, ModalAction::BusesBindDescription)
-                        }
+                        Key::Esc => self.execute_bus_action(BusHit::CancelRemove),
+                        Key::Enter => self.execute_bus_action(BusHit::ConfirmRemove),
                         _ => {}
                     }
+                    return;
+                }
+                match ev.key {
+                    Key::Esc => self.execute_bus_action(BusHit::Close),
+                    Key::Up => {
+                        let count = model::bus_views(&self.session).len();
+                        if count > 0
+                            && let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+                        {
+                            let next = state.selected.saturating_sub(1);
+                            state.selected = next;
+                            state.detail_scroll = canvat::ScrollState::new();
+                        }
+                    }
+                    Key::Down => {
+                        let count = model::bus_views(&self.session).len();
+                        if count > 0
+                            && let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+                        {
+                            let next = (state.selected + 1).min(count - 1);
+                            state.selected = next;
+                            state.detail_scroll = canvat::ScrollState::new();
+                        }
+                    }
+                    Key::Enter => {
+                        self.execute_bus_action(BusHit::AddDescription);
+                    }
+                    Key::F(5) => self.execute_bus_action(BusHit::RefreshHardware),
+                    _ => {}
                 }
             }
             None => {}
@@ -2914,24 +3483,39 @@ impl NativeApp {
             }
             return;
         }
-        // Bus list wheel scrolling.
-        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
-            && let Some(list) = self.ui.modal_list
-            && list.contains(m.x, m.y)
-        {
-            match m.kind {
-                MouseKind::ScrollUp => {
-                    state.scroll.scroll_by(-1);
+        // Buses list/detail wheel scrolling.
+        if matches!(self.ui.modal, Some(Modal::Buses(_))) {
+            let over_list = self
+                .ui
+                .modal_list
+                .is_some_and(|list| list.contains(m.x, m.y));
+            let over_detail = self
+                .ui
+                .modal_detail
+                .is_some_and(|detail| detail.contains(m.x, m.y));
+            if over_list || over_detail {
+                let delta = match m.kind {
+                    MouseKind::ScrollUp => -3,
+                    MouseKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        if over_list {
+                            state.scroll.scroll_by(delta);
+                        } else {
+                            state.detail_scroll.scroll_by(delta);
+                        }
+                    }
                     return;
                 }
-                MouseKind::ScrollDown => {
-                    state.scroll.scroll_by(1);
-                    return;
-                }
-                _ => {}
             }
         }
         if let MouseKind::Down(button) = m.kind {
+            let confirming = matches!(
+                &self.ui.modal,
+                Some(Modal::Buses(state)) if state.confirm_remove.is_some()
+            );
             let hit = self
                 .ui
                 .hits
@@ -2940,6 +3524,20 @@ impl NativeApp {
                 .rev()
                 .find(|(rect, _)| rect.contains(m.x, m.y))
                 .map(|(_, hit)| hit.clone());
+            if confirming {
+                if button == MouseButton::Left {
+                    match hit {
+                        Some(Hit::Bus(BusHit::ConfirmRemove)) => {
+                            self.execute_bus_action(BusHit::ConfirmRemove);
+                        }
+                        Some(Hit::Bus(BusHit::CancelRemove)) => {
+                            self.execute_bus_action(BusHit::CancelRemove);
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
             match hit {
                 Some(Hit::ModalAction(action)) if button == MouseButton::Left => {
                     self.execute_modal_action(ctx, action);
@@ -2947,16 +3545,8 @@ impl NativeApp {
                 Some(Hit::CloseModal) if button == MouseButton::Left => {
                     self.ui.modal = None;
                 }
-                Some(Hit::Row { index, .. }) if button == MouseButton::Left => {
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        state.selected = index;
-                    }
-                }
-                Some(Hit::Row { index, .. }) if button == MouseButton::Right => {
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        state.selected = index;
-                    }
-                    self.execute_modal_action(ctx, ModalAction::BusesBindDescription);
+                Some(Hit::Bus(action)) if button == MouseButton::Left => {
+                    self.execute_bus_action(action);
                 }
                 _ => {}
             }
@@ -2997,6 +3587,7 @@ impl NativeApp {
 impl CanvatApp for NativeApp {
     fn update(&mut self, ctx: &mut Context, event: Event) {
         self.ui.ticks = self.ui.ticks.wrapping_add(1).max(ctx.ticks);
+        self.ui.window_handle = ctx.raw_window_handle();
         let refresh_info = match &event {
             Event::Tick
             | Event::Wake
@@ -3028,6 +3619,10 @@ impl CanvatApp for NativeApp {
                 } else if let Some(picker) = self.ui.picker.as_mut() {
                     picker.query.insert(&text);
                     rebuild_picker_entries(picker);
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+                    && let Some(input) = state.edit_name.as_mut()
+                {
+                    input.insert(&text);
                 }
             }
             Event::Composition(text) => {
@@ -3040,6 +3635,13 @@ impl CanvatApp for NativeApp {
                     match text {
                         Some(text) => picker.query.set_composition(text),
                         None => picker.query.clear_composition(),
+                    }
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+                    && let Some(input) = state.edit_name.as_mut()
+                {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
                     }
                 }
             }
@@ -3358,83 +3960,33 @@ fn ensure_picker_visible(picker: &mut Picker) {
     }
 }
 
-pub(super) fn bus_entries(app: &crate::app::App) -> Vec<BusEntry> {
-    let mut entries = Vec::new();
-    for (index, channel) in app.snap.channels.iter().enumerate() {
-        let descs: Vec<String> = channel
-            .dbc_paths
-            .iter()
-            .filter(|path| !path.trim().is_empty())
-            .cloned()
-            .chain(
-                app.can_arxml
-                    .get(&(index as u8))
-                    .into_iter()
-                    .flatten()
-                    .map(|(path, cluster)| format!("{path} [{cluster}]")),
-            )
-            .collect();
-        let frames = channel.dbc.as_ref().map_or(0, |db| db.order.len());
-        entries.push(BusEntry {
-            kind: "can",
-            index: index as u8,
-            label: channel.name.clone(),
-            detail: if descs.is_empty() {
-                format!("no description · {frames} frames")
-            } else {
-                format!(
-                    "{} kbit/s · {frames} frames · {}",
-                    channel.bitrate_kbps,
-                    descs.join(", ")
-                )
-            },
-        });
+fn next_rate(options: &[u32], current: u32) -> u32 {
+    let mut values = options.to_vec();
+    if !values.contains(&current) {
+        values.push(current);
+        values.sort_unstable();
     }
-    for bus in app.fr_buses.keys() {
-        let descs: Vec<String> = app
-            .fr_sources
-            .get(bus)
-            .into_iter()
-            .flatten()
-            .map(|source| match source {
-                crate::model::ClusterSource::Arxml { path, cluster } => {
-                    format!("{path} [{cluster}]")
-                }
-                crate::model::ClusterSource::Fibex { path } => path.clone(),
-                crate::model::ClusterSource::Dbc { path } => path.clone(),
-                crate::model::ClusterSource::Manual => "manual".to_string(),
-            })
-            .collect();
-        entries.push(BusEntry {
-            kind: "flexray",
-            index: *bus,
-            label: app.fr_bus_name(*bus),
-            detail: descs.join(", "),
-        });
+    let index = values
+        .iter()
+        .position(|value| *value == current)
+        .unwrap_or(0);
+    values[(index + 1) % values.len()]
+}
+
+fn short_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn bus_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "can" => "CAN",
+        "flexray" => "FlexRay",
+        "ethernet" => "Ethernet",
+        _ => "bus",
     }
-    for bus in app.eth_buses.keys() {
-        let descs: Vec<String> = app
-            .eth_sources
-            .get(bus)
-            .into_iter()
-            .flatten()
-            .map(|source| match source {
-                crate::model::ClusterSource::Arxml { path, cluster } => {
-                    format!("{path} [{cluster}]")
-                }
-                crate::model::ClusterSource::Fibex { path } => path.clone(),
-                crate::model::ClusterSource::Dbc { path } => path.clone(),
-                crate::model::ClusterSource::Manual => "manual".to_string(),
-            })
-            .collect();
-        entries.push(BusEntry {
-            kind: "ethernet",
-            index: *bus,
-            label: app.eth_bus_label(*bus),
-            detail: descs.join(", "),
-        });
-    }
-    entries
 }
 
 #[cfg(test)]
@@ -3523,6 +4075,104 @@ mod tests {
         );
         native.panel_action(graphic_key, PanelAction::GraphicToggleStack);
         assert!(native.session.graphics[0].stacked);
+    }
+
+    #[test]
+    fn buses_modal_actions_edit_rates_names_nodes_and_buses() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        let buses = model::bus_views(&native.session);
+        assert_eq!(buses.len(), 2);
+        native.execute_bus_action(BusHit::Select(0));
+        native.execute_bus_action(BusHit::CycleBitrate);
+        assert_eq!(native.session.snap.channels[0].bitrate_kbps, 800);
+        native.execute_bus_action(BusHit::CycleFdRate);
+        assert_eq!(native.session.snap.channels[0].fd_data_kbps, 4000);
+
+        native.execute_bus_action(BusHit::RenameStart);
+        if let Some(Modal::Buses(state)) = native.ui.modal.as_mut() {
+            state
+                .edit_name
+                .as_mut()
+                .expect("rename input")
+                .set_text("Powertrain");
+        }
+        native.commit_bus_rename();
+        assert_eq!(native.session.snap.channels[0].name, "Powertrain");
+
+        let node = buses[0].can.as_ref().expect("CAN detail").nodes[0]
+            .name
+            .clone();
+        native.execute_bus_action(BusHit::ToggleNode(node.clone()));
+        let updated = model::bus_views(&native.session);
+        assert!(
+            updated[0]
+                .can
+                .as_ref()
+                .expect("CAN detail")
+                .nodes
+                .iter()
+                .find(|entry| entry.name == node)
+                .expect("node")
+                .simulated,
+            "clicking a node toggles it to simulated"
+        );
+
+        native.execute_bus_action(BusHit::AddCan);
+        assert_eq!(native.session.snap.channel_count, 3);
+        native.execute_bus_action(BusHit::AddFr);
+        assert_eq!(native.session.fr_buses.len(), 1);
+        native.execute_bus_action(BusHit::AddEth);
+        assert_eq!(native.session.eth_buses.len(), 1);
+        let entries = model::bus_views(&native.session);
+        let can3 = entries
+            .iter()
+            .position(|bus| bus.kind == "can" && bus.index == 2)
+            .expect("third CAN bus");
+        native.execute_bus_action(BusHit::Select(can3));
+        native.execute_bus_action(BusHit::RemoveBus);
+        assert!(matches!(
+            native.ui.modal,
+            Some(Modal::Buses(ref state)) if state.confirm_remove.is_some()
+        ));
+        native.execute_bus_action(BusHit::ConfirmRemove);
+        assert_eq!(native.session.snap.channel_count, 2);
+        assert!(matches!(
+            native.ui.modal,
+            Some(Modal::Buses(ref state)) if state.confirm_remove.is_none()
+        ));
+    }
+
+    #[test]
+    fn buses_modal_description_removal_and_bus_mode_errors() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        native.execute_bus_action(BusHit::Select(0));
+        native.execute_bus_action(BusHit::RemoveDescription {
+            kind: "dbc",
+            path: "builtin:sample.dbc".to_string(),
+            cluster: String::new(),
+        });
+        let bus = &model::bus_views(&native.session)[0];
+        assert!(bus.descriptions.is_empty(), "DBC description was removed");
+        assert!(bus.frames == 0);
+        assert!(
+            bus.can.as_ref().is_some_and(|can| can.nodes.is_empty()),
+            "nodes disappear with the bound database"
+        );
+        native.execute_bus_action(BusHit::BusMode(true));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Buses(state)) if state.error.contains("Attach an adapter first")
+        ));
+        native.execute_bus_action(BusHit::AddEth);
+        let before = native.session.eth_length_includes_header;
+        native.execute_bus_action(BusHit::ToggleEthHeader);
+        assert_eq!(native.session.eth_length_includes_header, !before);
     }
 
     #[test]

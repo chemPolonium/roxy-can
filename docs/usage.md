@@ -7,9 +7,12 @@ Write 主面板可直接操作；`+ Add` 打开信号选择器，右键行 / 图
 Graphic 左键设 A 游标、右键设 B 游标或清除。原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S`
 保存、`Ctrl+Shift+S` 另存、`Ctrl+R` 打开录制、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、
 `F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
-Buses 弹窗可添加 CAN/FR/ETH 空总线、绑定 DBC/ARXML/FIBEX 描述、把 CAN DBC 节点切到模拟；
-硬件 Attach、逐节点角色、Generator / Triggers / Variables / Scripts 弹窗和 Panel 页暂未迁到
-原生窗口，需要时用 `roxy-can --web`。下面关于布局、面板语义与 Panel 页的说明以 Web 界面为主，
+Buses 弹窗已完整可用：选择总线后编辑 CAN 费率（点击 `[cycle]`）、CAN/FR 改名、
+添加/移除 DBC/ARXML/FIBEX 描述（ARXML 多个 cluster 时列出可选）、切换 CAN DBC 节点模拟、
+Attach/Detach CAN 适配器与 FR 端口、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode
+Local only / Real bus、刷新硬件；移除总线前有确认，失败原因留在弹窗底部内联显示。
+Generator / Triggers / Variables / Scripts 弹窗和 Panel 页暂未迁到原生窗口，需要时用
+`roxy-can --web`。下面关于布局、面板语义与 Panel 页的说明以 Web 界面为主，
 原生侧已迁移的主面板沿用同一口径。
 
 旧 Web 界面（`--web`）是固定的 Web 外壳：

@@ -1619,6 +1619,386 @@ pub fn chart_cursor_value(app: &App, key: &SigKey, t_us: u64) -> Option<f64> {
     signal_sub(app, key).and_then(|sub| sub.history.at(t_us))
 }
 
+// ---------------------------------------------------------------------------
+// Buses window projection / hardware probe
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct BusDescriptionView {
+    pub kind: &'static str,
+    pub path: String,
+    pub cluster: String,
+}
+
+impl BusDescriptionView {
+    pub fn file_name(&self) -> String {
+        std::path::Path::new(&self.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.path.clone())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct BusNodeView {
+    pub name: String,
+    pub simulated: bool,
+    pub entries: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct BusHwAttachmentView {
+    pub driver: String,
+    pub adapter: i32,
+    pub kbps: u32,
+    pub fd: bool,
+    pub can_tx: bool,
+    pub tx_fail: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CanBusView {
+    pub bitrate_kbps: u32,
+    pub fd_data_kbps: u32,
+    pub nodes: Vec<BusNodeView>,
+    pub attached: Option<BusHwAttachmentView>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FrBusView {
+    pub cluster: String,
+    pub attached: bool,
+    pub channel: i32,
+    pub cycle_us: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct EthBusView {
+    pub clusters: usize,
+    pub pdus: usize,
+    pub endpoints: usize,
+    pub attached: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct BusView {
+    pub kind: &'static str,
+    pub index: u8,
+    pub label: String,
+    pub name: String,
+    pub frames: usize,
+    pub descriptions: Vec<BusDescriptionView>,
+    pub can: Option<CanBusView>,
+    pub flexray: Option<FrBusView>,
+    pub ethernet: Option<EthBusView>,
+}
+
+impl BusView {
+    pub fn attached(&self) -> bool {
+        self.can.as_ref().is_some_and(|can| can.attached.is_some())
+            || self.flexray.as_ref().is_some_and(|fr| fr.attached)
+            || self
+                .ethernet
+                .as_ref()
+                .is_some_and(|eth| eth.attached.is_some())
+    }
+}
+
+fn describe_source(source: &crate::model::ClusterSource) -> BusDescriptionView {
+    match source {
+        crate::model::ClusterSource::Arxml { path, cluster } => BusDescriptionView {
+            kind: "arxml",
+            path: path.clone(),
+            cluster: cluster.clone(),
+        },
+        crate::model::ClusterSource::Fibex { path } => BusDescriptionView {
+            kind: "fibex",
+            path: path.clone(),
+            cluster: String::new(),
+        },
+        crate::model::ClusterSource::Dbc { path } => BusDescriptionView {
+            kind: "dbc",
+            path: path.clone(),
+            cluster: String::new(),
+        },
+        crate::model::ClusterSource::Manual => BusDescriptionView {
+            kind: "manual",
+            path: String::new(),
+            cluster: String::new(),
+        },
+    }
+}
+
+pub fn bus_views(app: &App) -> Vec<BusView> {
+    let snap = &app.snap;
+    let mut tx_node_counts: std::collections::HashMap<(u8, &str), usize> =
+        std::collections::HashMap::new();
+    for entry in &snap.tx {
+        *tx_node_counts
+            .entry((entry.channel, entry.node.as_str()))
+            .or_default() += 1;
+    }
+    let mut buses: Vec<BusView> = snap
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(index, channel)| {
+            let mut descriptions: Vec<BusDescriptionView> = channel
+                .dbc_paths
+                .iter()
+                .filter(|path| !path.trim().is_empty())
+                .map(|path| BusDescriptionView {
+                    kind: "dbc",
+                    path: path.clone(),
+                    cluster: String::new(),
+                })
+                .collect();
+            descriptions.extend(app.can_arxml.get(&(index as u8)).into_iter().flatten().map(
+                |(path, cluster)| BusDescriptionView {
+                    kind: "arxml",
+                    path: path.clone(),
+                    cluster: cluster.clone(),
+                },
+            ));
+            let model_frames = snap
+                .model_frames
+                .keys()
+                .filter(|(ch, _, _)| usize::from(*ch) == index)
+                .count();
+            let frames = if model_frames > 0 {
+                model_frames
+            } else {
+                channel.dbc.as_ref().map_or(0, |db| db.order.len())
+            };
+            let nodes = channel
+                .dbc
+                .as_ref()
+                .map(|db| {
+                    db.nodes
+                        .iter()
+                        .map(|node| BusNodeView {
+                            name: node.clone(),
+                            simulated: channel.role_of(node) == crate::app::NodeRole::Simulated,
+                            entries: tx_node_counts
+                                .get(&(index as u8, node.as_str()))
+                                .copied()
+                                .unwrap_or(0),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let attached =
+                snap.hw
+                    .iter()
+                    .find(|hw| hw.bus == index as u8)
+                    .map(|hw| BusHwAttachmentView {
+                        driver: hw.driver.word().to_string(),
+                        adapter: hw.adapter,
+                        kbps: hw.kbps,
+                        fd: hw.fd,
+                        can_tx: hw.can_tx,
+                        tx_fail: hw
+                            .tx_fail
+                            .as_ref()
+                            .map(|(reason, count)| format!("{reason} ×{count}")),
+                    });
+            BusView {
+                kind: "can",
+                index: index as u8,
+                label: format!("CAN{}", index + 1),
+                name: channel.name.clone(),
+                frames,
+                descriptions,
+                can: Some(CanBusView {
+                    bitrate_kbps: channel.bitrate_kbps,
+                    fd_data_kbps: channel.fd_data_kbps,
+                    nodes,
+                    attached,
+                }),
+                flexray: None,
+                ethernet: None,
+            }
+        })
+        .collect();
+    for bus in app.fr_buses.keys() {
+        let watch = snap.fr_watches.iter().find(|watch| watch.bus == *bus);
+        let model = app
+            .fr_models
+            .get(bus)
+            .and_then(|runtime| runtime.clusters.values().next());
+        let descriptions: Vec<BusDescriptionView> = app
+            .fr_sources
+            .get(bus)
+            .into_iter()
+            .flatten()
+            .map(describe_source)
+            .collect();
+        let frames = model
+            .map(|cluster| {
+                app.fr_models
+                    .get(bus)
+                    .map(|runtime| runtime.frames_in_cluster(cluster.id).count())
+                    .unwrap_or(0)
+            })
+            .filter(|count| *count > 0)
+            .unwrap_or_else(|| app.fr_db(*bus).map_or(0, |db| db.frames.len()));
+        let cycle_us = app
+            .fr_db(*bus)
+            .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
+            .unwrap_or(0);
+        let label = app.fr_bus_name(*bus);
+        buses.push(BusView {
+            kind: "flexray",
+            index: *bus,
+            label: label.clone(),
+            name: label,
+            frames,
+            descriptions,
+            can: None,
+            flexray: Some(FrBusView {
+                cluster: app.fr_cluster_label(*bus),
+                attached: watch.is_some(),
+                channel: watch.map(|watch| watch.channel_index).unwrap_or(-1),
+                cycle_us,
+            }),
+            ethernet: None,
+        });
+    }
+    for bus in app.eth_buses.keys() {
+        let descriptions: Vec<BusDescriptionView> = app
+            .eth_sources
+            .get(bus)
+            .into_iter()
+            .flatten()
+            .map(describe_source)
+            .collect();
+        let clusters = app
+            .eth_models
+            .get(bus)
+            .map(|runtime| runtime.clusters.len())
+            .unwrap_or_else(|| app.eth_buses.get(bus).map_or(0, |db| db.clusters.len()));
+        let frames = app
+            .eth_models
+            .get(bus)
+            .map(|runtime| {
+                runtime
+                    .frames
+                    .values()
+                    .filter(|frame| {
+                        matches!(frame.address, crate::model::FrameAddress::Ethernet { .. })
+                    })
+                    .count()
+            })
+            .filter(|count| *count > 0)
+            .unwrap_or_else(|| app.eth_buses.get(bus).map_or(0, |db| db.frames.len()));
+        let eth_db = app.eth_buses.get(bus).map(|db| db.as_ref());
+        let label = app.eth_bus_label(*bus);
+        buses.push(BusView {
+            kind: "ethernet",
+            index: *bus,
+            label: label.clone(),
+            name: label,
+            frames,
+            descriptions,
+            can: None,
+            flexray: None,
+            ethernet: Some(EthBusView {
+                clusters,
+                pdus: eth_db.map_or(0, |db| db.pdus.len()),
+                endpoints: eth_db.map_or(0, |db| db.endpoints.len()),
+                attached: snap.eth_attached.get(bus).cloned(),
+            }),
+        });
+    }
+    buses.sort_by_key(|bus| {
+        let order = match bus.kind {
+            "can" => 0,
+            "flexray" => 1,
+            _ => 2,
+        };
+        (order, bus.index)
+    });
+    buses
+}
+
+#[derive(Clone, Debug)]
+pub struct HwChannelView {
+    pub driver: String,
+    pub index: i32,
+    pub name: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EthChannelView {
+    pub device: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HardwareView {
+    pub can: Vec<HwChannelView>,
+    pub fr: Vec<HwChannelView>,
+    pub eth: Vec<EthChannelView>,
+    pub can_error: String,
+    pub fr_error: String,
+    pub eth_error: String,
+}
+
+pub fn probe_hardware() -> HardwareView {
+    let mut view = HardwareView::default();
+    match crate::hw::enumerate_all() {
+        Ok(list) => {
+            view.can = list
+                .into_iter()
+                .map(|channel| HwChannelView {
+                    driver: channel.driver.word().to_string(),
+                    index: channel.index,
+                    name: channel.name,
+                    detail: channel.detail,
+                })
+                .collect();
+        }
+        Err(error) => view.can_error = error,
+    }
+    match crate::hw::vector::enumerate_flexray() {
+        Ok(list) => {
+            let mut counts = std::collections::BTreeMap::new();
+            for channel in &list {
+                *counts.entry(channel.name.clone()).or_insert(0u32) += 1;
+            }
+            view.fr = list
+                .into_iter()
+                .map(|channel| HwChannelView {
+                    driver: "Vector".to_string(),
+                    index: channel.index,
+                    name: channel.name.clone(),
+                    detail: (counts.get(&channel.name).copied().unwrap_or(0) > 1)
+                        .then(|| format!("dev {}", channel.hw_index)),
+                })
+                .collect();
+        }
+        Err(error) => view.fr_error = error,
+    }
+    match crate::hw::Hardware::eth_interfaces() {
+        Ok(list) => {
+            view.eth = list
+                .into_iter()
+                .map(|iface| EthChannelView {
+                    name: if iface.description.is_empty() {
+                        iface.device.clone()
+                    } else {
+                        format!("{} · {}", iface.device, iface.description)
+                    },
+                    device: iface.device,
+                })
+                .collect();
+        }
+        Err(error) => view.eth_error = error,
+    }
+    view
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

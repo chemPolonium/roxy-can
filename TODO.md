@@ -4,15 +4,22 @@
 
 ## canvat 原生迁移
 
-已完成 **Standard 主面板**：默认启动进入 canvat 原生窗口，含 Focus / Split / Main + side / Quad、槽位页眉选择/交换、Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、信号选择器、行/图例/曲线右键菜单、Graphic A/B 游标、Values 大数字 BigText、Buses 基础弹窗、打开工程/样例/录制、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、深浅主题、窗口几何持久化、未保存 Save/Discard/Cancel 确认；`--web` 保留旧 Web UI。
+**迁移顺序评估**：优先让原生窗口能独立完成“打开→配置总线→仿真/录制/回放→观测”的主链路，
+再迁移依赖观测/变量模型的自动化界面，Panel 与高复杂组件靠后，Scripts 等 canvat 代码编辑器落地，
+最后才移除 Web 宿主：
 
-待做：
+1. **Standard 主面板**（已完成）：默认启动进入 canvat 原生窗口，含 Focus / Split / Main + side / Quad、槽位页眉选择/交换、Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、信号选择器、行/图例/曲线右键菜单、Graphic A/B 游标、Values 大数字 BigText、打开工程/样例/录制、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、深浅主题、窗口几何持久化、未保存 Save/Discard/Cancel 确认。
+2. **Buses 完整窗口**（已完成）：总线列表 + 选中总线详情；CAN/FR/ETH 增删、CAN 费率切换、CAN/FR 改名、绑定/移除 DBC/ARXML/FIBEX（ARXML 多 cluster 选择）、CAN 节点模拟开关、CAN 硬件通道 Attach/Detach、FR 端口 Attach/Detach、ETH live port Attach/Detach 与 `FRAME-LENGTH` 开关、Bus mode Local only/Real bus、硬件刷新；内联错误与移除总线确认。
+3. **Generator**：按总线/节点编辑发送条目、周期、Hex、FD/BRS、激励源（Ramp/Sine/Step/Random/Triangle/Counter）与发送开关。
+4. **测量设置**：Recorders 列表/路径/格式/过滤、Replay setup（选录制/Analyze/通道映射/倍速/Fast）、Pages/Input filter/Disconnect 与命名 filter 管理。
+5. **Variables**：System Variables、BandSets、Derived 信号表达式与 Recompute。
+6. **Triggers**：条件/动作编辑器、冷却/最大次数/pre-post、Re-arm/Copy、`.rxtriggers` 导入导出；依赖前面的信号/变量/派生模型。
+7. **Panel 操作页**：字符网格画布、`.rxpanel` v1 导入/转 v2、编辑/拖动/缩放与控件属性；先不着急，等自动化模型稳定后再评估。
+8. **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索，Values/State/Graphic 搜索，Graphic Y 轴模式/Reference CSV/缩放与 PNG 导出，SOME/IP Services / Availability / Database 标签与字段编辑，Spec 容差/宽限编辑，Write 分类过滤/导出/0x 跳转。
+9. **Scripts 弹窗**：等 canvat 代码编辑器落地后接入 `CodeLanguage` 适配器（补全/签名/断点/调试按 `docs/canvat_code_editor_proposal.md` 推进）；编辑器本体不自己实现。
+10. **移除 Web 宿主**：样例行生成暂时复用 `web::write_sample_project`，移除 Web 前提取为独立模块；删除 Preact/Axum 与 `--web`，补 1280×800 / 1024×768 原生窗口实机走查与高频刷新性能压测。
 
-- **Panel 操作页**：字符网格画布、`.rxpanel` v1 导入/转 v2、编辑/拖动/缩放与控件属性；先不着急，等主面板稳定后再评估。
-- **工具弹窗与脚本编辑器**：Generator / Triggers / Variables / Scripts 仍在 Web；编辑器与补全/签名/断点/调试按 `docs/canvat_code_editor_proposal.md` 推进。
-- **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索/Input filter/Disconnect，Values/State/Graphic 搜索，Graphic Y 轴模式/Reference CSV/缩放与 PNG 导出，SOME/IP Services / Availability / Database 标签与字段编辑，Spec 容差/宽限编辑，Write 分类过滤/导出/0x 跳转，Buses 硬件 Attach、逐节点角色与描述删除。
-- **原生窗口清理**：样例工程生成暂时复用 `web::write_sample_project`，移除 Web 前提取为独立模块；补 1280×800 / 1024×768 原生窗口实机走查与高频刷新性能压测。
-- **canvat 框架需求**：BigText 布局缓存改有上限 LRU 的建议已写入 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，等 canvat 修复后 roxy-can 无需改动调用点。
+**canvat 框架需求**：BigText 布局缓存改有上限 LRU 的建议已写入 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，等 canvat 修复后 roxy-can 无需改动调用点。
 
 ## 稳定性改进顺序
 
