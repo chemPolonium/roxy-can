@@ -21,6 +21,10 @@ use super::app::{
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
+    reference_time_us,
+};
+use super::filter::{
+    self, FilterAction, FilterLogic, FilterModal, FilterNode, FilterPath, panel_scope,
 };
 use super::measurement::{
     FilterTarget, MeasurementFilter, signal_filter_target, window_filter_text,
@@ -31,7 +35,7 @@ use super::model::{
 };
 use super::theme::{self, Palette, palette, popup_style, st, table_style};
 
-fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
+pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
     match row.kind {
         "can" => Some(FilterTarget::Can {
             ch: row.bus,
@@ -46,7 +50,7 @@ fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
     }
 }
 
-fn message_filter_target(row: &MessageRow) -> Option<FilterTarget> {
+pub(super) fn message_filter_target(row: &MessageRow) -> Option<FilterTarget> {
     match row.kind {
         "can" => Some(FilterTarget::Can {
             ch: row.bus,
@@ -114,19 +118,36 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
 
     let geometry = compute_dock(ui.layout, &ui.splits, workspace);
     ui.workspace = workspace;
-    ui.dock_geometry = Some(geometry.clone());
     let slots = ui.slots[ui.layout.index()];
-    for (slot, pref) in slots.iter().enumerate().take(geometry.slot_count) {
-        draw_panel(app, ui, view, slot, *pref, geometry.slots[slot], &p);
+    if ui
+        .maximized_slot
+        .is_some_and(|slot| slot >= geometry.slot_count)
+    {
+        ui.maximized_slot = None;
     }
-    let split_style = SplitStyle {
-        normal: st(p.border),
-        hovered: st(p.accent),
-        dragging: Style::new().fg(p.accent).bold(),
-    };
-    for divider in &geometry.dividers {
-        let layout = divider.layout;
-        draw_split_divider(ui, divider.which, view, &layout, &split_style);
+    if let Some(slot) = ui.maximized_slot {
+        let mut geo = geometry.clone();
+        for rect in &mut geo.slots {
+            *rect = Rect::new(0, 0, 0, 0);
+        }
+        geo.slots[slot] = workspace;
+        geo.dividers.clear();
+        ui.dock_geometry = Some(geo);
+        draw_panel(app, ui, view, slot, slots[slot], workspace, &p);
+    } else {
+        ui.dock_geometry = Some(geometry.clone());
+        for (slot, pref) in slots.iter().enumerate().take(geometry.slot_count) {
+            draw_panel(app, ui, view, slot, *pref, geometry.slots[slot], &p);
+        }
+        let split_style = SplitStyle {
+            normal: st(p.border),
+            hovered: st(p.accent),
+            dragging: Style::new().fg(p.accent).bold(),
+        };
+        for divider in &geometry.dividers {
+            let layout = divider.layout;
+            draw_split_divider(ui, divider.which, view, &layout, &split_style);
+        }
     }
 
     draw_status_bar(app, ui, view, status_y, w, &p);
@@ -502,7 +523,13 @@ fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
 fn panel_has_filter(kind: PanelKind) -> bool {
     matches!(
         kind,
-        PanelKind::Trace | PanelKind::Messages | PanelKind::SomeIp | PanelKind::Graphic
+        PanelKind::Trace
+            | PanelKind::Messages
+            | PanelKind::SomeIp
+            | PanelKind::Graphic
+            | PanelKind::Values
+            | PanelKind::State
+            | PanelKind::Statistics
     )
 }
 
@@ -511,6 +538,7 @@ fn header_button_defs(
     app: &Session,
     ui: &Ui,
     key: PanelKey,
+    maximized: bool,
 ) -> Vec<(&'static str, PanelAction)> {
     match kind {
         PanelKind::Trace => vec![
@@ -606,6 +634,10 @@ fn header_button_defs(
                     PanelAction::GraphicToggleLive,
                 ),
                 ("PNG", PanelAction::GraphicExportPng),
+                (
+                    if maximized { "Restore" } else { "Max" },
+                    PanelAction::GraphicToggleMax,
+                ),
             ]
         }
         PanelKind::Spec => vec![("Clear", PanelAction::SpecClear)],
@@ -641,7 +673,8 @@ fn draw_panel(
     }
     let title = panel_title(app, pref);
     let title_text = format!(" ▾ {title} ");
-    let defs = header_button_defs(pref.kind, app, ui, key);
+    let maximized = ui.maximized_slot == Some(slot);
+    let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     let mut occupied =
         slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
     // Reserve space for buttons right-to-left.
@@ -722,7 +755,7 @@ fn draw_panel(
         PanelKind::Trace => draw_trace_panel(app, ui, view, key, content, p),
         PanelKind::Messages => draw_messages_panel(app, ui, view, key, content, p),
         PanelKind::Rate => draw_rate_panel(app, ui, view, key, content, p),
-        PanelKind::Graphic => draw_graphic_panel(app, ui, view, key, content, p),
+        PanelKind::Graphic => draw_graphic_panel(app, ui, view, key, content, p, maximized),
         PanelKind::Values => draw_values_panel(app, ui, view, key, content, p),
         PanelKind::State => draw_state_panel(app, ui, view, key, content, p),
         PanelKind::Statistics => draw_stats_panel(app, ui, view, key, content, p),
@@ -746,10 +779,27 @@ fn draw_search_row(
     let label = " Search ";
     let label_w = text_width(label) as u16;
     view.print(rect.x, rect.y, label, st(p.muted));
+    let scope = panel_scope(key.kind);
+    let active_count = ui
+        .panel_filters
+        .get(&key)
+        .map(|filter| filter.rule_count())
+        .unwrap_or(0);
+    let filter_label = if active_count > 0 {
+        format!("Filter {active_count}")
+    } else {
+        "Filter".to_string()
+    };
+    let filter_w = if scope.is_some() {
+        (text_width(&filter_label) + 2) as u16
+    } else {
+        0
+    };
+    let reserve = if filter_w > 0 { filter_w + 1 } else { 0 };
     let input_rect = Rect::new(
         rect.x.saturating_add(label_w),
         rect.y,
-        rect.w.saturating_sub(label_w),
+        rect.w.saturating_sub(label_w).saturating_sub(reserve),
         1,
     );
     if input_rect.w == 0 {
@@ -772,6 +822,8 @@ fn draw_search_row(
             PanelKind::Graphic => "filter: name unit bus path",
             PanelKind::Messages => "filter: name id bus data",
             PanelKind::SomeIp => "filter: service method endpoint payload",
+            PanelKind::Values | PanelKind::State => "filter: signal label bus path unit",
+            PanelKind::Statistics => "filter: label bus count avg jitter",
             _ => "filter: id:0x100 name:Engine bus:0 -tx",
         })
         .background(Style::new().fg(p.text).bg(p.input_bg))
@@ -785,6 +837,22 @@ fn draw_search_row(
     } else {
         let mut input = TextInputState::with_text(query);
         input.render(view, input_rect, ui.ticks, &options);
+    }
+    if scope.is_some() && filter_w > 0 {
+        let filter_rect = Rect::new(rect.right().saturating_sub(filter_w), rect.y, filter_w, 1);
+        let style = if active_count > 0 {
+            Style::new().fg(p.bright).bg(p.accent).bold()
+        } else {
+            Style::new().fg(p.text).bg(p.btn_bg)
+        };
+        draw_button(
+            ui,
+            view,
+            filter_rect,
+            &filter_label,
+            style,
+            Some(Hit::PanelFilter { key }),
+        );
     }
 }
 
@@ -960,15 +1028,22 @@ fn draw_trace_panel(
     let query = panel_queries(ui, key);
     let filter_text = window_filter_text(ui, key).unwrap_or("").to_string();
     let mfilter = MeasurementFilter::parse(&filter_text);
+    let advanced = ui.panel_filters.get(&key);
+    let advanced_key = advanced
+        .map(|filter| serde_json::to_string(filter).unwrap_or_default())
+        .unwrap_or_default();
     let build_rows = || {
         let mut rows = model::build_trace_rows(app, &query, 50_000);
         if !mfilter.is_empty() {
             rows.retain(|row| mfilter.matches(trace_filter_target(row)));
         }
+        if let Some(filter) = advanced {
+            rows.retain(|row| filter::matches_trace(filter, row));
+        }
         rows
     };
     let mut fingerprint = model::trace_fingerprint(app, &query);
-    fingerprint.7 = format!("{}\u{1f}{filter_text}", fingerprint.7);
+    fingerprint.7 = format!("{}\u{1f}{filter_text}\u{1f}{advanced_key}", fingerprint.7);
     let mut cache = ui
         .trace_cache
         .remove(&key)
@@ -1080,6 +1155,9 @@ fn draw_messages_panel(
             rows.retain(|row| mfilter.matches(message_filter_target(row)));
         }
     }
+    if let Some(filter) = ui.panel_filters.get(&key) {
+        rows.retain(|row| filter::matches_message(filter, row));
+    }
     let sort = ui.tables.get(&key).and_then(|table| table.sort());
     sort_rows(
         &mut rows,
@@ -1190,6 +1268,15 @@ fn draw_stats_panel(
     p: &Palette,
 ) {
     let mut rows = model::stats_rows(app);
+    let query = panel_queries(ui, key).trim().to_lowercase();
+    if !query.is_empty() {
+        rows.retain(|row| {
+            row.label.to_lowercase().contains(&query) || row.bus.to_lowercase().contains(&query)
+        });
+    }
+    if let Some(filter) = ui.panel_filters.get(&key) {
+        rows.retain(|row| filter::matches_stats(filter, row));
+    }
     let sort = ui.tables.get(&key).and_then(|table| table.sort());
     sort_rows(&mut rows, sort, |a: &StatsRow, b: &StatsRow| match sort {
         Some(s) => match s.col {
@@ -1409,7 +1496,8 @@ fn draw_values_panel(
     p: &Palette,
 ) {
     let window = instance_index(app, PanelKind::Values, key.id).unwrap_or(0);
-    let mut data = model::values_view(app, window, "");
+    let query = panel_queries(ui, key);
+    let mut data = model::values_view(app, window, &query);
     if let Some(filter_text) = window_filter_text(ui, key) {
         let mfilter = MeasurementFilter::parse(filter_text);
         if !mfilter.is_empty() {
@@ -1417,14 +1505,34 @@ fn draw_values_panel(
                 .retain(|card| mfilter.matches(signal_filter_target(app, &card.key)));
         }
     }
+    let filtered = !query.trim().is_empty()
+        || ui
+            .panel_filters
+            .get(&key)
+            .is_some_and(|filter| filter.is_active())
+        || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+    if let Some(filter) = ui.panel_filters.get(&key) {
+        data.rows
+            .retain(|card| filter::matches_value_card(filter, card));
+    }
     if data.rows.is_empty() {
-        draw_empty(
-            view,
-            area,
-            "No signals yet",
-            "Click + Add to watch live, raw and scaled values.",
-            p,
-        );
+        if filtered {
+            draw_empty(
+                view,
+                area,
+                "No signals match the filter",
+                "Clear or adjust the quick search and Filter conditions.",
+                p,
+            );
+        } else {
+            draw_empty(
+                view,
+                area,
+                "No signals yet",
+                "Click + Add to watch live, raw and scaled values.",
+                p,
+            );
+        }
         return;
     }
     let columns = if data.columns >= 2 && area.w >= 44 {
@@ -1606,6 +1714,8 @@ fn draw_state_panel(
     p: &Palette,
 ) {
     let window = instance_index(app, PanelKind::State, key.id).unwrap_or(0);
+    let query = panel_queries(ui, key);
+    let needle = query.trim().to_lowercase();
     let mut data = model::state_view(app, window);
     if let Some(filter_text) = window_filter_text(ui, key) {
         let mfilter = MeasurementFilter::parse(filter_text);
@@ -1614,14 +1724,42 @@ fn draw_state_panel(
                 .retain(|row| mfilter.matches(signal_filter_target(app, &row.key)));
         }
     }
+    if !needle.is_empty() {
+        data.rows.retain(|row| {
+            row.name.to_lowercase().contains(&needle)
+                || row.bus.to_lowercase().contains(&needle)
+                || row.path.to_lowercase().contains(&needle)
+                || row.unit.to_lowercase().contains(&needle)
+        });
+    }
+    let filtered = !needle.is_empty()
+        || ui
+            .panel_filters
+            .get(&key)
+            .is_some_and(|filter| filter.is_active())
+        || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+    if let Some(filter) = ui.panel_filters.get(&key) {
+        data.rows
+            .retain(|row| filter::matches_state_row(filter, row));
+    }
     if data.rows.is_empty() {
-        draw_empty(
-            view,
-            area,
-            "No signals yet",
-            "Click + Add to watch a signal's history as state bands.",
-            p,
-        );
+        if filtered {
+            draw_empty(
+                view,
+                area,
+                "No signals match the filter",
+                "Clear or adjust the quick search and Filter conditions.",
+                p,
+            );
+        } else {
+            draw_empty(
+                view,
+                area,
+                "No signals yet",
+                "Click + Add to watch a signal's history as state bands.",
+                p,
+            );
+        }
         return;
     }
     let row_h = 2u16;
@@ -1715,6 +1853,7 @@ fn draw_graphic_panel(
     key: PanelKey,
     area: Rect,
     p: &Palette,
+    maximized: bool,
 ) {
     let window = instance_index(app, PanelKind::Graphic, key.id).unwrap_or(0);
     let Some(cfg) = app.graphics.get(window) else {
@@ -1747,15 +1886,28 @@ fn draw_graphic_panel(
     let to_us = (end_s * 1e6).max(0.0) as u64;
 
     let status_h = if area.h >= 5 { 1u16 } else { 0 };
-    let body = Rect::new(
+    let full_body = Rect::new(
         area.x,
         area.y.saturating_add(status_h),
         area.w,
         area.h.saturating_sub(status_h),
     );
-    if body.is_empty() || body.w < 8 || body.h < 3 {
+    if full_body.is_empty() || full_body.w < 8 || full_body.h < 3 {
         return;
     }
+    let analysis_h = if maximized && full_body.h >= 12 {
+        (full_body.h / 3)
+            .clamp(6, 9)
+            .min(full_body.h.saturating_sub(8))
+    } else {
+        0
+    };
+    let body = Rect::new(
+        full_body.x,
+        full_body.y,
+        full_body.w,
+        full_body.h.saturating_sub(analysis_h),
+    );
 
     let point_budget = (usize::from(body.w) * 8).clamp(600, 8000);
     let mut series = model::chart_series(app, window, from_us, to_us, point_budget);
@@ -1773,6 +1925,9 @@ fn draw_graphic_panel(
                 || entry.unit.to_lowercase().contains(&query)
         });
     }
+    if let Some(filter) = ui.panel_filters.get(&key) {
+        series.retain(|entry| filter::matches_chart_series(filter, entry));
+    }
     let visible: Vec<usize> = series
         .iter()
         .enumerate()
@@ -1786,10 +1941,16 @@ fn draw_graphic_panel(
         .map(|(index, _)| index)
         .collect();
     if visible.is_empty() && reads.is_empty() {
-        let (title, hint) = if !query.is_empty() {
+        let filtered = !query.is_empty()
+            || ui
+                .panel_filters
+                .get(&key)
+                .is_some_and(|filter| filter.is_active())
+            || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+        let (title, hint) = if filtered {
             (
                 "No lanes match the filter",
-                "Clear or adjust the quick search and input filter.",
+                "Clear or adjust the quick search, Filter tree and input filter.",
             )
         } else {
             (
@@ -1797,7 +1958,7 @@ fn draw_graphic_panel(
                 "Right-click a legend row to add/remove signals or use + Add.",
             )
         };
-        draw_empty(view, body, title, hint, p);
+        draw_empty(view, full_body, title, hint, p);
         return;
     }
 
@@ -2133,12 +2294,15 @@ fn draw_graphic_panel(
             {
                 let mut previous: Option<(f32, f32)> = None;
                 for &[time_s, value] in &reference_signal.points {
-                    let t_us = (time_s * 1e6).round();
-                    if !value.is_finite() || t_us < from_us as f64 || t_us > to_us as f64 {
+                    let Some(t_us) = reference_time_us(time_s, reference.offset_s) else {
+                        previous = None;
+                        continue;
+                    };
+                    if !value.is_finite() || t_us < from_us || t_us > to_us {
                         previous = None;
                         continue;
                     }
-                    let x = map_x(t_us.max(0.0) as u64);
+                    let x = map_x(t_us);
                     let y = map_y(lane, value);
                     if let Some((px, py)) = previous {
                         chart.dashed_line(
@@ -2247,7 +2411,7 @@ fn draw_graphic_panel(
     }
 
     // Legend in the left gutter: plotted lanes then read-only signals.
-    let max_legend = area.h.saturating_sub(axis_h + status_h) as usize;
+    let max_legend = body.h.saturating_sub(axis_h) as usize;
     for (row, &index) in visible
         .iter()
         .chain(reads.iter())
@@ -2340,7 +2504,11 @@ fn draw_graphic_panel(
         } else {
             "LIVE"
         };
-        let right_text = format!("{mode} · {window_s:.3}s");
+        let right_text = if let Some(reference) = reference {
+            format!("{mode} · {window_s:.3}s · REF {:+.3}s", reference.offset_s)
+        } else {
+            format!("{mode} · {window_s:.3}s")
+        };
         let right_w = text_width(&right_text).min(area.w.saturating_sub(4)) as u16;
         if area.w > right_w + 4 {
             view.print_aligned(
@@ -2385,6 +2553,241 @@ fn draw_graphic_panel(
                 view.print(lx, axis_row, &label, st(p.muted));
             }
         }
+    }
+
+    if analysis_h > 0 {
+        let analysis = Rect::new(full_body.x, full_body.y + body.h, full_body.w, analysis_h);
+        draw_cursor_analysis(app, ui, view, key, &series, &view_state, analysis, p);
+    }
+}
+
+fn fmt_analysis_value(value: Option<f64>) -> String {
+    let Some(value) = value.filter(|value| value.is_finite()) else {
+        return "—".to_string();
+    };
+    let magnitude = value.abs();
+    if magnitude >= 1000.0 {
+        format!("{value:.0}")
+    } else if magnitude >= 100.0 {
+        format!("{value:.1}")
+    } else if magnitude >= 1.0 {
+        format!("{value:.2}")
+    } else {
+        format!("{value:.3}")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_cursor_analysis(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    series: &[model::ChartSeries],
+    view_state: &super::app::ChartView,
+    rect: Rect,
+    p: &Palette,
+) {
+    if rect.is_empty() || rect.w < 12 || rect.h < 2 {
+        return;
+    }
+    view.fill_bg(rect, p.panel);
+    view.hline(rect.x, rect.y, rect.w, Line::thin(p.border));
+    let paired = view_state.cursors.len() >= 2;
+    let cursor_a = view_state.cursors.first().copied();
+    let cursor_b = view_state.cursors.get(1).copied();
+    let single = if paired { None } else { cursor_a };
+    let from_us = match (cursor_a, cursor_b) {
+        (Some(a), Some(b)) if paired => a.t_us.min(b.t_us),
+        _ => 0,
+    };
+    let to_us = match (cursor_a, cursor_b) {
+        (Some(a), Some(b)) if paired => a.t_us.max(b.t_us),
+        _ => 0,
+    };
+    let (title, hint) = if paired {
+        let (a, b) = (cursor_a.unwrap(), cursor_b.unwrap());
+        (
+            " A/B analysis ",
+            format!(
+                "{:.3} – {:.3} s · A {:.3}s B {:.3}s",
+                from_us as f64 / 1e6,
+                to_us as f64 / 1e6,
+                a.t_us as f64 / 1e6,
+                b.t_us as f64 / 1e6
+            ),
+        )
+    } else if let Some(cursor) = single {
+        (
+            " Cursor values ",
+            format!("{:.3} s", cursor.t_us as f64 / 1e6),
+        )
+    } else {
+        let latest = series
+            .iter()
+            .filter_map(|entry| entry.latest.map(|(t, _)| t))
+            .max()
+            .unwrap_or(0);
+        (
+            " Live values ",
+            if latest > 0 {
+                format!("latest {:.3} s", latest as f64 / 1e6)
+            } else {
+                "no samples".to_string()
+            },
+        )
+    };
+    view.print(
+        rect.x + 1,
+        rect.y,
+        title,
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let title_w = text_width(title) as u16;
+    let mut export_w = 0u16;
+    if paired {
+        let label = "Export CSV…";
+        export_w = (text_width(label) + 2) as u16;
+        if rect.w > title_w + export_w + 6 {
+            let btn = Rect::new(rect.right().saturating_sub(export_w), rect.y, export_w, 1);
+            draw_button(
+                ui,
+                view,
+                btn,
+                label,
+                Style::new().fg(p.text).bg(p.btn_bg),
+                Some(Hit::PanelAction {
+                    key,
+                    action: PanelAction::GraphicExportRangeCsv,
+                }),
+            );
+        }
+    }
+    let hint_x = rect.x + 1 + title_w;
+    let hint_avail = rect
+        .right()
+        .saturating_sub(export_w + if export_w > 0 { 1 } else { 0 })
+        .saturating_sub(hint_x + 1);
+    if hint_avail > 4 {
+        view.print(
+            hint_x,
+            rect.y,
+            &TableState::clip_text(&format!(" {hint}"), hint_avail),
+            st(p.muted),
+        );
+    }
+
+    let body = Rect::new(rect.x, rect.y + 1, rect.w, rect.h.saturating_sub(1));
+    let row_h = if paired { 2u16 } else { 1u16 };
+    let viewport_rows = (body.h / row_h).max(1) as usize;
+    let scroll = ui.scrolls.entry(key).or_default();
+    scroll.set_len(series.len());
+    scroll.set_viewport(viewport_rows as u16);
+    let visible = scroll.visible_range();
+    let mut y = body.y;
+    for (index, entry) in series
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        if y >= body.bottom() {
+            break;
+        }
+        let _ = index;
+        let unit = if entry.unit.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", entry.unit)
+        };
+        let read = if entry.visible { "" } else { " (read)" };
+        let left = format!(" {}{}{}", entry.name, unit, read);
+        let value_a = if paired {
+            cursor_a.and_then(|cursor| model::chart_cursor_value(app, &entry.key, cursor.t_us))
+        } else if let Some(cursor) = single {
+            model::chart_cursor_value(app, &entry.key, cursor.t_us)
+        } else {
+            entry.latest.map(|(_, value)| value)
+        };
+        let value_b = if paired {
+            cursor_b.and_then(|cursor| model::chart_cursor_value(app, &entry.key, cursor.t_us))
+        } else {
+            None
+        };
+        let right = if paired {
+            let delta = match (value_a, value_b) {
+                (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
+                    let diff = b - a;
+                    if diff >= 0.0 {
+                        format!("+{}", fmt_analysis_value(Some(diff)))
+                    } else {
+                        fmt_analysis_value(Some(diff))
+                    }
+                }
+                _ => "—".to_string(),
+            };
+            format!(
+                "A {}  B {}  Δ {}",
+                fmt_analysis_value(value_a),
+                fmt_analysis_value(value_b),
+                delta
+            )
+        } else {
+            fmt_analysis_value(value_a)
+        };
+        let right_w = text_width(&right).min(body.w.saturating_sub(2)) as u16;
+        let left_w = body.w.saturating_sub(right_w + 3);
+        view.print(
+            body.x,
+            y,
+            &TableState::clip_text(&left, left_w),
+            Style::new().fg(p.text),
+        );
+        view.print_aligned(
+            body.x + body.w.saturating_sub(right_w + 1),
+            y,
+            right_w,
+            &right,
+            Align::Right,
+            Style::new().fg(p.bright).bold(),
+        );
+        if paired
+            && y + 1 < body.bottom()
+            && from_us <= to_us
+            && let Some(stats) = model::chart_range_stats(app, &entry.key, from_us, to_us)
+        {
+            let text = format!(
+                "   min {} · avg {} · max {} · σ {} · {} pts",
+                fmt_analysis_value(Some(stats.min)),
+                fmt_analysis_value(Some(stats.avg)),
+                fmt_analysis_value(Some(stats.max)),
+                fmt_analysis_value(Some(stats.std)),
+                stats.count
+            );
+            view.print(
+                body.x,
+                y + 1,
+                &TableState::clip_text(&text, body.w.saturating_sub(2)),
+                st(p.muted),
+            );
+        }
+        y += row_h;
+    }
+    if series.is_empty() {
+        view.print(
+            body.x + 1,
+            body.y,
+            &TableState::clip_text(" No signals match the filter", body.w.saturating_sub(2)),
+            st(p.dim),
+        );
+    }
+    if scroll.can_scroll() {
+        scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(body.right() - 1, body.y, 1, body.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
     }
 }
 
@@ -2874,6 +3277,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::Triggers(_)) => 5,
         Some(Modal::Measurement(_)) => 6,
         Some(Modal::Unsaved { .. }) => 7,
+        Some(Modal::Filter(_)) => 8,
+        Some(Modal::ReferenceOffset { .. }) => 9,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -2885,7 +3290,9 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         4 => super::variables::draw_variables_modal(app, ui, view, p),
         5 => super::triggers::draw_triggers_modal(app, ui, view, p),
         6 => super::measurement::draw_measurement_modal(app, ui, view, p),
-        _ => draw_unsaved_modal(app, ui, view, p),
+        7 => draw_unsaved_modal(app, ui, view, p),
+        8 => draw_filter_modal(ui, view, p),
+        _ => draw_reference_offset_modal(app, ui, view, p),
     }
 }
 
@@ -4979,6 +5386,532 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
         ],
     });
     lines
+}
+
+struct FilterDisplayRow {
+    path: FilterPath,
+    depth: usize,
+    group: bool,
+}
+
+fn flatten_filter(group: &super::filter::FilterGroup, rows: &mut Vec<FilterDisplayRow>) {
+    rows.push(FilterDisplayRow {
+        path: Vec::new(),
+        depth: 0,
+        group: true,
+    });
+    for (index, child) in group.children.iter().enumerate() {
+        let mut path = vec![index];
+        flatten_filter_node(child, &mut path, 1, rows);
+    }
+}
+
+fn flatten_filter_node(
+    node: &FilterNode,
+    path: &mut FilterPath,
+    depth: usize,
+    rows: &mut Vec<FilterDisplayRow>,
+) {
+    match node {
+        FilterNode::Rule { .. } => rows.push(FilterDisplayRow {
+            path: path.clone(),
+            depth,
+            group: false,
+        }),
+        FilterNode::Group { children, .. } => {
+            rows.push(FilterDisplayRow {
+                path: path.clone(),
+                depth,
+                group: true,
+            });
+            for (index, child) in children.iter().enumerate() {
+                path.push(index);
+                flatten_filter_node(child, path, depth + 1, rows);
+                path.pop();
+            }
+        }
+    }
+}
+
+fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(Modal::Filter(boxed)) = ui.modal.take() else {
+        return;
+    };
+    let mut modal: FilterModal = *boxed;
+    let width = view.width().saturating_sub(8).clamp(72, 92);
+    let height = view.height().saturating_sub(4).clamp(16, 26);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    let title = format!(" Filter — {} ", modal.scope.label());
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    view.print(
+        rect.x + 2,
+        rect.y + 1,
+        &TableState::clip_text(
+            "Quick search is ANDed with this tree. Blank rules and empty groups are ignored.",
+            rect.w.saturating_sub(4),
+        ),
+        st(p.muted),
+    );
+
+    let body_y = rect.y + 2;
+    let button_y = rect.y + rect.h.saturating_sub(2);
+    let error_y = rect.y + rect.h.saturating_sub(3);
+    let name_y = rect.y + rect.h.saturating_sub(4);
+    let left_w = (rect.w / 3).clamp(22, 28);
+    let left_x = rect.x + 1;
+    let right_x = rect.x + 1 + left_w + 2;
+    let right_w = rect.right().saturating_sub(1).saturating_sub(right_x);
+    for y in body_y..button_y {
+        view.print(rect.x + 1 + left_w, y, "│", st(p.border_soft));
+    }
+    view.print(
+        left_x,
+        body_y,
+        &TableState::clip_text(" SAVED FILTERS", left_w),
+        st(p.muted),
+    );
+    let saved: Vec<(String, String)> = ui
+        .filter_library
+        .iter()
+        .filter(|entry| entry.scope == modal.scope)
+        .map(|entry| (entry.id.clone(), entry.name.clone()))
+        .collect();
+    let list_y = body_y + 1;
+    let list_end = name_y.saturating_sub(1);
+    let list_rows = list_end.saturating_sub(list_y) as usize;
+    if saved.is_empty() {
+        view.print(
+            left_x,
+            list_y,
+            &TableState::clip_text("  (none saved)", left_w),
+            st(p.dim),
+        );
+    }
+    for (row, (id, name)) in saved.iter().take(list_rows).enumerate() {
+        let y = list_y + row as u16;
+        let selected = modal.library_selected.as_deref() == Some(id.as_str());
+        let row_rect = Rect::new(left_x, y, left_w, 1);
+        if selected {
+            view.fill_bg(row_rect, p.row_sel);
+        }
+        view.print(
+            left_x,
+            y,
+            &format!(" {}", TableState::clip_text(name, left_w.saturating_sub(2))),
+            if selected {
+                Style::new().fg(p.bright).bg(p.row_sel).bold()
+            } else {
+                st(p.text)
+            },
+        );
+        ui.hits
+            .push((row_rect, Hit::Filter(FilterAction::SelectSaved(id.clone()))));
+    }
+    if saved.len() > list_rows && list_rows > 0 && list_end > 0 {
+        let more = format!(" +{} more", saved.len() - list_rows);
+        view.print(
+            left_x,
+            list_end.saturating_sub(1),
+            &TableState::clip_text(&more, left_w),
+            st(p.dim),
+        );
+    }
+
+    // Save-name input in the left pane.
+    view.print(left_x, name_y, "Name", st(p.muted));
+    let name_rect = Rect::new(left_x + 5, name_y, left_w.saturating_sub(5), 1);
+    if name_rect.w > 0 {
+        let options = TextInputOptions::default()
+            .styles(
+                Style::new().fg(p.text),
+                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.dim),
+                Style::new().fg(p.bright).bg(p.accent),
+            )
+            .placeholder("filter name")
+            .background(Style::new().fg(p.text).bg(p.input_bg))
+            .show_cursor(modal.save_name_active);
+        modal.save_name.render(view, name_rect, ui.ticks, &options);
+        ui.hits
+            .push((name_rect, Hit::Filter(FilterAction::FocusSaveName)));
+    }
+
+    // Left footer: Save / Delete.
+    let left_btn_y = button_y;
+    let mut lx = left_x;
+    let save_w = (text_width("Save") + 2) as u16;
+    draw_button(
+        ui,
+        view,
+        Rect::new(lx, left_btn_y, save_w, 1),
+        "Save",
+        Style::new().fg(p.text).bg(p.btn_bg),
+        Some(Hit::Filter(FilterAction::Save)),
+    );
+    lx += save_w + 1;
+    if lx + 8 < left_x + left_w {
+        draw_button(
+            ui,
+            view,
+            Rect::new(lx, left_btn_y, (text_width("Delete") + 2) as u16, 1),
+            "Delete",
+            Style::new().fg(p.error).bg(p.btn_bg),
+            if modal.library_selected.is_some() {
+                Some(Hit::Filter(FilterAction::DeleteSaved))
+            } else {
+                None
+            },
+        );
+    }
+
+    // Error / hint line.
+    if modal.error.is_empty() {
+        view.print(
+            rect.x + 2,
+            error_y,
+            &TableState::clip_text(
+                "Click a value to edit · Enter applies · Esc cancels",
+                rect.w.saturating_sub(4),
+            ),
+            st(p.dim),
+        );
+    } else {
+        view.print(
+            rect.x + 2,
+            error_y,
+            &TableState::clip_text(&modal.error, rect.w.saturating_sub(4)),
+            Style::new().fg(p.error),
+        );
+    }
+
+    // Footer right: Clear / Apply / Cancel.
+    let mut rx = rect.right().saturating_sub(1);
+    for (label, action) in [
+        ("Cancel", FilterAction::Close),
+        ("Apply", FilterAction::Apply),
+        ("Clear", FilterAction::Clear),
+    ] {
+        let btn_w = (text_width(label) + 2) as u16;
+        if rx < right_x + btn_w {
+            break;
+        }
+        rx = rx.saturating_sub(btn_w);
+        let style = if label == "Apply" {
+            Style::new().fg(p.bright).bg(p.accent).bold()
+        } else {
+            Style::new().fg(p.text).bg(p.btn_bg)
+        };
+        draw_button(
+            ui,
+            view,
+            Rect::new(rx, button_y, btn_w, 1),
+            label,
+            style,
+            Some(Hit::Filter(action)),
+        );
+        rx = rx.saturating_sub(1);
+    }
+
+    // Right pane: tree editor.
+    let rows = {
+        let mut rows = Vec::new();
+        flatten_filter(&modal.draft, &mut rows);
+        rows
+    };
+    let tree_y = body_y;
+    let tree_h = error_y.saturating_sub(tree_y);
+    modal.scroll.set_len(rows.len());
+    modal.scroll.set_viewport(tree_h.max(1));
+    let visible = modal.scroll.visible_range();
+    let fields = modal.scope.fields();
+    let mut y = tree_y;
+    for row in rows.iter().skip(visible.start).take(visible.len()) {
+        if y >= tree_y + tree_h {
+            break;
+        }
+        let indent = (row.depth * 2) as u16;
+        let x0 = right_x + indent.min(right_w.saturating_sub(8));
+        if row.group {
+            let mut x = x0;
+            let logic = match &row.path[..] {
+                [] => modal.draft.op,
+                path => match super::filter::node_at(&modal.draft, path) {
+                    Some(FilterNode::Group { op, .. }) => *op,
+                    _ => FilterLogic::And,
+                },
+            };
+            let negate = match &row.path[..] {
+                [] => modal.draft.negate,
+                path => match super::filter::node_at(&modal.draft, path) {
+                    Some(FilterNode::Group { negate, .. }) => *negate,
+                    _ => false,
+                },
+            };
+            let logic_label = logic.label();
+            let logic_w = (text_width(logic_label) + 2) as u16;
+            draw_button(
+                ui,
+                view,
+                Rect::new(x, y, logic_w, 1),
+                logic_label,
+                Style::new().fg(p.accent).bg(p.btn_bg).bold(),
+                Some(Hit::Filter(FilterAction::CycleLogic(row.path.clone()))),
+            );
+            x += logic_w + 1;
+            let not_w = 5u16;
+            draw_button(
+                ui,
+                view,
+                Rect::new(x, y, not_w, 1),
+                "NOT",
+                if negate {
+                    Style::new().fg(p.bright).bg(p.accent).bold()
+                } else {
+                    Style::new().fg(p.muted).bg(p.btn_bg)
+                },
+                Some(Hit::Filter(FilterAction::ToggleNegate(row.path.clone()))),
+            );
+            x += not_w + 1;
+            for (label, action) in [
+                ("+Rule", Some(FilterAction::AddRule(row.path.clone()))),
+                (
+                    "+Group",
+                    (row.path.len() < super::filter::MAX_GROUP_DEPTH)
+                        .then(|| FilterAction::AddGroup(row.path.clone())),
+                ),
+            ] {
+                let w = (text_width(label) + 2) as u16;
+                if x + w <= right_x + right_w {
+                    draw_button(
+                        ui,
+                        view,
+                        Rect::new(x, y, w, 1),
+                        label,
+                        Style::new().fg(p.text).bg(p.btn_bg),
+                        action.map(Hit::Filter),
+                    );
+                    x += w + 1;
+                }
+            }
+            if !row.path.is_empty() && x + 3 <= right_x + right_w {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(x, y, 3, 1),
+                    "×",
+                    Style::new().fg(p.error).bg(p.btn_bg),
+                    Some(Hit::Filter(FilterAction::Remove(row.path.clone()))),
+                );
+            }
+        } else {
+            let Some(FilterNode::Rule { field, op, value }) =
+                super::filter::node_at(&modal.draft, &row.path)
+            else {
+                y += 1;
+                continue;
+            };
+            let spec = fields
+                .iter()
+                .find(|spec| spec.key == *field)
+                .unwrap_or(&fields[0]);
+            let mut x = x0;
+            let field_w = 14u16.min(right_w.saturating_sub(x.saturating_sub(right_x) + 12));
+            let field_w = field_w.max(4);
+            draw_button(
+                ui,
+                view,
+                Rect::new(x, y, field_w, 1),
+                spec.label,
+                Style::new().fg(p.text).bg(p.btn_bg),
+                Some(Hit::Filter(FilterAction::CycleField(row.path.clone()))),
+            );
+            x += field_w + 1;
+            let op_w = 14u16;
+            if x + op_w + 4 <= right_x + right_w {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(x, y, op_w, 1),
+                    op.label(),
+                    Style::new().fg(p.text).bg(p.btn_bg),
+                    Some(Hit::Filter(FilterAction::CycleOp(row.path.clone()))),
+                );
+            }
+            x += op_w + 1;
+            let remove_w = 3u16;
+            let value_w = (right_x + right_w)
+                .saturating_sub(x)
+                .saturating_sub(remove_w + 1);
+            if value_w >= 4 {
+                let value_rect = Rect::new(x, y, value_w, 1);
+                let options = TextInputOptions::default()
+                    .styles(
+                        Style::new().fg(p.text),
+                        Style::new().fg(p.bright).bg(p.accent_bg),
+                        Style::new().fg(p.dim),
+                        Style::new().fg(p.bright).bg(p.accent),
+                    )
+                    .placeholder(if spec.numeric { "number" } else { "value" })
+                    .background(Style::new().fg(p.text).bg(p.input_bg))
+                    .show_cursor(
+                        modal
+                            .value_input
+                            .as_ref()
+                            .is_some_and(|(path, _)| *path == row.path),
+                    );
+                if let Some((path, input)) = modal.value_input.as_mut()
+                    && *path == row.path
+                {
+                    input.render(view, value_rect, ui.ticks, &options);
+                } else {
+                    let mut input = TextInputState::with_text(value.clone());
+                    input.render(view, value_rect, ui.ticks, &options);
+                }
+                ui.hits.push((
+                    value_rect,
+                    Hit::Filter(FilterAction::EditValue(row.path.clone())),
+                ));
+                x += value_w + 1;
+            }
+            if x + remove_w <= right_x + right_w {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(x, y, remove_w, 1),
+                    "×",
+                    Style::new().fg(p.error).bg(p.btn_bg),
+                    Some(Hit::Filter(FilterAction::Remove(row.path.clone()))),
+                );
+            }
+        }
+        y += 1;
+    }
+    if modal.scroll.can_scroll() && tree_h > 0 {
+        modal.scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(right_x + right_w, tree_y, 1, tree_h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+    ui.modal = Some(Modal::Filter(Box::new(modal)));
+}
+
+fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(Modal::ReferenceOffset { mut input, error }) = ui.modal.take() else {
+        return;
+    };
+    let width = view.width().saturating_sub(8).clamp(44, 64);
+    let height = view.height().saturating_sub(4).clamp(8, 10);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " Reference offset ",
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let source = app
+        .reference
+        .as_ref()
+        .map(|reference| format!(" Reference: {}", reference.name))
+        .unwrap_or_else(|| " No reference loaded".to_string());
+    view.print(
+        rect.x + 2,
+        rect.y + 2,
+        &TableState::clip_text(&source, rect.w.saturating_sub(4)),
+        st(p.text),
+    );
+    view.print(
+        rect.x + 2,
+        rect.y + 3,
+        &TableState::clip_text(
+            " Reference time + offset is matched to live time (seconds).",
+            rect.w.saturating_sub(4),
+        ),
+        st(p.muted),
+    );
+    let label = " Offset ";
+    view.print(rect.x + 2, rect.y + 4, label, st(p.muted));
+    let input_rect = Rect::new(
+        rect.x + 2 + text_width(label) as u16,
+        rect.y + 4,
+        rect.w.saturating_sub(4 + text_width(label) as u16),
+        1,
+    );
+    if input_rect.w > 0 {
+        let options = TextInputOptions::default()
+            .styles(
+                Style::new().fg(p.text),
+                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.dim),
+                Style::new().fg(p.bright).bg(p.accent),
+            )
+            .placeholder("seconds")
+            .background(Style::new().fg(p.text).bg(p.input_bg))
+            .show_cursor(true);
+        input.render(view, input_rect, ui.ticks, &options);
+    }
+    let error_y = rect.y + 5;
+    if !error.is_empty() {
+        view.print(
+            rect.x + 2,
+            error_y,
+            &TableState::clip_text(&error, rect.w.saturating_sub(4)),
+            Style::new().fg(p.error),
+        );
+    } else {
+        view.print(
+            rect.x + 2,
+            error_y,
+            &TableState::clip_text("Enter applies · Esc cancels", rect.w.saturating_sub(4)),
+            st(p.dim),
+        );
+    }
+    let y = rect.y + rect.h.saturating_sub(2);
+    let mut x = rect.right().saturating_sub(1);
+    for (label, action) in [
+        ("Cancel", ModalAction::ReferenceOffsetCancel),
+        ("Apply", ModalAction::ReferenceOffsetApply),
+    ] {
+        let btn_w = (text_width(label) + 2) as u16;
+        if x < rect.x + btn_w {
+            break;
+        }
+        x = x.saturating_sub(btn_w);
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, btn_w, 1),
+            label,
+            if matches!(action, ModalAction::ReferenceOffsetApply) {
+                Style::new().fg(p.bright).bg(p.accent).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.btn_bg)
+            },
+            Some(Hit::ModalAction(action)),
+        );
+        x = x.saturating_sub(1);
+    }
+    ui.modal = Some(Modal::ReferenceOffset { input, error });
 }
 
 fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {

@@ -27,10 +27,12 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标点击/拖拽、平移/滚轮缩放/Fit/Live/Hold、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
-  叠加、搜索过滤、图例隐藏 lane 的只读读数、游标/视图持久化与 PNG 导出；Values 大数字用
-  `canvat::View::big_text`；
-  Trace / Messages / SOME/IP 支持快速查询，表格用 canvat `TableState`（虚拟滚动、列宽拖拽、
-  三态排序）。
+  叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
+  导出、游标/视图/Y Lock 持久化与 PNG 导出；Values 大数字用 `canvat::View::big_text`；
+  Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
+  其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
+  filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
+  （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
   CAN/FlexRay/Ethernet 硬件通道、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode
@@ -102,9 +104,9 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   询问 Save / Discard / Cancel。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-Web 宿主与 Preact 前端已移除；剩余主面板能力（共享 AND/OR/NOT filter 树、Graphic Reference
-offset 编辑与最大化读数统计/区间 CSV、SOME/IP 标签页与字段编辑、Spec 容差/宽限编辑、Write
-分类过滤 / 导出等）仍按 [TODO.md](TODO.md) 推进。
+Web 宿主与 Preact 前端已移除；剩余主面板能力（SOME/IP Services / Availability / Database
+标签与字段编辑、Spec 容差/宽限编辑、Write 分类过滤 / 导出 / 0x 跳转等）仍按
+[TODO.md](TODO.md) 推进。
 
 ## 构建与运行
 

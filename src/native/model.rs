@@ -542,6 +542,8 @@ pub struct StateRowView {
     pub key: SigKey,
     pub name: String,
     pub bus: String,
+    pub path: String,
+    pub unit: String,
     pub current: String,
     pub bands: Vec<StateBand>,
 }
@@ -587,6 +589,10 @@ pub fn state_view(app: &App, window: usize) -> StateView {
                 key: signal.key.clone(),
                 name,
                 bus: signal_bus(app, &signal.key),
+                path: signal_path(app, &signal.key).unwrap_or_default(),
+                unit: signal_sub(app, &signal.key)
+                    .map(|sub| sub.unit.clone())
+                    .unwrap_or_default(),
                 current,
                 bands,
             }
@@ -1694,8 +1700,29 @@ pub fn chart_series(
     out
 }
 
+pub fn signal_display_meta(app: &App, key: &SigKey) -> (String, String, String, String) {
+    (
+        key.name().to_string(),
+        signal_bus(app, key),
+        signal_path(app, key).unwrap_or_default(),
+        signal_sub(app, key)
+            .map(|sub| sub.unit.clone())
+            .unwrap_or_default(),
+    )
+}
+
 pub fn chart_cursor_value(app: &App, key: &SigKey, t_us: u64) -> Option<f64> {
     signal_sub(app, key).and_then(|sub| sub.history.at(t_us))
+}
+
+pub fn chart_range_stats(
+    app: &App,
+    key: &SigKey,
+    from_us: u64,
+    to_us: u64,
+) -> Option<super::chart::RangeStats> {
+    let sub = signal_sub(app, key)?;
+    super::chart::range_stats(sub.history.range(from_us, to_us).copied(), from_us, to_us)
 }
 
 // ---------------------------------------------------------------------------

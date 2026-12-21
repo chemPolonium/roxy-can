@@ -394,11 +394,11 @@ pub(super) fn save_measurement_state(session: &mut Session, ui: &Ui) {
     session.web_workspace = Some(workspace);
 }
 
-fn panel_key_text(key: PanelKey) -> String {
+pub(super) fn panel_key_text(key: PanelKey) -> String {
     format!("{}:{}", key.kind.label(), key.id)
 }
 
-fn parse_panel_key(text: &str) -> Option<PanelKey> {
+pub(super) fn parse_panel_key(text: &str) -> Option<PanelKey> {
     let (kind, id) = text.rsplit_once(':')?;
     let kind = super::app::PanelKind::ALL
         .iter()

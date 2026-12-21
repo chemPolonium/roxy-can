@@ -18,6 +18,10 @@ use canvat::{
 use canvat::{OpenFileDialog, SaveFileDialog};
 
 use super::chart::{ChartCursor, NiceAxis};
+use super::filter::{
+    FilterAction, FilterGroup, FilterModal, SavedFilter, normalize_filter, normalize_library,
+    panel_scope,
+};
 use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
 use super::panel::{PanelBook, PanelDrag, PanelInput, PanelShellAction, ShellMode};
@@ -373,6 +377,7 @@ pub(super) enum MenuAction {
 pub(super) enum ChartReferenceAction {
     LoadLog,
     LoadCsv,
+    EditOffset,
     Clear,
 }
 
@@ -431,6 +436,8 @@ pub(super) enum PanelAction {
     GraphicFit,
     GraphicToggleLive,
     GraphicExportPng,
+    GraphicToggleMax,
+    GraphicExportRangeCsv,
     SpecClear,
 }
 
@@ -440,6 +447,7 @@ pub(super) enum Hit {
     Toolbar(MenuAction),
     SlotHeader(usize),
     PanelAction { key: PanelKey, action: PanelAction },
+    PanelFilter { key: PanelKey },
     Search { key: PanelKey },
     Row { key: PanelKey, index: usize },
     ChartLegend { key: PanelKey, index: usize },
@@ -451,6 +459,7 @@ pub(super) enum Hit {
     Triggers(TriggersAction),
     Measure(MeasureAction),
     Panel(PanelShellAction),
+    Filter(FilterAction),
     CloseModal,
 }
 
@@ -459,6 +468,8 @@ pub(super) enum ModalAction {
     Save,
     Discard,
     Cancel,
+    ReferenceOffsetApply,
+    ReferenceOffsetCancel,
 }
 
 pub(super) struct PopupMenu {
@@ -794,6 +805,11 @@ pub(super) enum Modal {
     Variables(Box<VariablesModal>),
     Triggers(Box<TriggersModal>),
     Measurement(Box<MeasurementModal>),
+    Filter(Box<FilterModal>),
+    ReferenceOffset {
+        input: TextInputState,
+        error: String,
+    },
     Unsaved {
         pending: PendingAction,
         focus: usize,
@@ -823,6 +839,10 @@ pub(super) struct Ui {
     pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
     pub(super) chart_views: HashMap<u32, ChartView>,
     pub(super) chart_drag: Option<ChartDrag>,
+    pub(super) maximized_slot: Option<usize>,
+    pub(super) panel_filters: HashMap<PanelKey, FilterGroup>,
+    pub(super) filter_library: Vec<SavedFilter>,
+    pub(super) next_filter_id: u64,
     pub(super) rate_series: VecDeque<RatePoint>,
     pub(super) rate_window: VecDeque<(Instant, u64)>,
     pub(super) last_rate_push: Instant,
@@ -879,6 +899,10 @@ impl Ui {
             chart_areas: HashMap::new(),
             chart_views: HashMap::new(),
             chart_drag: None,
+            maximized_slot: None,
+            panel_filters: HashMap::new(),
+            filter_library: Vec::new(),
+            next_filter_id: 1,
             rate_series: VecDeque::with_capacity(121),
             rate_window: VecDeque::new(),
             last_rate_push: Instant::now() - Duration::from_secs(1),
@@ -933,6 +957,9 @@ impl Ui {
         self.chart_areas.clear();
         self.chart_views.clear();
         self.chart_drag = None;
+        self.maximized_slot = None;
+        self.panel_filters.clear();
+        self.filter_library.clear();
         self.rate_series.clear();
         self.rate_window.clear();
         self.fps = 0.0;
@@ -1103,6 +1130,7 @@ impl NativeApp {
         super::measurement::load_measurement_state(&self.session, &mut self.ui);
         super::panel::load_panel_book(&self.session, &mut self.ui);
         load_graphic_state(&self.session, &mut self.ui);
+        load_filter_state(&self.session, &mut self.ui);
         if reset_layout_panels {
             for layout in LayoutId::ALL {
                 self.ui.slots[layout.index()] = default_panels(&self.session, layout);
@@ -1146,6 +1174,7 @@ impl NativeApp {
         };
         super::measurement::save_measurement_state(&mut self.session, &self.ui);
         save_graphic_state(&mut self.session, &self.ui);
+        save_filter_state(&mut self.session, &self.ui);
         self.session.save_project(Some(path))
     }
 
@@ -1677,18 +1706,21 @@ impl NativeApp {
             MenuAction::ToggleRecord => self.toggle_record(),
             MenuAction::SetLayout(layout) => {
                 self.ui.layout = layout;
+                self.ui.maximized_slot = None;
                 self.ui.focused_table = None;
                 self.ui.active_input = None;
             }
             MenuAction::ResetPanels => {
                 let layout = self.ui.layout;
                 self.ui.slots[layout.index()] = default_panels(&self.session, layout);
+                self.ui.maximized_slot = None;
             }
             MenuAction::ResetLayouts => {
                 for layout in LayoutId::ALL {
                     self.ui.slots[layout.index()] = default_panels(&self.session, layout);
                 }
                 self.ui.layout = LayoutId::MainSide;
+                self.ui.maximized_slot = None;
             }
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
@@ -1702,6 +1734,7 @@ impl NativeApp {
                 self.ui.panel_selected = None;
                 self.ui.panel_input = None;
                 self.ui.panel_drag = None;
+                self.ui.maximized_slot = None;
             }
             MenuAction::Buses => {
                 self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
@@ -1748,15 +1781,18 @@ impl NativeApp {
                     slots[slot] = panel;
                 }
                 self.ui.layout = layout;
+                self.ui.maximized_slot = None;
             }
             MenuAction::SlotSwap { layout, from, to } => {
                 self.ui.slots[layout.index()].swap(from, to);
                 self.ui.layout = layout;
+                self.ui.maximized_slot = None;
             }
             MenuAction::SlotNew { layout, slot, kind } => {
                 let id = create_window(&mut self.session, kind);
                 self.ui.slots[layout.index()][slot] = PanelRef { kind, id };
                 self.ui.layout = layout;
+                self.ui.maximized_slot = None;
             }
             MenuAction::ValuesRow {
                 window,
@@ -1919,6 +1955,7 @@ impl NativeApp {
             MenuAction::ChartReference { window, action } => match action {
                 ChartReferenceAction::LoadLog => self.load_chart_reference_log(ctx, window),
                 ChartReferenceAction::LoadCsv => self.load_chart_reference_csv(ctx, window),
+                ChartReferenceAction::EditOffset => self.open_reference_offset_modal(),
                 ChartReferenceAction::Clear => {
                     self.session.reference = None;
                     self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
@@ -2285,14 +2322,274 @@ impl NativeApp {
                 }
             }
             PanelAction::GraphicExportPng => {}
+            PanelAction::GraphicToggleMax => {
+                let slots = &self.ui.slots[self.ui.layout.index()];
+                let slot = slots
+                    .iter()
+                    .take(self.ui.layout.slot_count())
+                    .position(|pref| panel_key(&self.session, *pref) == key);
+                if let Some(slot) = slot {
+                    self.ui.maximized_slot = if self.ui.maximized_slot == Some(slot) {
+                        None
+                    } else {
+                        Some(slot)
+                    };
+                }
+            }
+            PanelAction::GraphicExportRangeCsv => {}
             PanelAction::SpecClear => {
                 self.session.send(crate::bus::BusCommand::ClearSpec);
             }
         }
     }
 
+    pub(super) fn open_filter_modal(&mut self, key: PanelKey) {
+        let Some(scope) = panel_scope(key.kind) else {
+            return;
+        };
+        let draft = self.ui.panel_filters.get(&key).cloned().unwrap_or_default();
+        let mut modal = FilterModal::new(key, scope, draft);
+        let pruned = modal.draft.prune();
+        if let Some(entry) = self
+            .ui
+            .filter_library
+            .iter()
+            .find(|entry| entry.scope == scope && entry.filter.prune() == pruned)
+        {
+            modal.library_selected = Some(entry.id.clone());
+            modal.save_name.set_text(entry.name.clone());
+        }
+        self.ui.modal = Some(Modal::Filter(Box::new(modal)));
+        self.ui.active_input = None;
+        self.ui.menu = None;
+    }
+
+    fn execute_filter_action(&mut self, action: FilterAction) {
+        let Some(Modal::Filter(boxed)) = self.ui.modal.take() else {
+            return;
+        };
+        let mut modal = *boxed;
+        let mut keep = true;
+        match action {
+            FilterAction::Close => keep = false,
+            FilterAction::Apply => {
+                let pruned = modal.apply_draft();
+                let count = pruned.rule_count();
+                if count == 0 {
+                    self.ui.panel_filters.remove(&modal.key);
+                    self.session.status = "advanced filter cleared".to_string();
+                } else {
+                    self.ui.panel_filters.insert(modal.key, pruned);
+                    self.session.status = format!(
+                        "advanced filter applied · {count} condition{}",
+                        if count == 1 { "" } else { "s" }
+                    );
+                }
+                self.ui.trace_cache.remove(&modal.key);
+                keep = false;
+            }
+            FilterAction::Clear => {
+                modal.draft = FilterGroup::new();
+                modal.value_input = None;
+                modal.error.clear();
+            }
+            FilterAction::AddRule(path) => modal.add_rule(&path),
+            FilterAction::AddGroup(path) => modal.add_group(&path),
+            FilterAction::Remove(path) => modal.remove(&path),
+            FilterAction::ToggleNegate(path) => modal.toggle_negate(&path),
+            FilterAction::CycleLogic(path) => modal.cycle_logic(&path),
+            FilterAction::CycleField(path) => modal.cycle_field(&path),
+            FilterAction::CycleOp(path) => modal.cycle_op(&path),
+            FilterAction::EditValue(path) => modal.start_value_input(&path),
+            FilterAction::FocusSaveName => {
+                modal.value_input = None;
+                modal.save_name_active = true;
+                modal.error.clear();
+            }
+            FilterAction::Save => {
+                let pruned = modal.apply_draft();
+                if !pruned.is_active() {
+                    modal.error = "Add at least one condition first".to_string();
+                } else if let Some(selected) = modal.library_selected.clone()
+                    && let Some(entry) = self
+                        .ui
+                        .filter_library
+                        .iter_mut()
+                        .find(|entry| entry.id == selected && entry.scope == modal.scope)
+                {
+                    entry.filter = pruned;
+                    modal.error.clear();
+                    self.session.status = format!("saved filter updated: {}", entry.name);
+                } else {
+                    let name = modal
+                        .save_name
+                        .text()
+                        .trim()
+                        .chars()
+                        .take(40)
+                        .collect::<String>();
+                    modal.save_name.set_text(name.clone());
+                    if name.is_empty() {
+                        modal.error = "Give this filter a name".to_string();
+                    } else if self.ui.filter_library.iter().any(|entry| {
+                        entry.scope == modal.scope && entry.name.eq_ignore_ascii_case(&name)
+                    }) {
+                        modal.error = "That name is already used".to_string();
+                    } else {
+                        let id = loop {
+                            let candidate =
+                                format!("flt-{}-{}", self.ui.ticks, self.ui.next_filter_id);
+                            self.ui.next_filter_id = self.ui.next_filter_id.wrapping_add(1).max(1);
+                            if !self
+                                .ui
+                                .filter_library
+                                .iter()
+                                .any(|entry| entry.id == candidate)
+                            {
+                                break candidate;
+                            }
+                        };
+                        self.ui.filter_library.push(SavedFilter {
+                            id: id.clone(),
+                            name: name.clone(),
+                            scope: modal.scope,
+                            filter: pruned,
+                        });
+                        modal.library_selected = Some(id);
+                        modal.error.clear();
+                        self.session.status = format!("saved filter {name}");
+                    }
+                }
+            }
+            FilterAction::DeleteSaved => {
+                if let Some(selected) = modal.library_selected.take() {
+                    self.ui
+                        .filter_library
+                        .retain(|entry| entry.id != selected || entry.scope != modal.scope);
+                    modal.error.clear();
+                    self.session.status = "saved filter deleted".to_string();
+                }
+            }
+            FilterAction::SelectSaved(id) => {
+                if let Some(entry) = self
+                    .ui
+                    .filter_library
+                    .iter()
+                    .find(|entry| entry.id == id && entry.scope == modal.scope)
+                {
+                    modal.draft = entry.filter.clone();
+                    modal.library_selected = Some(id);
+                    modal.value_input = None;
+                    modal.error.clear();
+                }
+            }
+        }
+        if keep {
+            self.ui.modal = Some(Modal::Filter(Box::new(modal)));
+        }
+    }
+
+    fn handle_filter_key(&mut self, ev: KeyEvent) {
+        let ticks = self.ui.ticks;
+        let mut close = false;
+        let mut apply = false;
+        let mut save = false;
+        {
+            let Some(Modal::Filter(modal)) = self.ui.modal.as_mut() else {
+                return;
+            };
+            if modal.value_input.is_some() {
+                match ev.key {
+                    Key::Esc => close = true,
+                    Key::Enter | Key::Tab => modal.commit_value_input(),
+                    _ => {
+                        let changed = modal
+                            .value_input
+                            .as_mut()
+                            .is_some_and(|(_, input)| input.handle_key(ev, ticks));
+                        if changed {
+                            modal.value_input_changed();
+                        }
+                    }
+                }
+            } else if modal.save_name_active {
+                match ev.key {
+                    Key::Esc => close = true,
+                    Key::Enter => {
+                        modal.save_name_active = false;
+                        save = true;
+                    }
+                    Key::Tab => modal.save_name_active = false,
+                    _ => {
+                        modal.save_name.handle_key(ev, ticks);
+                    }
+                }
+            } else {
+                match ev.key {
+                    Key::Esc => close = true,
+                    Key::Enter => apply = true,
+                    _ => {}
+                }
+            }
+        }
+        if close {
+            self.ui.modal = None;
+        } else if save {
+            self.execute_filter_action(FilterAction::Save);
+        } else if apply {
+            self.execute_filter_action(FilterAction::Apply);
+        }
+    }
+
+    fn apply_reference_offset(&mut self) -> bool {
+        let parsed = match &self.ui.modal {
+            Some(Modal::ReferenceOffset { input, .. }) => input
+                .text()
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite()),
+            _ => None,
+        };
+        let Some(value) = parsed else {
+            if let Some(Modal::ReferenceOffset { error, .. }) = self.ui.modal.as_mut() {
+                *error = "Enter a finite offset in seconds".to_string();
+            }
+            return false;
+        };
+        let Some(reference) = self.session.reference.as_mut() else {
+            self.ui.modal = None;
+            return false;
+        };
+        reference.offset_s = value;
+        self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
+        self.session.status = format!("reference offset {value:+.3} s");
+        self.ui.modal = None;
+        true
+    }
+
+    fn open_reference_offset_modal(&mut self) {
+        let Some(reference) = self.session.reference.as_ref() else {
+            return;
+        };
+        let mut input = TextInputState::with_text(format!("{}", reference.offset_s));
+        input.move_line_edge(1, true, false);
+        self.ui.modal = Some(Modal::ReferenceOffset {
+            input,
+            error: String::new(),
+        });
+        self.ui.active_input = None;
+        self.ui.menu = None;
+    }
+
     fn execute_modal_action(&mut self, ctx: &mut Context, action: ModalAction) {
         match action {
+            ModalAction::ReferenceOffsetApply => {
+                self.apply_reference_offset();
+            }
+            ModalAction::ReferenceOffsetCancel => {
+                self.ui.modal = None;
+            }
             ModalAction::Save => {
                 let pending = match &self.ui.modal {
                     Some(Modal::Unsaved { pending, .. }) => pending.clone(),
@@ -4405,6 +4702,20 @@ impl NativeApp {
             Some(Modal::Measurement(_)) => {
                 self.handle_measurement_key(ev);
             }
+            Some(Modal::Filter(_)) => {
+                self.handle_filter_key(ev);
+            }
+            Some(Modal::ReferenceOffset { .. }) => match ev.key {
+                Key::Esc => self.ui.modal = None,
+                Key::Enter => self.execute_modal_action(ctx, ModalAction::ReferenceOffsetApply),
+                _ => {
+                    if let Some(Modal::ReferenceOffset { input, error }) = self.ui.modal.as_mut()
+                        && input.handle_key(ev, self.ui.ticks)
+                    {
+                        error.clear();
+                    }
+                }
+            },
             Some(Modal::Buses(_)) => {
                 let editing = matches!(
                     &self.ui.modal,
@@ -4531,7 +4842,7 @@ impl NativeApp {
                     )
                 })
             }
-            PanelKind::Messages => model::messages(&self.session, &query).get(row).map(|row| {
+            PanelKind::Messages => self.messages_rows_for(key, &query).get(row).map(|row| {
                 format!(
                     "{}\t{}\t{}\t{}\t{}\t{}",
                     row.bus_name, row.addr, row.name, row.count, row.cycle_ms, row.data
@@ -4769,6 +5080,11 @@ impl NativeApp {
                         items.push(MenuItem::separator());
                         actions.push(None);
                         if self.session.reference.is_some() {
+                            items.push(MenuItem::action("Reference offset…"));
+                            actions.push(Some(MenuAction::ChartReference {
+                                window: window_index,
+                                action: ChartReferenceAction::EditOffset,
+                            }));
                             items.push(MenuItem::action("Clear reference"));
                             actions.push(Some(MenuAction::ChartReference {
                                 window: window_index,
@@ -4917,11 +5233,16 @@ impl NativeApp {
             }
             Hit::PanelAction { key, action } => {
                 if button == MouseButton::Left {
-                    if matches!(action, PanelAction::GraphicExportPng) {
-                        self.export_chart_png(ctx, key);
-                    } else {
-                        self.panel_action(key, action);
+                    match action {
+                        PanelAction::GraphicExportPng => self.export_chart_png(ctx, key),
+                        PanelAction::GraphicExportRangeCsv => self.export_chart_range_csv(ctx, key),
+                        _ => self.panel_action(key, action),
                     }
+                }
+            }
+            Hit::PanelFilter { key } => {
+                if button == MouseButton::Left {
+                    self.open_filter_modal(key);
                 }
             }
             Hit::Search { key } => {
@@ -5225,7 +5546,7 @@ impl NativeApp {
         let Some(path) = pick_save_path(ctx, "Export chart PNG", &initial, "png") else {
             return;
         };
-        match self.write_chart_png(&path, ctx.width, ctx.height) {
+        match self.write_chart_png(&path, ctx.width, ctx.height, key) {
             Ok(()) => {
                 self.session.status = format!("chart exported: {}", path.display());
             }
@@ -5240,6 +5561,7 @@ impl NativeApp {
         path: &std::path::Path,
         width: u16,
         height: u16,
+        key: PanelKey,
     ) -> Result<(), String> {
         let width = width.max(40);
         let height = height.max(8);
@@ -5256,7 +5578,7 @@ impl NativeApp {
         // no Graphic slot is visible, fall back to the whole window frame.
         let slot = self.ui.slots[self.ui.layout.index()]
             .iter()
-            .position(|pref| pref.kind == PanelKind::Graphic)
+            .position(|pref| pref.kind == PanelKind::Graphic && pref.id == key.id)
             .and_then(|slot| {
                 self.ui
                     .dock_geometry
@@ -5297,6 +5619,92 @@ impl NativeApp {
                 .save_png(path)
                 .map_err(|error| format!("chart export failed: {error}")),
         }
+    }
+
+    fn filtered_chart_keys(&self, key: PanelKey) -> Vec<crate::observe::SigKey> {
+        let Some(window) = instance_index(&self.session, PanelKind::Graphic, key.id) else {
+            return Vec::new();
+        };
+        let Some(cfg) = self.session.graphics.get(window) else {
+            return Vec::new();
+        };
+        let query = self
+            .ui
+            .queries
+            .get(&key)
+            .map(|text| text.trim().to_lowercase())
+            .unwrap_or_default();
+        let mfilter = super::measurement::window_filter_text(&self.ui, key)
+            .map(super::measurement::MeasurementFilter::parse)
+            .filter(|filter| !filter.is_empty());
+        let advanced = self.ui.panel_filters.get(&key);
+        cfg.signals
+            .iter()
+            .filter(|signal| {
+                if let Some(filter) = &mfilter
+                    && !filter.matches(super::measurement::signal_filter_target(
+                        &self.session,
+                        &signal.key,
+                    ))
+                {
+                    return false;
+                }
+                let (name, bus, path, unit) =
+                    model::signal_display_meta(&self.session, &signal.key);
+                if !query.is_empty()
+                    && !name.to_lowercase().contains(&query)
+                    && !bus.to_lowercase().contains(&query)
+                    && !path.to_lowercase().contains(&query)
+                    && !unit.to_lowercase().contains(&query)
+                {
+                    return false;
+                }
+                advanced.is_none_or(|filter| {
+                    super::filter::matches_signal_meta(filter, &name, &name, &bus, &path, &unit)
+                })
+            })
+            .map(|signal| signal.key.clone())
+            .collect()
+    }
+
+    fn export_chart_range_csv(&mut self, ctx: &mut Context, key: PanelKey) {
+        let Some(window) = instance_index(&self.session, PanelKind::Graphic, key.id) else {
+            return;
+        };
+        let Some(cfg) = self.session.graphics.get(window) else {
+            return;
+        };
+        let Some(view) = self.ui.chart_views.get(&cfg.id) else {
+            return;
+        };
+        let (Some(a), Some(b)) = (view.cursors.first(), view.cursors.get(1)) else {
+            self.session
+                .fail("range export needs cursors A and B on the chart");
+            return;
+        };
+        let from_us = a.t_us.min(b.t_us);
+        let to_us = a.t_us.max(b.t_us);
+        if to_us <= from_us {
+            self.session
+                .fail("range export: cursor B must differ from cursor A");
+            return;
+        }
+        let keys = self.filtered_chart_keys(key);
+        if keys.is_empty() {
+            self.session.fail("range export: no visible chart signals");
+            return;
+        }
+        let initial = format!(
+            "signals-{:.3}-{:.3}.csv",
+            from_us as f64 / 1e6,
+            to_us as f64 / 1e6
+        );
+        let Some(path) = pick_save_path(ctx, "Export signals range CSV", &initial, "csv") else {
+            return;
+        };
+        let path_text = path.to_string_lossy().into_owned();
+        self.session
+            .export_signals_keys_csv(&keys, &path_text, Some((from_us, to_us)));
     }
 
     fn load_chart_reference_csv(&mut self, ctx: &mut Context, window: usize) {
@@ -5398,6 +5806,11 @@ impl NativeApp {
         items.push(MenuItem::separator());
         actions.push(None);
         if self.session.reference.is_some() {
+            items.push(MenuItem::action("Reference offset…"));
+            actions.push(Some(MenuAction::ChartReference {
+                window,
+                action: ChartReferenceAction::EditOffset,
+            }));
             items.push(MenuItem::action("Clear reference"));
             actions.push(Some(MenuAction::ChartReference {
                 window,
@@ -5436,7 +5849,7 @@ impl NativeApp {
             TableEvent::ActivateCell { row, .. } => match key.kind {
                 PanelKind::Messages => {
                     let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
-                    let rows = model::messages(&self.session, &query);
+                    let rows = self.messages_rows_for(key, &query);
                     let display = message_display_rows(&self.session, &rows);
                     if let Some(entry) = display.get(row) {
                         let msg = &rows[entry.msg];
@@ -5507,7 +5920,7 @@ impl NativeApp {
         let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
         match key.kind {
             PanelKind::Messages => {
-                let rows = model::messages(&self.session, &query);
+                let rows = self.messages_rows_for(key, &query);
                 let display = message_display_rows(&self.session, &rows);
                 let Some(entry) = display.get(row) else {
                     return;
@@ -5741,6 +6154,13 @@ impl NativeApp {
             self.handle_measurement_mouse(m);
             return;
         }
+        if matches!(self.ui.modal, Some(Modal::Filter(_)))
+            && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && let Some(Modal::Filter(modal)) = self.ui.modal.as_mut()
+        {
+            let delta = if m.kind == MouseKind::ScrollUp { -3 } else { 3 };
+            modal.scroll.scroll_by(delta);
+        }
         // Buses list/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Buses(_))) {
             let over_list = self
@@ -5884,6 +6304,9 @@ impl NativeApp {
                 Some(Hit::ModalAction(action)) if button == MouseButton::Left => {
                     self.execute_modal_action(ctx, action);
                 }
+                Some(Hit::Filter(action)) if button == MouseButton::Left => {
+                    self.execute_filter_action(action);
+                }
                 Some(Hit::CloseModal) if button == MouseButton::Left => {
                     self.ui.modal = None;
                 }
@@ -5900,15 +6323,45 @@ impl NativeApp {
         (0..geometry.slot_count).find(|&slot| geometry.slots[slot].contains(x, y))
     }
 
+    fn messages_rows_for(&self, key: PanelKey, query: &str) -> Vec<model::MessageRow> {
+        let mut rows = model::messages(&self.session, query);
+        if let Some(filter_text) = super::measurement::window_filter_text(&self.ui, key) {
+            let mfilter = super::measurement::MeasurementFilter::parse(filter_text);
+            if !mfilter.is_empty() {
+                rows.retain(|row| mfilter.matches(super::draw::message_filter_target(row)));
+            }
+        }
+        if let Some(filter) = self.ui.panel_filters.get(&key) {
+            rows.retain(|row| super::filter::matches_message(filter, row));
+        }
+        rows
+    }
+
     fn trace_rows_for(&mut self, key: PanelKey, query: &str) -> &[TraceRow] {
-        let fingerprint = model::trace_fingerprint(&self.session, query);
+        let filter_text = super::measurement::window_filter_text(&self.ui, key)
+            .unwrap_or("")
+            .to_string();
+        let mfilter = super::measurement::MeasurementFilter::parse(&filter_text);
+        let advanced = self.ui.panel_filters.get(&key).cloned();
+        let advanced_key = advanced
+            .as_ref()
+            .map(|filter| serde_json::to_string(filter).unwrap_or_default())
+            .unwrap_or_default();
+        let mut fingerprint = model::trace_fingerprint(&self.session, query);
+        fingerprint.7 = format!("{}\u{1f}{filter_text}\u{1f}{advanced_key}", fingerprint.7);
         let needs = self
             .ui
             .trace_cache
             .get(&key)
             .is_none_or(|cache| cache.fingerprint != fingerprint);
         if needs {
-            let rows = model::build_trace_rows(&self.session, query, 50_000);
+            let mut rows = model::build_trace_rows(&self.session, query, 50_000);
+            if !mfilter.is_empty() {
+                rows.retain(|row| mfilter.matches(super::draw::trace_filter_target(row)));
+            }
+            if let Some(filter) = advanced.as_ref() {
+                rows.retain(|row| super::filter::matches_trace(filter, row));
+            }
             self.ui.trace_cache.insert(
                 key,
                 TraceCache {
@@ -5999,6 +6452,19 @@ impl CanvatApp for NativeApp {
                     && let Some((_, input)) = state.input.as_mut()
                 {
                     input.insert(&text);
+                } else if let Some(Modal::Filter(modal)) = self.ui.modal.as_mut() {
+                    if modal.save_name_active {
+                        modal.save_name.insert(&text);
+                    } else if modal.value_input.is_some() {
+                        if let Some((_, input)) = modal.value_input.as_mut() {
+                            input.insert(&text);
+                        }
+                        modal.value_input_changed();
+                    }
+                } else if let Some(Modal::ReferenceOffset { input, error }) = self.ui.modal.as_mut()
+                {
+                    input.insert(&text);
+                    error.clear();
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     input.insert(&text);
                 }
@@ -6066,6 +6532,23 @@ impl CanvatApp for NativeApp {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
                     }
+                } else if let Some(Modal::Filter(modal)) = self.ui.modal.as_mut() {
+                    let target = if modal.save_name_active {
+                        Some(&mut modal.save_name)
+                    } else {
+                        modal.value_input.as_mut().map(|(_, input)| input)
+                    };
+                    if let Some(input) = target {
+                        match text {
+                            Some(text) => input.set_composition(text),
+                            None => input.clear_composition(),
+                        }
+                    }
+                } else if let Some(Modal::ReferenceOffset { input, .. }) = self.ui.modal.as_mut() {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     match text {
                         Some(text) => input.set_composition(text),
@@ -6120,6 +6603,7 @@ impl CanvatApp for NativeApp {
 // ---------------------------------------------------------------------------
 
 const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
+const FILTER_STATE_KEY: &str = "nativeFilters";
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct GraphicStateFile {
@@ -6237,6 +6721,69 @@ fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
     session.web_workspace = Some(workspace);
 }
 
+fn load_filter_state(session: &crate::app::App, ui: &mut Ui) {
+    let Some(state) = session
+        .web_workspace
+        .as_ref()
+        .and_then(|workspace| workspace.get(FILTER_STATE_KEY))
+    else {
+        return;
+    };
+    if let Some(library) = state.get("library") {
+        ui.filter_library = normalize_library(library);
+    }
+    if let Some(panels) = state.get("panels").and_then(|value| value.as_object()) {
+        ui.panel_filters.clear();
+        for (key_text, filter_value) in panels {
+            let Some(key) = super::measurement::parse_panel_key(key_text) else {
+                continue;
+            };
+            let Some(scope) = panel_scope(key.kind) else {
+                continue;
+            };
+            let group = normalize_filter(filter_value, scope);
+            if group.is_active() {
+                ui.panel_filters.insert(key, group);
+            }
+        }
+    }
+}
+
+fn save_filter_state(session: &mut crate::app::App, ui: &Ui) {
+    let mut workspace = session
+        .web_workspace
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(object) = workspace.as_object_mut() else {
+        return;
+    };
+    let panels: serde_json::Map<String, serde_json::Value> = ui
+        .panel_filters
+        .iter()
+        .filter_map(|(key, filter)| {
+            let pruned = filter.prune();
+            if !pruned.is_active() {
+                return None;
+            }
+            Some((
+                super::measurement::panel_key_text(*key),
+                serde_json::to_value(pruned).ok()?,
+            ))
+        })
+        .collect();
+    if ui.filter_library.is_empty() && panels.is_empty() {
+        object.remove(FILTER_STATE_KEY);
+    } else {
+        let library =
+            serde_json::to_value(&ui.filter_library).unwrap_or_else(|_| serde_json::json!([]));
+        object.insert(
+            FILTER_STATE_KEY.to_string(),
+            serde_json::json!({ "library": library, "panels": panels }),
+        );
+    }
+    session.web_workspace = Some(workspace);
+}
+
 fn read_reference_csv(
     path: &Path,
     keys: &[crate::observe::SigKey],
@@ -6310,7 +6857,11 @@ fn read_reference_csv(
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string_lossy().to_string());
-    Ok(crate::reference::ReferenceRun { name, signals })
+    Ok(crate::reference::ReferenceRun {
+        name,
+        offset_s: 0.0,
+        signals,
+    })
 }
 
 pub(super) fn pick_save_path(
@@ -7910,13 +8461,150 @@ mod tests {
             first_ref(&native.session, PanelKind::Graphic);
         let path =
             std::env::temp_dir().join(format!("roxy_can_chart_export_{}.png", std::process::id()));
+        let graphic_key = PanelKey {
+            kind: PanelKind::Graphic,
+            id: native.session.graphics[0].id,
+        };
         native
-            .write_chart_png(&path, 120, 34)
+            .write_chart_png(&path, 120, 34, graphic_key)
             .expect("chart PNG writes");
         let bytes = std::fs::read(&path).expect("PNG file");
         assert!(bytes.len() > 1_000, "PNG has real content: {}", bytes.len());
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reference_offset_modal_validates_and_applies_the_offset() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.session.reference = Some(crate::reference::ReferenceRun {
+            name: "reference.asc".to_string(),
+            offset_s: 0.0,
+            signals: Vec::new(),
+        });
+        native.open_reference_offset_modal();
+        if let Some(Modal::ReferenceOffset { input, .. }) = native.ui.modal.as_mut() {
+            input.set_text("not-a-number");
+        }
+        assert!(!native.apply_reference_offset());
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReferenceOffset { error, .. }) if error.contains("finite")
+        ));
+        if let Some(Modal::ReferenceOffset { input, .. }) = native.ui.modal.as_mut() {
+            input.set_text("0.25");
+        }
+        assert!(native.apply_reference_offset());
+        assert!(native.ui.modal.is_none());
+        assert_eq!(
+            native.session.reference.as_ref().map(|run| run.offset_s),
+            Some(0.25)
+        );
+        assert!(native.session.status.contains("+0.250"));
+    }
+
+    #[test]
+    fn filter_modal_applies_saves_and_round_trips_through_workspace() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let trace_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Trace),
+        );
+        native.open_filter_modal(trace_key);
+        native.execute_filter_action(FilterAction::AddRule(Vec::new()));
+        native.execute_filter_action(FilterAction::EditValue(vec![0]));
+        if let Some(Modal::Filter(modal)) = native.ui.modal.as_mut() {
+            modal
+                .value_input
+                .as_mut()
+                .expect("value input")
+                .1
+                .set_text("0x100");
+            modal.value_input_changed();
+        }
+        native.execute_filter_action(FilterAction::Apply);
+        let applied = native
+            .ui
+            .panel_filters
+            .get(&trace_key)
+            .expect("filter applied");
+        assert_eq!(applied.rule_count(), 1);
+        assert!(native.ui.modal.is_none());
+
+        native.open_filter_modal(trace_key);
+        native.execute_filter_action(FilterAction::FocusSaveName);
+        if let Some(Modal::Filter(modal)) = native.ui.modal.as_mut() {
+            modal.save_name.set_text("Only 100");
+        }
+        native.execute_filter_action(FilterAction::Save);
+        assert_eq!(native.ui.filter_library.len(), 1);
+        assert_eq!(native.ui.filter_library[0].name, "Only 100");
+        assert_eq!(
+            native.ui.filter_library[0].scope,
+            super::super::filter::FilterScope::Trace
+        );
+        native.execute_filter_action(FilterAction::Close);
+
+        native.session.web_workspace = None;
+        save_filter_state(&mut native.session, &native.ui);
+        let mut restored = Ui::new();
+        load_filter_state(&native.session, &mut restored);
+        assert_eq!(restored.filter_library.len(), 1);
+        assert_eq!(restored.filter_library[0].name, "Only 100");
+        assert_eq!(
+            restored
+                .panel_filters
+                .get(&trace_key)
+                .map(FilterGroup::rule_count),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn chart_range_keys_follow_quick_search_and_advanced_filters() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = model::build_catalog(&native.session);
+        let signals: Vec<_> = catalog.channels[0].messages[0]
+            .signals
+            .iter()
+            .take(2)
+            .map(|signal| signal.key.clone())
+            .collect();
+        assert_eq!(signals.len(), 2, "sample message has two signals");
+        for key in &signals {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                key.clone(),
+                true,
+            );
+        }
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        assert_eq!(native.filtered_chart_keys(graphic_key).len(), 2);
+        let first_name = signals[0].name().to_string();
+        native.ui.queries.insert(graphic_key, first_name.clone());
+        assert_eq!(native.filtered_chart_keys(graphic_key).len(), 1);
+        native.ui.queries.remove(&graphic_key);
+        let mut filter = FilterGroup::new();
+        let second_name = signals[1].name().to_string();
+        filter
+            .children
+            .push(super::super::filter::FilterNode::Rule {
+                field: "signal".to_string(),
+                op: super::super::filter::FilterOp::Contains,
+                value: second_name,
+            });
+        native.ui.panel_filters.insert(graphic_key, filter);
+        let keys = native.filtered_chart_keys(graphic_key);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0], signals[1]);
     }
 
     #[test]

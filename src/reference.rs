@@ -30,6 +30,9 @@ pub struct ReferenceSignal {
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct ReferenceRun {
     pub name: String,
+    /// Added to reference timestamps before matching them to the live run.
+    #[serde(default)]
+    pub offset_s: f64,
     pub signals: Vec<ReferenceSignal>,
 }
 
@@ -321,7 +324,11 @@ pub fn load(path: &str, keys: &[SigKey], app: &App) -> Result<ReferenceRun, Stri
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string());
-    Ok(ReferenceRun { name, signals })
+    Ok(ReferenceRun {
+        name,
+        offset_s: 0.0,
+        signals,
+    })
 }
 
 #[cfg(test)]

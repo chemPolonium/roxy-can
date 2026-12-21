@@ -13,14 +13,10 @@
    分配；多实例（Trace/Messages/Graphic/Values/State）的改名、删除与隐藏实例列表尚未在原生的
    Pages 页提供（目前通过槽位菜单 New / Move 使用）。另外上游 Filter 多级/树级联与 Ethernet
    recorder 过滤仍属数据路径缺口。
-2. **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索（当前 Trace/Messages/SOME/IP/
-   Graphic 有文本查询，Values/State 仅支持 Measurement Input filter）；Graphic 已补多游标/
-   拖拽/缩放平移/Fit/Live/Hold、智能整刻度 Y 轴与 Auto/Lock/Fit all/DBC、Reference 日志/CSV
-   叠加、marker、搜索、`YMode`、图例隐藏 lane 的读写分离、workspace 持久化与 PNG 导出；尚未
-   补 Reference offset 编辑、最大化读数统计/区间 CSV；表格深浅行已交由 canvat `TableStyle`
-   的 `row_style` / `row_alt_style` + `TableState::render_rows` 绘制。SOME/IP Services /
-   Availability / Database 标签与字段编辑，Spec 容差/宽限编辑，Write 分类过滤 / 导出 / 0x
-   跳转。
+2. **主面板进阶能力**：SOME/IP Services / Availability / Database 标签与字段编辑，Spec
+   容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。Graphic 的多游标/缩放平移/智能轴/Reference
+   offset 与叠加/共享 AND/OR/NOT filter 树与命名筛选库/最大化 A/B 读数统计与区间 CSV/PNG 导出，
+   以及表格 canvat 交替行条纹均已完成（见 `README.md` 与 `docs/usage.md`）。
 3. **Panel 深层绑定**：已有 7 类控件、Edit/Run、画布按格拖动缩放、严格 `.rxpanel` 导入导出；
    尚未接入每个 Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、
    已知 CAN/FR/ETH 帧的物理值编码（当前 Send message 填 hex / 目标地址）、面板内多重撤销/重做

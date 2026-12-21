@@ -20,10 +20,18 @@
   Trace / Messages / Graphic / Values / State 多实例；其余为单例。每种布局各自记录槽位分配。
 - **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Pause / Clear，Messages 的
   Collapse / Clear，Values 的 + Add / 1 col|2 col / Clear，State 的 + Add / 时间窗 / Clear，
-  Graphic 的 + Add / 时间窗 / Overlay|Stacked，Spec 的 Clear）。
-- **搜索行**：Trace / Messages / SOME/IP 在正文上方带 Search 输入框（点击或聚焦输入）；
-  Trace 查询支持 `id:` / `name:` / `data:` / `dir:` / `bus:` / `addr:` / `kind:`，前缀 `-`
-  排除；Messages 和 SOME/IP 做子串过滤。搜索文本是会话状态。
+  Graphic 的 时间窗 / Overlay|Stacked / + Add / + Cur / Fit / Hold|Live / PNG / Max|Restore，
+  Spec 的 Clear）。
+- **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
+  上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
+  `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
+- **高级 Filter 树**：Trace / Messages / Graphic / Values / State / Messages stats 的搜索行
+  右侧有 **Filter** 按钮（有激活条件时显示数量并高亮），打开弹窗编辑共享的 AND / OR / NOT
+  条件树：可添加规则或嵌套组（最多 3 层）、切换字段与操作符（文本字段支持 contains /
+  does not contain / equals / is not，数值字段支持 equals / is not / ≥ / ≤ / > / <）、
+  点值直接输入、删除节点；空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
+  保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
+  各面板 filter 与命名筛选库保存在工程 workspace 的 `nativeFilters` 段。
 - **Input filter 与断开**：在 **Setup → Measurement setup… → Pages & filters** 给当前布局的
   槽位指定命名 Filter 或 Disconnect。断开或 Filter 被禁用时，该面板显示 Disconnected 占位，
   提示到 Measurement Setup 重新连接；命名 Filter 的文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
@@ -168,9 +176,10 @@
 
 ### Trace / Messages / SOME/IP
 
-- Trace / Messages 以 `TableState` 虚拟滚动显示；点击列头三态排序，列宽可拖拽；行选择与复制
-  （`Ctrl+C`）按当前表；页眉 Pause / Clear。Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS
-  带徽标；Messages 按报文/槽/flow 聚合计数、周期、末帧载荷，展开行可看已解码信号。
+- Trace / Messages 以 `TableState` 虚拟滚动显示（交替行底色由 canvat `TableStyle` 负责）；
+  点击列头三态排序，列宽可拖拽；行选择与复制（`Ctrl+C`）按当前表；页眉 Pause / Clear。
+  Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
+  周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
 - SOME/IP 表显示时间、ETH 路、方向、service/method、类型、端点、字段摘要与 SD 信息，支持
   快速搜索；未加载描述/无流量时给出下一步提示。
 - 每个面板实例的 Input filter 与 Disconnect 由 Measurement Setup 管理（见上）。
@@ -178,9 +187,9 @@
 ### Rate / Messages stats / Bus load / Spec
 
 - Rate 用 12 s 滚动窗画帧率曲线；Messages stats 列出标签/总线/计数/周期/Jitter/负载占比等，
-  支持排序与 Clear；Bus load 按线上占时加权计算 1 s 窗口负载（FlexRay 按静态槽长度，无描述
-  时不报占用率）；Spec 把实测流量与数据库声明对账为 Unknown / Dlc / Cycle / Missing，支持
-  Clear。口径与旧实现一致。
+  支持搜索、高级 Filter、排序与 Clear；Bus load 按线上占时加权计算 1 s 窗口负载（FlexRay
+  按静态槽长度，无描述时不报占用率）；Spec 把实测流量与数据库声明对账为 Unknown / Dlc /
+  Cycle / Missing，支持 Clear。口径与旧实现一致。
 
 ### Graphic / Values / State
 
@@ -189,7 +198,8 @@
   时间窗与游标时刻/`Δt`。左键点击绘图区新增游标 A/B/C…，拖动游标线移动，拖动空白处平移
   时间窗（到最右端自动回 LIVE），滚轮缩放（0.1 s–30 天），双击绘图区回 LIVE；右键游标可
   Center / Remove / Clear，右键空白可 Add cursor / Fit / 清除游标 / 载入或清除 Reference
-  （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加）。每个信号在自动坐标轴上带阈值触发 marker
+  （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加；载入后可 **Reference offset…** 编辑参考偏移，
+  参考时间 + offset 与实时时间对齐，状态条显示 `REF ±x.xxx s`）。每个信号在自动坐标轴上带阈值触发 marker
   虚线，Stacked 模式每 lane 有独立 Y 轴与刻度；自动轴会先给曲线上下留白，再把两端吸附到
   1/2/2.5/4/5×10ⁿ 的整刻度，因此曲线不会顶到上下边缘。图例右键可 Move up/down、Add to
   Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
@@ -198,14 +208,17 @@
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
   回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
   再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
-  工程 workspace 保存恢复。页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前 Graphic 面板
-  画面离屏渲染并裁剪为 PNG（canvat `render_buffer` / `save_png`，保存对话框选路径）；
-  Reference offset 编辑与最大化读数统计/区间 CSV 尚未迁入原生。
-- **Values**：每个信号一张卡片，显示标签、值/单位、raw、min/max 与可选 Bar；页眉调节列数、
-  清空；`+ Add` 选择信号，右键行可切换 Bar、上移/下移、移除或打开行设置（小数位/BandSet）。
-  大数字用 `big_text` 图层。
-- **State**：按订阅信号历史生成状态区段带，页眉切换时间窗、添加信号、清空；每条信号行显示
-  当前值与本窗口状态带；颜色/枚举规则来自 BandSet 或信号值表。
+  工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。页眉 **Max/Restore** 把当前
+  Graphic 占满工作区并在图下方显示 **Live values / Cursor values / A/B analysis**：有 A、B
+  两游标时列出每条 lane 在 A/B 处的值、`Δ` 以及区间内 min / avg / max / σ / 点数，并可点
+  **Export CSV…** 把当前过滤后（含只读 lane）的区间对齐 CSV 存盘；单游标显示该时刻读数。
+  页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前 Graphic 面板画面离屏渲染并裁剪为 PNG
+  （canvat `render_buffer` / `save_png`，保存对话框选路径）。
+- **Values**：每个信号一张卡片，显示标签、值/单位、raw、min/max 与可选 Bar；搜索行支持快速
+  搜索与高级 Filter；页眉调节列数、清空；`+ Add` 选择信号，右键行可切换 Bar、上移/下移、移除
+  或打开行设置（小数位/BandSet）。大数字用 `big_text` 图层。
+- **State**：按订阅信号历史生成状态区段带，搜索行支持快速搜索与高级 Filter；页眉切换时间窗、
+  添加信号、清空；每条信号行显示当前值与本窗口状态带；颜色/枚举规则来自 BandSet 或信号值表。
 
 ### Write 窗口
 

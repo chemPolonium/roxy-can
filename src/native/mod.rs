@@ -9,6 +9,7 @@
 mod app;
 pub(crate) mod chart;
 mod draw;
+mod filter;
 mod measurement;
 mod model;
 mod panel;
@@ -526,6 +527,64 @@ mod tests {
         assert!(out.contains("Δt"), "{out}");
         assert!(out.contains("Stacked"), "{out}");
         assert!(out.contains("Fit"), "{out}");
+    }
+
+    #[test]
+    fn filter_modal_and_maximized_graphic_analysis_render() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            super::app::ChartView {
+                end_s: None,
+                cursors: vec![
+                    super::chart::ChartCursor {
+                        id: 1,
+                        t_us: 500_000,
+                    },
+                    super::chart::ChartCursor {
+                        id: 2,
+                        t_us: 1_200_000,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: Default::default(),
+            },
+        );
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("A/B analysis"), "{out}");
+        assert!(out.contains("Export CSV"), "{out}");
+        assert!(out.contains("Restore"), "{out}");
+
+        native.ui.maximized_slot = None;
+        native.open_filter_modal(super::app::PanelKey {
+            kind: PanelKind::Graphic,
+            id: window_id,
+        });
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Filter — Signal"), "{out}");
+        assert!(out.contains("+Rule"), "{out}");
+        assert!(out.contains("SAVED FILTERS"), "{out}");
     }
 
     #[test]
