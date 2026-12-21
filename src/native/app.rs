@@ -7320,6 +7320,226 @@ pub(super) fn next_bus_index(options: &[(u8, String)], current: u8) -> u8 {
 mod tests {
     use super::*;
 
+    fn save_screenshot(native: &mut NativeApp, cols: u16, rows: u16, file: &str) -> (u32, u32) {
+        let mut buffer = canvat::Buffer::new(cols, rows);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let p = super::super::theme::palette();
+        let options = canvat::RenderOptions::default().background(p.bg);
+        let image = canvat::render_buffer(&buffer, &options).expect("offscreen render");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        image.save_png(&path).expect("write screenshot");
+        (image.width(), image.height())
+    }
+
+    fn screenshot_workspace() -> (NativeApp, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("roxy_can_screenshot_sample_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::new();
+        native.open_project_path(&project);
+        let catalog = model::build_catalog(&native.session);
+        let key_for = |name: &str| {
+            catalog
+                .channels
+                .iter()
+                .flat_map(|channel| &channel.messages)
+                .flat_map(|message| &message.signals)
+                .find(|signal| signal.name == name)
+                .map(|signal| signal.key.clone())
+                .unwrap_or_else(|| panic!("sample signal {name}"))
+        };
+        for name in [
+            "EngineSpeed",
+            "VehicleSpeed",
+            "BrakePressure",
+            "ThrottlePos",
+        ] {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Values(0),
+                key_for(name),
+                true,
+            );
+        }
+        for row in &mut native.session.values_windows[0].rows {
+            let name = row.key.name().to_string();
+            if name == "EngineSpeed" {
+                row.band_set_id = Some(crate::sample_project::SAMPLE_SCRIPT_BAND_SET.to_string());
+                row.bar = crate::observe::ValueBar::Bands;
+                row.digits = 0;
+            } else {
+                row.bar = crate::observe::ValueBar::Range;
+                row.digits = if name == "ThrottlePos" { 0 } else { 1 };
+            }
+        }
+        native.session.values_windows[0].columns = 1;
+
+        for name in [
+            "EngineSpeed",
+            "ThrottlePos",
+            "VehicleSpeed",
+            "BrakePressure",
+            "CarSpeed",
+        ] {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::State(0),
+                key_for(name),
+                true,
+            );
+        }
+        let engine_key = key_for("EngineSpeed");
+        native.session.state_trackers[0].rules.insert(
+            engine_key,
+            crate::observe::StateRule {
+                bands: vec![
+                    crate::band::Band {
+                        upper: Some(2_000.0),
+                        inclusive: false,
+                        text: "idle".to_string(),
+                        color: Some(1),
+                    },
+                    crate::band::Band {
+                        upper: Some(5_000.0),
+                        inclusive: false,
+                        text: "cruise".to_string(),
+                        color: Some(2),
+                    },
+                    crate::band::Band {
+                        upper: None,
+                        inclusive: false,
+                        text: "boost".to_string(),
+                        color: Some(3),
+                    },
+                ],
+                band_set_id: Some(crate::sample_project::SAMPLE_SCRIPT_BAND_SET.to_string()),
+            },
+        );
+        native.session.state_trackers[0].time_window_s = 20.0;
+
+        native.session.start_virtual();
+        for step in 1..=800u64 {
+            let now = step * 50_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        native.session.status =
+            "measuring · Simulation · 2 buses · 8 generator entries".to_string();
+        for index in 0..120 {
+            let x = index as f64;
+            let total = 205.0 + 16.0 * (x * 0.37).sin() + 7.0 * (x * 0.73).cos();
+            let can1 = total * (0.40 + 0.03 * (x * 0.19).sin());
+            native.ui.rate_series.push_back(RatePoint {
+                total,
+                bus_rates: vec![can1, total - can1],
+            });
+        }
+        native.ui.fps = 205.0;
+        (native, dir)
+    }
+
+    #[test]
+    #[ignore = "regenerates the README screenshots; run manually with --ignored"]
+    fn generate_readme_screenshots() {
+        if super::super::theme::active_theme() != UiTheme::Light {
+            super::super::theme::toggle_theme();
+        }
+        let (mut native, dir) = screenshot_workspace();
+        native.ui.project_label = "roxy-can-sample.rxproj".to_string();
+        native.ui.project_dirty = false;
+        let graphic = first_ref(&native.session, PanelKind::Graphic);
+        let values = first_ref(&native.session, PanelKind::Values);
+        let state = first_ref(&native.session, PanelKind::State);
+        let rate = first_ref(&native.session, PanelKind::Rate);
+        let bus = first_ref(&native.session, PanelKind::Bus);
+        let stats = first_ref(&native.session, PanelKind::Statistics);
+        let trace = first_ref(&native.session, PanelKind::Trace);
+
+        // 1. Main + side: Graphic / Values / Rate.
+        native.ui.layout = LayoutId::MainSide;
+        native.ui.splits.main_x.set_size(100);
+        native.ui.maximized_slot = None;
+        native.ui.slots[LayoutId::MainSide.index()] = [graphic, values, rate, rate];
+        native.session.graphics[0].stacked = true;
+        native.session.graphics[0].time_window_s = 10.0;
+        let dims = save_screenshot(&mut native, 160, 36, "screenshot.png");
+        println!("screenshot.png {}x{}", dims.0, dims.1);
+
+        // 2. Quad layout: Trace / Bus load / State / Messages stats.
+        native.ui.layout = LayoutId::Quad;
+        native.ui.maximized_slot = None;
+        native.ui.slots[LayoutId::Quad.index()] = [trace, bus, state, stats];
+        let dims = save_screenshot(&mut native, 160, 36, "screenshot-layouts.png");
+        println!("screenshot-layouts.png {}x{}", dims.0, dims.1);
+
+        // 3. Focus Graphic maximized with A/B analysis.
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] = graphic;
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].stacked = true;
+        native.session.graphics[0].time_window_s = 9.0;
+        for name in ["EngSpeed", "WheelSpeedFL", "WheelSpeedRR"] {
+            if let Some(signal) = native.session.graphics[0]
+                .signals
+                .iter_mut()
+                .find(|signal| signal.key.name() == name)
+            {
+                signal.visible = false;
+            }
+        }
+        let last_s = model::chart_data_bounds(&native.session, 0)
+            .map(|(_, last)| last as f64 / 1e6)
+            .unwrap_or(40.0);
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            ChartView {
+                end_s: None,
+                cursors: vec![
+                    ChartCursor {
+                        id: 1,
+                        t_us: ((last_s - 6.6).max(0.0) * 1e6) as u64,
+                    },
+                    ChartCursor {
+                        id: 2,
+                        t_us: ((last_s - 4.0).max(0.0) * 1e6) as u64,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: HashMap::new(),
+            },
+        );
+        let dims = save_screenshot(&mut native, 160, 36, "screenshot-signals.png");
+        println!("screenshot-signals.png {}x{}", dims.0, dims.1);
+
+        // 4. Panel operation page in edit mode with a selected value widget.
+        native.ui.maximized_slot = None;
+        native.ui.shell_mode = ShellMode::Panel;
+        if let Some(page) = native.ui.panel_book.active_mut() {
+            // Keep the demo page readable at the README's 1280×792 capture.
+            page.width = 48;
+            page.height = 20;
+        }
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        let selected = native
+            .ui
+            .panel_book
+            .active()
+            .and_then(|page| page.widgets.first())
+            .and_then(|widget| widget.get("id"))
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .expect("sample value widget");
+        native.execute_panel_action(PanelShellAction::SelectWidget(selected));
+        let dims = save_screenshot(&mut native, 160, 36, "screenshot-panel.png");
+        println!("screenshot-panel.png {}x{}", dims.0, dims.1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn picker_adds_signals_to_values_graphic_and_state() {
         let mut native = NativeApp::new();

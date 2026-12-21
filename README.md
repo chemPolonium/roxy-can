@@ -4,13 +4,17 @@
 
 ![Main + side: Graphic, Values and Rate](screenshot.png)
 
-![Quad layout: Rate, Bus load, State and Write](screenshot-layouts.png)
+![Quad layout: Trace, Bus load, State and Messages stats](screenshot-layouts.png)
 
-![Focus layout with A/B signal cursors](screenshot-signals.png)
+![Focus layout with maximized Graphic A/B analysis](screenshot-signals.png)
 
 ![Panel workspace in edit mode](screenshot-panel.png)
 
-截图使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是 Quad（Rate / Bus load / State / Write）、Focus（曲线与 A/B 游标），最后是 Panel 操作页。界面风格窄边距、直角、无装饰阴影，支持深/浅主题。
+截图来自原生 canvat 窗口，使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是
+Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与区间
+读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
+深/浅主题。截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
+`cargo test generate_readme_screenshots -- --ignored` 重新生成。
 
 完整操作语义见 [docs/usage.md](docs/usage.md)，产品定位与体验准则见 [docs/product.md](docs/product.md)，脚本语言见 [docs/script_language.md](docs/script_language.md)。
 

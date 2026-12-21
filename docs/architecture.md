@@ -123,7 +123,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 - **模型**：`panel.rs` 持有 `PanelBook`（页面 id/name/宽高/控件 JSON 表）与编辑/运行状态；控件类型注册表声明类型、标签、最小与默认格尺寸（Button 8×3 / Value 12×4 / Bar 14×4 / Gauge 12×8 / Lamp 10×3 / Toggle 12×4 / Setpoint 14×5）。画布 160×90 格（1280×720 px，范围 40–400 × 20–300），控件坐标按格保存，拖动和右下角缩放按格取整并夹在画幅内；多页面 book 随工程 `panelPages` 保存。
 - **编辑与运行**：Edit 下点击选中、拖动移动、拖角缩放，inspector 编辑 Label/X/Y/W/H 及按类型的字段；类型循环器创建控件，Duplicate/Delete 收尾。Run 下 Button script 发 `BusCommand::PanelAction`，Button send 按 CAN/FR/ETH/SOME/IP 发 `PanelSendFrame` / `PanelSendFrFrame` / `PanelSendEthFrame` / `PanelSendSomeIp`；Toggle 写 SysVar 0/1；Setpoint 在底栏输入并按 target 写 SysVar 或 `PanelWriteSignal`，随后可带值触发同名脚本动作；Value/Bar/Gauge/Lamp 用 `resolve_source` 读快照里的信号/派生/SysVar。
 - **文件**：Export 生成 `roxy-can.panel-page` v1 文档（无控件 id），Import 严格校验格式/版本、画幅范围、控件类型与未知动作、最小尺寸、越界与重叠，失败留在底栏提示且不改动现有页面；导入成功作为新页面追加并去重名称。
-- **测试**：`panel.rs` 的严格导入与导出往返单测、`app.rs` 的页面/控件编辑与运行时 Toggle 测试、`mod.rs` 的画布/inspector 渲染测试覆盖主链路；真实点击/拖动仍按验收三分人工检查。
+- **测试**：`panel.rs` 的严格导入与导出往返单测、`app.rs` 的页面/控件编辑与运行时 Toggle 测试、`mod.rs` 的画布/inspector 渲染测试覆盖主链路；真实点击/拖动仍按验收三分人工检查。README 截图由 `native::app::tests::generate_readme_screenshots`（忽略测试，`--ignored` 运行）用示例工程在同一套离屏渲染路径上生成，避免与真实界面脱节。
 ## 验收三分
 
 - **判定逻辑**用无头测试自动证明：命令组合仿真、录制回读、导出、回放、线程冒烟都在 `cargo test` 里覆盖，产品路径每一步都要过"读经快照、写经命令"。
