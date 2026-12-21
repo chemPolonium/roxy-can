@@ -1017,8 +1017,24 @@ impl NativeApp {
         }
     }
 
+    fn fast_replaying(&self) -> bool {
+        self.session.replay_fast
+            && self.session.snap.measuring
+            && !self.session.snap.trace_paused
+            && (self.session.snap.run_mode == crate::app::Mode::Replay
+                || self.session.snap.mode == crate::app::Mode::Replay)
+    }
+
     fn tick(&mut self) {
         self.session.update();
+        // Fast replay is a bulk drain: keep stepping without artificial
+        // per-tick sleeps/budgets so it runs at the parser/core ceiling. The
+        // window tick only returns once the log (or Play-for target) is
+        // reached, then the normal frame paints the final state.
+        while self.fast_replaying() {
+            self.session.update();
+            std::thread::yield_now();
+        }
         self.sample_rate();
     }
 
@@ -6963,5 +6979,100 @@ mod tests {
         assert_eq!(app.session.trace_windows.len(), 1);
         assert_eq!(app.session.values_windows.len(), 1);
         assert_eq!(app.session.state_trackers.len(), 1);
+    }
+
+    #[test]
+    fn fast_replay_tick_drains_the_whole_log_before_repainting() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_fast_drain_{}.asc",
+            std::process::id()
+        ));
+        let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).expect("asc writer");
+        for i in 0..200u64 {
+            let frame = CanFrame {
+                t_us: i * 100,
+                channel: 0,
+                id: 0x100,
+                extended: false,
+                len: 2,
+                data: [0; MAX_CAN_FD_LEN],
+                dir: Direction::Rx,
+                flags: FrameFlags::NONE,
+            };
+            writer.write(&frame).expect("write frame");
+        }
+        writer.finish().expect("finish asc");
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_recording_path(&path, false);
+        native.session.set_replay_fast(true);
+        native.session.start_selected();
+        assert!(native.session.snap.measuring, "fast replay started");
+        native.tick();
+        assert!(
+            !native.session.snap.measuring,
+            "one window tick drains Fast replay to EOF: {}",
+            native.session.status
+        );
+        assert!(native.session.status.contains("replay finished"));
+        assert!(
+            native.session.snap.frame_counter >= 200,
+            "frame_counter={} status={}",
+            native.session.snap.frame_counter,
+            native.session.status
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Measures the native window's Fast drain against the core/parser
+    /// ceiling. Not pass/fail — run it and read the number:
+    ///
+    /// `cargo test --release perf_native_fast_drain_throughput -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement probe"]
+    fn perf_native_fast_drain_throughput() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        const FRAMES: usize = 600_000;
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_fast_perf_{}.asc",
+            std::process::id()
+        ));
+        let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).expect("asc writer");
+        for i in 0..FRAMES as u64 {
+            let frame = CanFrame {
+                t_us: i * 100,
+                channel: 0,
+                id: 0x100,
+                extended: false,
+                len: 2,
+                data: [0; MAX_CAN_FD_LEN],
+                dir: Direction::Rx,
+                flags: FrameFlags::NONE,
+            };
+            writer.write(&frame).expect("write frame");
+        }
+        writer.finish().expect("finish asc");
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_recording_path(&path, false);
+        native.session.set_replay_fast(true);
+        native.session.start_selected();
+        let start = Instant::now();
+        native.tick();
+        let elapsed = start.elapsed().as_secs_f64();
+        eprintln!(
+            "native Fast drain: {:8.0} frames/s | {:.3} s replay | {}",
+            FRAMES as f64 / elapsed.max(1e-9),
+            elapsed,
+            native.session.status
+        );
+        assert!(!native.session.snap.measuring);
+        assert_eq!(native.session.snap.frame_counter, FRAMES as u64);
+        let _ = std::fs::remove_file(&path);
     }
 }
