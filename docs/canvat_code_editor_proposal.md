@@ -4,6 +4,7 @@
 
 - 评估基线：`canvat` `v0.6.0`（`98fc104`）
 - 目标项目：`roxy-can`（当前编辑器：`web/src/scriptEditor.ts` + `ScriptCodeEditor.tsx` + `ScriptsModal.tsx`）
+- 状态（2026-12-21）：`canvat` `v0.7.0` 已实现通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断）；roxy-can 侧 Scripts 弹窗与 `.rxcan` 适配器仍待接入。
 - 目的：确定 canvat 需要补齐哪些编辑器原语，以及 roxy-can 侧应保留哪些业务/语言逻辑
 
 ## 结论摘要

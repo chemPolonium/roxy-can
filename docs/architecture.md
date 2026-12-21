@@ -106,11 +106,11 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 ## 原生 canvat 宿主（Standard 主面板）
 
-- **范围**：默认启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.6.0`，仅启用 `window` 特性；Direct2D/DirectWrite 原生窗口）。当前迁移了 Standard 工作台主面板：Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、四种固定布局、槽位页眉选择/交换、信号选择器、右键行/图例/曲线菜单、完整 Buses 窗口（总线增删/改名/费率、描述绑定与移除、ARXML cluster 选择、节点角色、CAN/FR/ETH 硬件 Attach/Detach、Bus mode、硬件探测）、工程/样例/录制打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认。Panel 操作页与 Generator/Triggers/Variables/Scripts 弹窗仍在 Web（`--web`）；迁移顺序见 `TODO.md`。
-- **模块**：`src/native/mod.rs` 创建 `WindowConfig`（图标、`state_path`、50 ms tick）并测试绘制；`app.rs` 持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器与 Buses/Help/Unsaved 模态；`draw.rs` 是立即模式渲染，同时把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；`model.rs` 把核心快照/窗口配置投影成面板行模型、Buses 视图与硬件探测结果（不复制业务逻辑）；`theme.rs` 提供深/浅调色板。
-- **表格与曲线**：表格用 canvat `TableState`（列宽拖拽、三态排序、虚拟滚动、内置矢量滚动条）；Trace 行按快照指纹缓存并在排序变化时原地重排，Values / State / Bus load / Write 用 `ScrollState` 手写列表，Graphic / Rate / State strip 用 `View::vector` 绘制，Values 数值用 `View::big_text`（终端/`--dump` 回退普通字符）。信号选择器与 Buses 列表可搜索/滚动，模态通过 `View::darken` + `View::cover` 遮住底层内容。
-- **临时依赖**：样例工程生成仍调用 `web::write_sample_project`，移除 Web 前应提取为独立模块；原生测试覆盖 140×40 与 112×32 下全部面板绘制、Picker/Help/Buses、样例工程实时数据与 BigText 图层。
-- **canvat 需求**：BigText 布局缓存淘汰策略等框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`；代码编辑器建议见 `docs/canvat_code_editor_proposal.md`。
+- **范围**：默认启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.7.0`，仅启用 `window` 特性；Direct2D/DirectWrite 原生窗口）。当前迁移了 Standard 工作台主面板：Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、四种固定布局、槽位页眉选择/交换、信号选择器、右键行/图例/曲线菜单、完整 Buses 窗口（总线增删/改名/费率、描述绑定与移除、ARXML cluster 选择、节点角色、CAN/FR/ETH 硬件 Attach/Detach、Bus mode、硬件探测）、完整 Generator 窗口（总线/回放块分组、条目开关/周期/Hex/FD/BRS、激励源与静态物理值、可搜索的添加条目/信号列表、DBC 报文与 FR 发送槽条目、回放块新增/复制/编辑/启停/移除）、工程/样例/录制打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认。Panel 操作页与 Triggers/Variables/Scripts 弹窗仍在 Web（`--web`）；迁移顺序见 `TODO.md`。
+- **模块**：`src/native/mod.rs` 创建 `WindowConfig`（图标、`state_path`、50 ms tick）并测试绘制；`app.rs` 持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器与 Buses/Generator/Help/Unsaved 模态；`draw.rs` 是立即模式渲染，同时把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；`model.rs` 把核心快照/窗口配置投影成面板行模型、Buses/Generator 视图、replay id 过滤解析与硬件探测结果（不复制业务逻辑）；`theme.rs` 提供深/浅调色板。
+- **表格与曲线**：表格用 canvat `TableState`（列宽拖拽、三态排序、虚拟滚动、内置矢量滚动条）；Trace 行按快照指纹缓存并在排序变化时原地重排，Values / State / Bus load / Write 用 `ScrollState` 手写列表，Graphic / Rate / State strip 用 `View::vector` 绘制，Values 数值用 `View::big_text`（终端/`--dump` 回退普通字符）。信号选择器与 Buses/Generator 列表可搜索/滚动，模态通过 `View::darken` + `View::cover` 遮住底层内容；Generator 的单个编辑字段和弹层列表通过 `TextInputState` + 块内命中区域完成，提交前校验版本化命令的输入并由核心保持最终合法性。
+- **临时依赖**：样例工程生成仍调用 `web::write_sample_project`，移除 Web 前应提取为独立模块；原生测试覆盖 140×40 与 112×32 下全部面板绘制、Picker/Help/Buses/Generator、样例工程实时数据与 BigText 图层。
+- **canvat 依赖与需求**：canvat v0.7.0 已包含 BigText 布局缓存有界 LRU（512 项）与通用代码编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage`）；roxy-can 侧 Scripts 接入和 `.rxcan` 适配器待迁。框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见 `docs/canvat_code_editor_proposal.md`。
 
 ## Web 宿主与前端（`--web` 保留）
 

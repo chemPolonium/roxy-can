@@ -11,9 +11,16 @@ Buses 弹窗已完整可用：选择总线后编辑 CAN 费率（点击 `[cycle]
 添加/移除 DBC/ARXML/FIBEX 描述（ARXML 多个 cluster 时列出可选）、切换 CAN DBC 节点模拟、
 Attach/Detach CAN 适配器与 FR 端口、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode
 Local only / Real bus、刷新硬件；移除总线前有确认，失败原因留在弹窗底部内联显示。
-Generator / Triggers / Variables / Scripts 弹窗和 Panel 页暂未迁到原生窗口，需要时用
-`roxy-can --web`。下面关于布局、面板语义与 Panel 页的说明以 Web 界面为主，
-原生侧已迁移的主面板沿用同一口径。
+`Setup → Generator…` 打开交互式生成器：左侧用 Up/Down 或点击切换 CAN / FlexRay 总线与 Replay blocks，
+右侧工具栏的 **All on / All off**、**Simulate nodes**、**Add message… / Add slot…** 可批量操作或从
+可搜索列表添加条目；条目上点击 `On`、`Cycle`/`Every`、`FD`、`BRS`、`Hex`、`Sources` 编辑开关、
+周期、载荷与激励，`Sources` 展开后填 lo/hi/period/phase（Random 另加 redraw，Step 另有 seq）或
+直接点 **Static values** 把物理值编码进 base payload；移除条目用行上的 `Remove`。
+Replay blocks 区可新增、复制、编辑、启用或移除回放块（名称、总线、可选的 DBC 节点过滤、
+hex id 过滤与 ASC/BLF 日志）。文本/数值字段点击进入编辑，Enter 提交、Esc 取消，点击其他控件也会提交当前字段；
+非法输入、编码失败和日志加载失败会留在字段旁/弹窗底部与块行下。
+Triggers / Variables / Scripts 弹窗和 Panel 页暂未迁到原生窗口，需要时用 `roxy-can --web`。
+下面关于布局、面板语义与 Panel 页的说明以 Web 界面为主，原生侧已迁移的主面板沿用同一口径。
 
 旧 Web 界面（`--web`）是固定的 Web 外壳：
 Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每个槽位用页眉菜单
@@ -143,7 +150,7 @@ roxy-can -h                               完整帮助
 
 ## 交互式生成器
 
-- **节点是编辑单元**：**Buses** 里把 DBC 节点设为 **Simulated**；**Setup → Generator** 按总线列出各节点的条目（每路有 **All on / All off**）（On / 周期 / FD / BRS / 信号拖拽 / 激励 / 静态物理值）、Add 与回放块，行上标出所属节点。展开 Sources 后可直接给未挂激励的信号填 **Static values**，Enter/失焦即编码进 base payload。BRS 只在 FD 勾选后可用，让数据段跑总线的 FD 数据速率；Trace 的标记显示为 `FD·B`。脚本在 `on stop` 里用 `test("name", condition)` 记录断言，停止后 Scripts 的 Tests 面板与 Write 里给出通过/失败结论。
+- **节点是编辑单元**：**Buses** 里把 DBC 节点设为 **Simulated**；**Setup → Generator** 按总线列出各节点的条目（每路有 **All on / All off**）（On / 周期 / FD / BRS / 信号拖拽 / 激励 / 静态物理值）、Add 与回放块，行上标出所属节点。原生 Generator 里通过可搜索的 **Add message… / Add source…** 添加条目与激励，展开 Sources 后可直接给未挂激励的信号填 **Static values**，Enter/失焦即编码进 base payload。BRS 只在 FD 勾选后可用，让数据段跑总线的 FD 数据速率；Trace 的标记显示为 `FD·B`。脚本在 `on stop` 里用 `test("name", condition)` 记录断言，停止后 Scripts 的 Tests 面板与 Write 里给出通过/失败结论。
 - **实际发送需要同时满足**：测量运行中、节点角色为模拟、条目 On、周期非 0。角色切换**不改写**条目开关；新建条目默认关。不发送的原因在行上看得见（行上的状态词显示"角色"或"MUTE"）。
 - **FlexRay 槽条目**在 **Setup → Generator** 的 FlexRay 区按总线编辑，不另开窗口。下拉只列**描述把这路里哪些帧绑给它发送**的槽；描述没说的槽就没有条目可加（状态行会点明缺的是哪一条：没加载描述 / 没调度这个槽 / 没说这帧由谁发）。本工具不推断归属，所以也没有"手工输入任意槽号"的入口。
 - **FlexRay 的周期按通信周期数计，不按毫秒**：静态槽在调度表排给它的那个周期发送，能改的只有"每几个周期"，弹窗实时显示它等于多少 ms。`0 = 事件触发`在 FlexRay 不存在（填 0 会被拒绝，要它不发用 On 勾选框）。这一路没有描述（或没声明周期时间）时退回按 ms 编辑，行上的悬停说明原因。改周期数不是改调度表——槽号、相位、载荷宽度仍归描述文件。

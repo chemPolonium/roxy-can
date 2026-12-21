@@ -195,12 +195,20 @@ pub struct CatalogSignal {
     pub key: SigKey,
     pub name: String,
     pub unit: String,
+    pub min: f64,
+    pub max: f64,
+    pub initial: Option<f64>,
+    pub comment: String,
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct CatalogMessage {
+    pub id: u32,
+    pub fd: bool,
     pub name: String,
     pub addr: String,
+    pub comment: String,
     pub signals: Vec<CatalogSignal>,
 }
 
@@ -216,6 +224,13 @@ pub struct CatalogChannel {
 pub struct Catalog {
     pub channels: Vec<CatalogChannel>,
     pub derived: Vec<CatalogSignal>,
+}
+
+fn signal_group_name(comm: &crate::model::Comm, signal: &crate::model::Signal) -> Option<String> {
+    signal
+        .group
+        .and_then(|group| comm.groups.get(&group))
+        .map(|group| group.name.clone())
 }
 
 pub fn build_catalog(app: &App) -> Catalog {
@@ -236,11 +251,19 @@ pub fn build_catalog(app: &App) -> Catalog {
                     key: app.can_key(ch as u8, key.0, key.1, signal.name.clone()),
                     name: signal.name.clone(),
                     unit: signal.unit.clone(),
+                    min: signal.min,
+                    max: signal.max,
+                    initial: signal.initial,
+                    comment: signal.comment.clone(),
+                    group: None,
                 })
                 .collect();
             messages.push(CatalogMessage {
+                id: key.0,
+                fd: message.fd,
                 name: message.name.clone(),
                 addr: hex_id(key.0, key.1),
+                comment: message.comment.clone(),
                 signals,
             });
         }
@@ -270,11 +293,19 @@ pub fn build_catalog(app: &App) -> Catalog {
                         key: app.fr_key(*bus, slot, signal.name.clone()),
                         name: signal.name.clone(),
                         unit: signal.unit.clone(),
+                        min: signal.min.unwrap_or(0.0),
+                        max: signal.max.unwrap_or(0.0),
+                        initial: signal.initial_physical(),
+                        comment: signal.comment.clone(),
+                        group: signal_group_name(comm, signal),
                     })
                     .collect();
                 messages.push(CatalogMessage {
+                    id: u32::from(slot),
+                    fd: false,
                     name: frame.name.clone(),
                     addr: format!("slot {slot}"),
+                    comment: String::new(),
                     signals,
                 });
             }
@@ -302,11 +333,19 @@ pub fn build_catalog(app: &App) -> Catalog {
                         key: app.eth_key(*bus, frame.name.clone(), signal.name.clone()),
                         name: signal.name.clone(),
                         unit: signal.unit.clone(),
+                        min: signal.min.unwrap_or(0.0),
+                        max: signal.max.unwrap_or(0.0),
+                        initial: signal.initial_physical(),
+                        comment: signal.comment.clone(),
+                        group: signal_group_name(comm, signal),
                     })
                     .collect();
                 messages.push(CatalogMessage {
+                    id: frame.id.0.min(u32::MAX as u64) as u32,
+                    fd: false,
                     name: frame.name.clone(),
                     addr: format!("{:02X}", frame.id.0 % 256),
+                    comment: String::new(),
                     signals,
                 });
             }
@@ -326,6 +365,11 @@ pub fn build_catalog(app: &App) -> Catalog {
             key: SigKey::derived(&def.id, &def.name),
             name: def.name.clone(),
             unit: def.unit.clone(),
+            min: 0.0,
+            max: 0.0,
+            initial: None,
+            comment: String::new(),
+            group: None,
         })
         .collect();
     Catalog { channels, derived }
@@ -1664,12 +1708,20 @@ pub struct CanBusView {
     pub attached: Option<BusHwAttachmentView>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrTxSlotChoice {
+    pub slot: u16,
+    pub name: String,
+    pub node: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct FrBusView {
     pub cluster: String,
     pub attached: bool,
     pub channel: i32,
     pub cycle_us: u64,
+    pub tx_slots: Vec<FrTxSlotChoice>,
 }
 
 #[derive(Clone, Debug)]
@@ -1842,10 +1894,33 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
             })
             .filter(|count| *count > 0)
             .unwrap_or_else(|| app.fr_db(*bus).map_or(0, |db| db.frames.len()));
-        let cycle_us = app
-            .fr_db(*bus)
+        let fr_db = app.fr_db(*bus);
+        let cycle_us = fr_db
+            .as_ref()
             .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
             .unwrap_or(0);
+        let tx_slots = fr_db
+            .as_ref()
+            .map(|db| {
+                let mut slots = std::collections::BTreeMap::new();
+                for (index, frame) in db.frames.iter().enumerate() {
+                    let Some(node) = db.frame_sender(index) else {
+                        continue;
+                    };
+                    if frame.triggering.slot_id > u32::from(u16::MAX) {
+                        continue;
+                    }
+                    slots
+                        .entry(frame.triggering.slot_id as u16)
+                        .or_insert_with(|| FrTxSlotChoice {
+                            slot: frame.triggering.slot_id as u16,
+                            name: frame.name.clone(),
+                            node: node.to_string(),
+                        });
+                }
+                slots.into_values().collect()
+            })
+            .unwrap_or_default();
         let label = app.fr_bus_name(*bus);
         buses.push(BusView {
             kind: "flexray",
@@ -1860,6 +1935,7 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
                 attached: watch.is_some(),
                 channel: watch.map(|watch| watch.channel_index).unwrap_or(-1),
                 cycle_us,
+                tx_slots,
             }),
             ethernet: None,
         });
@@ -1919,6 +1995,114 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
         (order, bus.index)
     });
     buses
+}
+
+// ---------------------------------------------------------------------------
+// Generator window projection
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct GenSection {
+    pub kind: &'static str,
+    pub index: u8,
+    pub label: String,
+    pub name: String,
+    pub entries: usize,
+    pub active: usize,
+}
+
+pub fn gen_sections(app: &App) -> Vec<GenSection> {
+    let mut sections = Vec::new();
+    for (index, channel) in app.snap.channels.iter().enumerate() {
+        let entries: Vec<_> = app
+            .snap
+            .tx
+            .iter()
+            .filter(|entry| entry.channel == index as u8)
+            .collect();
+        sections.push(GenSection {
+            kind: "can",
+            index: index as u8,
+            label: format!("CAN{}", index + 1),
+            name: channel.name.clone(),
+            entries: entries.len(),
+            active: entries.iter().filter(|entry| entry.active).count(),
+        });
+    }
+    for bus in app.fr_buses.keys() {
+        let entries: Vec<_> = app
+            .snap
+            .fr_tx
+            .iter()
+            .filter(|entry| entry.bus == *bus)
+            .collect();
+        sections.push(GenSection {
+            kind: "flexray",
+            index: *bus,
+            label: format!("FR{bus}"),
+            name: app.fr_bus_name(*bus),
+            entries: entries.len(),
+            active: entries.iter().filter(|entry| entry.active).count(),
+        });
+    }
+    sections.push(GenSection {
+        kind: "blocks",
+        index: 0,
+        label: "Replay blocks".to_string(),
+        name: "Replay blocks".to_string(),
+        entries: app.snap.blocks.len(),
+        active: app.snap.blocks.iter().filter(|block| block.enabled).count(),
+    });
+    sections
+}
+
+pub fn can_bus_choices(app: &App) -> Vec<(u8, String)> {
+    app.snap
+        .channels
+        .iter()
+        .enumerate()
+        .map(|(index, channel)| (index as u8, channel.name.clone()))
+        .collect()
+}
+
+pub fn format_replay_ids(ids: &[(u32, bool)]) -> String {
+    ids.iter()
+        .map(|(id, extended)| format!("0x{id:X}{}", if *extended { "x" } else { "" }))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn parse_replay_ids(text: &str) -> Result<Vec<(u32, bool)>, String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for token in text
+        .split(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter(|token| !token.is_empty())
+    {
+        let extended_suffix = token.ends_with('x') || token.ends_with('X');
+        let raw = if extended_suffix {
+            &token[..token.len() - 1]
+        } else {
+            token
+        };
+        let hex = raw
+            .strip_prefix("0x")
+            .or_else(|| raw.strip_prefix("0X"))
+            .unwrap_or(raw);
+        if hex.is_empty() || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Err(format!("invalid id \"{token}\" (use 100 or 3F4x)"));
+        }
+        let value = u32::from_str_radix(hex, 16)
+            .map_err(|_| format!("id {token} is outside 0..0x1FFFFFFF"))?;
+        if value > 0x1fff_ffff {
+            return Err(format!("id {token} is outside 0..0x1FFFFFFF"));
+        }
+        let extended = extended_suffix || value > 0x7ff;
+        if seen.insert((value, extended)) {
+            out.push((value, extended));
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug)]
@@ -2075,6 +2259,75 @@ mod tests {
         let rows = write_rows(&app);
         assert!(rows.is_empty() || !rows[0].text.is_empty());
         let _ = canvat::Buffer::new(1, 1);
+    }
+
+    #[test]
+    fn replay_ids_format_parse_and_reject_bad_tokens() {
+        let ids = vec![(0x100, false), (0x3F4, true), (0x1ABCDEF, true)];
+        let text = format_replay_ids(&ids);
+        assert_eq!(text, "0x100, 0x3F4x, 0x1ABCDEFx");
+        assert_eq!(parse_replay_ids(&text).expect("round trip"), ids);
+        assert_eq!(
+            parse_replay_ids("0x100 0x100, 3f4x, 800").expect("deduped mixed forms"),
+            vec![(0x100, false), (0x3F4, true), (0x800, true)]
+        );
+        assert_eq!(parse_replay_ids("").expect("empty means all"), Vec::new());
+        assert!(
+            parse_replay_ids("zz")
+                .expect_err("garbage")
+                .contains("invalid id")
+        );
+        assert!(
+            parse_replay_ids("20000000")
+                .expect_err("out of range")
+                .contains("outside")
+        );
+    }
+
+    #[test]
+    fn catalog_and_generator_sections_track_entries_and_ranges() {
+        let mut app = App::headless();
+        let catalog = build_catalog(&app);
+        let channel = catalog
+            .channels
+            .iter()
+            .find(|channel| channel.kind == "can" && !channel.messages.is_empty())
+            .expect("CAN catalog");
+        let message = &channel.messages[0];
+        assert!(message.id > 0);
+        let signal = &message.signals[0];
+        assert!(signal.min <= signal.max, "DBC range reaches the catalog");
+        let before = gen_sections(&app);
+        let can_entries = before
+            .iter()
+            .find(|section| section.kind == "can" && section.index == channel.index)
+            .expect("CAN section")
+            .entries;
+        app.add_tx(channel.index, 0x7A0);
+        let after = gen_sections(&app);
+        assert_eq!(
+            after
+                .iter()
+                .find(|section| section.kind == "can" && section.index == channel.index)
+                .expect("CAN section")
+                .entries,
+            can_entries + 1
+        );
+        let blocks_before = after
+            .iter()
+            .find(|section| section.kind == "blocks")
+            .expect("blocks section")
+            .entries;
+        app.add_replay_block(0, "Demo".into(), "x.asc".into(), None, None);
+        let final_sections = gen_sections(&app);
+        assert_eq!(
+            final_sections
+                .iter()
+                .find(|section| section.kind == "blocks")
+                .expect("blocks section")
+                .entries,
+            blocks_before + 1
+        );
     }
 
     #[test]

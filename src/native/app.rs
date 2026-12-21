@@ -299,6 +299,7 @@ pub(super) enum MenuAction {
     ResetLayouts,
     ToggleTheme,
     Buses,
+    Generator,
     ClearTrace,
     ClearMessages,
     Help,
@@ -408,6 +409,7 @@ pub(super) enum Hit {
     ChartLegend { key: PanelKey, index: usize },
     ModalAction(ModalAction),
     Bus(BusHit),
+    Gen(GenAction),
     CloseModal,
 }
 
@@ -567,9 +569,160 @@ pub(super) enum BusHit {
     Close,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum SourceField {
+    Lo,
+    Hi,
+    Period,
+    Phase,
+    Redraw,
+    Seq,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum GenInput {
+    CanCycle {
+        ch: u8,
+        id: u32,
+    },
+    CanHex {
+        ch: u8,
+        id: u32,
+    },
+    FrCycle {
+        bus: u8,
+        slot: u16,
+    },
+    FrHex {
+        bus: u8,
+        slot: u16,
+    },
+    Source {
+        ch: u8,
+        id: u32,
+        name: String,
+        field: SourceField,
+    },
+    Pin {
+        ch: u8,
+        id: u32,
+        name: String,
+    },
+    NewBlockName,
+    NewBlockNode,
+    EditBlockName(u64),
+    EditBlockNode(u64),
+    EditBlockIds(u64),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum GenAction {
+    Select(usize),
+    AllOn { ch: u8, on: bool },
+    SimulateNodes(u8),
+    OpenAddMessage(u8),
+    AddEntry { ch: u8, id: u32 },
+    ToggleEntry { ch: u8, id: u32, on: bool },
+    ToggleFd { ch: u8, id: u32, fd: bool },
+    ToggleBrs { ch: u8, id: u32, brs: bool },
+    RemoveEntry { ch: u8, id: u32 },
+    ToggleSources { ch: u8, id: u32 },
+    StartInput(GenInput),
+    CycleSourceKind { ch: u8, id: u32, name: String },
+    RemoveSource { ch: u8, id: u32, name: String },
+    OpenAddSource { ch: u8, id: u32 },
+    AddSource { ch: u8, id: u32, name: String },
+    FrAllOn { bus: u8, on: bool },
+    OpenAddFrSlot(u8),
+    AddFrSlot { bus: u8, slot: u16 },
+    FrToggle { bus: u8, slot: u16, on: bool },
+    FrRemove { bus: u8, slot: u16 },
+    BlockToggle { id: u64, on: bool },
+    BlockDuplicate(u64),
+    BlockEdit(u64),
+    BlockEditClose,
+    BlockEditSave(u64),
+    BlockRemove(u64),
+    BlockEditCycleBus(u64),
+    BlockEditPickLog(u64),
+    BlockDraftCycleBus,
+    BlockDraftPickLog,
+    PickerPick(usize),
+    PickerCancel,
+    CancelInput,
+    Close,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct GenPickerEntry {
+    pub(super) label: String,
+    pub(super) search: String,
+    pub(super) action: GenAction,
+}
+
+pub(super) struct GenPicker {
+    pub(super) title: String,
+    pub(super) query: TextInputState,
+    pub(super) entries: Vec<GenPickerEntry>,
+    pub(super) filtered: Vec<usize>,
+    pub(super) selected: usize,
+    pub(super) scroll: canvat::ScrollState,
+}
+
+pub(super) struct GenBlockEdit {
+    pub(super) id: u64,
+    pub(super) name: String,
+    pub(super) node: String,
+    pub(super) bus: u8,
+    pub(super) path: String,
+    pub(super) ids: String,
+    pub(super) error: String,
+}
+
+pub(super) struct GenModal {
+    pub(super) selected: usize,
+    pub(super) scroll: canvat::ScrollState,
+    pub(super) detail_scroll: canvat::ScrollState,
+    pub(super) sources_open: std::collections::HashSet<(u8, u32)>,
+    pub(super) input: Option<(GenInput, TextInputState)>,
+    pub(super) picker: Option<GenPicker>,
+    pub(super) edit_block: Option<GenBlockEdit>,
+    pub(super) block_name: String,
+    pub(super) block_node: String,
+    pub(super) block_bus: u8,
+    pub(super) catalog: model::Catalog,
+    pub(super) error: String,
+}
+
+impl GenModal {
+    pub(super) fn new(catalog: model::Catalog) -> Self {
+        let block_bus = catalog
+            .channels
+            .iter()
+            .find(|channel| channel.kind == "can")
+            .map(|channel| channel.index)
+            .unwrap_or(0);
+        Self {
+            selected: 0,
+            scroll: canvat::ScrollState::new(),
+            detail_scroll: canvat::ScrollState::new(),
+            sources_open: std::collections::HashSet::new(),
+            input: None,
+            picker: None,
+            edit_block: None,
+            block_name: String::new(),
+            block_node: String::new(),
+            block_bus,
+            catalog,
+            error: String::new(),
+        }
+    }
+}
+
 pub(super) enum Modal {
     Help,
     Buses(Box<BusModal>),
+    Generator(Box<GenModal>),
     Unsaved {
         pending: PendingAction,
         focus: usize,
@@ -616,6 +769,7 @@ pub(super) struct Ui {
     pub(super) picker_layout: Option<PickerLayout>,
     pub(super) modal_list: Option<Rect>,
     pub(super) modal_detail: Option<Rect>,
+    pub(super) modal_picker: Option<Rect>,
     pub(super) last_title: String,
     pub(super) project_label: String,
     pub(super) project_dirty: bool,
@@ -655,6 +809,7 @@ impl Ui {
             picker_layout: None,
             modal_list: None,
             modal_detail: None,
+            modal_picker: None,
             last_title: String::new(),
             project_label: "Untitled".to_string(),
             project_dirty: false,
@@ -1180,6 +1335,7 @@ impl NativeApp {
                 );
             }
             3 => {
+                push(MenuItem::action("Generator…"), Some(MenuAction::Generator));
                 push(MenuItem::action("Buses…"), Some(MenuAction::Buses));
                 push(MenuItem::separator(), None);
                 push(
@@ -1390,6 +1546,9 @@ impl NativeApp {
             }
             MenuAction::Buses => {
                 self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+            }
+            MenuAction::Generator => {
+                self.open_generator_modal();
             }
             MenuAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
@@ -2466,6 +2625,1288 @@ impl NativeApp {
     }
 
     // -----------------------------------------------------------------------
+    // Interactive Generator
+    // -----------------------------------------------------------------------
+
+    pub(super) fn open_generator_modal(&mut self) {
+        let catalog = model::build_catalog(&self.session);
+        self.ui.modal = Some(Modal::Generator(Box::new(GenModal::new(catalog))));
+    }
+
+    fn gen_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            state.error = message.clone();
+        }
+        self.session.fail(message);
+    }
+
+    fn clear_gen_error(&mut self) {
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            state.error.clear();
+        }
+    }
+
+    fn open_gen_picker(&mut self, title: impl Into<String>, entries: Vec<GenPickerEntry>) {
+        if entries.is_empty() {
+            return;
+        }
+        let filtered = (0..entries.len()).collect();
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            state.picker = Some(GenPicker {
+                title: title.into(),
+                query: TextInputState::new(),
+                entries,
+                filtered,
+                selected: 0,
+                scroll: canvat::ScrollState::new(),
+            });
+        }
+    }
+
+    fn start_gen_input(&mut self, key: GenInput) {
+        let already = matches!(
+            &self.ui.modal,
+            Some(Modal::Generator(state)) if state.input.as_ref().is_some_and(|(active, _)| *active == key)
+        );
+        if already {
+            return;
+        }
+        if !self.commit_gen_input() {
+            return;
+        }
+        let prefill = match &key {
+            GenInput::CanCycle { ch, id } => self
+                .session
+                .snap
+                .tx
+                .iter()
+                .find(|entry| entry.channel == *ch && entry.id == *id)
+                .map(|entry| ms_text(entry.cycle_us)),
+            GenInput::CanHex { ch, id } => self
+                .session
+                .snap
+                .tx
+                .iter()
+                .find(|entry| entry.channel == *ch && entry.id == *id)
+                .map(|entry| entry.data_text.clone()),
+            GenInput::FrCycle { bus, slot } => {
+                let cycle_us = model::bus_views(&self.session)
+                    .iter()
+                    .find(|view| view.kind == "flexray" && view.index == *bus)
+                    .and_then(|view| view.flexray.as_ref())
+                    .map(|fr| fr.cycle_us)
+                    .unwrap_or(0);
+                self.session
+                    .snap
+                    .fr_tx
+                    .iter()
+                    .find(|entry| entry.bus == *bus && entry.slot == *slot)
+                    .map(|entry| {
+                        if cycle_us > 0 {
+                            ((entry.cycle_us as f64 / cycle_us as f64).round().max(1.0) as u64)
+                                .to_string()
+                        } else {
+                            ms_text(entry.cycle_us)
+                        }
+                    })
+            }
+            GenInput::FrHex { bus, slot } => self
+                .session
+                .snap
+                .fr_tx
+                .iter()
+                .find(|entry| entry.bus == *bus && entry.slot == *slot)
+                .map(|entry| entry.data_text.clone()),
+            GenInput::Source {
+                ch,
+                id,
+                name,
+                field,
+            } => self
+                .session
+                .snap
+                .tx
+                .iter()
+                .find(|entry| entry.channel == *ch && entry.id == *id)
+                .and_then(|entry| entry.srcs.iter().find(|src| src.name == *name))
+                .map(|src| match field {
+                    SourceField::Lo => fmt_num(src.lo),
+                    SourceField::Hi => fmt_num(src.hi),
+                    SourceField::Period => ms_text(src.period_us),
+                    SourceField::Phase => ms_text(src.phase_us),
+                    SourceField::Redraw => ms_text(src.redraw_us),
+                    SourceField::Seq => src
+                        .seq
+                        .iter()
+                        .map(|value| fmt_num(*value))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                }),
+            GenInput::Pin { ch, id, name } => {
+                let catalog = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .catalog
+                        .channels
+                        .iter()
+                        .find(|channel| channel.kind == "can" && channel.index == *ch),
+                    _ => None,
+                };
+                catalog
+                    .and_then(|channel| channel.messages.iter().find(|message| message.id == *id))
+                    .and_then(|message| message.signals.iter().find(|signal| signal.name == *name))
+                    .map(|signal| fmt_num(signal.initial.unwrap_or(signal.min)))
+            }
+            GenInput::NewBlockName => match &self.ui.modal {
+                Some(Modal::Generator(state)) => Some(state.block_name.clone()),
+                _ => None,
+            },
+            GenInput::NewBlockNode => match &self.ui.modal {
+                Some(Modal::Generator(state)) => Some(state.block_node.clone()),
+                _ => None,
+            },
+            GenInput::EditBlockName(id) => match &self.ui.modal {
+                Some(Modal::Generator(state)) => state
+                    .edit_block
+                    .as_ref()
+                    .filter(|edit| edit.id == *id)
+                    .map(|edit| edit.name.clone()),
+                _ => None,
+            },
+            GenInput::EditBlockNode(id) => match &self.ui.modal {
+                Some(Modal::Generator(state)) => state
+                    .edit_block
+                    .as_ref()
+                    .filter(|edit| edit.id == *id)
+                    .map(|edit| edit.node.clone()),
+                _ => None,
+            },
+            GenInput::EditBlockIds(id) => match &self.ui.modal {
+                Some(Modal::Generator(state)) => state
+                    .edit_block
+                    .as_ref()
+                    .filter(|edit| edit.id == *id)
+                    .map(|edit| edit.ids.clone()),
+                _ => None,
+            },
+        };
+        let Some(prefill) = prefill else {
+            return;
+        };
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            state.input = Some((key, TextInputState::with_text(prefill)));
+            state.error.clear();
+        }
+    }
+
+    fn commit_gen_input(&mut self) -> bool {
+        let Some((key, text)) = (match &self.ui.modal {
+            Some(Modal::Generator(state)) => state
+                .input
+                .as_ref()
+                .map(|(key, input)| (key.clone(), input.text().to_string())),
+            _ => None,
+        }) else {
+            return true;
+        };
+        let result: Result<(), String> = match key {
+            GenInput::CanCycle { ch, id } => {
+                let current = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .map(|entry| entry.cycle_us);
+                let Some(current) = current else {
+                    return self.finish_gen_input(Ok(()));
+                };
+                match text.trim().parse::<f64>() {
+                    Ok(ms) if ms.is_finite() && (0.0..=1.0e15).contains(&ms) => {
+                        let cycle_us = (ms * 1000.0).round() as u64;
+                        if cycle_us != current {
+                            self.session.send(crate::bus::BusCommand::SetEntryCycle {
+                                ch,
+                                id,
+                                cycle_us,
+                            });
+                        }
+                        Ok(())
+                    }
+                    _ => Err("cycle must be a non-negative number of ms".to_string()),
+                }
+            }
+            GenInput::CanHex { ch, id } => {
+                let current = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .map(|entry| entry.data_text.clone());
+                let Some(current) = current else {
+                    return self.finish_gen_input(Ok(()));
+                };
+                let trimmed = text.trim();
+                if crate::generator::parse_hex_bytes(trimmed).is_none() {
+                    Err("hex payload needs 1..64 byte pairs, e.g. 00 1A FF".to_string())
+                } else {
+                    if trimmed != current {
+                        self.session.send(crate::bus::BusCommand::SetEntryHex {
+                            ch,
+                            id,
+                            text: trimmed.to_string(),
+                        });
+                    }
+                    Ok(())
+                }
+            }
+            GenInput::FrCycle { bus, slot } => {
+                let current = self
+                    .session
+                    .snap
+                    .fr_tx
+                    .iter()
+                    .find(|entry| entry.bus == bus && entry.slot == slot)
+                    .map(|entry| entry.cycle_us);
+                let Some(current) = current else {
+                    return self.finish_gen_input(Ok(()));
+                };
+                let cycle_us = model::bus_views(&self.session)
+                    .iter()
+                    .find(|view| view.kind == "flexray" && view.index == bus)
+                    .and_then(|view| view.flexray.as_ref())
+                    .map(|fr| fr.cycle_us)
+                    .unwrap_or(0);
+                let next = if cycle_us > 0 {
+                    match text.trim().parse::<u64>() {
+                        Ok(0) => Err(
+                            "A static slot is not event-triggered: use at least 1 cycle; clear On to stop it"
+                                .to_string(),
+                        ),
+                        Ok(count) => count
+                            .checked_mul(cycle_us)
+                            .ok_or_else(|| "cycle count is too large".to_string()),
+                        Err(_) => Err("Enter a whole number of cycles".to_string()),
+                    }
+                } else {
+                    match text.trim().parse::<f64>() {
+                        Ok(ms) if ms.is_finite() && ms > 0.0 && ms <= 1.0e15 => {
+                            Ok((ms * 1000.0).round() as u64)
+                        }
+                        _ => Err("Enter a cycle time greater than 0 ms".to_string()),
+                    }
+                };
+                match next {
+                    Ok(next) => {
+                        if next != current {
+                            self.session.send(crate::bus::BusCommand::SetFrEntryCycle {
+                                bus,
+                                slot,
+                                cycle_us: next,
+                            });
+                        }
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            GenInput::FrHex { bus, slot } => {
+                let Some((current, current_len)) = self
+                    .session
+                    .snap
+                    .fr_tx
+                    .iter()
+                    .find(|entry| entry.bus == bus && entry.slot == slot)
+                    .map(|entry| {
+                        (
+                            entry.data_text.clone(),
+                            entry.data_text.split_whitespace().count(),
+                        )
+                    })
+                else {
+                    return self.finish_gen_input(Ok(()));
+                };
+                let declared = self.session.fr_db(bus).and_then(|db| {
+                    let ix = db.frame_ix_of_slot(slot)?;
+                    let frame = db.frame_index(ix)?;
+                    (frame.length > 0).then_some(frame.length as usize)
+                });
+                let len = declared.unwrap_or(current_len);
+                let trimmed = text.trim();
+                if let Some(why) = crate::generator::fr_hex_refusal(trimmed, len) {
+                    Err(why)
+                } else {
+                    if trimmed != current {
+                        self.session.send(crate::bus::BusCommand::SetFrEntryHex {
+                            bus,
+                            slot,
+                            text: trimmed.to_string(),
+                        });
+                    }
+                    Ok(())
+                }
+            }
+            GenInput::Source {
+                ch,
+                id,
+                name,
+                field,
+            } => {
+                let current = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .and_then(|entry| entry.srcs.iter().find(|src| src.name == name))
+                    .cloned();
+                let Some(mut src) = current else {
+                    return self.finish_gen_input(Ok(()));
+                };
+                let numeric =
+                    |label: &str, text: &str, positive_only: bool| -> Result<f64, String> {
+                        match text.trim().parse::<f64>() {
+                            Ok(value)
+                                if value.is_finite()
+                                    && if positive_only {
+                                        value > 0.0
+                                    } else {
+                                        value >= 0.0
+                                    } =>
+                            {
+                                Ok(value)
+                            }
+                            _ => Err(format!(
+                                "{label} must be a {} number",
+                                if positive_only {
+                                    "positive"
+                                } else {
+                                    "non-negative"
+                                }
+                            )),
+                        }
+                    };
+                let result = match field {
+                    SourceField::Lo => numeric("lo", &text, false).map(|value| src.lo = value),
+                    SourceField::Hi => numeric("hi", &text, false).map(|value| src.hi = value),
+                    SourceField::Period => numeric("period", &text, false).map(|ms| {
+                        src.period_us = (ms * 1000.0).round() as u64;
+                    }),
+                    SourceField::Phase => numeric("phase", &text, false).map(|ms| {
+                        src.phase_us = (ms * 1000.0).round() as u64;
+                    }),
+                    SourceField::Redraw => numeric("redraw", &text, false).map(|ms| {
+                        src.redraw_us = (ms * 1000.0).round() as u64;
+                    }),
+                    SourceField::Seq => {
+                        let mut seq = Vec::new();
+                        let mut error = None;
+                        for part in text
+                            .split(|ch: char| ch.is_whitespace() || ch == ',' || ch == ';')
+                            .filter(|part| !part.is_empty())
+                        {
+                            match part.parse::<f64>() {
+                                Ok(value) if value.is_finite() => seq.push(value),
+                                _ => {
+                                    error = Some("seq expects comma-separated numbers".to_string());
+                                    break;
+                                }
+                            }
+                        }
+                        match error {
+                            Some(error) => Err(error),
+                            None => {
+                                src.seq = seq;
+                                Ok(())
+                            }
+                        }
+                    }
+                };
+                match result {
+                    Ok(()) => {
+                        self.session
+                            .send(crate::bus::BusCommand::SetEntrySource { ch, id, src });
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            GenInput::Pin { ch, id, name } => match text.trim().parse::<f64>() {
+                Ok(value) if value.is_finite() => {
+                    self.session.send(crate::bus::BusCommand::PinEntrySignal {
+                        ch,
+                        id,
+                        name,
+                        value,
+                    });
+                    let status = self.session.status.clone();
+                    if status.contains("could not be encoded") {
+                        Err(status)
+                    } else {
+                        Ok(())
+                    }
+                }
+                _ => Err("value must be a number".to_string()),
+            },
+            GenInput::NewBlockName => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.block_name = text;
+                }
+                Ok(())
+            }
+            GenInput::NewBlockNode => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.block_node = text;
+                }
+                Ok(())
+            }
+            GenInput::EditBlockName(id) => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(edit) = state.edit_block.as_mut()
+                    && edit.id == id
+                {
+                    edit.name = text;
+                }
+                Ok(())
+            }
+            GenInput::EditBlockNode(id) => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(edit) = state.edit_block.as_mut()
+                    && edit.id == id
+                {
+                    edit.node = text;
+                }
+                Ok(())
+            }
+            GenInput::EditBlockIds(id) => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(edit) = state.edit_block.as_mut()
+                    && edit.id == id
+                {
+                    edit.ids = text;
+                }
+                Ok(())
+            }
+        };
+        self.finish_gen_input(result)
+    }
+
+    fn finish_gen_input(&mut self, result: Result<(), String>) -> bool {
+        match result {
+            Ok(()) => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.input = None;
+                    state.error.clear();
+                }
+                true
+            }
+            Err(error) => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.error = error;
+                }
+                false
+            }
+        }
+    }
+
+    fn execute_gen_action(&mut self, action: GenAction) {
+        match action {
+            GenAction::Close => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.input = None;
+                    state.picker = None;
+                    state.edit_block = None;
+                }
+                self.ui.modal = None;
+                return;
+            }
+            GenAction::CancelInput => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.input = None;
+                    state.error.clear();
+                }
+                return;
+            }
+            GenAction::PickerCancel => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.picker = None;
+                    state.error.clear();
+                }
+                return;
+            }
+            GenAction::PickerPick(index) => {
+                let chosen = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state.picker.as_ref().and_then(|picker| {
+                        picker
+                            .filtered
+                            .get(index)
+                            .and_then(|&entry_index| picker.entries.get(entry_index))
+                            .map(|entry| entry.action.clone())
+                    }),
+                    _ => None,
+                };
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.picker = None;
+                }
+                if let Some(chosen) = chosen {
+                    self.execute_gen_action(chosen);
+                }
+                return;
+            }
+            GenAction::StartInput(key) => {
+                self.start_gen_input(key);
+                return;
+            }
+            GenAction::BlockEditClose => {
+                let edit_input = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Generator(state))
+                        if matches!(
+                            state.input.as_ref().map(|(key, _)| key),
+                            Some(
+                                GenInput::EditBlockName(_)
+                                    | GenInput::EditBlockNode(_)
+                                    | GenInput::EditBlockIds(_)
+                            )
+                        )
+                );
+                if edit_input {
+                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                        state.input = None;
+                    }
+                } else if !self.commit_gen_input() {
+                    return;
+                }
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.input = None;
+                    state.edit_block = None;
+                    state.error.clear();
+                }
+                return;
+            }
+            _ => {}
+        }
+        if matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.picker.is_some()) {
+            return;
+        }
+        if !self.commit_gen_input() {
+            return;
+        }
+        match action {
+            GenAction::Select(index) => {
+                let count = model::gen_sections(&self.session).len();
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.selected = index.min(count.saturating_sub(1));
+                    state.detail_scroll = canvat::ScrollState::new();
+                    state.error.clear();
+                }
+            }
+            GenAction::AllOn { ch, on } => {
+                let ids: Vec<u32> = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .filter(|entry| entry.channel == ch)
+                    .map(|entry| entry.id)
+                    .collect();
+                if ids.is_empty() {
+                    self.gen_error("No generator entries on this bus");
+                    return;
+                }
+                for id in ids {
+                    self.session
+                        .send(crate::bus::BusCommand::SetEntryActive { ch, id, on });
+                }
+                self.clear_gen_error();
+            }
+            GenAction::SimulateNodes(ch) => {
+                let channel = self.session.snap.channels.get(ch as usize);
+                let nodes = channel
+                    .and_then(|channel| channel.dbc.as_ref())
+                    .map(|db| db.nodes.clone())
+                    .unwrap_or_default();
+                if nodes.is_empty() {
+                    let bound = channel.is_some_and(|channel| !channel.dbc_paths.is_empty());
+                    let message = if bound {
+                        "No transmitter nodes declared on this bus"
+                    } else {
+                        "Load a DBC or CAN ARXML on this bus first"
+                    };
+                    self.gen_error(message);
+                    return;
+                }
+                for node in &nodes {
+                    self.session
+                        .set_node_role(ch, node, crate::app::NodeRole::Simulated);
+                }
+                self.clear_gen_error();
+            }
+            GenAction::OpenAddMessage(ch) => {
+                let existing: std::collections::HashSet<u32> = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .filter(|entry| entry.channel == ch)
+                    .map(|entry| entry.id)
+                    .collect();
+                let info = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .catalog
+                        .channels
+                        .iter()
+                        .find(|channel| channel.kind == "can" && channel.index == ch)
+                        .map(|channel| {
+                            let entries: Vec<GenPickerEntry> = channel
+                                .messages
+                                .iter()
+                                .filter(|message| !existing.contains(&message.id))
+                                .map(|message| GenPickerEntry {
+                                    label: format!(
+                                        "{}  {}  ({} signals{})",
+                                        message.addr,
+                                        message.name,
+                                        message.signals.len(),
+                                        if message.fd { " · FD" } else { "" }
+                                    ),
+                                    search: format!(
+                                        "{} {} {}",
+                                        message.addr, message.name, message.comment
+                                    ),
+                                    action: GenAction::AddEntry { ch, id: message.id },
+                                })
+                                .collect();
+                            (channel.name.clone(), entries)
+                        }),
+                    _ => None,
+                };
+                let Some((name, entries)) = info else {
+                    self.gen_error(
+                        "No DBC messages: bind a DBC to this bus in Setup → Buses first",
+                    );
+                    return;
+                };
+                if entries.is_empty() {
+                    self.gen_error("All DBC messages on this bus are already added");
+                    return;
+                }
+                self.open_gen_picker(format!("Add message to CAN{} ({name})", ch + 1), entries);
+                self.clear_gen_error();
+            }
+            GenAction::AddEntry { ch, id } => {
+                self.session
+                    .send(crate::bus::BusCommand::AddEntry { ch, id });
+                self.clear_gen_error();
+            }
+            GenAction::ToggleEntry { ch, id, on } => {
+                self.session
+                    .send(crate::bus::BusCommand::SetEntryActive { ch, id, on });
+                self.clear_gen_error();
+            }
+            GenAction::ToggleFd { ch, id, fd } => {
+                self.session
+                    .send(crate::bus::BusCommand::SetEntryFd { ch, id, fd });
+                self.clear_gen_error();
+            }
+            GenAction::ToggleBrs { ch, id, brs } => {
+                let enabled = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .is_some_and(|entry| entry.fd);
+                if brs && !enabled {
+                    self.gen_error("Enable FD on this entry before turning on BRS");
+                    return;
+                }
+                self.session
+                    .send(crate::bus::BusCommand::SetEntryBrs { ch, id, brs });
+                self.clear_gen_error();
+            }
+            GenAction::RemoveEntry { ch, id } => {
+                self.session
+                    .send(crate::bus::BusCommand::RemoveEntry { ch, id });
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.sources_open.remove(&(ch, id));
+                    state.error.clear();
+                }
+            }
+            GenAction::ToggleSources { ch, id } => {
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if !state.sources_open.remove(&(ch, id)) {
+                        state.sources_open.insert((ch, id));
+                    }
+                    state.error.clear();
+                }
+            }
+            GenAction::CycleSourceKind { ch, id, name } => {
+                let current = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .and_then(|entry| entry.srcs.iter().find(|src| src.name == name))
+                    .cloned();
+                let Some(mut src) = current else {
+                    return;
+                };
+                let kinds = crate::sim::KINDS;
+                let index = kinds.iter().position(|kind| *kind == src.kind).unwrap_or(0);
+                src.kind = kinds[(index + 1) % kinds.len()];
+                self.session
+                    .send(crate::bus::BusCommand::SetEntrySource { ch, id, src });
+                self.clear_gen_error();
+            }
+            GenAction::RemoveSource { ch, id, name } => {
+                self.session
+                    .send(crate::bus::BusCommand::ClearEntrySource { ch, id, name });
+                self.clear_gen_error();
+            }
+            GenAction::OpenAddSource { ch, id } => {
+                let entry = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .cloned();
+                let Some(entry) = entry else {
+                    self.gen_error("Generator entry no longer exists");
+                    return;
+                };
+                let driven: std::collections::HashSet<String> =
+                    entry.srcs.iter().map(|src| src.name.clone()).collect();
+                let message_signals = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .catalog
+                        .channels
+                        .iter()
+                        .find(|channel| channel.kind == "can" && channel.index == ch)
+                        .and_then(|channel| {
+                            channel.messages.iter().find(|message| message.id == id)
+                        })
+                        .map(|message| message.signals.clone()),
+                    _ => None,
+                };
+                let Some(signals) = message_signals else {
+                    self.gen_error("Load a DBC for this message to drive its signals");
+                    return;
+                };
+                if signals.is_empty() {
+                    self.gen_error("Load a DBC for this message to drive its signals");
+                    return;
+                }
+                let entries: Vec<GenPickerEntry> = signals
+                    .iter()
+                    .filter(|signal| !driven.contains(&signal.name))
+                    .map(|signal| GenPickerEntry {
+                        label: format!(
+                            "{}  ({} · {}..{})",
+                            signal.name,
+                            if signal.unit.is_empty() {
+                                "no unit"
+                            } else {
+                                &signal.unit
+                            },
+                            fmt_num(signal.min),
+                            fmt_num(signal.max)
+                        ),
+                        search: format!(
+                            "{} {} {} {} {} {}",
+                            signal.name,
+                            signal.unit,
+                            signal.comment,
+                            signal.group.as_deref().unwrap_or(""),
+                            signal.min,
+                            signal.max
+                        ),
+                        action: GenAction::AddSource {
+                            ch,
+                            id,
+                            name: signal.name.clone(),
+                        },
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    self.gen_error("All signals driven");
+                    return;
+                }
+                let entry_name = if entry.name.is_empty() {
+                    format!("0x{:03X}", entry.id)
+                } else {
+                    entry.name.clone()
+                };
+                self.open_gen_picker(format!("Add source to {entry_name}"), entries);
+                self.clear_gen_error();
+            }
+            GenAction::AddSource { ch, id, name } => {
+                let signal = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .catalog
+                        .channels
+                        .iter()
+                        .find(|channel| channel.kind == "can" && channel.index == ch)
+                        .and_then(|channel| {
+                            channel.messages.iter().find(|message| message.id == id)
+                        })
+                        .and_then(|message| {
+                            message.signals.iter().find(|signal| signal.name == name)
+                        })
+                        .cloned(),
+                    _ => None,
+                };
+                let Some(signal) = signal else {
+                    self.gen_error("Signal is not in this bus's description");
+                    return;
+                };
+                if !self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .any(|entry| entry.channel == ch && entry.id == id)
+                {
+                    self.gen_error("Generator entry no longer exists");
+                    return;
+                }
+                let src = crate::sim::ValueSrc::new(
+                    &name,
+                    crate::sim::SrcKind::Ramp,
+                    signal.min,
+                    signal.max,
+                );
+                self.session
+                    .send(crate::bus::BusCommand::SetEntrySource { ch, id, src });
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.sources_open.insert((ch, id));
+                    state.error.clear();
+                }
+            }
+            GenAction::FrAllOn { bus, on } => {
+                let slots: Vec<u16> = self
+                    .session
+                    .snap
+                    .fr_tx
+                    .iter()
+                    .filter(|entry| entry.bus == bus)
+                    .map(|entry| entry.slot)
+                    .collect();
+                if slots.is_empty() {
+                    self.gen_error("No FlexRay entries on this bus");
+                    return;
+                }
+                for slot in slots {
+                    self.session
+                        .send(crate::bus::BusCommand::SetFrEntryActive { bus, slot, on });
+                }
+                self.clear_gen_error();
+            }
+            GenAction::OpenAddFrSlot(bus) => {
+                let view = model::bus_views(&self.session)
+                    .into_iter()
+                    .find(|view| view.kind == "flexray" && view.index == bus);
+                let Some(fr) = view.and_then(|view| view.flexray) else {
+                    self.gen_error("Load a FIBEX or ARXML cluster description first");
+                    return;
+                };
+                if fr.tx_slots.is_empty() {
+                    self.gen_error(if fr.cluster.is_empty() {
+                        "Load a FIBEX or ARXML cluster description first"
+                    } else {
+                        "The cluster description declares no slot with a sending node"
+                    });
+                    return;
+                }
+                let existing: std::collections::HashSet<u16> = self
+                    .session
+                    .snap
+                    .fr_tx
+                    .iter()
+                    .filter(|entry| entry.bus == bus)
+                    .map(|entry| entry.slot)
+                    .collect();
+                let entries: Vec<GenPickerEntry> = fr
+                    .tx_slots
+                    .into_iter()
+                    .filter(|choice| !existing.contains(&choice.slot))
+                    .map(|choice| GenPickerEntry {
+                        label: format!("{} · {} ({})", choice.slot, choice.name, choice.node),
+                        search: format!("{} {} {}", choice.slot, choice.name, choice.node),
+                        action: GenAction::AddFrSlot {
+                            bus,
+                            slot: choice.slot,
+                        },
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    self.gen_error("All transmitted slots are already added");
+                    return;
+                }
+                self.open_gen_picker(format!("Add slot to FR{bus}"), entries);
+                self.clear_gen_error();
+            }
+            GenAction::AddFrSlot { bus, slot } => {
+                self.session.add_fr_tx(bus, slot);
+                let status = self.session.status.clone();
+                if status.contains("description does not") || status.contains("has no cluster") {
+                    self.gen_error(status);
+                } else {
+                    self.clear_gen_error();
+                }
+            }
+            GenAction::FrToggle { bus, slot, on } => {
+                self.session
+                    .send(crate::bus::BusCommand::SetFrEntryActive { bus, slot, on });
+                self.clear_gen_error();
+            }
+            GenAction::FrRemove { bus, slot } => {
+                self.session
+                    .send(crate::bus::BusCommand::RemoveFrEntry { bus, slot });
+                self.clear_gen_error();
+            }
+            GenAction::BlockToggle { id, on } => {
+                self.session.set_replay_block_enabled(id, on);
+                self.clear_gen_error();
+            }
+            GenAction::BlockDuplicate(id) => {
+                self.session.duplicate_replay_block(id);
+                self.clear_gen_error();
+            }
+            GenAction::BlockEdit(id) => {
+                let block = self
+                    .session
+                    .snap
+                    .blocks
+                    .iter()
+                    .find(|block| block.id == id)
+                    .map(|block| {
+                        (
+                            block.name.clone(),
+                            block.node_filter.clone().unwrap_or_default(),
+                            block.channel,
+                            block.path.clone(),
+                            model::format_replay_ids(&block.ids),
+                        )
+                    });
+                let Some((name, node, bus, path, ids)) = block else {
+                    self.gen_error("Replay block no longer exists");
+                    return;
+                };
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.edit_block = Some(GenBlockEdit {
+                        id,
+                        name,
+                        node,
+                        bus,
+                        path,
+                        ids,
+                        error: String::new(),
+                    });
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockEditSave(id) => {
+                let edit = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .edit_block
+                        .as_ref()
+                        .filter(|edit| edit.id == id)
+                        .map(|edit| GenBlockEdit {
+                            id: edit.id,
+                            name: edit.name.clone(),
+                            node: edit.node.clone(),
+                            bus: edit.bus,
+                            path: edit.path.clone(),
+                            ids: edit.ids.clone(),
+                            error: String::new(),
+                        }),
+                    _ => None,
+                };
+                let Some(mut edit) = edit else {
+                    return;
+                };
+                let path = edit.path.trim().to_string();
+                if path.is_empty() {
+                    edit.error = "choose a log file".to_string();
+                    let message = edit.error.clone();
+                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                        state.edit_block = Some(edit);
+                        state.error = message;
+                    }
+                    return;
+                }
+                let ids = match model::parse_replay_ids(&edit.ids) {
+                    Ok(ids) => ids,
+                    Err(error) => {
+                        edit.error = error;
+                        let message = edit.error.clone();
+                        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                            state.edit_block = Some(edit);
+                            state.error = message;
+                        }
+                        return;
+                    }
+                };
+                let original_name = self
+                    .session
+                    .snap
+                    .blocks
+                    .iter()
+                    .find(|block| block.id == id)
+                    .map(|block| block.name.clone())
+                    .unwrap_or_else(|| "Block".to_string());
+                let name = if edit.name.trim().is_empty() {
+                    original_name
+                } else {
+                    edit.name.trim().to_string()
+                };
+                let node = if edit.node.trim().is_empty() {
+                    None
+                } else {
+                    Some(edit.node.trim().to_string())
+                };
+                self.session
+                    .set_replay_block(id, edit.bus, name, path, node, ids);
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.edit_block = None;
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockRemove(id) => {
+                self.session.remove_replay_block(id);
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if state.edit_block.as_ref().is_some_and(|edit| edit.id == id) {
+                        state.edit_block = None;
+                    }
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockEditCycleBus(id) => {
+                let buses = model::can_bus_choices(&self.session);
+                if buses.is_empty() {
+                    self.gen_error("Add a CAN bus in Setup → Buses first");
+                    return;
+                }
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(edit) = state.edit_block.as_mut()
+                    && edit.id == id
+                {
+                    edit.bus = next_bus_index(&buses, edit.bus);
+                    edit.error.clear();
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockEditPickLog(id) => {
+                let filters = [
+                    ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                    ("ASC (*.asc)", "*.asc"),
+                    ("BLF (*.blf)", "*.blf"),
+                ];
+                let refs: Vec<(&str, &str)> = filters.to_vec();
+                let Some(path) = Self::pick_open_path_owner(
+                    self.ui.window_handle,
+                    "Replace replay block log",
+                    refs,
+                ) else {
+                    return;
+                };
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(edit) = state.edit_block.as_mut()
+                    && edit.id == id
+                {
+                    edit.path = path.to_string_lossy().into_owned();
+                    edit.error.clear();
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockDraftCycleBus => {
+                let buses = model::can_bus_choices(&self.session);
+                if buses.is_empty() {
+                    self.gen_error("Add a CAN bus in Setup → Buses first");
+                    return;
+                }
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.block_bus = next_bus_index(&buses, state.block_bus);
+                    state.error.clear();
+                }
+            }
+            GenAction::BlockDraftPickLog => {
+                let (bus, name_draft, node_draft) = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => (
+                        state.block_bus,
+                        state.block_name.clone(),
+                        state.block_node.clone(),
+                    ),
+                    _ => return,
+                };
+                let buses = model::can_bus_choices(&self.session);
+                if buses.is_empty() || !buses.iter().any(|(index, _)| *index == bus) {
+                    let bus = if let Some((bus, _)) = buses.first() {
+                        *bus
+                    } else {
+                        self.gen_error("Add a CAN bus in Setup → Buses first");
+                        return;
+                    };
+                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                        state.block_bus = bus;
+                    }
+                }
+                let filters = [
+                    ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                    ("ASC (*.asc)", "*.asc"),
+                    ("BLF (*.blf)", "*.blf"),
+                ];
+                let refs: Vec<(&str, &str)> = filters.to_vec();
+                let Some(path) = Self::pick_open_path_owner(
+                    self.ui.window_handle,
+                    "Add replay block from log",
+                    refs,
+                ) else {
+                    return;
+                };
+                let bus = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state.block_bus,
+                    _ => return,
+                };
+                let name = if name_draft.trim().is_empty() {
+                    format!("Block {}", self.session.snap.blocks.len() + 1)
+                } else {
+                    name_draft.trim().to_string()
+                };
+                let node = if node_draft.trim().is_empty() {
+                    None
+                } else {
+                    Some(node_draft.trim().to_string())
+                };
+                let attached = node.clone().map(|node| (bus, node));
+                self.session.add_replay_block(
+                    bus,
+                    name,
+                    path.to_string_lossy().into_owned(),
+                    node,
+                    attached,
+                );
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.block_name.clear();
+                    state.block_node.clear();
+                    state.error.clear();
+                }
+            }
+            GenAction::PickerPick(_)
+            | GenAction::PickerCancel
+            | GenAction::CancelInput
+            | GenAction::Close
+            | GenAction::StartInput(_)
+            | GenAction::BlockEditClose => {}
+        }
+    }
+
+    fn gen_section_move(&mut self, delta: i64) {
+        let count = model::gen_sections(&self.session).len();
+        if count == 0 {
+            return;
+        }
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            let next = (state.selected as i64 + delta).clamp(0, count as i64 - 1) as usize;
+            if next != state.selected {
+                state.selected = next;
+                state.detail_scroll = canvat::ScrollState::new();
+                state.error.clear();
+            }
+        }
+    }
+
+    fn gen_picker_move(&mut self, delta: i64) {
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+            && let Some(picker) = state.picker.as_mut()
+        {
+            let len = picker.filtered.len();
+            if len == 0 {
+                return;
+            }
+            let next = (picker.selected as i64 + delta).clamp(0, len as i64 - 1) as usize;
+            picker.selected = next;
+            picker.scroll.set_len(len);
+            picker.scroll.ensure_visible(next);
+        }
+    }
+
+    fn handle_generator_key(&mut self, ev: KeyEvent) {
+        let ticks = self.ui.ticks;
+        if matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.picker.is_some()) {
+            match ev.key {
+                Key::Esc => {
+                    self.execute_gen_action(GenAction::PickerCancel);
+                }
+                Key::Up => self.gen_picker_move(-1),
+                Key::Down => self.gen_picker_move(1),
+                Key::PageUp => self.gen_picker_move(-8),
+                Key::PageDown => self.gen_picker_move(8),
+                Key::Enter => {
+                    let selected = match &self.ui.modal {
+                        Some(Modal::Generator(state)) => state
+                            .picker
+                            .as_ref()
+                            .map(|picker| picker.selected)
+                            .unwrap_or(0),
+                        _ => 0,
+                    };
+                    self.execute_gen_action(GenAction::PickerPick(selected));
+                }
+                _ => {
+                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                        && let Some(picker) = state.picker.as_mut()
+                    {
+                        let changed = picker.query.handle_key(ev, ticks);
+                        if changed {
+                            rebuild_gen_picker(picker);
+                            picker.selected = 0;
+                            picker.scroll = canvat::ScrollState::new();
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.input.is_some()) {
+            match ev.key {
+                Key::Esc => {
+                    self.execute_gen_action(GenAction::CancelInput);
+                    return;
+                }
+                Key::Enter => {
+                    let _ = self.commit_gen_input();
+                    return;
+                }
+                _ => {}
+            }
+            if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                && let Some((_, input)) = state.input.as_mut()
+            {
+                input.handle_key(ev, ticks);
+            }
+            return;
+        }
+        match ev.key {
+            Key::Esc => {
+                let editing = matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.edit_block.is_some());
+                if editing {
+                    self.execute_gen_action(GenAction::BlockEditClose);
+                } else {
+                    self.execute_gen_action(GenAction::Close);
+                }
+            }
+            Key::Up => self.gen_section_move(-1),
+            Key::Down => self.gen_section_move(1),
+            _ => {}
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Event handling
     // -----------------------------------------------------------------------
 
@@ -2655,6 +4096,9 @@ impl NativeApp {
                         _ => {}
                     }
                 }
+            }
+            Some(Modal::Generator(_)) => {
+                self.handle_generator_key(ev);
             }
             Some(Modal::Buses(_)) => {
                 let editing = matches!(
@@ -3511,6 +4955,60 @@ impl NativeApp {
                 }
             }
         }
+        // Generator section/detail/picker wheel scrolling.
+        if matches!(self.ui.modal, Some(Modal::Generator(_))) {
+            let picker_open =
+                matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.picker.is_some());
+            if picker_open {
+                if self
+                    .ui
+                    .modal_picker
+                    .is_some_and(|rect| rect.contains(m.x, m.y))
+                {
+                    let delta = match m.kind {
+                        MouseKind::ScrollUp => -3,
+                        MouseKind::ScrollDown => 3,
+                        _ => 0,
+                    };
+                    if delta != 0 {
+                        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                            && let Some(picker) = state.picker.as_mut()
+                        {
+                            picker.scroll.scroll_by(delta);
+                        }
+                        return;
+                    }
+                } else if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    return;
+                }
+            } else {
+                let over_list = self
+                    .ui
+                    .modal_list
+                    .is_some_and(|list| list.contains(m.x, m.y));
+                let over_detail = self
+                    .ui
+                    .modal_detail
+                    .is_some_and(|detail| detail.contains(m.x, m.y));
+                if over_list || over_detail {
+                    let delta = match m.kind {
+                        MouseKind::ScrollUp => -3,
+                        MouseKind::ScrollDown => 3,
+                        _ => 0,
+                    };
+                    if delta != 0 {
+                        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                            if over_list {
+                                state.scroll.scroll_by(delta);
+                            } else {
+                                state.detail_scroll.scroll_by(delta);
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
+        }
         if let MouseKind::Down(button) = m.kind {
             let confirming = matches!(
                 &self.ui.modal,
@@ -3534,6 +5032,36 @@ impl NativeApp {
                             self.execute_bus_action(BusHit::CancelRemove);
                         }
                         _ => {}
+                    }
+                }
+                return;
+            }
+            if matches!(self.ui.modal, Some(Modal::Generator(_))) {
+                let picker_open = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Generator(state)) if state.picker.is_some()
+                );
+                if button == MouseButton::Left {
+                    if picker_open {
+                        let inside = self
+                            .ui
+                            .modal_picker
+                            .is_some_and(|rect| rect.contains(m.x, m.y));
+                        if !inside {
+                            self.execute_gen_action(GenAction::PickerCancel);
+                        } else if let Some(Hit::Gen(GenAction::PickerPick(index))) = hit {
+                            self.execute_gen_action(GenAction::PickerPick(index));
+                        }
+                    } else {
+                        match hit {
+                            Some(Hit::Gen(action)) => {
+                                self.execute_gen_action(action);
+                            }
+                            None => {
+                                let _ = self.commit_gen_input();
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 return;
@@ -3623,6 +5151,15 @@ impl CanvatApp for NativeApp {
                     && let Some(input) = state.edit_name.as_mut()
                 {
                     input.insert(&text);
+                } else if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if let Some(picker) = state.picker.as_mut() {
+                        picker.query.insert(&text);
+                        rebuild_gen_picker(picker);
+                        picker.selected = 0;
+                        picker.scroll = canvat::ScrollState::new();
+                    } else if let Some((_, input)) = state.input.as_mut() {
+                        input.insert(&text);
+                    }
                 }
             }
             Event::Composition(text) => {
@@ -3642,6 +5179,18 @@ impl CanvatApp for NativeApp {
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
+                    }
+                } else if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if let Some(picker) = state.picker.as_mut() {
+                        match text {
+                            Some(text) => picker.query.set_composition(text),
+                            None => picker.query.clear_composition(),
+                        }
+                    } else if let Some((_, input)) = state.input.as_mut() {
+                        match text {
+                            Some(text) => input.set_composition(text),
+                            None => input.clear_composition(),
+                        }
                     }
                 }
             }
@@ -3989,6 +5538,52 @@ fn bus_kind_label(kind: &str) -> &'static str {
     }
 }
 
+fn rebuild_gen_picker(picker: &mut GenPicker) {
+    let needle = picker.query.text().trim().to_ascii_lowercase();
+    picker.filtered = picker
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            needle.is_empty() || entry.search.to_ascii_lowercase().contains(&needle)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    picker.selected = picker.selected.min(picker.filtered.len().saturating_sub(1));
+}
+
+pub(super) fn ms_text(us: u64) -> String {
+    if us.is_multiple_of(1000) {
+        return (us / 1000).to_string();
+    }
+    let mut text = format!("{:.3}", us as f64 / 1000.0);
+    while text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    text
+}
+
+pub(super) fn fmt_num(value: f64) -> String {
+    if value == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{value}")
+    }
+}
+
+fn next_bus_index(options: &[(u8, String)], current: u8) -> u8 {
+    if options.is_empty() {
+        return current;
+    }
+    match options.iter().position(|(index, _)| *index == current) {
+        Some(position) => options[(position + 1) % options.len()].0,
+        None => options[0].0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4173,6 +5768,335 @@ mod tests {
         let before = native.session.eth_length_includes_header;
         native.execute_bus_action(BusHit::ToggleEthHeader);
         assert_eq!(native.session.eth_length_includes_header, !before);
+    }
+
+    #[test]
+    fn generator_modal_edits_can_entries_sources_and_blocks() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_generator_modal();
+        let catalog = match &native.ui.modal {
+            Some(Modal::Generator(state)) => state.catalog.clone(),
+            _ => panic!("generator modal opened"),
+        };
+        let channel = catalog
+            .channels
+            .iter()
+            .find(|channel| {
+                channel.kind == "can"
+                    && channel
+                        .messages
+                        .iter()
+                        .any(|message| !message.signals.is_empty())
+            })
+            .expect("sample CAN catalog with signals");
+        let ch = channel.index;
+        let message = channel
+            .messages
+            .iter()
+            .find(|message| !message.signals.is_empty())
+            .expect("message with signals");
+        let id = message.id;
+        let signal = message.signals[0].clone();
+        let tx_entry = |native: &NativeApp| {
+            native
+                .session
+                .snap
+                .tx
+                .iter()
+                .find(|entry| entry.channel == ch && entry.id == id)
+                .cloned()
+                .expect("generator entry exists")
+        };
+        let set_input = |native: &mut NativeApp, text: &str| {
+            if let Some(Modal::Generator(state)) = native.ui.modal.as_mut() {
+                state.input.as_mut().expect("active input").1.set_text(text);
+            }
+        };
+
+        if native
+            .session
+            .snap
+            .tx
+            .iter()
+            .any(|entry| entry.channel == ch && entry.id == id)
+        {
+            native.execute_gen_action(GenAction::RemoveEntry { ch, id });
+        }
+        assert!(!tx_entry_opt(&native, ch, id));
+        native.execute_gen_action(GenAction::AddEntry { ch, id });
+        assert!(tx_entry_opt(&native, ch, id));
+        native.execute_gen_action(GenAction::ToggleEntry { ch, id, on: true });
+        assert!(tx_entry(&native).active);
+        native.execute_gen_action(GenAction::ToggleFd { ch, id, fd: true });
+        assert!(tx_entry(&native).fd);
+        native.execute_gen_action(GenAction::ToggleBrs { ch, id, brs: true });
+        assert!(tx_entry(&native).brs);
+        native.execute_gen_action(GenAction::ToggleFd { ch, id, fd: false });
+        assert!(!tx_entry(&native).fd);
+        assert!(!tx_entry(&native).brs);
+        native.execute_gen_action(GenAction::ToggleBrs { ch, id, brs: true });
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state)) if state.error.contains("Enable FD")
+        ));
+
+        native.execute_gen_action(GenAction::StartInput(GenInput::CanCycle { ch, id }));
+        set_input(&mut native, "250");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).cycle_us, 250_000);
+        native.execute_gen_action(GenAction::StartInput(GenInput::CanCycle { ch, id }));
+        set_input(&mut native, "not-a-number");
+        assert!(!native.commit_gen_input());
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state))
+                if state.input.is_some() && state.error.contains("cycle")
+        ));
+        native.execute_gen_action(GenAction::CancelInput);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state)) if state.input.is_none() && state.error.is_empty()
+        ));
+        native.execute_gen_action(GenAction::StartInput(GenInput::CanHex { ch, id }));
+        set_input(&mut native, "01 02 03 04");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).data_text, "01 02 03 04");
+
+        let name = signal.name.clone();
+        native.execute_gen_action(GenAction::AddSource {
+            ch,
+            id,
+            name: name.clone(),
+        });
+        let entry = tx_entry(&native);
+        assert_eq!(entry.srcs.len(), 1);
+        assert_eq!(entry.srcs[0].kind, crate::sim::SrcKind::Ramp);
+        assert_eq!(entry.srcs[0].lo, signal.min);
+        assert_eq!(entry.srcs[0].hi, signal.max);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state)) if state.sources_open.contains(&(ch, id))
+        ));
+        native.execute_gen_action(GenAction::CycleSourceKind {
+            ch,
+            id,
+            name: name.clone(),
+        });
+        assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Sine);
+        native.execute_gen_action(GenAction::CycleSourceKind {
+            ch,
+            id,
+            name: name.clone(),
+        });
+        assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Step);
+        native.execute_gen_action(GenAction::StartInput(GenInput::Source {
+            ch,
+            id,
+            name: name.clone(),
+            field: SourceField::Lo,
+        }));
+        set_input(&mut native, "5");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).srcs[0].lo, 5.0);
+        native.execute_gen_action(GenAction::StartInput(GenInput::Source {
+            ch,
+            id,
+            name: name.clone(),
+            field: SourceField::Period,
+        }));
+        set_input(&mut native, "250");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).srcs[0].period_us, 250_000);
+        native.execute_gen_action(GenAction::StartInput(GenInput::Source {
+            ch,
+            id,
+            name: name.clone(),
+            field: SourceField::Seq,
+        }));
+        set_input(&mut native, "1, 2, 3");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).srcs[0].seq, vec![1.0, 2.0, 3.0]);
+        native.execute_gen_action(GenAction::CycleSourceKind {
+            ch,
+            id,
+            name: name.clone(),
+        });
+        assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Random);
+        native.execute_gen_action(GenAction::StartInput(GenInput::Source {
+            ch,
+            id,
+            name: name.clone(),
+            field: SourceField::Redraw,
+        }));
+        set_input(&mut native, "100");
+        assert!(native.commit_gen_input());
+        assert_eq!(tx_entry(&native).srcs[0].redraw_us, 100_000);
+        native.execute_gen_action(GenAction::StartInput(GenInput::Pin {
+            ch,
+            id,
+            name: name.clone(),
+        }));
+        set_input(&mut native, "12");
+        assert!(native.commit_gen_input());
+        native.execute_gen_action(GenAction::RemoveSource {
+            ch,
+            id,
+            name: name.clone(),
+        });
+        assert!(tx_entry(&native).srcs.is_empty());
+
+        let nodes = native
+            .session
+            .snap
+            .channels
+            .get(ch as usize)
+            .and_then(|channel| channel.dbc.as_ref())
+            .map(|db| db.nodes.clone())
+            .unwrap_or_default();
+        if !nodes.is_empty() {
+            native.execute_gen_action(GenAction::SimulateNodes(ch));
+            let buses = model::bus_views(&native.session);
+            let bus = buses
+                .iter()
+                .find(|bus| bus.kind == "can" && bus.index == ch)
+                .expect("CAN bus view");
+            assert!(
+                bus.can
+                    .as_ref()
+                    .is_some_and(|can| can.nodes.iter().all(|node| node.simulated))
+            );
+        }
+        native.execute_gen_action(GenAction::AllOn { ch, on: false });
+        assert!(
+            native
+                .session
+                .snap
+                .tx
+                .iter()
+                .filter(|entry| entry.channel == ch)
+                .all(|entry| !entry.active)
+        );
+        native.execute_gen_action(GenAction::AllOn { ch, on: true });
+        assert!(
+            native
+                .session
+                .snap
+                .tx
+                .iter()
+                .filter(|entry| entry.channel == ch)
+                .all(|entry| entry.active)
+        );
+        native.execute_gen_action(GenAction::RemoveEntry { ch, id });
+        assert!(!tx_entry_opt(&native, ch, id));
+
+        native
+            .session
+            .add_replay_block(ch, "Demo".into(), "C:\\logs\\demo.asc".into(), None, None);
+        let block_id = native.session.snap.blocks.last().expect("block").id;
+        let blocks_index = model::gen_sections(&native.session)
+            .iter()
+            .position(|section| section.kind == "blocks")
+            .expect("blocks section");
+        native.execute_gen_action(GenAction::Select(blocks_index));
+        native.execute_gen_action(GenAction::BlockToggle {
+            id: block_id,
+            on: true,
+        });
+        let failed_block = native
+            .session
+            .snap
+            .blocks
+            .iter()
+            .find(|block| block.id == block_id)
+            .expect("block still listed");
+        assert!(
+            failed_block.last_error.is_some(),
+            "a missing log reports its load failure instead of enabling"
+        );
+        assert!(!failed_block.enabled);
+        let block_count = native.session.snap.blocks.len();
+        native.execute_gen_action(GenAction::BlockDuplicate(block_id));
+        assert_eq!(native.session.snap.blocks.len(), block_count + 1);
+        native.execute_gen_action(GenAction::BlockEdit(block_id));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state)) if state.edit_block.is_some()
+        ));
+        native.execute_gen_action(GenAction::StartInput(GenInput::EditBlockIds(block_id)));
+        set_input(&mut native, "zz");
+        assert!(native.commit_gen_input());
+        native.execute_gen_action(GenAction::BlockEditSave(block_id));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state))
+                if state
+                    .edit_block
+                    .as_ref()
+                    .is_some_and(|edit| edit.error.contains("invalid id"))
+        ));
+        native.execute_gen_action(GenAction::StartInput(GenInput::EditBlockIds(block_id)));
+        set_input(&mut native, "100, 3F4x");
+        assert!(native.commit_gen_input());
+        native.execute_gen_action(GenAction::BlockEditSave(block_id));
+        let saved = native
+            .session
+            .snap
+            .blocks
+            .iter()
+            .find(|block| block.id == block_id)
+            .expect("block");
+        assert_eq!(saved.ids, vec![(0x100, false), (0x3F4, true)]);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state)) if state.edit_block.is_none()
+        ));
+        let before_bus = match &native.ui.modal {
+            Some(Modal::Generator(state)) => state.block_bus,
+            _ => 0,
+        };
+        if model::can_bus_choices(&native.session).len() > 1 {
+            native.execute_gen_action(GenAction::BlockDraftCycleBus);
+            let after_bus = match &native.ui.modal {
+                Some(Modal::Generator(state)) => state.block_bus,
+                _ => 0,
+            };
+            assert_ne!(before_bus, after_bus);
+        }
+        native.execute_gen_action(GenAction::BlockRemove(block_id));
+        assert!(
+            !native
+                .session
+                .snap
+                .blocks
+                .iter()
+                .any(|block| block.id == block_id)
+        );
+
+        if let Some(bus) = native.session.add_flexray_bus() {
+            let sections = model::gen_sections(&native.session);
+            let fr_index = sections
+                .iter()
+                .position(|section| section.kind == "flexray" && section.index == bus)
+                .expect("FR section");
+            native.execute_gen_action(GenAction::Select(fr_index));
+            native.execute_gen_action(GenAction::OpenAddFrSlot(bus));
+            assert!(matches!(
+                &native.ui.modal,
+                Some(Modal::Generator(state))
+                    if state.error.contains("FIBEX") || state.error.contains("cluster")
+            ));
+        }
+    }
+
+    fn tx_entry_opt(native: &NativeApp, ch: u8, id: u32) -> bool {
+        native
+            .session
+            .snap
+            .tx
+            .iter()
+            .any(|entry| entry.channel == ch && entry.id == id)
     }
 
     #[test]

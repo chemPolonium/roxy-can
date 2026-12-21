@@ -22,10 +22,11 @@ Quad 四种布局、可拖动分隔条，槽位页眉 **▾** 选择或移动面
 Values / State / Messages stats / Bus load / Spec / SOME/IP / Write 主面板均可显示实时数据。
 Values 的大数字使用 `canvat::View::big_text` 图层；`+ Add` 打开可搜索信号选择器，右键行 / 图例
 有对应操作；Graphic 点击设 A 游标，右键设 B / 清除；Buses 弹窗支持增删 CAN/FlexRay/Ethernet 总线、切换 CAN 费率、改名、绑定/移除 DBC/ARXML/FIBEX（多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach CAN/FlexRay/Ethernet 硬件通道、切换 `FRAME-LENGTH` 约定与 Bus mode；
+`Setup → Generator…` 打开交互式生成器：左侧按 CAN / FlexRay 总线与 Replay blocks 分组，右侧编辑发送开关、周期、Hex、FD/BRS、信号激励源（Ramp / Sine / Step / Random / Triangle / Counter）与静态物理值，添加/移除 DBC 报文、切换节点模拟、按描述声明的发送槽添加 FlexRay 条目，以及新增/复制/编辑/启用回放块（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志）；输入校验和回放加载失败就地显示。
 Open project / Sample project / Open recording / Start / Stop / Pause / Record / Replay speed/Fast、
-Buses 与模糊输入失败都留在状态栏，未保存改动在打开工程或退出前询问 Save / Discard / Cancel。
+Buses / Generator 与模糊输入失败都留在状态栏（弹窗内同时就地显示），未保存改动在打开工程或退出前询问 Save / Discard / Cancel。
 `Ctrl+T` 切换深/浅主题，窗口位置与大小写入 `%LOCALAPPDATA%\roxy-can\window.state`。
-需要完整旧界面（Panel 操作页、Generator / Triggers / Variables / Scripts 弹窗、高级 filter 等）时用
+需要完整旧界面（Panel 操作页、Triggers / Variables / Scripts 弹窗、高级 filter 等）时用
 `roxy-can --web`；原生主面板的迁移范围与剩余项见 [TODO.md](TODO.md)。
 
 Web 界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**

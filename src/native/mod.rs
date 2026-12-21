@@ -1,10 +1,11 @@
 //! Native canvat window for the roxy-can Standard workspace.
 //!
 //! The main observation panels (Trace / Messages / Rate / Graphic / Values /
-//! State / Statistics / Bus load / Spec / SOME/IP / Write) and the primary
-//! transport/project actions live here. The browser host remains available
-//! through `--web` until the remaining tool dialogues (Generator, Triggers,
-//! Variables, Scripts, Panel pages) are migrated.
+//! State / Statistics / Bus load / Spec / SOME/IP / Write), the Buses window,
+//! the Interactive Generator, and the primary transport/project actions live
+//! here. The browser host remains available through `--web` until the
+//! remaining tool dialogues (Triggers, Variables, Scripts, Panel pages) are
+//! migrated.
 
 mod app;
 mod draw;
@@ -204,5 +205,110 @@ mod tests {
         assert!(out.contains("Bitrate"), "{out}");
         assert!(out.contains("Descriptions"), "{out}");
         assert!(out.contains("Hardware"), "{out}");
+    }
+
+    #[test]
+    fn generator_modal_renders_entries_sources_blocks_and_picker() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let channel = catalog
+            .channels
+            .iter()
+            .find(|channel| {
+                channel.kind == "can"
+                    && channel
+                        .messages
+                        .iter()
+                        .any(|message| message.signals.len() >= 2)
+            })
+            .expect("sample CAN catalog with signals");
+        let message = channel
+            .messages
+            .iter()
+            .find(|message| message.signals.len() >= 2)
+            .expect("message with signals");
+        let ch = channel.index;
+        let id = message.id;
+        native.session.add_tx(ch, id);
+        native
+            .session
+            .send(crate::bus::BusCommand::SetEntryActive { ch, id, on: true });
+        let signal = &message.signals[0];
+        let src = crate::sim::ValueSrc::new(
+            &signal.name,
+            crate::sim::SrcKind::Step,
+            signal.min,
+            signal.max,
+        );
+        native
+            .session
+            .send(crate::bus::BusCommand::SetEntrySource { ch, id, src });
+        native
+            .session
+            .add_replay_block(ch, "Demo".into(), "C:\\logs\\demo.asc".into(), None, None);
+        native.open_generator_modal();
+        if let Some(super::app::Modal::Generator(state)) = native.ui.modal.as_mut() {
+            state.sources_open.insert((ch, id));
+        }
+        for (w, h) in [(112u16, 40u16), (140, 40), (112, 32)] {
+            let buffer = render(&mut native, w, h);
+            let out = text(&buffer, w, h);
+            assert!(out.contains("Interactive Generator"), "{out}");
+            assert!(out.contains("Add message"), "{out}");
+            assert!(out.contains("Replay blocks"), "{out}");
+            assert!(out.contains("Sources"), "{out}");
+            assert!(out.contains("Static values"), "{out}");
+            assert!(out.contains("Add source"), "{out}");
+            assert!(out.contains("Step"), "{out}");
+            assert!(out.contains("seq"), "{out}");
+        }
+
+        let block_id = native.session.snap.blocks[0].id;
+        let blocks_index = super::model::gen_sections(&native.session)
+            .iter()
+            .position(|section| section.kind == "blocks")
+            .expect("blocks section");
+        if let Some(super::app::Modal::Generator(state)) = native.ui.modal.as_mut() {
+            state.selected = blocks_index;
+            state.edit_block = Some(super::app::GenBlockEdit {
+                id: block_id,
+                name: "Demo".into(),
+                node: String::new(),
+                bus: ch,
+                path: "C:\\logs\\demo.asc".into(),
+                ids: "100, 3F4x".into(),
+                error: String::new(),
+            });
+        }
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Replay blocks"), "{out}");
+        assert!(out.contains("Replace log"), "{out}");
+        assert!(out.contains("IDs"), "{out}");
+        assert!(out.contains("3F4x"), "{out}");
+        assert!(out.contains("Demo"), "{out}");
+
+        if let Some(super::app::Modal::Generator(state)) = native.ui.modal.as_mut() {
+            state.edit_block = None;
+            state.picker = Some(super::app::GenPicker {
+                title: "Add message to CAN1".into(),
+                query: canvat::TextInputState::new(),
+                entries: vec![super::app::GenPickerEntry {
+                    label: "0x7A0 TestMessage  (2 signals)".into(),
+                    search: "7a0 test".into(),
+                    action: super::app::GenAction::AddEntry { ch, id: 0x7A0 },
+                }],
+                filtered: vec![0],
+                selected: 0,
+                scroll: canvat::ScrollState::new(),
+            });
+        }
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Add message to CAN1"), "{out}");
+        assert!(out.contains("0x7A0 TestMessage"), "{out}");
+        assert!(out.contains("Type to filter"), "{out}");
     }
 }

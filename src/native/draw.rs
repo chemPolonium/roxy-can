@@ -14,12 +14,14 @@ use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    BusHit, ChartArea, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
-    PanelKind, PanelRef, PickerLayout, TraceCache, Ui, compute_dock, instance_index,
-    message_display_rows, panel_queries, panel_title,
+    BusHit, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal,
+    ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout, SourceField, TraceCache,
+    Ui, compute_dock, fmt_num, instance_index, message_display_rows, ms_text, panel_queries,
+    panel_title,
 };
 use super::model::{
-    self, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard, WriteRow,
+    self, CatalogSignal, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard,
+    WriteRow,
 };
 use super::theme::{self, Palette, palette, popup_style, st, table_style};
 
@@ -36,6 +38,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     ui.overlay_hit_start = 0;
     ui.modal_list = None;
     ui.modal_detail = None;
+    ui.modal_picker = None;
     ui.picker_layout = None;
 
     if w < 40 || h < 8 {
@@ -2351,13 +2354,15 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let kind = match ui.modal.as_ref() {
         Some(Modal::Help) => 0,
         Some(Modal::Buses(_)) => 1,
-        Some(Modal::Unsaved { .. }) => 2,
+        Some(Modal::Generator(_)) => 2,
+        Some(Modal::Unsaved { .. }) => 3,
         None => return,
     };
     view.darken(view.rect(), 0.45);
     match kind {
         0 => draw_help_modal(view, ui, p),
         1 => draw_buses_modal(app, ui, view, p),
+        2 => draw_generator_modal(app, ui, view, p),
         _ => draw_unsaved_modal(app, ui, view, p),
     }
 }
@@ -2389,6 +2394,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; Window cycles 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",
+        "  Setup menu: Generator… (entries, sources, replay blocks) and Buses…",
         "",
         "Shortcuts",
         "  Ctrl+O Open project    Ctrl+S Save    Ctrl+R Open recording    Ctrl+T Theme",
@@ -3197,6 +3203,1260 @@ fn bus_kind_label(kind: &str) -> &'static str {
         "ethernet" => "Ethernet",
         _ => "bus",
     }
+}
+
+struct GenSpan {
+    text: String,
+    style: Style,
+    hit: Option<GenAction>,
+    input: Option<GenInput>,
+}
+
+impl GenSpan {
+    fn text(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            hit: None,
+            input: None,
+        }
+    }
+
+    fn button(text: impl Into<String>, style: Style, action: GenAction) -> Self {
+        Self {
+            text: format!(" {} ", text.into()),
+            style,
+            hit: Some(action),
+            input: None,
+        }
+    }
+}
+
+struct GenLine {
+    spans: Vec<GenSpan>,
+}
+
+fn gen_line(text: impl Into<String>, style: Style) -> GenLine {
+    GenLine {
+        spans: vec![GenSpan::text(text, style)],
+    }
+}
+
+fn gen_wrapped(lines: &mut Vec<GenLine>, text: &str, style: Style, width: u16) {
+    for row in wrap_text(text, width.max(8)) {
+        lines.push(gen_line(row, style));
+    }
+}
+
+fn gen_field(text: impl Into<String>, placeholder: bool, p: &Palette, key: GenInput) -> GenSpan {
+    GenSpan {
+        text: format!("[{}]", text.into()),
+        style: Style::new()
+            .fg(if placeholder { p.dim } else { p.text })
+            .bg(p.input_bg),
+        hit: Some(GenAction::StartInput(key.clone())),
+        input: Some(key),
+    }
+}
+
+fn gen_check(label: &str, checked: bool, p: &Palette, action: GenAction) -> GenSpan {
+    GenSpan {
+        text: format!("[{}] {label}", if checked { "x" } else { " " }),
+        style: if checked {
+            Style::new().fg(p.accent).bg(p.btn_bg).bold()
+        } else {
+            Style::new().fg(p.muted).bg(p.btn_bg)
+        },
+        hit: Some(action),
+        input: None,
+    }
+}
+
+fn gen_file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let width = view.width().saturating_sub(4).clamp(60, 112);
+    let height = view.height().saturating_sub(2).clamp(16, 36);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    let ticks = ui.ticks;
+    let btn = Style::new().fg(p.text).bg(p.btn_bg);
+    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
+    let bold = Style::new().fg(p.bright).bold();
+    let error_style = Style::new().fg(p.error).bold();
+
+    let title = " Interactive Generator ";
+    view.print(
+        rect.x + 1,
+        rect.y,
+        title,
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let close_label = " Close ";
+    let close_w = text_width(close_label) as u16;
+    let close_x = rect.right().saturating_sub(close_w + 2);
+    let summary = format!(
+        "{} entries · {} on",
+        app.snap.tx.len(),
+        app.snap.tx.iter().filter(|entry| entry.active).count()
+    );
+    let summary_x = rect.x + 1 + text_width(title) as u16 + 1;
+    if close_x > summary_x + 2 {
+        view.print(
+            summary_x,
+            rect.y,
+            &TableState::clip_text(&summary, close_x.saturating_sub(summary_x + 1)),
+            st(p.muted),
+        );
+        draw_button(
+            ui,
+            view,
+            Rect::new(close_x, rect.y, close_w, 1),
+            close_label.trim(),
+            btn,
+            Some(Hit::Gen(GenAction::Close)),
+        );
+    }
+
+    let sections = model::gen_sections(app);
+    let selected = if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+        state.selected = state.selected.min(sections.len().saturating_sub(1));
+        state.selected
+    } else {
+        0
+    };
+    let main_y = rect.y + 1;
+    let footer_hint_y = rect.bottom().saturating_sub(2);
+    let footer_error_y = rect.bottom().saturating_sub(1);
+    let main_h = footer_hint_y.saturating_sub(main_y);
+    let list_w = 25u16.min(rect.w / 3).max(16);
+    let list = Rect::new(rect.x + 1, main_y, list_w, main_h);
+    let divider_x = list.right() + 1;
+    let detail_x = divider_x + 2;
+    let detail = Rect::new(
+        detail_x,
+        main_y,
+        rect.right().saturating_sub(detail_x + 1),
+        main_h,
+    );
+    ui.modal_list = Some(list);
+    view.vline(divider_x, main_y, main_h, Line::thin(p.border_soft));
+    view.fill_bg(list, p.table_bg);
+
+    let (scroll_offset, visible_rows, list_can_scroll) = {
+        if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+            state.scroll.set_len(sections.len());
+            state.scroll.set_viewport(list.h);
+            state.scroll.ensure_visible(selected);
+            (
+                state.scroll.offset(),
+                state.scroll.visible_range(),
+                state.scroll.can_scroll(),
+            )
+        } else {
+            (0, 0..0, false)
+        }
+    };
+    let mut pending_hits: Vec<(Rect, Hit)> = Vec::new();
+    if sections.is_empty() {
+        view.print(list.x + 1, list.y, "No generator sections", st(p.dim));
+    } else {
+        for (index, section) in sections
+            .iter()
+            .enumerate()
+            .skip(visible_rows.start)
+            .take(visible_rows.len())
+        {
+            let y = list.y + (index - scroll_offset) as u16;
+            if y >= list.bottom() {
+                break;
+            }
+            let row_rect = Rect::new(list.x, y, list.w.saturating_sub(1), 1);
+            if index == selected {
+                view.fill_bg(row_rect, p.row_sel);
+            }
+            let count = format!("{}/{}", section.active, section.entries);
+            let count_w = text_width(&count) as u16;
+            let count_x = list.x + list.w.saturating_sub(1).saturating_sub(count_w);
+            if count_x > list.x + 1 {
+                view.print(count_x, y, &count, st(p.muted));
+            }
+            let label = if section.kind == "blocks" {
+                section.label.clone()
+            } else if section.name != section.label && !section.name.is_empty() {
+                format!("{} {}", section.label, section.name)
+            } else {
+                section.label.clone()
+            };
+            view.print(
+                list.x + 1,
+                y,
+                &TableState::clip_text(&label, count_x.saturating_sub(list.x + 2)),
+                if index == selected {
+                    Style::new().fg(p.bright).bold()
+                } else {
+                    st(p.text)
+                },
+            );
+            pending_hits.push((row_rect, Hit::Gen(GenAction::Select(index))));
+        }
+    }
+    if list_can_scroll && let Some(Modal::Generator(state)) = ui.modal.as_ref() {
+        state.scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(list.right() - 1, list.y, 1, list.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+
+    let section = sections.get(selected).cloned();
+    let (body, lines) = if let Some(section) = &section {
+        let has_toolbar = section.kind != "blocks";
+        let header_y = main_y;
+        let body_y = main_y + if has_toolbar { 2 } else { 1 };
+        let body_h = main_h.saturating_sub(if has_toolbar { 2 } else { 1 });
+        let body = Rect::new(detail.x, body_y, detail.w, body_h);
+        ui.modal_detail = Some(body);
+        let row_x = detail.x + 1;
+        let row_w = detail.w.saturating_sub(2);
+        let heading = if section.kind == "blocks" {
+            " Replay blocks".to_string()
+        } else if section.name != section.label && !section.name.is_empty() {
+            format!(" {} ({})", section.name, section.label)
+        } else {
+            format!(" {}", section.label)
+        };
+        let heading_spans = vec![
+            GenSpan::text(heading, bold),
+            GenSpan::text(
+                format!("  ·  {} entries · {} on", section.entries, section.active),
+                st(p.muted),
+            ),
+        ];
+        draw_gen_line_spans(
+            view,
+            Rect::new(row_x, header_y, row_w, 1),
+            &heading_spans,
+            None,
+            None,
+            ticks,
+            p,
+            &mut pending_hits,
+        );
+        if has_toolbar {
+            let toolbar = if section.kind == "can" {
+                vec![
+                    GenSpan::button(
+                        "All on",
+                        btn,
+                        GenAction::AllOn {
+                            ch: section.index,
+                            on: true,
+                        },
+                    ),
+                    GenSpan::text(" ", st(p.text)),
+                    GenSpan::button(
+                        "All off",
+                        btn,
+                        GenAction::AllOn {
+                            ch: section.index,
+                            on: false,
+                        },
+                    ),
+                    GenSpan::text(" ", st(p.text)),
+                    GenSpan::button(
+                        "Simulate nodes",
+                        btn,
+                        GenAction::SimulateNodes(section.index),
+                    ),
+                    GenSpan::text(" ", st(p.text)),
+                    GenSpan::button(
+                        "Add message…",
+                        accent_btn,
+                        GenAction::OpenAddMessage(section.index),
+                    ),
+                ]
+            } else {
+                vec![
+                    GenSpan::button(
+                        "All on",
+                        btn,
+                        GenAction::FrAllOn {
+                            bus: section.index,
+                            on: true,
+                        },
+                    ),
+                    GenSpan::text(" ", st(p.text)),
+                    GenSpan::button(
+                        "All off",
+                        btn,
+                        GenAction::FrAllOn {
+                            bus: section.index,
+                            on: false,
+                        },
+                    ),
+                    GenSpan::text(" ", st(p.text)),
+                    GenSpan::button(
+                        "Add slot…",
+                        accent_btn,
+                        GenAction::OpenAddFrSlot(section.index),
+                    ),
+                ]
+            };
+            draw_gen_line_spans(
+                view,
+                Rect::new(row_x, main_y + 1, row_w, 1),
+                &toolbar,
+                None,
+                None,
+                ticks,
+                p,
+                &mut pending_hits,
+            );
+        }
+        let lines = match &ui.modal {
+            Some(Modal::Generator(state)) => build_gen_lines(app, state, section, p, row_w),
+            _ => Vec::new(),
+        };
+        (body, lines)
+    } else {
+        (Rect::new(detail.x, main_y, detail.w, 0), Vec::new())
+    };
+
+    let active_key = match &ui.modal {
+        Some(Modal::Generator(state)) => state.input.as_ref().map(|(key, _)| key.clone()),
+        _ => None,
+    };
+    let (offset, visible, can_scroll) = {
+        if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+            state.detail_scroll.set_len(lines.len());
+            state.detail_scroll.set_viewport(body.h);
+            (
+                state.detail_scroll.offset(),
+                state.detail_scroll.visible_range(),
+                state.detail_scroll.can_scroll(),
+            )
+        } else {
+            (0, 0..0, false)
+        }
+    };
+    view.fill_bg(body, p.panel);
+    let row_x = body.x + 1;
+    let row_w = body.w.saturating_sub(2);
+    for (index, line) in lines
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = body.y + (index - offset) as u16;
+        if y >= body.bottom() {
+            break;
+        }
+        let state = match ui.modal.as_mut() {
+            Some(Modal::Generator(state)) => Some(state.as_mut()),
+            _ => None,
+        };
+        draw_gen_line_spans(
+            view,
+            Rect::new(row_x, y, row_w, 1),
+            &line.spans,
+            active_key.as_ref(),
+            state,
+            ticks,
+            p,
+            &mut pending_hits,
+        );
+    }
+    if can_scroll && let Some(Modal::Generator(state)) = ui.modal.as_ref() {
+        state.detail_scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(body.right().saturating_sub(1), body.y, 1, body.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+
+    let (error, picker_open) = match &ui.modal {
+        Some(Modal::Generator(state)) => (state.error.clone(), state.picker.is_some()),
+        _ => (String::new(), false),
+    };
+    let hint = match section.as_ref().map(|section| section.kind) {
+        Some("can") => {
+            "Entries transmit only when On and their DBC node is Simulated. Cycle 0 is event-triggered."
+        }
+        Some("flexray") => {
+            "FlexRay entries transmit only when On; the slot's sender is fixed by the description."
+        }
+        _ => "Replay a recorded ASC/BLF into a simulated bus; blocks start off.",
+    };
+    view.print(
+        rect.x + 1,
+        footer_hint_y,
+        &TableState::clip_text(&format!(" {hint}"), rect.w.saturating_sub(2)),
+        st(p.dim),
+    );
+    if !error.is_empty() {
+        view.print(
+            rect.x + 1,
+            footer_error_y,
+            &TableState::clip_text(&format!(" error: {error}"), rect.w.saturating_sub(2)),
+            error_style,
+        );
+    } else {
+        let hint = if picker_open {
+            "Type to filter · Up/Down select · Enter pick · Esc cancel"
+        } else if active_key.is_some() {
+            "Enter apply · Esc cancel edit"
+        } else {
+            "Up/Down section · click fields to edit · Enter commit · Esc closes"
+        };
+        view.print(
+            rect.x + 1,
+            footer_error_y,
+            &TableState::clip_text(&format!(" {hint}"), rect.w.saturating_sub(2)),
+            st(p.dim),
+        );
+    }
+
+    if let Some(Modal::Generator(state)) = ui.modal.as_mut()
+        && state.picker.is_some()
+    {
+        let popup_w = rect.w.saturating_sub(10).clamp(36, 78);
+        let popup_h = rect.h.saturating_sub(8).clamp(9, 18);
+        let popup = Rect::new(
+            rect.x + rect.w.saturating_sub(popup_w) / 2,
+            rect.y + rect.h.saturating_sub(popup_h) / 2,
+            popup_w,
+            popup_h,
+        );
+        ui.modal_picker = Some(popup);
+        view.cover(popup, Style::new().fg(p.text).bg(p.popup_bg));
+        view.outline(popup, Line::thin(p.accent));
+        if let Some(picker) = state.picker.as_mut() {
+            view.print(
+                popup.x + 1,
+                popup.y,
+                &format!(" {} ", picker.title),
+                Style::new().fg(p.bright).bg(p.popup_bg).bold(),
+            );
+            let count = format!(" {} / {} ", picker.filtered.len(), picker.entries.len());
+            let count_w = text_width(&count) as u16;
+            if popup.right() > count_w + 2 {
+                view.print(
+                    popup.right().saturating_sub(count_w + 1),
+                    popup.y,
+                    &count,
+                    st(p.muted),
+                );
+            }
+            let query_rect = Rect::new(popup.x + 2, popup.y + 1, popup.w.saturating_sub(4), 1);
+            if !query_rect.is_empty() {
+                let options = TextInputOptions::default()
+                    .styles(
+                        Style::new().fg(p.text),
+                        Style::new().fg(p.bright).bg(p.accent_bg),
+                        Style::new().fg(p.dim),
+                        Style::new().fg(p.bright).bg(p.accent),
+                    )
+                    .placeholder("Type to filter…")
+                    .background(Style::new().fg(p.text).bg(p.input_bg));
+                picker.query.render(view, query_rect, ticks, &options);
+            }
+            let list_h = popup.h.saturating_sub(4);
+            let popup_list = Rect::new(popup.x + 2, popup.y + 2, popup.w.saturating_sub(4), list_h);
+            let total = picker.filtered.len();
+            picker.scroll.set_len(total);
+            picker.scroll.set_viewport(popup_list.h);
+            let offset = picker.scroll.offset();
+            let visible = picker.scroll.visible_range();
+            let can_scroll = picker.scroll.can_scroll();
+            let row_w = popup_list.w.saturating_sub(1);
+            if total == 0 {
+                view.print(popup_list.x, popup_list.y, " No matching items", st(p.dim));
+            } else {
+                for item_index in visible {
+                    let Some(&entry_index) = picker.filtered.get(item_index) else {
+                        continue;
+                    };
+                    let Some(entry) = picker.entries.get(entry_index) else {
+                        continue;
+                    };
+                    let y = popup_list.y + (item_index - offset) as u16;
+                    if y >= popup_list.bottom() {
+                        break;
+                    }
+                    let row_rect = Rect::new(popup_list.x, y, row_w, 1);
+                    if item_index == picker.selected {
+                        view.fill_bg(row_rect, p.row_sel);
+                    }
+                    view.print(
+                        popup_list.x,
+                        y,
+                        &TableState::clip_text(&format!(" {}", entry.label), row_w),
+                        if item_index == picker.selected {
+                            Style::new().fg(p.bright).bold()
+                        } else {
+                            st(p.text)
+                        },
+                    );
+                    pending_hits.push((row_rect, Hit::Gen(GenAction::PickerPick(item_index))));
+                }
+            }
+            if can_scroll {
+                picker.scroll.draw_scrollbar_chars(
+                    view,
+                    Rect::new(
+                        popup_list.right().saturating_sub(1),
+                        popup_list.y,
+                        1,
+                        popup_list.h,
+                    ),
+                    Style::new().fg(p.border_soft),
+                    Style::new().fg(p.dim),
+                );
+            }
+            view.print(
+                popup.x + 2,
+                popup.bottom().saturating_sub(1),
+                &TableState::clip_text(
+                    " Up/Down select · Enter pick · Esc cancel",
+                    popup.w.saturating_sub(4),
+                ),
+                st(p.dim),
+            );
+        }
+    }
+
+    ui.hits.extend(pending_hits);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_gen_line_spans(
+    view: &mut View<'_>,
+    row: Rect,
+    spans: &[GenSpan],
+    active: Option<&GenInput>,
+    mut state: Option<&mut GenModal>,
+    ticks: u64,
+    p: &Palette,
+    hits: &mut Vec<(Rect, Hit)>,
+) {
+    let mut x = row.x;
+    let max_x = row.right();
+    for span in spans {
+        if x >= max_x {
+            break;
+        }
+        let avail = max_x - x;
+        if let Some(input_key) = &span.input
+            && active.is_some_and(|key| key == input_key)
+        {
+            if let Some(state_box) = state.as_mut() {
+                let state: &mut GenModal = state_box;
+                if let Some((key, input)) = state.input.as_mut()
+                    && key == input_key
+                {
+                    let input_rect = Rect::new(x, row.y, avail, 1);
+                    let options = TextInputOptions::default()
+                        .styles(
+                            Style::new().fg(p.text),
+                            Style::new().fg(p.bright).bg(p.accent_bg),
+                            Style::new().fg(p.dim),
+                            Style::new().fg(p.bright).bg(p.accent),
+                        )
+                        .background(Style::new().fg(p.text).bg(p.input_bg));
+                    input.render(view, input_rect, ticks, &options);
+                    hits.push((
+                        input_rect,
+                        Hit::Gen(GenAction::StartInput(input_key.clone())),
+                    ));
+                }
+            }
+            break;
+        }
+        let width = text_width(&span.text) as u16;
+        if width == 0 {
+            continue;
+        }
+        let clipped = width > avail;
+        let draw_w = width.min(avail);
+        let text = TableState::clip_text(&span.text, draw_w);
+        view.print(x, row.y, &text, span.style);
+        if let Some(hit) = &span.hit {
+            hits.push((Rect::new(x, row.y, draw_w, 1), Hit::Gen(hit.clone())));
+        }
+        x += width;
+        if clipped {
+            break;
+        }
+    }
+}
+
+fn build_gen_lines(
+    app: &Session,
+    state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    width: u16,
+) -> Vec<GenLine> {
+    match section.kind {
+        "can" => build_gen_can_lines(app, state, section, p, width),
+        "flexray" => build_gen_fr_lines(app, state, section, p, width),
+        _ => build_gen_block_lines(app, state, p, width),
+    }
+}
+
+fn build_gen_can_lines(
+    app: &Session,
+    state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    width: u16,
+) -> Vec<GenLine> {
+    let ch = section.index;
+    let bold = Style::new().fg(p.bright).bold();
+    let warn = Style::new().fg(p.warn).bold();
+    let btn = Style::new().fg(p.text).bg(p.btn_bg);
+    let on_btn = Style::new().fg(p.bright).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
+    let entries: Vec<_> = app
+        .snap
+        .tx
+        .iter()
+        .filter(|entry| entry.channel == ch)
+        .collect();
+    let mut lines = Vec::new();
+    if entries.is_empty() {
+        lines.push(gen_line(
+            " No generator entries on this bus. Add a DBC message above.",
+            st(p.dim),
+        ));
+        return lines;
+    }
+    let channel_catalog = state
+        .catalog
+        .channels
+        .iter()
+        .find(|channel| channel.kind == "can" && channel.index == ch);
+    for entry in entries {
+        let hex_id = format!("0x{:03X}", entry.id);
+        let name = if entry.name.is_empty() {
+            hex_id.clone()
+        } else {
+            entry.name.clone()
+        };
+        let mut spans = vec![
+            gen_check(
+                "On",
+                entry.active,
+                p,
+                GenAction::ToggleEntry {
+                    ch,
+                    id: entry.id,
+                    on: !entry.active,
+                },
+            ),
+            GenSpan::text(" ", st(p.text)),
+            GenSpan::text(name, bold),
+            GenSpan::text(format!("  {hex_id}"), st(p.muted)),
+        ];
+        if !entry.node.is_empty() {
+            spans.push(GenSpan::text(format!("  {}", entry.node), st(p.muted)));
+        }
+        if !entry.gate_open {
+            spans.push(GenSpan::text("  node not simulated", warn));
+        }
+        if entry.muted {
+            spans.push(GenSpan::text("  muted", warn));
+        }
+        spans.push(GenSpan::text("  ", st(p.text)));
+        spans.push(GenSpan::button(
+            "Remove",
+            danger,
+            GenAction::RemoveEntry { ch, id: entry.id },
+        ));
+        lines.push(GenLine { spans });
+
+        let brs_style = if !entry.fd {
+            Style::new().fg(p.dim).bg(p.btn_bg)
+        } else if entry.brs {
+            Style::new().fg(p.accent).bg(p.btn_bg).bold()
+        } else {
+            Style::new().fg(p.muted).bg(p.btn_bg)
+        };
+        let open = state.sources_open.contains(&(ch, entry.id));
+        let sources_label = if entry.srcs.is_empty() {
+            "Sources".to_string()
+        } else {
+            format!("Sources {}", entry.srcs.len())
+        };
+        lines.push(GenLine {
+            spans: vec![
+                GenSpan::text("Cycle ", st(p.muted)),
+                gen_field(
+                    ms_text(entry.cycle_us),
+                    false,
+                    p,
+                    GenInput::CanCycle { ch, id: entry.id },
+                ),
+                GenSpan::text(" ms  ", st(p.muted)),
+                gen_check(
+                    "FD",
+                    entry.fd,
+                    p,
+                    GenAction::ToggleFd {
+                        ch,
+                        id: entry.id,
+                        fd: !entry.fd,
+                    },
+                ),
+                GenSpan::text("  ", st(p.text)),
+                GenSpan {
+                    text: format!("[{}] BRS", if entry.brs { "x" } else { " " }),
+                    style: brs_style,
+                    hit: Some(GenAction::ToggleBrs {
+                        ch,
+                        id: entry.id,
+                        brs: !entry.brs,
+                    }),
+                    input: None,
+                },
+                GenSpan::text("  ", st(p.text)),
+                GenSpan::button(
+                    sources_label,
+                    if open { on_btn } else { btn },
+                    GenAction::ToggleSources { ch, id: entry.id },
+                ),
+            ],
+        });
+        lines.push(GenLine {
+            spans: vec![
+                GenSpan::text("Hex ", st(p.muted)),
+                gen_field(
+                    entry.data_text.clone(),
+                    entry.data_text.is_empty(),
+                    p,
+                    GenInput::CanHex { ch, id: entry.id },
+                ),
+            ],
+        });
+        if entry.sent_text != entry.data_text {
+            lines.push(gen_line(format!("  sent {}", entry.sent_text), st(p.muted)));
+        }
+        if open {
+            let signals = channel_catalog
+                .and_then(|channel| {
+                    channel
+                        .messages
+                        .iter()
+                        .find(|message| message.id == entry.id)
+                })
+                .map(|message| message.signals.as_slice())
+                .unwrap_or(&[]);
+            let driven: std::collections::HashSet<&str> =
+                entry.srcs.iter().map(|src| src.name.as_str()).collect();
+            for src in &entry.srcs {
+                let source_key = |field: SourceField| GenInput::Source {
+                    ch,
+                    id: entry.id,
+                    name: src.name.clone(),
+                    field,
+                };
+                lines.push(GenLine {
+                    spans: vec![
+                        GenSpan::text("  ", st(p.text)),
+                        GenSpan::text(src.name.clone(), bold),
+                        GenSpan::text("  ", st(p.text)),
+                        GenSpan::button(
+                            format!("{} ▾", src.kind.label()),
+                            btn,
+                            GenAction::CycleSourceKind {
+                                ch,
+                                id: entry.id,
+                                name: src.name.clone(),
+                            },
+                        ),
+                        GenSpan::text(" ", st(p.text)),
+                        GenSpan::button(
+                            "×",
+                            danger,
+                            GenAction::RemoveSource {
+                                ch,
+                                id: entry.id,
+                                name: src.name.clone(),
+                            },
+                        ),
+                    ],
+                });
+                lines.push(GenLine {
+                    spans: vec![
+                        GenSpan::text("   lo ", st(p.muted)),
+                        gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
+                        GenSpan::text("  hi ", st(p.muted)),
+                        gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
+                        GenSpan::text("  period ", st(p.muted)),
+                        gen_field(
+                            ms_text(src.period_us),
+                            false,
+                            p,
+                            source_key(SourceField::Period),
+                        ),
+                        GenSpan::text(" ms", st(p.muted)),
+                    ],
+                });
+                let mut phase = vec![
+                    GenSpan::text("   phase ", st(p.muted)),
+                    gen_field(
+                        ms_text(src.phase_us),
+                        false,
+                        p,
+                        source_key(SourceField::Phase),
+                    ),
+                    GenSpan::text(" ms", st(p.muted)),
+                ];
+                if src.kind == crate::sim::SrcKind::Random {
+                    phase.push(GenSpan::text("  redraw ", st(p.muted)));
+                    phase.push(gen_field(
+                        ms_text(src.redraw_us),
+                        false,
+                        p,
+                        source_key(SourceField::Redraw),
+                    ));
+                    phase.push(GenSpan::text(" ms", st(p.muted)));
+                }
+                lines.push(GenLine { spans: phase });
+                if src.kind == crate::sim::SrcKind::Step {
+                    let seq_text = if src.seq.is_empty() {
+                        "—".to_string()
+                    } else {
+                        src.seq
+                            .iter()
+                            .map(|value| fmt_num(*value))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    lines.push(GenLine {
+                        spans: vec![
+                            GenSpan::text("   seq ", st(p.muted)),
+                            gen_field(
+                                seq_text,
+                                src.seq.is_empty(),
+                                p,
+                                source_key(SourceField::Seq),
+                            ),
+                        ],
+                    });
+                }
+            }
+            if signals.is_empty() {
+                lines.push(gen_line(
+                    "  Load a DBC for this message to drive its signals.",
+                    st(p.dim),
+                ));
+            } else {
+                let available: Vec<&CatalogSignal> = signals
+                    .iter()
+                    .filter(|signal| !driven.contains(signal.name.as_str()))
+                    .collect();
+                if available.is_empty() {
+                    lines.push(gen_line("  All signals driven.", st(p.dim)));
+                } else {
+                    lines.push(gen_line("  Static values", st(p.muted)));
+                    for signal in available {
+                        let value = signal.initial.unwrap_or(signal.min);
+                        let unit = if signal.unit.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", signal.unit)
+                        };
+                        lines.push(GenLine {
+                            spans: vec![
+                                GenSpan::text(format!("   {} ", signal.name), st(p.text)),
+                                gen_field(
+                                    fmt_num(value),
+                                    false,
+                                    p,
+                                    GenInput::Pin {
+                                        ch,
+                                        id: entry.id,
+                                        name: signal.name.clone(),
+                                    },
+                                ),
+                                GenSpan::text(unit, st(p.muted)),
+                                GenSpan::text(
+                                    format!("  ({}..{})", fmt_num(signal.min), fmt_num(signal.max)),
+                                    st(p.dim),
+                                ),
+                            ],
+                        });
+                    }
+                    lines.push(GenLine {
+                        spans: vec![GenSpan::button(
+                            "+ Add source…",
+                            accent_btn,
+                            GenAction::OpenAddSource { ch, id: entry.id },
+                        )],
+                    });
+                }
+            }
+        }
+        lines.push(gen_line("", st(p.text)));
+    }
+    let _ = width;
+    lines
+}
+
+fn build_gen_fr_lines(
+    app: &Session,
+    _state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    _width: u16,
+) -> Vec<GenLine> {
+    let bus = section.index;
+    let bold = Style::new().fg(p.bright).bold();
+    let warn = Style::new().fg(p.warn).bold();
+    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let entries: Vec<_> = app
+        .snap
+        .fr_tx
+        .iter()
+        .filter(|entry| entry.bus == bus)
+        .collect();
+    let mut lines = Vec::new();
+    if entries.is_empty() {
+        lines.push(gen_line(
+            " No FlexRay entries on this bus. Add a slot the description schedules above.",
+            st(p.dim),
+        ));
+        return lines;
+    }
+    let bus_cycle = app
+        .fr_db(bus)
+        .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
+        .unwrap_or(0);
+    for entry in entries {
+        let name = if entry.name.is_empty() {
+            format!("slot {}", entry.slot)
+        } else {
+            entry.name.clone()
+        };
+        let mut spans = vec![
+            gen_check(
+                "On",
+                entry.active,
+                p,
+                GenAction::FrToggle {
+                    bus,
+                    slot: entry.slot,
+                    on: !entry.active,
+                },
+            ),
+            GenSpan::text(" ", st(p.text)),
+            GenSpan::text(name, bold),
+            GenSpan::text(format!("  slot {}", entry.slot), st(p.muted)),
+        ];
+        if !entry.node.is_empty() {
+            spans.push(GenSpan::text(format!("  {}", entry.node), st(p.muted)));
+        }
+        if entry.muted {
+            spans.push(GenSpan::text("  muted", warn));
+        }
+        if entry.undescribed {
+            spans.push(GenSpan::text("  undescribed", warn));
+        }
+        spans.push(GenSpan::text("  ", st(p.text)));
+        spans.push(GenSpan::button(
+            "Remove",
+            danger,
+            GenAction::FrRemove {
+                bus,
+                slot: entry.slot,
+            },
+        ));
+        lines.push(GenLine { spans });
+        let cycle_spans = if bus_cycle > 0 {
+            let count = (entry.cycle_us as f64 / bus_cycle as f64).round().max(1.0) as u64;
+            vec![
+                GenSpan::text("Every ", st(p.muted)),
+                gen_field(
+                    count.to_string(),
+                    false,
+                    p,
+                    GenInput::FrCycle {
+                        bus,
+                        slot: entry.slot,
+                    },
+                ),
+                GenSpan::text(
+                    format!(" cycles ({:.3} ms each)", bus_cycle as f64 / 1000.0),
+                    st(p.muted),
+                ),
+            ]
+        } else {
+            vec![
+                GenSpan::text("Cycle ", st(p.muted)),
+                gen_field(
+                    ms_text(entry.cycle_us),
+                    false,
+                    p,
+                    GenInput::FrCycle {
+                        bus,
+                        slot: entry.slot,
+                    },
+                ),
+                GenSpan::text(" ms", st(p.muted)),
+            ]
+        };
+        lines.push(GenLine { spans: cycle_spans });
+        lines.push(GenLine {
+            spans: vec![
+                GenSpan::text("Hex ", st(p.muted)),
+                gen_field(
+                    entry.data_text.clone(),
+                    entry.data_text.is_empty(),
+                    p,
+                    GenInput::FrHex {
+                        bus,
+                        slot: entry.slot,
+                    },
+                ),
+            ],
+        });
+        if entry.sent_text != entry.data_text {
+            lines.push(gen_line(format!("  sent {}", entry.sent_text), st(p.muted)));
+        }
+        lines.push(gen_line("", st(p.text)));
+    }
+    lines
+}
+
+fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u16) -> Vec<GenLine> {
+    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.btn_bg);
+    let on_btn = Style::new().fg(p.bright).bg(p.accent).bold();
+    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
+    let accent = Style::new().fg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let error_style = Style::new().fg(p.error).bold();
+    let buses = model::can_bus_choices(app);
+    let bus_label = |channel: u8| {
+        buses
+            .iter()
+            .find(|(index, _)| *index == channel)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| format!("CAN{}", channel + 1))
+    };
+    let mut lines = Vec::new();
+    if app.snap.blocks.is_empty() {
+        gen_wrapped(
+            &mut lines,
+            " Replay a recorded ASC/BLF into a simulated bus, optionally filtering to the frames one DBC node sends.",
+            st(p.dim),
+            width,
+        );
+    }
+    for block in &app.snap.blocks {
+        let editing = state
+            .edit_block
+            .as_ref()
+            .is_some_and(|edit| edit.id == block.id);
+        lines.push(GenLine {
+            spans: vec![
+                gen_check(
+                    "On",
+                    block.enabled,
+                    p,
+                    GenAction::BlockToggle {
+                        id: block.id,
+                        on: !block.enabled,
+                    },
+                ),
+                GenSpan::text(" ", st(p.text)),
+                GenSpan::text(block.name.clone(), bold),
+                GenSpan::text("  ", st(p.text)),
+                GenSpan::button("Copy", btn, GenAction::BlockDuplicate(block.id)),
+                GenSpan::text(" ", st(p.text)),
+                GenSpan::button(
+                    if editing { "Close" } else { "Edit" },
+                    if editing { on_btn } else { btn },
+                    if editing {
+                        GenAction::BlockEditClose
+                    } else {
+                        GenAction::BlockEdit(block.id)
+                    },
+                ),
+                GenSpan::text(" ", st(p.text)),
+                GenSpan::button("Remove", danger, GenAction::BlockRemove(block.id)),
+            ],
+        });
+        let ids = if block.ids.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " · {} id{}",
+                block.ids.len(),
+                if block.ids.len() == 1 { "" } else { "s" }
+            )
+        };
+        let status = if block.enabled {
+            format!("{} frames", block.frames)
+        } else {
+            "off".to_string()
+        };
+        let info = format!(
+            "  {} · {}{} · {} · {}",
+            bus_label(block.channel),
+            block.node_filter.as_deref().unwrap_or("all nodes"),
+            ids,
+            status,
+            gen_file_name(&block.path)
+        );
+        lines.push(gen_line(info, st(p.muted)));
+        if let Some(error) = &block.last_error {
+            gen_wrapped(
+                &mut lines,
+                &format!("  load failed: {error}"),
+                error_style,
+                width,
+            );
+        }
+        if editing && let Some(edit) = state.edit_block.as_ref() {
+            lines.push(GenLine {
+                spans: vec![
+                    GenSpan::text("  Name ", st(p.muted)),
+                    gen_field(
+                        if edit.name.is_empty() {
+                            "block name"
+                        } else {
+                            &edit.name
+                        },
+                        edit.name.is_empty(),
+                        p,
+                        GenInput::EditBlockName(edit.id),
+                    ),
+                    GenSpan::text("  Bus ", st(p.muted)),
+                    GenSpan::button(
+                        bus_label(edit.bus),
+                        btn,
+                        GenAction::BlockEditCycleBus(edit.id),
+                    ),
+                ],
+            });
+            lines.push(GenLine {
+                spans: vec![
+                    GenSpan::text("  Node ", st(p.muted)),
+                    gen_field(
+                        if edit.node.is_empty() {
+                            "optional"
+                        } else {
+                            &edit.node
+                        },
+                        edit.node.is_empty(),
+                        p,
+                        GenInput::EditBlockNode(edit.id),
+                    ),
+                ],
+            });
+            lines.push(GenLine {
+                spans: vec![
+                    GenSpan::text("  IDs  ", st(p.muted)),
+                    gen_field(
+                        if edit.ids.is_empty() {
+                            "100, 3F4x; empty = all"
+                        } else {
+                            &edit.ids
+                        },
+                        edit.ids.is_empty(),
+                        p,
+                        GenInput::EditBlockIds(edit.id),
+                    ),
+                ],
+            });
+            let log_name = if edit.path.is_empty() {
+                "(no log chosen)".to_string()
+            } else {
+                gen_file_name(&edit.path)
+            };
+            lines.push(GenLine {
+                spans: vec![
+                    GenSpan::text("  Log  ", st(p.muted)),
+                    GenSpan::text(log_name, st(p.text)),
+                    GenSpan::text("  ", st(p.text)),
+                    GenSpan::button(
+                        "Replace log…",
+                        accent_btn,
+                        GenAction::BlockEditPickLog(edit.id),
+                    ),
+                ],
+            });
+            let mut spans = vec![
+                GenSpan::text("  ", st(p.text)),
+                GenSpan::button("Cancel", btn, GenAction::BlockEditClose),
+                GenSpan::text(" ", st(p.text)),
+                GenSpan::button("Save", on_btn, GenAction::BlockEditSave(edit.id)),
+            ];
+            if !edit.error.is_empty() {
+                spans.push(GenSpan::text(format!("  {}", edit.error), error_style));
+            }
+            lines.push(GenLine { spans });
+        }
+    }
+    lines.push(gen_line("", st(p.text)));
+    lines.push(gen_line(" Add replay block", accent));
+    lines.push(GenLine {
+        spans: vec![
+            GenSpan::text("  Name ", st(p.muted)),
+            gen_field(
+                if state.block_name.is_empty() {
+                    "block name"
+                } else {
+                    &state.block_name
+                },
+                state.block_name.is_empty(),
+                p,
+                GenInput::NewBlockName,
+            ),
+            GenSpan::text("  Bus ", st(p.muted)),
+            GenSpan::button(
+                bus_label(state.block_bus),
+                btn,
+                GenAction::BlockDraftCycleBus,
+            ),
+        ],
+    });
+    lines.push(GenLine {
+        spans: vec![
+            GenSpan::text("  Node ", st(p.muted)),
+            gen_field(
+                if state.block_node.is_empty() {
+                    "optional"
+                } else {
+                    &state.block_node
+                },
+                state.block_node.is_empty(),
+                p,
+                GenInput::NewBlockNode,
+            ),
+            GenSpan::text("  ", st(p.text)),
+            GenSpan::button("Add from log…", accent_btn, GenAction::BlockDraftPickLog),
+        ],
+    });
+    lines
 }
 
 fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
