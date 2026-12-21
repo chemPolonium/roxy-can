@@ -94,8 +94,6 @@ pub fn usage() -> &'static str {
   roxy-can                       open the native canvat Standard workspace (default)
   roxy-can --native [--project <p>] [--replay <log>] [--profile <name>]
                                  native window loading a project or recording
-  roxy-can --web [--port <n>] [--project <p>] [--replay <log>]
-                                 legacy web UI on 127.0.0.1:2010
   roxy-can --replay <log> ...    replay a CAN log without any window
   roxy-can --project <p> ...     simulate a saved project without any window
   roxy-can --check-script <f>    compile node scripts, no window needed

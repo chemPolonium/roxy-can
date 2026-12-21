@@ -13,26 +13,26 @@ roxy-can 的结构、关键决策与不变式。用法见 `docs/usage.md`，脚�
 ## 总体分层：核心 + 命令/快照边界
 
 ```
-前端（UI 线程，60 fps 渲染）
-   │  写：BusCommand → mpsc 收件箱（单入口）
+原生 canvat UI（主线程，50 ms tick 驱动，立即模式绘制）
+   │  写：BusCommand → 命令入口（单入口）
    │  读：Snapshot ← Arc 信箱（try_lock，拿不到沿用上一帧，永不阻塞）
    ▼
-BusCore（Web 宿主线程内手摇；也可由 bus-core 线程驱动）
+BusCore（原生宿主线程内手摇；也可由 bus-core 线程驱动）
    信道/DBC · 仿真时钟 · 发生器 · 帧源 · trace 环 · 聚合
    订阅与采样缓存 · 规格/触发器 · 录制器 · 回放 · 硬件端口
 ```
 
-- **归属划分**：核心拥有全部总线状态与执行；Web 前端拥有面板布局、弹窗与草稿态（数字/源码/路径的未提交草稿）、文字节流、状态行文案。边界记录在 `BusCommand`（事件）与一组原子旋钮（步长/容差/宽限等连续量，前端每帧写、核心每轮读）。
-- **双驱动**：Web 宿主、原生 canvat 宿主和 CLI 当前都用 `App::blank`/`App::headless` 手摇驱动（命令同步执行、时钟手动推进；原生宿主在 50 ms tick 上调 `App::update()` 推进一步并读取快照）。`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对前端的隐式直读在线程驱动下当场 panic——前端对总线的每一条读写都必须"读经快照、写经命令"。
+- **归属划分**：核心拥有全部总线状态与执行；原生 UI 拥有面板布局、弹窗与草稿态（数字/源码/路径的未提交草稿）、文字节流、状态行文案。边界记录在 `BusCommand`（事件）与一组原子旋钮（步长/容差/宽限等连续量，UI 每帧写、核心每轮读）。
+- **双驱动**：原生 canvat 宿主和 CLI 当前都用 `App::blank`/`App::headless` 手摇驱动（命令同步执行、时钟手动推进；原生宿主在 50 ms tick 上调 `App::update()` 推进一步并读取快照）。`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对界面的隐式直读在线程驱动下当场 panic——界面层对总线的每一条读写都必须"读经快照、写经命令"。
 - **纪律**：每步结束代码可编译、测试全部通过、程序可用、可发版；重构期间冻结新功能。
-- **代码分工**：`src/bus.rs` 只放共享类型、常量与 `BusCore` 字段；`src/bus/kernel.rs` 放内核时间轴（`Pacemaker`、协议无关的 `BusFrame` / `FrameQueue`、统一下一次截止时间与事件投递）；`src/bus/core_command.rs` / `core_publish.rs` / `core_eth.rs` / `core_view.rs` / `core_channels.rs` / `core_models.rs` / `core_replay.rs` / `core_send.rs` / `core_run.rs` / `core_triggers.rs` / `core_someip.rs` 各放一组 `impl BusCore`，跨文件方法用 `pub(super)`，测试在 `src/bus/tests.rs`。`src/node.rs` 只留 `ScriptNode` 类型与静态检查，方法按生命周期/信号刷新/分发/出站分到 `src/node/core_*.rs`，测试在 `src/node/tests.rs`。Web 侧 `app/support.ts` 放保存视图的解析与小工具，`app/StatsBar.tsx` 放统计条与回放条，`app/panels.tsx` 放面板页眉、固定外壳与 Panel 页动作（上下文由 App 组装成 `PanelRenderContext` 传入）。
+- **代码分工**：`src/bus.rs` 只放共享类型、常量与 `BusCore` 字段；`src/bus/kernel.rs` 放内核时间轴（`Pacemaker`、协议无关的 `BusFrame` / `FrameQueue`、统一下一次截止时间与事件投递）；`src/bus/core_command.rs` / `core_publish.rs` / `core_eth.rs` / `core_view.rs` / `core_channels.rs` / `core_models.rs` / `core_replay.rs` / `core_send.rs` / `core_run.rs` / `core_triggers.rs` / `core_someip.rs` 各放一组 `impl BusCore`，跨文件方法用 `pub(super)`，测试在 `src/bus/tests.rs`。`src/node.rs` 只留 `ScriptNode` 类型与静态检查，方法按生命周期/信号刷新/分发/出站分到 `src/node/core_*.rs`，测试在 `src/node/tests.rs`。UI 全部在 `src/native/`（见下文），`src/sample_project.rs` 生成内置样例工程。
 
 ## 核心时钟模型：一条时间轴、一个节拍器、一个事件队列
 
 信号值全是时间的解析纯函数（任意时刻直接求值，无需积分），固定网格只有代价没有收益。内核用同一套模型覆盖仿真与回放：`Pacemaker` 负责墙钟与总线时钟的映射和暂停冻结（仿真按未暂停墙钟 1:1 推进；回放由日志时间轴和阀门决定 permission）；所有帧事件（CAN / FlexRay / 以太网，来源包括日志、硬件、发生器、回放块、Panel / 触发器 / 脚本发送及其反应）统一进入按 `(t_us, 入队顺序)` 排序的 `FrameQueue`，步内按时间戳顺序走同一条接收路径；脚本节点发送共用每步一个的反应预算（跨三种协议）。脚本定时器、超时触发器、规格 Missing 看门狗和 SOME/IP 请求超时都按总线时间排进同一套下一次截止时间，回放被挡住或静默时不会自行前进。
 
 - **统一唤醒**：`BusCore::next_deadline` 汇总所有生产者（日志下一事件、CAN/FlexRay 发生器、回放块、脚本定时器、静默看门狗、待处理队列、回放停止目标）；空闲、停止或暂停时返回 `None`，宿主直接阻塞在命令队列上，不做固定 5 ms 轮询。真实硬件适配器仍按 1 ms 轮询接收队列（避免高速 FD 填满驱动队列）。
-- **宿主**：Web 宿主的命令与 Range 查询合并进一个请求队列；测量中按 `next_deadline` 或约 10 Hz 快照节拍唤醒，暂停/停止后只在请求或后台 Analyze 扫描时醒；Fast 回放每批读满即让出并立即读下一批，Trace 的 Web DTO 在 Fast 期间降到 4 Hz、停止后立即补齐。线程驱动的 `App::new` 同样睡到 `next_deadline`，没有截止时间时阻塞等命令（仅保留 2 s DBC 自动重载检查与 Analyze 扫描轮询）。CLI 也睡到下一事件、停止目标或 `--duration` 截止时间。
+- **宿主**：原生宿主在 50 ms tick 中推进 `App::update()`（每步按 `next_deadline` 处理事件）并渲染快照；暂停/停止时仍可响应键鼠命令；Fast 回放按批推进。线程驱动的 `App::new` 睡到 `next_deadline`，没有截止时间时阻塞等命令（仅保留 2 s DBC 自动重载检查与 Analyze 扫描轮询）。CLI 也睡到下一事件、停止目标或 `--duration` 截止时间。
 - **时间戳永不量化**：槽位保留精确微秒，值在槽位时刻求值。核心超跑（醒来晚了）按原始时间戳顺序补发——正确的数据晚到，好过准时的失真数据。
 - **暂停不停车**：`Pacemaker` 记下暂停起点墙钟；恢复时跳过整段暂停，仿真总线时钟冻结，回放源用 `shift_time` 平移锚点；暂停/停止时没有截止时间。
 - **硬件接收**：真实适配器时接收队列按 1 ms 轮询；帧时间用适配器时间戳（Vector `timeStampSync`、Kvaser `canRead`）保留同一批内的真实间隔，只有没有驱动时间戳时才回退到轮询时刻。以太网发送在步内并入同一事件队列，在步外（空闲命令）同步落到会话。
@@ -41,9 +41,9 @@ BusCore（Web 宿主线程内手摇；也可由 bus-core 线程驱动）
 
 ## 数据共享：共享分块 + 写时复制
 
-快照有节流（Web 宿主约 10 Hz；线程路径在事件步发布，Fast RX 时按 10 ms 限流），历史数据的发布代价曾是瓶颈，所以订阅采样缓存与 trace 环都是"封存分块（只读共享，引用计数）+ 活跃尾部"的结构：克隆只是块引用计数加一条尾部拷贝，写侧改动走写时复制，不会影响 UI 持有的块。直播采样走增量追加，回填才走全量展平。
+快照在事件步发布（线程路径 Fast RX 时按 10 ms 限流；原生 UI 在 50 ms tick 读取），历史数据的发布代价曾是瓶颈，所以订阅采样缓存与 trace 环都是"封存分块（只读共享，引用计数）+ 活跃尾部"的结构：克隆只是块引用计数加一条尾部拷贝，写侧改动走写时复制，不会影响 UI 持有的块。直播采样走增量追加，回填才走全量展平。
 
-大日志 Fast 回放的批量纪律：trace 环满后按小批量（≤64 帧）回收，回收的帧留在内存归档（上限 100 万帧），不写临时文件；Fast 回放期间 Web Trace 每 250 ms 每个 ring 只折叠最近 2k 行（仅 Trace 面板挂载时），停止后重新 seed 完整 ring；信号历史按整个测量保留，受共享内存预算控制（默认约 1 GB，Setup → History memory 可在 64 MB–64 GB 间调整），核心按 100 Hz（10 ms）采样，连续变化仍按 stride 抽稀；显示端所有曲线共享约 100 万点预算、单信号最多约 72k 点，超过约 200 万点的首屏 seed 在工作线程抽稀，放大/平移时另发可见范围查询回读核心的 min/max 点；DBC 只解码实际订阅的信号，订阅按消息建索引、每步只重建一次；脚本节点的 host input 跨步复用，每步只重新解码计数变化的聚合，帧到达时只并入本帧的信号。少了任何一条，200 MB 级回放都会退化到每帧一次重排、O(n) 历史或全量订阅扫描。
+大日志 Fast 回放的批量纪律：trace 环满后按小批量（≤64 帧）回收，回收的帧留在内存归档（上限 100 万帧），不写临时文件；信号历史按整个测量保留，受共享内存预算控制（默认约 1 GB），核心按 100 Hz（10 ms）采样，连续变化仍按 stride 抽稀；显示端所有曲线共享约 100 万点预算、单信号最多约 72k 点；DBC 只解码实际订阅的信号，订阅按消息建索引、每步只重建一次；脚本节点的 host input 跨步复用，每步只重新解码计数变化的聚合，帧到达时只并入本帧的信号。少了任何一条，200 MB 级回放都会退化到每帧一次重排、O(n) 历史或全量订阅扫描。
 
 trace 超过容量时旧帧进入**内存归档**（最多 100 万帧），导出先回放归档再写热环；内存归档满后只丢弃最旧的归档帧，热环不受影响。全程不写磁盘临时文件；归档长度与热环分开计数。
 
@@ -86,7 +86,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 ## 实体表与三类驱动
 
-- **节点的表示**：Web 没有独立的 Network 页。Buses 的 Nodes chip 是角色开关（模拟/离线），Setup → Generator 按节点分组列出条目与回放块，Setup → Scripts 里绑定节点；三处都读同一份核心节点/角色模型，没有第二份拓扑。
+- **节点的表示**：应用没有独立的 Network 页。Buses 的节点开关是角色开关（模拟/离线），Setup → Generator 按节点分组列出条目与回放块，Setup → Scripts 里绑定节点；三处都读同一份核心节点/角色模型，没有第二份拓扑。
 - **回放块**：一份录制日志 + 过滤器（按发送节点或 id 列表；节点发送表取自模型的 FRAME-PORT 关系，模型是唯一来源），测量启动时装载队列、把时间归一化到首帧记 0，随后与发生器共用仿真时钟按录制间距发送（这是仿真注入；日志回放本身按容器原样，不归一化）；文件通道到工程的映射按 cluster id 记录，播放时才解析成当前路号。**仅仿真模式生效**——回放模式下日志本身就是信号源，块保持静默。块流量照常进入聚合、负载、规格与触发：它们就是总线流量。装载失败停用块并在状态行报错；新块默认停用。
 - **派生信号**：脚本一行发布"名字 + 本节点算出的值"，脚本语言就是求值器，不另造第二套表达式引擎。发布为合成订阅流，键空间前缀高于真实 id，不会与帧信号的键重复；会话上限约束不同名数量（防脚本循环造名）。
 - **计算通道**：工程级 `DerivedDef` 表达式同样由 core 按步采样，键为 `derived:<id>`；Variables → Computed channels 页只负责编辑，曲线/Values/State/触发器和脚本共用这条订阅流。编辑器把 `[reference]` 的解析结果存成 `sources`，core 优先使用 pinned key，缺失时才按当前订阅和总线名回退。
@@ -104,38 +104,31 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 - **恢复不发送**：生成器条目与仿真节点恢复后静默，回放块默认停用，由用户显式开启（CLI 无头仿真是唯一例外，按文件里的 active 位武装）。
 - **会话状态与工程状态**：CAN 硬件挂载（驱动 + 通道）随工程保存，打开工程时重连；Trace 行选中、Trace 光标位置等属于这一轮会话，不写入工程。
 
-## 原生 canvat 宿主（Standard 主面板）
+## 原生 canvat 宿主（唯一 UI）
 
-- **范围**：默认启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.7.0`，仅启用 `window` 特性；Direct2D/DirectWrite 原生窗口）。当前迁移了 Standard 工作台主面板：Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、四种固定布局、槽位页眉选择/交换、信号选择器、右键行/图例/曲线菜单、完整 Buses 窗口（总线增删/改名/费率、描述绑定与移除、ARXML cluster 选择、节点角色、CAN/FR/ETH 硬件 Attach/Detach、Bus mode、硬件探测）、完整 Generator 窗口（总线/回放块分组、条目开关/周期/Hex/FD/BRS、激励源与静态物理值、可搜索的添加条目/信号列表、DBC 报文与 FR 发送槽条目、回放块新增/复制/编辑/启停/移除）、工程/样例/录制打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认。Panel 操作页与 Triggers/Variables/Scripts 弹窗仍在 Web（`--web`）；迁移顺序见 `TODO.md`。
-- **模块**：`src/native/mod.rs` 创建 `WindowConfig`（图标、`state_path`、50 ms tick）并测试绘制；`app.rs` 持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器与 Buses/Generator/Help/Unsaved 模态；`draw.rs` 是立即模式渲染，同时把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；`model.rs` 把核心快照/窗口配置投影成面板行模型、Buses/Generator 视图、replay id 过滤解析与硬件探测结果（不复制业务逻辑）；`theme.rs` 提供深/浅调色板。
-- **表格与曲线**：表格用 canvat `TableState`（列宽拖拽、三态排序、虚拟滚动、内置矢量滚动条）；Trace 行按快照指纹缓存并在排序变化时原地重排，Values / State / Bus load / Write 用 `ScrollState` 手写列表，Graphic / Rate / State strip 用 `View::vector` 绘制，Values 数值用 `View::big_text`（终端/`--dump` 回退普通字符）。信号选择器与 Buses/Generator 列表可搜索/滚动，模态通过 `View::darken` + `View::cover` 遮住底层内容；Generator 的单个编辑字段和弹层列表通过 `TextInputState` + 块内命中区域完成，提交前校验版本化命令的输入并由核心保持最终合法性。
-- **临时依赖**：样例工程生成仍调用 `web::write_sample_project`，移除 Web 前应提取为独立模块；原生测试覆盖 140×40 与 112×32 下全部面板绘制、Picker/Help/Buses/Generator、样例工程实时数据与 BigText 图层。
-- **canvat 依赖与需求**：canvat v0.7.0 已包含 BigText 布局缓存有界 LRU（512 项）与通用代码编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage`）；roxy-can 侧 Scripts 接入和 `.rxcan` 适配器待迁。框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见 `docs/canvat_code_editor_proposal.md`。
+- **范围**：启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.7.0`，仅启用 `window` 特性；Direct2D/DirectWrite 原生窗口），Web 宿主与 Preact 前端已移除。原生界面覆盖 Standard 工作台全部主面板（Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write）、四种固定布局、槽位页眉选择/新建/交换、信号选择器、行/图例/曲线右键菜单、Buses、Generator、Measurement Setup（Recorders / Replay / Pages & filters）、Variables、Triggers、Scripts（canvat 代码编辑器 + `.rxcan` 适配器 + 调试/测试/检查）、Panel 操作页，以及工程/样例/录制打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认。
+- **模块**：
+  - `mod.rs`：`WindowConfig`（图标、`state_path`、50 ms tick）与跨模块绘制测试；
+  - `app.rs`：持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器、模态分发与绝大多数跨面板命令；`Scripts` / `Variables` / `Triggers` / `Measurement` / `Panel` 各自在自己的模块里保存弹窗状态与事件处理；
+  - `draw.rs`：Standard 工作区的立即模式绘制，把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；
+  - `model.rs`：把核心快照/窗口配置投影成面板行模型、Buses/Generator 视图、replay id 过滤与 Panel 之外的纯选择器（不复制业务逻辑）；
+  - `theme.rs`：深/浅调色板；`measurement.rs`：Measurement Setup 窗口、命名 Filter 解析/匹配与持久化；`panel.rs`：Panel book、画布、控件检查/编辑/运行与 `.rxpanel` 严格导入导出；`scripts.rs` / `scripts_language.rs`：Scripts 窗口与 `CodeLanguage` 适配器；`variables.rs`：系统变量 / BandSet / 派生通道；`triggers.rs`：规则编辑器与 `.rxtriggers` 文件。
+- **表格与曲线**：表格用 canvat `TableState`（列宽拖拽、三态排序、虚拟滚动、内置矢量滚动条）；Trace 行按快照指纹（含 Input filter）缓存并在排序变化时原地重排，Values / State / Bus load / Write 用 `ScrollState` 手写列表，Graphic / Rate / State strip 用 `View::vector` 绘制，Values 数值用 `View::big_text`。信号选择器与模态列表可搜索/滚动；模态通过 `View::darken` + `View::cover` 遮住底层内容；编辑字段由 `TextInputState` + 命中区域完成，提交前在宿主校验并由核心保持最终合法性。
+- **状态与命令**：快照只读，用户动作统一转成 `BusCommand`；弹窗草稿、选区、搜索框放组件/模块本地状态；跨会话工程状态由 `App` 保存。新增命令必须同时在 `BusCommand`、宿主调用点落地并补真实 core 的无头测试。Measurement 的 Filter/Disconnect 存在工程 workspace 的 `nativeMeasurement` 段，Panel 页面存在工程 `panelPages`。
+- **样例与持久化**：`src/sample_project.rs` 生成内置样例工程（DBC、脚本、BandSet、Panel 页、模拟发生器条目），原生 UI 与测试共用；`build.rs` 只嵌入 exe 图标。
+- **canvat 依赖与需求**：canvat v0.7.0 已包含 BigText 布局缓存有界 LRU（512 项）与通用代码编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage`），roxy-can 的 Scripts 窗口已通过 `scripts_language.rs` 接入；框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，设计背景见 `docs/canvat_code_editor_proposal.md`。
 
-## Web 宿主与前端（`--web` 保留）
+## Panel 操作页（原生实现）
 
-- **单进程本地服务**：axum 只监听本机（默认 `127.0.0.1:2010`）。`GET /api/state` 返回 DTO 快照；`POST /api/command` 把 `WebCommand` 翻成 `BusCommand`——默认值、合法性、总线写入都留在 core。catalog / scripts / nodes / debug / recording 等按需端点只是同一份状态的投影。
-- **快照只读、写入集中**：前端轮询状态（10 Hz；Fast 回放降到 4 Hz，页面隐藏时暂停），从不改写后端数据；用户动作都通过 `Command`，由 `app.tsx` 的 `run()` 发出。新增命令要同时落到 `WebCommand`、TypeScript `Command` 与调用点，并补一条无头测试。
-- **增量状态与条件轮询**：`/api/state` 按 `state_rev` / `config_rev` / `workspace_rev` / `reference_rev` 判断要返回哪些片段；`buses` / `channels` / someip 静态信息、workspace/panelPages、reference 各自缓存为 JSON 片段（DTO 也复用），动态快照只在首次请求时序列化并缓存。表格/曲线继续走 `epoch/seq` 与 `signals_epoch/signals_since` 增量；上一轮已同步且无变化时返回 304。前端每轮带 `client` 与当前挂载的 `panels`，后端按存活标签页的并集懒计算 `messages` / `values` / `states` / `stats` / `busStats` / `specRows` / `someip` / `write` 等面板专属动态段，隐藏面板沿用客户端上一份状态。Trace 帧环只在某个标签页挂载 Trace 时同步和发送（不挂载的标签页拿到 `traceEpoch = 0`，不会收到 Fast 的增量帧和结束时的 50k 帧 seed）；卡片表格按固定行高虚拟化；SignalChart 的 Min/Max 桶缓存按时间二分一次 splice 掉过期前缀，避免长回放结束时的二次方抖动。前端筛选条件编译成谓词后按行复用，空筛选走原数组快路径。
-- **前端状态分层**：跨会话的布局（四种 preset、每个槽位的页面与分隔比例）、各 Graphic 实例的 A/B 游标与列宽存 localStorage 与工程 `web` 段；**Panel book 属于工程文件**，打开/新建工程时整体替换，不从 localStorage 继承；组件本地只放草稿、弹窗与选中态。布局模型在 `web/src/dockLayout.ts`，只做纯数据操作并单测；`app.tsx` 只负责把面板渲染到槽位。Trace 与 Messages 用手写虚拟化（Messages 的消息块按展开/折叠高度累加），曲线用 canvas 抽稀，没有表格/图表组件库。
-- **文件交换**：浏览器上传经 `/api/upload` 分块写入 per-user 数据目录的 `.part` 文件，完成后改名，超过 256 MB 或中途失败会删除临时文件，不把整个文件读进内存；导出经 `/api/download` 流式取回；不提供任意主机路径读取。`.rxpanel` 与脚本文本在前端序列化，不经过后端。
-
-## Panel 操作页
-
-- **模型**：`panelPage.ts` 的控件注册表声明每类控件的创建、字段、最小/默认尺寸与补丁（Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint）；页面是固定 8px 网格画布，坐标按格保存，多页面 book 随工程保存。Setpoint 用 `target` 区分 SysVar 与信号；持久格式只有 `setpoint` 一种可编辑控件，不再读取旧的 Numeric/Setpoint 页面。
-- **绑定与能力**：`panelBinding.ts` 是纯选择器层——解析 source、SysVar、Bands、量程比例、弧线路径、运行中的动作集合与禁用原因；PagePanel 只负责渲染与编辑命令。`bands.ts` / `BandEditor.tsx` 与 `src/band.rs` 是 Values、State、派生通道、Panel 共用的 `<` / `≤` 上限区段模型；BandSet 由工程库持有，目标只存 `bandSetId`；DBC `VAL_` 只作为文字 fallback，不导入成区段；旧 Values/Monitor 的 cut/color 会转成区段，`legacy:*` BandSet 引用清空，系统变量的旧内联 labels/bands 不迁移。
-- **SOME/IP 字段**：`WebSomeIpMember.fieldDefs` 把 ARXML 的 record/array/enum/string 展开成名称、kind、单位和枚举标签；PagePanel 按 service/method 渲染字段输入，无描述时退回 `name=value`。页面文件导入错误固定在页签下方，控件动作错误显示在页面提示条里，字段错误留在字段旁。
-- **右键**：Edit 下控件、空白画布与页签各有一套上下文菜单（复制/删除；粘贴/添加/撤销；页面重命名/复制/导出/删除），统一 `role="menu"` 与 ↑/↓/Home/End/Esc，Esc 只关菜单；右键按下不触发拖动。Standard 的槽位空白区打开该槽位的面板选择/移动菜单，顶栏、状态栏等其余空白区打开全局 Start / Stop 菜单；输入框、下拉与脚本编辑器保留系统右键菜单。
-- **执行链**：按钮的 **On click** 二选一、互斥——**Send message** 走 `panel_send_frame` / `panel_send_fr_frame` / `panel_send_eth_frame` / `panel_send_someip`，校验总线/地址/长度后发一条报文：CAN 帧排进本步的接收队列，像生成器帧一样计数、解码、录制并进入已连接硬件；FlexRay 帧按槽声明长度补齐后先尝试 `xlFrTransmit` 写可写端口，再注入本会话；Ethernet 按矩阵 VLAN/EtherType 与固定 MAC 从实时口发出，没有口时注入本会话 flow，长度必须与帧声明一致；SOME/IP 按 service/method/client/session/type/payload 构造 UDP 帧，有实时口时从端口发出，否则注入本会话。CAN 已知报文带 `physical` 时改由 `signals` 编码：按目录信号夹取写入、未写信号取声明初始值，载荷宽度用报文 DLC；FR/ETH 的 physical 走同一组 `signals`，宽度用槽/矩阵的声明长度；**Script action** 走 `run_panel_action` → `on panel_action`（可带数值参数）。启动/停止/暂停等仿真控制只保留在顶部工具栏，不再由面板按钮发送 `PanelAction`；组合逻辑由脚本实现；Setpoint 的 SysVar target 写 `set_sys_var`，信号 target 统一走键寻址的 `panel_write_signal`（`SigKey` 的 Can/Fr/Eth/Derived）：CAN 按统一模型夹取、用 `encode_payload` 写进 generator 基载荷、摘掉该信号的波形源并注入一帧；FlexRay 仍用描述决定当前 cycle 的占用帧，信号位置与编码取模型 plan，写可写端口后注入本会话一帧；Ethernet 按模型帧与 plan 编码，用矩阵 VLAN、`ethertype_hint`（缺省 `0x88B5`）和固定本机管理 MAC 注入一个 TX 会话帧，匹配与回读走现有 flow 解码；派生信号直接拒绝。两种 target 提交后都可带值触发同名动作。目录里既没有声明范围（max ≤ min）时按不夹取处理，与后端一致。
-- **回读**：Setpoint 把目标信号按 Read 订阅（`select_signal read=true`），用同一份序列显示总线实际值；前端记录自己添加的 key，控件改绑/删除时只回收这些订阅，用户手动 Plot/Read 的信号不动。这就是面板唯一自动订阅的入口。
-- **文件**：`.rxpanel` 由前端序列化，导入严格校验（类型/画幅/最小尺寸）后才作为新页面追加，不会静默丢弃；重叠允许，由编辑画布标红警告。
-- **测试**：模型、选择器与导入导出有 Vitest；动作、参数与 Setpoint 写入有 Rust 无头测试（真实 core）；交互用浏览器 + CDP 实机走查。
-
+- **模型**：`panel.rs` 持有 `PanelBook`（页面 id/name/宽高/控件 JSON 表）与编辑/运行状态；控件类型注册表声明类型、标签、最小与默认格尺寸（Button 8×3 / Value 12×4 / Bar 14×4 / Gauge 12×8 / Lamp 10×3 / Toggle 12×4 / Setpoint 14×5）。画布 160×90 格（1280×720 px，范围 40–400 × 20–300），控件坐标按格保存，拖动和右下角缩放按格取整并夹在画幅内；多页面 book 随工程 `panelPages` 保存。
+- **编辑与运行**：Edit 下点击选中、拖动移动、拖角缩放，inspector 编辑 Label/X/Y/W/H 及按类型的字段；类型循环器创建控件，Duplicate/Delete 收尾。Run 下 Button script 发 `BusCommand::PanelAction`，Button send 按 CAN/FR/ETH/SOME/IP 发 `PanelSendFrame` / `PanelSendFrFrame` / `PanelSendEthFrame` / `PanelSendSomeIp`；Toggle 写 SysVar 0/1；Setpoint 在底栏输入并按 target 写 SysVar 或 `PanelWriteSignal`，随后可带值触发同名脚本动作；Value/Bar/Gauge/Lamp 用 `resolve_source` 读快照里的信号/派生/SysVar。
+- **文件**：Export 生成 `roxy-can.panel-page` v1 文档（无控件 id），Import 严格校验格式/版本、画幅范围、控件类型与未知动作、最小尺寸、越界与重叠，失败留在底栏提示且不改动现有页面；导入成功作为新页面追加并去重名称。
+- **测试**：`panel.rs` 的严格导入与导出往返单测、`app.rs` 的页面/控件编辑与运行时 Toggle 测试、`mod.rs` 的画布/inspector 渲染测试覆盖主链路；真实点击/拖动仍按验收三分人工检查。
 ## 验收三分
 
 - **判定逻辑**用无头测试自动证明：命令组合仿真、录制回读、导出、回放、线程冒烟都在 `cargo test` 里覆盖，产品路径每一步都要过"读经快照、写经命令"。
-- **Web 界面**用 `npm run build`（TypeScript + Vite）和浏览器实机检查覆盖：主要页面、四种布局、虚拟滚动、曲线抽稀与弹窗交互都要在 1280×800 / 1024×768 下实际打开确认。逻辑测试挡住数据错误，构建挡住类型错误，二者都挡不住的交互问题只能靠这一步。
-- **真实交互**（点击、拖拽、列宽与滚动映射、弹窗里按钮的实际效果）没有完整的自动化测试，只能人工或 CDP 脚本确认：面板级改动要"打开每个页面、切换四种布局、点开每个弹窗"逐一确认。
+- **原生界面**用 `cargo test` 的离屏 `Buffer` 渲染测试（140×40 与 112×32 等尺寸）和人工实机走查覆盖：主要页面、四种布局、全部主面板与工具弹窗都要在 1280×800 / 1024×768 下实际打开确认无横向溢出；`cargo clippy --all-targets -- -D warnings` 与 `cargo fmt --check` 挡住静态问题。
+- **真实交互**（点击、拖拽、列宽与滚动映射、弹窗里按钮的实际效果）没有完整的自动化测试，只能人工确认：面板级改动要"打开每个页面、切换四种布局、点开每个弹窗"逐一确认。
 - **Vector 台架**用 `ROXY_VECTOR_BENCH=1 cargo test vector_bench_loops -- --ignored --nocapture` 自动跑：两根对连的物理口按经典 500 kbit/s 与 FD 500/2M、5M、8M（64 字节、BRS）双向对发，按帧 id 过滤同一总线上的其他流量；物理拔插仍只能人工。
 - **FlexRay 台架**：VN7640 的 FlexRay 口已用最小 ARXML 做过自检：`--vector-probe --fibex` 能解析集群、打开 ch0（`VALID_CLUSTER_CFG`），App 内 attach / start / stop 正常，`xlFrTransmit` 单发被驱动接受；空载 2 秒 drain 为 0 帧。实际收帧、槽/cycle 解码和 A/B 偏移仍需第二个节点或带流量的台架。
 

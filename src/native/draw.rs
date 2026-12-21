@@ -19,11 +19,44 @@ use super::app::{
     Ui, compute_dock, fmt_num, instance_index, message_display_rows, ms_text, panel_queries,
     panel_title,
 };
+use super::measurement::{
+    FilterTarget, MeasurementFilter, signal_filter_target, window_filter_text,
+};
 use super::model::{
     self, CatalogSignal, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard,
     WriteRow,
 };
 use super::theme::{self, Palette, palette, popup_style, st, table_style};
+
+fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
+    match row.kind {
+        "can" => Some(FilterTarget::Can {
+            ch: row.bus,
+            id: row.id,
+            ext: row.extended,
+        }),
+        "fr" => Some(FilterTarget::Fr {
+            bus: row.bus,
+            slot: row.id as u16,
+        }),
+        _ => None,
+    }
+}
+
+fn message_filter_target(row: &MessageRow) -> Option<FilterTarget> {
+    match row.kind {
+        "can" => Some(FilterTarget::Can {
+            ch: row.bus,
+            id: row.id,
+            ext: row.extended,
+        }),
+        "fr" => Some(FilterTarget::Fr {
+            bus: row.bus,
+            slot: row.id as u16,
+        }),
+        _ => None,
+    }
+}
 
 const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
 
@@ -39,6 +72,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     ui.modal_list = None;
     ui.modal_detail = None;
     ui.modal_picker = None;
+    ui.modal_editor = None;
     ui.picker_layout = None;
 
     if w < 40 || h < 8 {
@@ -54,6 +88,21 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let workspace = Rect::new(0, workspace_y, w, workspace_h);
 
     draw_top_menu(app, ui, view, w, &p);
+    if ui.shell_mode == super::panel::ShellMode::Panel {
+        super::panel::draw_panel_shell(app, ui, view, Rect::new(0, 1, w, h.saturating_sub(2)), &p);
+        draw_status_bar(app, ui, view, h.saturating_sub(1), w, &p);
+        if let Some(menu) = ui.menu.as_mut() {
+            view.cover(menu.rect, Style::new().fg(p.popup_bg).bg(p.popup_bg));
+            menu.menu.render(view, menu.rect, &popup_style());
+        }
+        if ui.picker.is_some() {
+            draw_picker(app, ui, view, &p);
+        }
+        if ui.modal.is_some() {
+            draw_modal(app, ui, view, &p);
+        }
+        return;
+    }
     draw_toolbar(app, ui, view, 1, w, &p);
     draw_stats_bar(app, ui, view, 2, w, &p);
     if replay_bar {
@@ -632,6 +681,17 @@ fn draw_panel(
     if body.is_empty() || body.w == 0 || body.h == 0 {
         return;
     }
+    if super::measurement::window_is_disconnected(ui, key) {
+        let message = " Disconnected — reconnect in Setup → Measurement setup → Pages & filters ";
+        let y = body.y + body.h / 2;
+        view.print(
+            body.x + body.w.saturating_sub(text_width(message) as u16) / 2,
+            y,
+            &TableState::clip_text(message, body.w),
+            st(p.muted),
+        );
+        return;
+    }
     let content = if panel_has_filter(pref.kind) {
         if body.h < 2 {
             return;
@@ -888,7 +948,17 @@ fn draw_trace_panel(
     p: &Palette,
 ) {
     let query = panel_queries(ui, key);
-    let fingerprint = model::trace_fingerprint(app, &query);
+    let filter_text = window_filter_text(ui, key).unwrap_or("").to_string();
+    let mfilter = MeasurementFilter::parse(&filter_text);
+    let build_rows = || {
+        let mut rows = model::build_trace_rows(app, &query, 50_000);
+        if !mfilter.is_empty() {
+            rows.retain(|row| mfilter.matches(trace_filter_target(row)));
+        }
+        rows
+    };
+    let mut fingerprint = model::trace_fingerprint(app, &query);
+    fingerprint.7 = format!("{}\u{1f}{filter_text}", fingerprint.7);
     let mut cache = ui
         .trace_cache
         .remove(&key)
@@ -896,7 +966,7 @@ fn draw_trace_panel(
         .unwrap_or_else(|| TraceCache {
             sort: None,
             fingerprint,
-            rows: model::build_trace_rows(app, &query, 50_000),
+            rows: build_rows(),
         });
     let sort = ui.tables.get(&key).and_then(|table| table.sort());
     if cache.sort != sort {
@@ -912,7 +982,7 @@ fn draw_trace_panel(
                     }
                 });
             }
-            None => cache.rows = model::build_trace_rows(app, &query, 50_000),
+            None => cache.rows = build_rows(),
         }
         cache.sort = sort;
     }
@@ -994,6 +1064,12 @@ fn draw_messages_panel(
 ) {
     let query = panel_queries(ui, key);
     let mut rows = model::messages(app, &query);
+    if let Some(filter_text) = window_filter_text(ui, key) {
+        let mfilter = MeasurementFilter::parse(filter_text);
+        if !mfilter.is_empty() {
+            rows.retain(|row| mfilter.matches(message_filter_target(row)));
+        }
+    }
     let sort = ui.tables.get(&key).and_then(|table| table.sort());
     sort_rows(
         &mut rows,
@@ -1323,7 +1399,14 @@ fn draw_values_panel(
     p: &Palette,
 ) {
     let window = instance_index(app, PanelKind::Values, key.id).unwrap_or(0);
-    let data = model::values_view(app, window, "");
+    let mut data = model::values_view(app, window, "");
+    if let Some(filter_text) = window_filter_text(ui, key) {
+        let mfilter = MeasurementFilter::parse(filter_text);
+        if !mfilter.is_empty() {
+            data.rows
+                .retain(|card| mfilter.matches(signal_filter_target(app, &card.key)));
+        }
+    }
     if data.rows.is_empty() {
         draw_empty(
             view,
@@ -1513,7 +1596,14 @@ fn draw_state_panel(
     p: &Palette,
 ) {
     let window = instance_index(app, PanelKind::State, key.id).unwrap_or(0);
-    let data = model::state_view(app, window);
+    let mut data = model::state_view(app, window);
+    if let Some(filter_text) = window_filter_text(ui, key) {
+        let mfilter = MeasurementFilter::parse(filter_text);
+        if !mfilter.is_empty() {
+            data.rows
+                .retain(|row| mfilter.matches(signal_filter_target(app, &row.key)));
+        }
+    }
     if data.rows.is_empty() {
         draw_empty(
             view,
@@ -1636,7 +1726,13 @@ fn draw_graphic_panel(
     let from_s = (now_s - window_s).max(0.0);
     let from_us = (from_s * 1e6) as u64;
     let to_us = (now_s * 1e6) as u64;
-    let series = model::chart_series(app, window, from_us, to_us, 2000);
+    let mut series = model::chart_series(app, window, from_us, to_us, 2000);
+    if let Some(filter_text) = window_filter_text(ui, key) {
+        let mfilter = MeasurementFilter::parse(filter_text);
+        if !mfilter.is_empty() {
+            series.retain(|entry| mfilter.matches(signal_filter_target(app, &entry.key)));
+        }
+    }
     let visible: Vec<usize> = series
         .iter()
         .enumerate()
@@ -2355,7 +2451,11 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::Help) => 0,
         Some(Modal::Buses(_)) => 1,
         Some(Modal::Generator(_)) => 2,
-        Some(Modal::Unsaved { .. }) => 3,
+        Some(Modal::Scripts(_)) => 3,
+        Some(Modal::Variables(_)) => 4,
+        Some(Modal::Triggers(_)) => 5,
+        Some(Modal::Measurement(_)) => 6,
+        Some(Modal::Unsaved { .. }) => 7,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -2363,6 +2463,10 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         0 => draw_help_modal(view, ui, p),
         1 => draw_buses_modal(app, ui, view, p),
         2 => draw_generator_modal(app, ui, view, p),
+        3 => super::scripts::draw_scripts_modal(app, ui, view, p),
+        4 => super::variables::draw_variables_modal(app, ui, view, p),
+        5 => super::triggers::draw_triggers_modal(app, ui, view, p),
+        6 => super::measurement::draw_measurement_modal(app, ui, view, p),
         _ => draw_unsaved_modal(app, ui, view, p),
     }
 }

@@ -1,5 +1,0 @@
-/* Styles are split by area; import order preserves the original cascade. */
-@import "./styles/base.css";
-@import "./styles/workspace.css";
-@import "./styles/dialogs.css";
-@import "./styles/details.css";

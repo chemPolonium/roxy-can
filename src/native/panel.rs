@@ -1,0 +1,2699 @@
+//! Panel operation page: fixed character-grid canvas, widget book, runtime
+//! controls and `.rxpanel` import/export.
+
+use std::collections::BTreeMap;
+
+use canvat::{
+    Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style, TableState,
+    TextInputOptions, TextInputState, View, text_width,
+};
+
+use super::app::{Hit, NativeApp, Ui};
+use super::theme::{Palette, st};
+use crate::app::App as Session;
+use crate::bus::BusCommand;
+
+pub(super) const PAGE_GRID: u16 = 8;
+pub(super) const PAGE_WIDTH: u16 = 160;
+pub(super) const PAGE_HEIGHT: u16 = 90;
+pub(super) const PAGE_MIN_W: u16 = 40;
+pub(super) const PAGE_MIN_H: u16 = 20;
+pub(super) const PAGE_MAX_W: u16 = 400;
+pub(super) const PAGE_MAX_H: u16 = 300;
+const PANEL_FILE_FORMAT: &str = "roxy-can.panel-page";
+const PANEL_FILE_VERSION: u64 = 1;
+
+const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 7] = [
+    ("button", "Button", 8, 3, 20, 6),
+    ("value", "Value", 12, 4, 16, 6),
+    ("bar", "Bar", 14, 4, 20, 7),
+    ("gauge", "Gauge", 12, 8, 18, 11),
+    ("lamp", "Lamp", 10, 3, 14, 4),
+    ("toggle", "Toggle", 12, 4, 16, 5),
+    ("setpoint", "Setpoint", 14, 5, 18, 6),
+];
+
+fn kind_spec(kind: &str) -> Option<(&'static str, &'static str, u16, u16, u16, u16)> {
+    WIDGET_KINDS
+        .iter()
+        .find(|entry| entry.0 == kind)
+        .map(|entry| (entry.0, entry.1, entry.2, entry.3, entry.4, entry.5))
+}
+
+pub(super) fn widget_min_size(kind: &str) -> (u16, u16) {
+    kind_spec(kind)
+        .map(|(_, _, min_w, min_h, _, _)| (min_w, min_h))
+        .unwrap_or((8, 3))
+}
+
+pub(super) fn widget_default_size(kind: &str) -> (u16, u16) {
+    kind_spec(kind)
+        .map(|(_, _, _, _, default_w, default_h)| (default_w, default_h))
+        .unwrap_or((16, 5))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ShellMode {
+    Standard,
+    Panel,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PanelPage {
+    pub id: String,
+    pub name: String,
+    pub width: u16,
+    pub height: u16,
+    pub widgets: Vec<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl PanelPage {
+    fn default_page() -> Self {
+        Self {
+            id: "page1".to_string(),
+            name: "Overview".to_string(),
+            width: PAGE_WIDTH,
+            height: PAGE_HEIGHT,
+            widgets: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PanelBook {
+    pub active_id: String,
+    pub pages: Vec<PanelPage>,
+}
+
+impl Default for PanelBook {
+    fn default() -> Self {
+        let page = PanelPage::default_page();
+        Self {
+            active_id: page.id.clone(),
+            pages: vec![page],
+        }
+    }
+}
+
+impl PanelBook {
+    pub fn active(&self) -> Option<&PanelPage> {
+        self.pages
+            .iter()
+            .find(|page| page.id == self.active_id)
+            .or_else(|| self.pages.first())
+    }
+
+    pub fn active_mut(&mut self) -> Option<&mut PanelPage> {
+        let id = self.active_id.clone();
+        if let Some(index) = self.pages.iter().position(|page| page.id == id) {
+            self.pages.get_mut(index)
+        } else {
+            self.pages.first_mut()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum PanelInput {
+    Label,
+    Source,
+    Sysvar,
+    Digits,
+    Min,
+    Max,
+    Threshold,
+    Color,
+    Step,
+    Script,
+    Argument,
+    PanelShellAction,
+    FrameBus,
+    FrameTarget,
+    FrameData,
+    PosX,
+    PosY,
+    SizeW,
+    SizeH,
+    PageName,
+    SetpointValue(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PanelDrag {
+    pub id: String,
+    pub resize: bool,
+    pub start_x: u16,
+    pub start_y: u16,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+pub(super) fn load_panel_book(session: &Session, ui: &mut Ui) {
+    let mut pages = Vec::new();
+    for raw in &session.panel_pages {
+        if let Ok(page) = parse_import_page(raw, pages.len()) {
+            pages.push(page);
+        }
+    }
+    if pages.is_empty() {
+        ui.panel_book = PanelBook::default();
+    } else {
+        let active = pages[0].id.clone();
+        ui.panel_book = PanelBook {
+            active_id: active.clone(),
+            pages,
+        };
+        ui.panel_book.active_id = active;
+    }
+    ui.panel_selected = None;
+    ui.panel_edit = false;
+    ui.panel_notice.clear();
+}
+
+pub(super) fn save_panel_book(session: &mut Session, ui: &Ui) {
+    session.panel_pages = ui.panel_book.pages.iter().map(export_page_value).collect();
+}
+
+fn export_page_value(page: &PanelPage) -> serde_json::Value {
+    let widgets: Vec<serde_json::Value> = page
+        .widgets
+        .iter()
+        .map(|widget| {
+            let mut map = widget.clone();
+            map.remove("id");
+            serde_json::Value::Object(map)
+        })
+        .collect();
+    serde_json::json!({
+        "format": PANEL_FILE_FORMAT,
+        "version": PANEL_FILE_VERSION,
+        "page": {
+            "name": page.name,
+            "width": page.width,
+            "height": page.height,
+            "widgets": widgets,
+        }
+    })
+}
+
+#[cfg(test)]
+pub(super) fn widget_id(widget: &serde_json::Map<String, serde_json::Value>) -> String {
+    widget_str(widget, "id").to_string()
+}
+
+fn widget_str<'a>(widget: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> &'a str {
+    widget.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn widget_f64(widget: &serde_json::Map<String, serde_json::Value>, key: &str, default: f64) -> f64 {
+    widget
+        .get(key)
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite())
+        .unwrap_or(default)
+}
+
+fn widget_u16(widget: &serde_json::Map<String, serde_json::Value>, key: &str, default: u16) -> u16 {
+    widget
+        .get(key)
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.is_finite())
+        .map(|v| v.round().clamp(0.0, u16::MAX as f64) as u16)
+        .unwrap_or(default)
+}
+
+fn set_widget_num(widget: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: f64) {
+    widget.insert(key.to_string(), serde_json::json!(value));
+}
+
+fn set_widget_str(
+    widget: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: impl Into<String>,
+) {
+    let value = value.into();
+    if value.is_empty() {
+        widget.remove(key);
+    } else {
+        widget.insert(key.to_string(), serde_json::json!(value));
+    }
+}
+
+fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage, String> {
+    let object = raw
+        .as_object()
+        .ok_or_else(|| "Not a Panel file".to_string())?;
+    let page_value = if object.contains_key("format") {
+        if object.get("format").and_then(|v| v.as_str()) != Some(PANEL_FILE_FORMAT) {
+            return Err("Not a Panel file".into());
+        }
+        if object.get("version").and_then(|v| v.as_u64()) != Some(PANEL_FILE_VERSION) {
+            return Err(format!(
+                "Unsupported Panel file version {}",
+                object.get("version").and_then(|v| v.as_u64()).unwrap_or(0)
+            ));
+        }
+        object
+            .get("page")
+            .ok_or_else(|| "No page in this file".to_string())?
+    } else if object.contains_key("widgets") {
+        // Legacy v1 page document: adopt it as the current file shape.
+        raw
+    } else {
+        return Err("Not a Panel file".into());
+    };
+    let page = page_value
+        .as_object()
+        .ok_or_else(|| "No page in this file".to_string())?;
+    let width = page
+        .get("width")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.fract() == 0.0)
+        .map(|v| v as i64)
+        .ok_or_else(|| "No page in this file".to_string())?;
+    let height = page
+        .get("height")
+        .and_then(|v| v.as_f64())
+        .filter(|v| v.fract() == 0.0)
+        .map(|v| v as i64)
+        .ok_or_else(|| "No page in this file".to_string())?;
+    if width < i64::from(PAGE_MIN_W)
+        || width > i64::from(PAGE_MAX_W)
+        || height < i64::from(PAGE_MIN_H)
+        || height > i64::from(PAGE_MAX_H)
+    {
+        return Err(format!(
+            "Canvas must be {}–{} wide and {}–{} tall in 8px steps",
+            PAGE_MIN_W * PAGE_GRID,
+            PAGE_MAX_W * PAGE_GRID,
+            PAGE_MIN_H * PAGE_GRID,
+            PAGE_MAX_H * PAGE_GRID
+        ));
+    }
+    let width = width as u16;
+    let height = height as u16;
+    let widgets_raw = page
+        .get("widgets")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "No controls in this file".to_string())?;
+    if widgets_raw.len() > 100 {
+        return Err("Too many controls (100 max)".into());
+    }
+    let mut widgets = Vec::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (widget_index, raw_widget) in widgets_raw.iter().enumerate() {
+        let where_text = format!("Control {}", widget_index + 1);
+        let widget = raw_widget
+            .as_object()
+            .ok_or_else(|| format!("{where_text}: not an object"))?;
+        let kind = widget.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        let Some((kind_code, _, min_w, min_h, _, _)) = kind_spec(kind) else {
+            return Err(format!("{where_text}: unknown type \"{}\"", kind));
+        };
+        let nums = ["x", "y", "w", "h"].map(|key| {
+            widget
+                .get(key)
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+                .map(|v| v.round())
+        });
+        if nums.iter().any(Option::is_none) {
+            return Err(format!("{where_text}: position and size must be numbers"));
+        }
+        let x = nums[0].unwrap() as i64;
+        let y = nums[1].unwrap() as i64;
+        let w = nums[2].unwrap() as i64;
+        let h = nums[3].unwrap() as i64;
+        if w < i64::from(min_w) || h < i64::from(min_h) {
+            return Err(format!(
+                "{where_text}: {} needs at least {min_w} × {min_h} cells",
+                kind_spec(kind_code).unwrap().1
+            ));
+        }
+        if x < 0 || y < 0 || x + w > i64::from(width) || y + h > i64::from(height) {
+            return Err(format!(
+                "{where_text}: outside the {} × {} canvas",
+                u32::from(width) * u32::from(PAGE_GRID),
+                u32::from(height) * u32::from(PAGE_GRID)
+            ));
+        }
+        if kind_code == "button" {
+            let action = widget.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            if !matches!(action, "none" | "script" | "send") {
+                return Err(format!("{where_text}: unknown action"));
+            }
+            if action == "send" {
+                validate_frame(widget.get("frame"))
+                    .map_err(|error| format!("{where_text}: {error}"))?;
+            }
+        }
+        let rect = (x as u16, y as u16, w as u16, h as u16);
+        for (ox, oy, ow, oh) in
+            widgets
+                .iter()
+                .map(|existing: &serde_json::Map<String, serde_json::Value>| {
+                    (
+                        widget_u16(existing, "x", 0),
+                        widget_u16(existing, "y", 0),
+                        widget_u16(existing, "w", 0),
+                        widget_u16(existing, "h", 0),
+                    )
+                })
+        {
+            if rect.0 < ox + ow && ox < rect.0 + rect.2 && rect.1 < oy + oh && oy < rect.1 + rect.3
+            {
+                return Err(format!("{where_text}: overlaps another control"));
+            }
+        }
+        let count = counts.entry(kind_code.to_string()).or_insert(0);
+        *count += 1;
+        let id = format!("{kind_code}{count}");
+        let mut stored = widget.clone();
+        stored.insert("id".into(), serde_json::json!(id));
+        widgets.push(stored);
+    }
+    let name = page
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.chars().take(40).collect::<String>())
+        .unwrap_or_else(|| "Imported page".to_string());
+    let id = page
+        .get("id")
+        .and_then(|v| v.as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("page{}", index + 1));
+    Ok(PanelPage {
+        id,
+        name,
+        width,
+        height,
+        widgets,
+    })
+}
+
+fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
+    let Some(frame) = frame.and_then(|v| v.as_object()) else {
+        return Err("Send message needs a valid bus, ID and hex data".into());
+    };
+    let protocol = frame.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
+    if !matches!(protocol, "can" | "fr" | "eth" | "someip") {
+        return Err("Send message needs a valid bus, ID and hex data".into());
+    }
+    let bus = frame
+        .get("bus")
+        .or_else(|| frame.get("channel"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(-1.0);
+    if !(0.0..=255.0).contains(&bus) || bus.fract() != 0.0 {
+        return Err("Send message needs a valid bus, ID and hex data".into());
+    }
+    match protocol {
+        "can" => {
+            let id = frame.get("id").and_then(|v| v.as_f64()).unwrap_or(-1.0);
+            let extended = frame
+                .get("extended")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let max = if extended {
+                0x1fff_ffff as f64
+            } else {
+                0x7ff as f64
+            };
+            if id < 0.0 || id > max || id.fract() != 0.0 {
+                return Err("Send message needs a valid bus, ID and hex data".into());
+            }
+        }
+        "fr" => {
+            let slot = frame.get("slot").and_then(|v| v.as_f64()).unwrap_or(-1.0);
+            if !(1.0..=2047.0).contains(&slot) || slot.fract() != 0.0 {
+                return Err("Send message needs a valid bus, ID and hex data".into());
+            }
+        }
+        "eth"
+            if frame
+                .get("frame")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .is_empty() =>
+        {
+            return Err("Send message needs a valid bus, ID and hex data".into());
+        }
+        "eth" => {}
+        _ => {}
+    }
+    Ok(())
+}
+
+fn parse_hex_data(text: &str) -> Result<Vec<u8>, String> {
+    let clean: String = text
+        .chars()
+        .filter(|ch| !ch.is_whitespace() && *ch != ',')
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !clean.len().is_multiple_of(2) || !clean.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return Err("Data must be hex bytes".into());
+    }
+    let mut out = Vec::new();
+    for pair in clean.as_bytes().chunks(2) {
+        let byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap_or(""), 16)
+            .map_err(|_| "Data must be hex bytes".to_string())?;
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+fn format_value(value: Option<f64>, digits: u16) -> String {
+    match value {
+        Some(value) if value.is_finite() => {
+            format!("{:.*}", usize::from(digits.clamp(0, 3)), value)
+        }
+        _ => "—".to_string(),
+    }
+}
+
+fn parse_sysvar_ref(text: &str) -> Option<(&str, &str)> {
+    let trimmed = text.trim();
+    let (namespace, name) = trimmed.split_once("::")?;
+    if namespace.is_empty() || name.is_empty() {
+        return None;
+    }
+    Some((namespace, name))
+}
+
+fn resolve_source(app: &Session, source: &str) -> (Option<f64>, String) {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return (None, String::new());
+    }
+    if let Some(rest) = trimmed.strip_prefix("sysvar:") {
+        let Some((namespace, name)) = parse_sysvar_ref(rest) else {
+            return (None, String::new());
+        };
+        return app
+            .snap
+            .sysvars
+            .iter()
+            .find(|view| view.def.namespace == namespace && view.def.name == name)
+            .map(|view| (Some(view.value), view.def.unit.clone()))
+            .unwrap_or((None, String::new()));
+    }
+    if let Some(name) = trimmed.strip_prefix("derived:") {
+        let Some(def) = app.derived_defs.iter().find(|def| def.name == name) else {
+            return (None, String::new());
+        };
+        let key = crate::observe::SigKey::derived(&def.id, &def.name);
+        let sub = app.snap.subs.iter().find(|sub| sub.key == key);
+        return (
+            sub.map(|sub| sub.latest),
+            sub.map(|sub| sub.unit.clone())
+                .unwrap_or_else(|| def.unit.clone()),
+        );
+    }
+    let key = app
+        .resolve_key_text(trimmed)
+        .or_else(|| crate::observe::SigKey::from_text(trimmed));
+    let Some(key) = key else {
+        return (None, String::new());
+    };
+    app.snap
+        .subs
+        .iter()
+        .find(|sub| sub.key == key)
+        .map(|sub| (Some(sub.latest), sub.unit.clone()))
+        .unwrap_or((None, String::new()))
+}
+
+fn widget_rect(
+    widget: &serde_json::Map<String, serde_json::Value>,
+    canvas: Rect,
+    page: &PanelPage,
+) -> Rect {
+    let x = u32::from(widget_u16(widget, "x", 0));
+    let y = u32::from(widget_u16(widget, "y", 0));
+    let w = u32::from(widget_u16(widget, "w", 1));
+    let h = u32::from(widget_u16(widget, "h", 1));
+    let left = canvas.x + (x * u32::from(canvas.w) / u32::from(page.width)) as u16;
+    let top = canvas.y + (y * u32::from(canvas.h) / u32::from(page.height)) as u16;
+    let right = canvas.x + ((x + w) * u32::from(canvas.w) / u32::from(page.width)) as u16;
+    let bottom = canvas.y + ((y + h) * u32::from(canvas.h) / u32::from(page.height)) as u16;
+    Rect::new(
+        left,
+        top,
+        right.saturating_sub(left).max(1),
+        bottom.saturating_sub(top).max(1),
+    )
+}
+
+impl NativeApp {
+    pub(super) fn handle_panel_key(&mut self, ev: KeyEvent) {
+        let ticks = self.ui.ticks;
+        if self.ui.panel_input.is_some() {
+            match ev.key {
+                Key::Esc => {
+                    self.ui.panel_input = None;
+                    self.ui.panel_notice.clear();
+                    return;
+                }
+                Key::Enter => {
+                    let _ = self.commit_panel_input();
+                    return;
+                }
+                _ => {}
+            }
+            if let Some((_, input)) = self.ui.panel_input.as_mut() {
+                input.handle_key(ev, ticks);
+            }
+            return;
+        }
+        match ev.key {
+            Key::Esc => {
+                if self.ui.panel_edit {
+                    self.ui.panel_edit = false;
+                    self.ui.panel_selected = None;
+                    self.ui.panel_notice.clear();
+                } else if self.ui.shell_mode == ShellMode::Panel {
+                    self.ui.shell_mode = ShellMode::Standard;
+                } else {
+                    self.ui.focused_table = None;
+                    self.ui.menu = None;
+                }
+            }
+            Key::Up => self.panel_scroll(-1),
+            Key::Down => self.panel_scroll(1),
+            Key::Tab if self.ui.panel_edit => {
+                let count = self
+                    .ui
+                    .panel_book
+                    .active()
+                    .map(|page| page.widgets.len())
+                    .unwrap_or(0);
+                if count > 0 {
+                    let current = self.ui.panel_selected.as_ref().and_then(|id| {
+                        self.ui.panel_book.active().and_then(|page| {
+                            page.widgets
+                                .iter()
+                                .position(|widget| widget_str(widget, "id") == id.as_str())
+                        })
+                    });
+                    let next = match current {
+                        Some(index) => (index + 1) % count,
+                        None => 0,
+                    };
+                    self.ui.panel_selected = self.ui.panel_book.active().and_then(|page| {
+                        page.widgets
+                            .get(next)
+                            .map(|widget| widget_str(widget, "id").to_string())
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn panel_scroll(&mut self, delta: i64) {
+        let fields = self.panel_inspector_len();
+        let offset = self.ui.panel_scroll.offset() as i64 + delta;
+        let max = fields.saturating_sub(1) as i64;
+        self.ui.panel_scroll.set_len(fields);
+        self.ui
+            .panel_scroll
+            .scroll_to(offset.clamp(0, max) as usize);
+    }
+
+    fn panel_inspector_len(&self) -> usize {
+        let Some(page) = self.ui.panel_book.active() else {
+            return 0;
+        };
+        let Some(id) = &self.ui.panel_selected else {
+            return 0;
+        };
+        let Some(widget) = page
+            .widgets
+            .iter()
+            .find(|widget| widget_str(widget, "id") == id.as_str())
+        else {
+            return 0;
+        };
+        inspector_fields(widget, page).len()
+    }
+
+    fn start_panel_input(&mut self, key: PanelInput) {
+        let same = self
+            .ui
+            .panel_input
+            .as_ref()
+            .is_some_and(|(active, _)| *active == key);
+        if same {
+            return;
+        }
+        if !self.commit_panel_input() {
+            return;
+        }
+        let value = self.panel_input_value(&key);
+        self.ui.panel_input = Some((key, TextInputState::with_text(value)));
+        self.ui.panel_notice.clear();
+    }
+
+    fn panel_selected_widget(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let page = self.ui.panel_book.active()?;
+        let id = self.ui.panel_selected.as_ref()?;
+        page.widgets
+            .iter()
+            .find(|widget| widget_str(widget, "id") == id.as_str())
+            .cloned()
+    }
+
+    fn panel_input_value(&self, key: &PanelInput) -> String {
+        let current = self.panel_selected_widget().unwrap_or_default();
+        if let Some(modal) = &self.ui.modal {
+            let _ = modal;
+        }
+        let page = self.ui.panel_book.active().cloned();
+        match key {
+            PanelInput::PageName => page.map(|page| page.name).unwrap_or_default(),
+            PanelInput::SetpointValue(_) => widget_str(&current, "value").to_string(),
+            PanelInput::Label => widget_str(&current, "label").to_string(),
+            PanelInput::Source => widget_str(&current, "source").to_string(),
+            PanelInput::Sysvar => widget_str(&current, "sysvar").to_string(),
+            PanelInput::Digits => super::app::fmt_num(widget_f64(&current, "digits", 1.0)),
+            PanelInput::Min => super::app::fmt_num(widget_f64(&current, "min", 0.0)),
+            PanelInput::Max => super::app::fmt_num(widget_f64(&current, "max", 100.0)),
+            PanelInput::Threshold => super::app::fmt_num(widget_f64(&current, "threshold", 0.0)),
+            PanelInput::Color => widget_u16(&current, "color", 1).to_string(),
+            PanelInput::Step => super::app::fmt_num(widget_f64(&current, "step", 1.0)),
+            PanelInput::Script => widget_str(&current, "script").to_string(),
+            PanelInput::Argument => super::app::fmt_num(widget_f64(&current, "argument", 0.0)),
+            PanelInput::PanelShellAction => widget_str(&current, "panelAction").to_string(),
+            PanelInput::FrameBus => frame_value(&current, "bus", "0"),
+            PanelInput::FrameTarget => frame_target_text(&current),
+            PanelInput::FrameData => frame_value(&current, "data", ""),
+            PanelInput::PosX => widget_u16(&current, "x", 0).to_string(),
+            PanelInput::PosY => widget_u16(&current, "y", 0).to_string(),
+            PanelInput::SizeW => widget_u16(&current, "w", 1).to_string(),
+            PanelInput::SizeH => widget_u16(&current, "h", 1).to_string(),
+        }
+    }
+
+    pub(super) fn commit_panel_input(&mut self) -> bool {
+        let Some((key, input)) = self.ui.panel_input.as_ref() else {
+            return true;
+        };
+        let key = key.clone();
+        let text = input.text().to_string();
+        if matches!(key, PanelInput::SetpointValue(_)) {
+            return self.commit_panel_setpoint();
+        }
+        if matches!(key, PanelInput::PageName) {
+            let name = text.trim().chars().take(40).collect::<String>();
+            if name.is_empty() {
+                self.ui.panel_notice = "page name must not be empty".into();
+                return false;
+            }
+            if let Some(page) = self.ui.panel_book.active_mut() {
+                page.name = name;
+            }
+            self.ui.panel_input = None;
+            self.ui.panel_notice.clear();
+            save_panel_book(&mut self.session, &self.ui);
+            return true;
+        }
+        let page_dims = self
+            .ui
+            .panel_book
+            .active()
+            .map(|page| (page.width, page.height));
+        let Some((page_w, page_h)) = page_dims else {
+            return true;
+        };
+        let Some(id) = self.ui.panel_selected.clone() else {
+            return true;
+        };
+        let Some(page) = self.ui.panel_book.active_mut() else {
+            return true;
+        };
+        let Some(widget) = page
+            .widgets
+            .iter_mut()
+            .find(|widget| widget_str(widget, "id") == id.as_str())
+        else {
+            return true;
+        };
+        let kind = widget_str(widget, "kind").to_string();
+        let min = widget_min_size(&kind);
+        let result: Result<(), String> = match key {
+            PanelInput::Label => {
+                set_widget_str(widget, "label", text.trim());
+                Ok(())
+            }
+            PanelInput::Source => {
+                set_widget_str(widget, "source", text.trim());
+                Ok(())
+            }
+            PanelInput::Sysvar => {
+                set_widget_str(widget, "sysvar", text.trim());
+                Ok(())
+            }
+            PanelInput::Digits => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| {
+                    set_widget_num(widget, "digits", v.round().clamp(0.0, 3.0));
+                })
+                .ok_or_else(|| "digits must be a number 0..3".to_string()),
+            PanelInput::Min => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| set_widget_num(widget, "min", v))
+                .ok_or_else(|| "min must be a number".to_string()),
+            PanelInput::Max => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| set_widget_num(widget, "max", v))
+                .ok_or_else(|| "max must be a number".to_string()),
+            PanelInput::Threshold => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| set_widget_num(widget, "threshold", v))
+                .ok_or_else(|| "threshold must be a number".to_string()),
+            PanelInput::Color => text
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .map(|v| set_widget_num(widget, "color", f64::from(v.min(63))))
+                .ok_or_else(|| "colour must be 0..63".to_string()),
+            PanelInput::Step => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| set_widget_num(widget, "step", v))
+                .ok_or_else(|| "step must be a positive number".to_string()),
+            PanelInput::Script => {
+                set_widget_str(widget, "script", text.trim());
+                Ok(())
+            }
+            PanelInput::Argument => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| set_widget_num(widget, "argument", v))
+                .ok_or_else(|| "argument must be a number".to_string()),
+            PanelInput::PanelShellAction => {
+                set_widget_str(widget, "panelAction", text.trim());
+                Ok(())
+            }
+            PanelInput::FrameBus => text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 255.0)
+                .map(|v| set_frame_value(widget, "bus", Some(serde_json::json!(v.round()))))
+                .ok_or_else(|| "frame bus must be 0..255".to_string()),
+            PanelInput::FrameTarget => {
+                let protocol = frame_value(widget, "protocol", "can");
+                let target = text.trim();
+                match protocol.as_str() {
+                    "can" => u32::from_str_radix(
+                        target.trim_start_matches("0x").trim_start_matches("0X"),
+                        16,
+                    )
+                    .ok()
+                    .map(|id| set_frame_value(widget, "id", Some(serde_json::json!(id))))
+                    .ok_or_else(|| "CAN frame ID must be hex".to_string()),
+                    "fr" => target
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|slot| (1..=2047).contains(slot))
+                        .map(|slot| set_frame_value(widget, "slot", Some(serde_json::json!(slot))))
+                        .ok_or_else(|| "FlexRay slot must be 1..2047".to_string()),
+                    "eth" => {
+                        set_frame_value(widget, "frame", Some(serde_json::json!(target)));
+                        Ok(())
+                    }
+                    _ => u16::from_str_radix(
+                        target.trim_start_matches("0x").trim_start_matches("0X"),
+                        16,
+                    )
+                    .map(|service| {
+                        set_frame_value(widget, "service", Some(serde_json::json!(service)));
+                    })
+                    .map_err(|_| "SOME/IP service must be hex".to_string()),
+                }
+            }
+            PanelInput::FrameData => match parse_hex_data(&text) {
+                Ok(_) => {
+                    set_frame_value(widget, "data", Some(serde_json::json!(text.trim())));
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            },
+            PanelInput::PosX => {
+                parse_geom(&text, 0, page_w.saturating_sub(widget_u16(widget, "w", 1)))
+                    .map(|value| set_widget_num(widget, "x", f64::from(value)))
+            }
+            PanelInput::PosY => {
+                parse_geom(&text, 0, page_h.saturating_sub(widget_u16(widget, "h", 1)))
+                    .map(|value| set_widget_num(widget, "y", f64::from(value)))
+            }
+            PanelInput::SizeW => parse_geom(&text, min.0, page_w).and_then(|value| {
+                let x = widget_u16(widget, "x", 0);
+                if x + value > page_w {
+                    Err("control must stay inside the canvas".into())
+                } else {
+                    set_widget_num(widget, "w", f64::from(value));
+                    Ok(())
+                }
+            }),
+            PanelInput::SizeH => parse_geom(&text, min.1, page_h).and_then(|value| {
+                let y = widget_u16(widget, "y", 0);
+                if y + value > page_h {
+                    Err("control must stay inside the canvas".into())
+                } else {
+                    set_widget_num(widget, "h", f64::from(value));
+                    Ok(())
+                }
+            }),
+            PanelInput::PageName | PanelInput::SetpointValue(_) => Ok(()),
+        };
+        match result {
+            Ok(()) => {
+                self.ui.panel_input = None;
+                self.ui.panel_notice.clear();
+                save_panel_book(&mut self.session, &self.ui);
+                true
+            }
+            Err(error) => {
+                self.ui.panel_notice = error;
+                false
+            }
+        }
+    }
+
+    pub(super) fn handle_panel_mouse(&mut self, m: MouseEvent) {
+        let Some(canvas) = self.ui.panel_canvas else {
+            return;
+        };
+        if let Some(drag) = self.ui.panel_drag.clone() {
+            match m.kind {
+                MouseKind::Drag(MouseButton::Left) | MouseKind::Up(MouseButton::Left) => {
+                    let Some(page) = self.ui.panel_book.active().cloned() else {
+                        self.ui.panel_drag = None;
+                        return;
+                    };
+                    let dx_cells = i32::from(m.x) - i32::from(drag.start_x);
+                    let dy_cells = i32::from(m.y) - i32::from(drag.start_y);
+                    let dx = (f64::from(dx_cells) * f64::from(page.width)
+                        / f64::from(canvas.w.max(1)))
+                    .round() as i32;
+                    let dy = (f64::from(dy_cells) * f64::from(page.height)
+                        / f64::from(canvas.h.max(1)))
+                    .round() as i32;
+                    let kind = self
+                        .panel_selected_widget()
+                        .map(|widget| widget_str(&widget, "kind").to_string())
+                        .unwrap_or_default();
+                    let min = widget_min_size(&kind);
+                    let (mut x, mut y, mut w, mut h) = (
+                        i32::from(drag.x),
+                        i32::from(drag.y),
+                        i32::from(drag.w),
+                        i32::from(drag.h),
+                    );
+                    if drag.resize {
+                        let max_w = i32::from(page.width) - x;
+                        let max_h = i32::from(page.height) - y;
+                        w = (w + dx).clamp(i32::from(min.0), max_w.max(i32::from(min.0)));
+                        h = (h + dy).clamp(i32::from(min.1), max_h.max(i32::from(min.1)));
+                    } else {
+                        x = (x + dx).clamp(0, i32::from(page.width) - w);
+                        y = (y + dy).clamp(0, i32::from(page.height) - h);
+                    }
+                    if let Some(page) = self.ui.panel_book.active_mut()
+                        && let Some(widget) = page
+                            .widgets
+                            .iter_mut()
+                            .find(|widget| widget_str(widget, "id") == drag.id.as_str())
+                    {
+                        set_widget_num(widget, "x", f64::from(x));
+                        set_widget_num(widget, "y", f64::from(y));
+                        set_widget_num(widget, "w", f64::from(w));
+                        set_widget_num(widget, "h", f64::from(h));
+                    }
+                    if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                        self.ui.panel_drag = None;
+                        save_panel_book(&mut self.session, &self.ui);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let MouseKind::Down(MouseButton::Left) = m.kind {
+            if self.ui.panel_edit && canvas.contains(m.x, m.y) {
+                let target = self.ui.panel_book.active().and_then(|page| {
+                    page.widgets.iter().rev().find_map(|widget| {
+                        let rect = widget_rect(widget, canvas, page);
+                        if !rect.contains(m.x, m.y) {
+                            return None;
+                        }
+                        let resize = m.x == rect.right().saturating_sub(1)
+                            && m.y == rect.bottom().saturating_sub(1);
+                        Some((
+                            widget_str(widget, "id").to_string(),
+                            widget_u16(widget, "x", 0),
+                            widget_u16(widget, "y", 0),
+                            widget_u16(widget, "w", 1),
+                            widget_u16(widget, "h", 1),
+                            resize,
+                        ))
+                    })
+                });
+                if let Some((id, x, y, w, h, resize)) = target {
+                    self.ui.panel_selected = Some(id.clone());
+                    self.ui.panel_drag = Some(PanelDrag {
+                        id,
+                        resize,
+                        start_x: m.x,
+                        start_y: m.y,
+                        x,
+                        y,
+                        w,
+                        h,
+                    });
+                    self.ui.panel_input = None;
+                    self.ui.panel_notice.clear();
+                    return;
+                }
+            }
+            let hits = self
+                .ui
+                .hits
+                .iter()
+                .skip(self.ui.overlay_hit_start)
+                .rev()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
+                .map(|(_, hit)| hit.clone());
+            match hits {
+                Some(Hit::Panel(action)) => self.execute_panel_action(action),
+                _ => {
+                    if !self.ui.panel_edit && canvas.contains(m.x, m.y) {
+                        let widget_id = self.ui.panel_book.active().and_then(|page| {
+                            page.widgets.iter().find_map(|widget| {
+                                let rect = widget_rect(widget, canvas, page);
+                                rect.contains(m.x, m.y)
+                                    .then(|| widget_str(widget, "id").to_string())
+                            })
+                        });
+                        if let Some(id) = widget_id {
+                            self.press_panel_widget(&id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn execute_panel_action(&mut self, action: PanelShellAction) {
+        if let PanelShellAction::StartInput(key) = &action {
+            self.start_panel_input(key.clone());
+            return;
+        }
+        if !self.commit_panel_input() {
+            return;
+        }
+        self.ui.panel_notice.clear();
+        match action {
+            PanelShellAction::SwitchStandard => {
+                self.ui.shell_mode = ShellMode::Standard;
+                self.ui.panel_edit = false;
+                self.ui.panel_selected = None;
+            }
+            PanelShellAction::EditToggle => {
+                self.ui.panel_edit = !self.ui.panel_edit;
+                self.ui.panel_selected = None;
+                self.ui.panel_input = None;
+                self.ui.panel_drag = None;
+            }
+            PanelShellAction::PagePrev | PanelShellAction::PageNext => {
+                let len = self.ui.panel_book.pages.len();
+                if len <= 1 {
+                    return;
+                }
+                let active = self.ui.panel_book.active_id.clone();
+                let index = self
+                    .ui
+                    .panel_book
+                    .pages
+                    .iter()
+                    .position(|page| page.id == active)
+                    .unwrap_or(0);
+                let next = if matches!(action, PanelShellAction::PagePrev) {
+                    (index + len - 1) % len
+                } else {
+                    (index + 1) % len
+                };
+                self.ui.panel_book.active_id = self.ui.panel_book.pages[next].id.clone();
+                self.ui.panel_selected = None;
+                self.ui.panel_input = None;
+                self.ui.panel_scroll = ScrollState::new();
+                self.ui.panel_edit = false;
+            }
+            PanelShellAction::RenamePage => {
+                self.start_panel_input(PanelInput::PageName);
+            }
+            PanelShellAction::PageNew => {
+                let mut n = self.ui.panel_book.pages.len() + 1;
+                while self
+                    .ui
+                    .panel_book
+                    .pages
+                    .iter()
+                    .any(|page| page.id == format!("page{n}"))
+                {
+                    n += 1;
+                }
+                let (width, height) = self
+                    .ui
+                    .panel_book
+                    .active()
+                    .map(|page| (page.width, page.height))
+                    .unwrap_or((PAGE_WIDTH, PAGE_HEIGHT));
+                let mut name = format!("Page {n}");
+                let mut suffix = 2;
+                while self
+                    .ui
+                    .panel_book
+                    .pages
+                    .iter()
+                    .any(|page| page.name == name)
+                {
+                    name = format!("Page {n} {suffix}");
+                    suffix += 1;
+                }
+                let page = PanelPage {
+                    id: format!("page{n}"),
+                    name,
+                    width,
+                    height,
+                    widgets: Vec::new(),
+                };
+                self.ui.panel_book.active_id = page.id.clone();
+                self.ui.panel_book.pages.push(page);
+                self.ui.panel_selected = None;
+                self.ui.panel_edit = true;
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::PageDuplicate => {
+                let Some(source) = self.ui.panel_book.active().cloned() else {
+                    return;
+                };
+                let mut n = self.ui.panel_book.pages.len() + 1;
+                while self
+                    .ui
+                    .panel_book
+                    .pages
+                    .iter()
+                    .any(|page| page.id == format!("page{n}"))
+                {
+                    n += 1;
+                }
+                let copy_id = format!("page{n}");
+                let name = format!("{} copy", source.name);
+                let page = PanelPage {
+                    id: copy_id.clone(),
+                    name,
+                    width: source.width,
+                    height: source.height,
+                    widgets: source.widgets.clone(),
+                };
+                self.ui.panel_book.active_id = copy_id;
+                self.ui.panel_book.pages.push(page);
+                self.ui.panel_selected = None;
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::PageDelete => {
+                if self.ui.panel_book.pages.len() <= 1 {
+                    self.ui.panel_notice = "keep at least one page".into();
+                    return;
+                }
+                let active = self.ui.panel_book.active_id.clone();
+                self.ui.panel_book.pages.retain(|page| page.id != active);
+                self.ui.panel_book.active_id = self.ui.panel_book.pages[0].id.clone();
+                self.ui.panel_selected = None;
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::AddKindCycle => {
+                self.ui.panel_add_kind = (self.ui.panel_add_kind + 1) % WIDGET_KINDS.len();
+            }
+            PanelShellAction::AddWidget => {
+                let kind = WIDGET_KINDS[self.ui.panel_add_kind].0;
+                let Some(page) = self.ui.panel_book.active_mut() else {
+                    return;
+                };
+                let (min_w, min_h) = widget_min_size(kind);
+                let (default_w, default_h) = widget_default_size(kind);
+                let w = default_w.min(page.width).max(min_w);
+                let h = default_h.min(page.height).max(min_h);
+                let mut position = None;
+                let mut y = 0u16;
+                while y + h <= page.height && position.is_none() {
+                    let mut x = 0u16;
+                    while x + w <= page.width {
+                        let overlaps = page.widgets.iter().any(|widget| {
+                            let wx = widget_u16(widget, "x", 0);
+                            let wy = widget_u16(widget, "y", 0);
+                            let ww = widget_u16(widget, "w", 0);
+                            let wh = widget_u16(widget, "h", 0);
+                            x < wx + ww && wx < x + w && y < wy + wh && wy < y + h
+                        });
+                        if !overlaps {
+                            position = Some((x, y));
+                            break;
+                        }
+                        x += 2;
+                    }
+                    y += 2;
+                }
+                let Some((x, y)) = position else {
+                    self.ui.panel_notice = "no free grid space for another control".into();
+                    return;
+                };
+                let mut count = page
+                    .widgets
+                    .iter()
+                    .filter(|widget| widget_str(widget, "kind") == kind)
+                    .count()
+                    + 1;
+                while page
+                    .widgets
+                    .iter()
+                    .any(|widget| widget_str(widget, "id") == format!("{kind}{count}"))
+                {
+                    count += 1;
+                }
+                let id = format!("{kind}{count}");
+                let mut widget = serde_json::Map::new();
+                widget.insert("id".into(), serde_json::json!(id));
+                widget.insert("kind".into(), serde_json::json!(kind));
+                let label = kind_spec(kind).map(|spec| spec.1).unwrap_or("Control");
+                widget.insert("label".into(), serde_json::json!(label));
+                widget.insert("x".into(), serde_json::json!(x));
+                widget.insert("y".into(), serde_json::json!(y));
+                widget.insert("w".into(), serde_json::json!(w));
+                widget.insert("h".into(), serde_json::json!(h));
+                match kind {
+                    "button" => {
+                        widget.insert("action".into(), serde_json::json!("none"));
+                        widget.insert("argument".into(), serde_json::json!(0));
+                    }
+                    "value" => {
+                        widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("digits".into(), serde_json::json!(1));
+                    }
+                    "lamp" => {
+                        widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("threshold".into(), serde_json::json!(0.5));
+                        widget.insert("color".into(), serde_json::json!(1));
+                    }
+                    "bar" | "gauge" => {
+                        widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("min".into(), serde_json::json!(0));
+                        widget.insert("max".into(), serde_json::json!(100));
+                        widget.insert("digits".into(), serde_json::json!(1));
+                    }
+                    "toggle" => {
+                        widget.insert("sysvar".into(), serde_json::json!(""));
+                    }
+                    "setpoint" => {
+                        widget.insert("target".into(), serde_json::json!("sysvar"));
+                        widget.insert("sysvar".into(), serde_json::json!(""));
+                        widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("digits".into(), serde_json::json!(1));
+                        widget.insert("step".into(), serde_json::json!(1));
+                        widget.insert("panelAction".into(), serde_json::json!(""));
+                    }
+                    _ => {}
+                }
+                let new_id = id.clone();
+                page.widgets.push(widget);
+                self.ui.panel_selected = Some(new_id);
+                let _ = (min_w, min_h);
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::SelectWidget(id) => {
+                self.ui.panel_selected = Some(id);
+                self.ui.panel_scroll = ScrollState::new();
+            }
+            PanelShellAction::DeleteWidget => {
+                let Some(id) = self.ui.panel_selected.clone() else {
+                    return;
+                };
+                if let Some(page) = self.ui.panel_book.active_mut() {
+                    page.widgets
+                        .retain(|widget| widget_str(widget, "id") != id.as_str());
+                }
+                self.ui.panel_selected = None;
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::DuplicateWidget => {
+                let Some(widget) = self.panel_selected_widget() else {
+                    return;
+                };
+                let Some(page) = self.ui.panel_book.active_mut() else {
+                    return;
+                };
+                let kind = widget_str(&widget, "kind").to_string();
+                let mut count = page
+                    .widgets
+                    .iter()
+                    .filter(|existing| widget_str(existing, "kind") == kind)
+                    .count()
+                    + 1;
+                while page
+                    .widgets
+                    .iter()
+                    .any(|existing| widget_str(existing, "id") == format!("{kind}{count}"))
+                {
+                    count += 1;
+                }
+                let mut copy = widget.clone();
+                copy.insert("id".into(), serde_json::json!(format!("{kind}{count}")));
+                let dx = 2u16;
+                let dy = 2u16;
+                let w = widget_u16(&copy, "w", 1);
+                let h = widget_u16(&copy, "h", 1);
+                let x = (widget_u16(&copy, "x", 0) + dx).min(page.width.saturating_sub(w));
+                let y = (widget_u16(&copy, "y", 0) + dy).min(page.height.saturating_sub(h));
+                set_widget_num(&mut copy, "x", f64::from(x));
+                set_widget_num(&mut copy, "y", f64::from(y));
+                let id = widget_str(&copy, "id").to_string();
+                page.widgets.push(copy);
+                self.ui.panel_selected = Some(id);
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::CycleButtonAction => {
+                if let Some(widget) = self.selected_widget_mut() {
+                    let next = match widget_str(widget, "action") {
+                        "none" => "script",
+                        "script" => "send",
+                        _ => "none",
+                    };
+                    widget.insert("action".into(), serde_json::json!(next));
+                }
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::CycleSetpointTarget => {
+                if let Some(widget) = self.selected_widget_mut() {
+                    let next = if widget_str(widget, "target") == "signal" {
+                        "sysvar"
+                    } else {
+                        "signal"
+                    };
+                    widget.insert("target".into(), serde_json::json!(next));
+                }
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::CycleFrameProtocol => {
+                if let Some(widget) = self.selected_widget_mut() {
+                    let next = match frame_value(widget, "protocol", "can").as_str() {
+                        "can" => "fr",
+                        "fr" => "eth",
+                        "eth" => "someip",
+                        _ => "can",
+                    };
+                    let mut frame = serde_json::Map::new();
+                    frame.insert("protocol".into(), serde_json::json!(next));
+                    frame.insert("bus".into(), serde_json::json!(0));
+                    frame.insert(
+                        "data".into(),
+                        serde_json::json!(if next == "someip" { "00000000" } else { "" }),
+                    );
+                    match next {
+                        "can" => {
+                            frame.insert("id".into(), serde_json::json!(0x100));
+                            frame.insert("extended".into(), serde_json::json!(false));
+                        }
+                        "fr" => {
+                            frame.insert("slot".into(), serde_json::json!(1));
+                        }
+                        "eth" => {
+                            frame.insert("frame".into(), serde_json::json!(""));
+                        }
+                        _ => {
+                            frame.insert("service".into(), serde_json::json!(0));
+                            frame.insert("method".into(), serde_json::json!(0));
+                            frame.insert("client".into(), serde_json::json!(0));
+                            frame.insert("session".into(), serde_json::json!(0));
+                            frame.insert("messageType".into(), serde_json::json!(2));
+                        }
+                    }
+                    widget.insert("frame".into(), serde_json::Value::Object(frame));
+                    widget.insert("action".into(), serde_json::json!("send"));
+                }
+                save_panel_book(&mut self.session, &self.ui);
+            }
+            PanelShellAction::Export => {
+                let Some(page) = self.ui.panel_book.active().cloned() else {
+                    return;
+                };
+                let value = export_page_value(&page);
+                let json = serde_json::to_string_pretty(&value).unwrap_or_default();
+                let initial = format!(
+                    "{}.rxpanel",
+                    page.name
+                        .trim()
+                        .to_lowercase()
+                        .chars()
+                        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                        .collect::<String>()
+                        .trim_matches('-')
+                );
+                let initial = if initial == ".rxpanel" {
+                    "panel.rxpanel".to_string()
+                } else {
+                    initial
+                };
+                let Some(path) = NativeApp::pick_save_path_owner(
+                    self.ui.window_handle,
+                    "Export Panel page",
+                    &initial,
+                    "rxpanel",
+                ) else {
+                    return;
+                };
+                match std::fs::write(&path, json) {
+                    Ok(()) => {
+                        self.ui.panel_notice = format!("page exported: {}", path.to_string_lossy());
+                    }
+                    Err(error) => {
+                        self.ui.panel_notice = format!("panel export failed: {error}");
+                    }
+                }
+            }
+            PanelShellAction::Import => {
+                let Some(path) = NativeApp::pick_open_path_owner(
+                    self.ui.window_handle,
+                    "Import Panel page",
+                    vec![("Panel page (*.rxpanel)", "*.rxpanel")],
+                ) else {
+                    return;
+                };
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        self.ui.panel_notice = format!("panel import failed: {error}");
+                        return;
+                    }
+                };
+                let raw: serde_json::Value = match serde_json::from_str(&text) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.ui.panel_notice = format!("panel import failed: {error}");
+                        return;
+                    }
+                };
+                let index = self.ui.panel_book.pages.len();
+                match parse_import_page(&raw, index) {
+                    Ok(mut page) => {
+                        let mut n = self.ui.panel_book.pages.len() + 1;
+                        while self
+                            .ui
+                            .panel_book
+                            .pages
+                            .iter()
+                            .any(|existing| existing.id == format!("page{n}"))
+                        {
+                            n += 1;
+                        }
+                        page.id = format!("page{n}");
+                        let base = page.name.clone();
+                        let mut suffix = 2;
+                        while self
+                            .ui
+                            .panel_book
+                            .pages
+                            .iter()
+                            .any(|existing| existing.name == page.name)
+                        {
+                            page.name = format!("{base} {suffix}");
+                            suffix += 1;
+                        }
+                        self.ui.panel_book.active_id = page.id.clone();
+                        self.ui.panel_book.pages.push(page);
+                        self.ui.panel_selected = None;
+                        self.ui.panel_edit = false;
+                        save_panel_book(&mut self.session, &self.ui);
+                        self.ui.panel_notice = "page imported".into();
+                    }
+                    Err(error) => {
+                        self.ui.panel_notice = error;
+                    }
+                }
+            }
+            PanelShellAction::WidgetPress(id) => {
+                self.press_panel_widget(&id);
+            }
+            PanelShellAction::StartInput(_) => {}
+        }
+    }
+
+    fn selected_widget_mut(&mut self) -> Option<&mut serde_json::Map<String, serde_json::Value>> {
+        let id = self.ui.panel_selected.clone()?;
+        let page = self.ui.panel_book.active_mut()?;
+        page.widgets
+            .iter_mut()
+            .find(|widget| widget_str(widget, "id") == id.as_str())
+    }
+
+    fn press_panel_widget(&mut self, id: &str) {
+        let Some(widget) = self
+            .ui
+            .panel_book
+            .active()
+            .and_then(|page| {
+                page.widgets
+                    .iter()
+                    .find(|widget| widget_str(widget, "id") == id)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let kind = widget_str(&widget, "kind").to_string();
+        match kind.as_str() {
+            "button" => match widget_str(&widget, "action") {
+                "script" => {
+                    let name = widget_str(&widget, "script").trim().to_string();
+                    if name.is_empty() {
+                        self.ui.panel_notice = "script action needs a handler name".into();
+                        return;
+                    }
+                    let value = widget.get("argument").and_then(|v| v.as_f64());
+                    self.session.send(BusCommand::PanelAction { name, value });
+                    self.ui.panel_notice = "Action sent".into();
+                }
+                "send" => match send_widget_frame(&mut self.session, &widget) {
+                    Ok(()) => self.ui.panel_notice = "Action sent".into(),
+                    Err(error) => self.ui.panel_notice = error,
+                },
+                _ => {
+                    self.ui.panel_notice = "Button has no action configured".into();
+                }
+            },
+            "toggle" => {
+                let reference = widget_str(&widget, "sysvar").trim().to_string();
+                let Some((namespace, name)) = parse_sysvar_ref(&reference) else {
+                    self.ui.panel_notice = "toggle needs ns::name sysvar".into();
+                    return;
+                };
+                let current = self
+                    .session
+                    .snap
+                    .sysvars
+                    .iter()
+                    .find(|view| view.def.namespace == namespace && view.def.name == name)
+                    .map(|view| view.value != 0.0)
+                    .unwrap_or(false);
+                self.session.send(BusCommand::SetSysVar {
+                    namespace: namespace.to_string(),
+                    name: name.to_string(),
+                    value: if current { 0.0 } else { 1.0 },
+                });
+                self.ui.panel_notice = if current {
+                    "Switched off".into()
+                } else {
+                    "Switched on".into()
+                };
+            }
+            "setpoint" => {
+                let current = if widget_str(&widget, "target") == "signal" {
+                    resolve_source(&self.session, widget_str(&widget, "source")).0
+                } else {
+                    parse_sysvar_ref(widget_str(&widget, "sysvar"))
+                        .and_then(|(namespace, name)| {
+                            self.session.snap.sysvars.iter().find(|view| {
+                                view.def.namespace == namespace && view.def.name == name
+                            })
+                        })
+                        .map(|view| view.value)
+                };
+                self.ui.panel_input = Some((
+                    PanelInput::SetpointValue(id.to_string()),
+                    TextInputState::with_text(format_value(current, 3).trim_end_matches('0')),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn commit_panel_setpoint(&mut self) -> bool {
+        let Some((PanelInput::SetpointValue(id), input)) = self.ui.panel_input.as_ref() else {
+            return true;
+        };
+        let id = id.clone();
+        let text = input.text().to_string();
+        let value = match text.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() => value,
+            _ => {
+                self.ui.panel_notice = "value must be a number".into();
+                return false;
+            }
+        };
+        let Some(widget) = self.ui.panel_book.active().and_then(|page| {
+            page.widgets
+                .iter()
+                .find(|widget| widget_str(widget, "id") == id.as_str())
+                .cloned()
+        }) else {
+            return false;
+        };
+        let notice = if widget_str(&widget, "target") == "signal" {
+            let source = widget_str(&widget, "source").trim();
+            let Some(key) = self
+                .session
+                .resolve_key_text(source)
+                .or_else(|| crate::observe::SigKey::from_text(source))
+            else {
+                self.ui.panel_notice = "setpoint needs a writable signal source".into();
+                return false;
+            };
+            self.session
+                .send(BusCommand::PanelWriteSignal { key, value });
+            "Value written"
+        } else {
+            let Some((namespace, name)) = parse_sysvar_ref(widget_str(&widget, "sysvar")) else {
+                self.ui.panel_notice = "setpoint needs ns::name sysvar".into();
+                return false;
+            };
+            self.session.send(BusCommand::SetSysVar {
+                namespace: namespace.to_string(),
+                name: name.to_string(),
+                value,
+            });
+            "Value updated"
+        };
+        let action = widget_str(&widget, "panelAction").trim().to_string();
+        if !action.is_empty() {
+            self.session.send(BusCommand::PanelAction {
+                name: action,
+                value: Some(value),
+            });
+        }
+        self.ui.panel_input = None;
+        self.ui.panel_notice = notice.into();
+        true
+    }
+}
+
+fn frame_value(
+    widget: &serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    default: &str,
+) -> String {
+    widget
+        .get("frame")
+        .and_then(|v| v.get(key))
+        .map(|v| match v {
+            serde_json::Value::String(text) => text.clone(),
+            serde_json::Value::Number(number) => number.to_string(),
+            serde_json::Value::Bool(value) => value.to_string(),
+            _ => String::new(),
+        })
+        .unwrap_or_else(|| default.to_string())
+}
+
+fn frame_target_text(widget: &serde_json::Map<String, serde_json::Value>) -> String {
+    let protocol = frame_value(widget, "protocol", "can");
+    match protocol.as_str() {
+        "can" => widget
+            .get("frame")
+            .and_then(|v| v.get("id"))
+            .and_then(|v| v.as_u64())
+            .map(|id| format!("{id:X}"))
+            .unwrap_or_else(|| "100".into()),
+        "fr" => frame_value(widget, "slot", "1"),
+        "eth" => frame_value(widget, "frame", ""),
+        _ => widget
+            .get("frame")
+            .and_then(|v| v.get("service"))
+            .and_then(|v| v.as_u64())
+            .map(|value| format!("{value:X}"))
+            .unwrap_or_else(|| "0".into()),
+    }
+}
+
+fn set_frame_value(
+    widget: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: Option<serde_json::Value>,
+) {
+    let frame = widget
+        .entry("frame".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    if !frame.is_object() {
+        *frame = serde_json::json!({});
+    }
+    if let Some(object) = frame.as_object_mut() {
+        match value {
+            Some(value) => {
+                object.insert(key.to_string(), value);
+            }
+            None => {
+                object.remove(key);
+            }
+        }
+    }
+}
+
+fn parse_geom(text: &str, min: u16, max: u16) -> Result<u16, String> {
+    let value = text
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "geometry must be a whole number of cells".to_string())?;
+    if value < min || value > max {
+        return Err(format!("value must be {min}..{max}"));
+    }
+    Ok(value)
+}
+
+fn send_widget_frame(
+    session: &mut Session,
+    widget: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let frame = widget
+        .get("frame")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "Pick the frame this button sends".to_string())?;
+    validate_frame(widget.get("frame"))
+        .map_err(|_| "Send message needs a valid bus, ID and hex data".to_string())?;
+    let protocol = frame.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
+    let bus = frame
+        .get("bus")
+        .or_else(|| frame.get("channel"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+        .max(0.0) as u8;
+    let data = parse_hex_data(frame.get("data").and_then(|v| v.as_str()).unwrap_or(""))?;
+    if data.len() > 2048 {
+        return Err("Data must be at most 2048 bytes".into());
+    }
+    match protocol {
+        "can" => {
+            let id = frame.get("id").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let extended = frame
+                .get("extended")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            session.send(BusCommand::PanelSendFrame {
+                channel: bus,
+                id,
+                extended,
+                data,
+                physical: false,
+                signals: BTreeMap::new(),
+            });
+        }
+        "fr" => {
+            let slot = frame.get("slot").and_then(|v| v.as_u64()).unwrap_or(1) as u16;
+            session.send(BusCommand::PanelSendFrFrame {
+                bus,
+                slot,
+                data,
+                physical: false,
+                signals: BTreeMap::new(),
+            });
+        }
+        "eth" => {
+            let frame_name = frame
+                .get("frame")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            session.send(BusCommand::PanelSendEthFrame {
+                bus,
+                frame: frame_name,
+                data,
+                physical: false,
+                signals: BTreeMap::new(),
+            });
+        }
+        "someip" => {
+            let number = |key: &str| frame.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            session.send(BusCommand::PanelSendSomeIp {
+                bus,
+                service: number("service") as u16,
+                method: number("method") as u16,
+                client: number("client") as u16,
+                session: number("session") as u16,
+                message_type: number("messageType") as u8,
+                data,
+                values: BTreeMap::new(),
+                texts: BTreeMap::new(),
+                transport: frame
+                    .get("transport")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("udp")
+                    .to_string(),
+                host: frame
+                    .get("host")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("127.0.0.1")
+                    .to_string(),
+                port: frame.get("port").and_then(|v| v.as_u64()).unwrap_or(30490) as u16,
+            });
+        }
+        _ => return Err("unknown frame protocol".into()),
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PanelShellAction {
+    SwitchStandard,
+    EditToggle,
+    PagePrev,
+    PageNext,
+    PageNew,
+    PageDuplicate,
+    PageDelete,
+    RenamePage,
+    AddKindCycle,
+    AddWidget,
+    SelectWidget(String),
+    DeleteWidget,
+    DuplicateWidget,
+    CycleButtonAction,
+    CycleSetpointTarget,
+    CycleFrameProtocol,
+    Export,
+    Import,
+    WidgetPress(String),
+    StartInput(PanelInput),
+}
+
+fn inspector_fields(
+    widget: &serde_json::Map<String, serde_json::Value>,
+    _page: &PanelPage,
+) -> Vec<(String, InspectorControl)> {
+    let kind = widget_str(widget, "kind");
+    let mut rows: Vec<(String, InspectorControl)> = vec![
+        ("Label".into(), InspectorControl::Text(PanelInput::Label)),
+        ("X".into(), InspectorControl::Text(PanelInput::PosX)),
+        ("Y".into(), InspectorControl::Text(PanelInput::PosY)),
+        ("W".into(), InspectorControl::Text(PanelInput::SizeW)),
+        ("H".into(), InspectorControl::Text(PanelInput::SizeH)),
+    ];
+    match kind {
+        "value" => {
+            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+        }
+        "lamp" => {
+            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push((
+                "Threshold".into(),
+                InspectorControl::Text(PanelInput::Threshold),
+            ));
+            rows.push(("Color".into(), InspectorControl::Text(PanelInput::Color)));
+        }
+        "bar" | "gauge" => {
+            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push(("Min".into(), InspectorControl::Text(PanelInput::Min)));
+            rows.push(("Max".into(), InspectorControl::Text(PanelInput::Max)));
+            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+        }
+        "toggle" => {
+            rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
+        }
+        "setpoint" => {
+            rows.push((
+                "Target".into(),
+                InspectorControl::Cycle(
+                    if widget_str(widget, "target") == "signal" {
+                        "signal".into()
+                    } else {
+                        "sysvar".into()
+                    },
+                    PanelShellAction::CycleSetpointTarget,
+                ),
+            ));
+            rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
+            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push(("Step".into(), InspectorControl::Text(PanelInput::Step)));
+            rows.push((
+                "Action".into(),
+                InspectorControl::Text(PanelInput::PanelShellAction),
+            ));
+        }
+        "button" => {
+            rows.push((
+                "Action".into(),
+                InspectorControl::Cycle(
+                    widget_str(widget, "action").to_string(),
+                    PanelShellAction::CycleButtonAction,
+                ),
+            ));
+            if widget_str(widget, "action") == "script" {
+                rows.push(("Script".into(), InspectorControl::Text(PanelInput::Script)));
+                rows.push((
+                    "Argument".into(),
+                    InspectorControl::Text(PanelInput::Argument),
+                ));
+            }
+            if widget_str(widget, "action") == "send" {
+                rows.push((
+                    "Protocol".into(),
+                    InspectorControl::Cycle(
+                        frame_value(widget, "protocol", "can"),
+                        PanelShellAction::CycleFrameProtocol,
+                    ),
+                ));
+                rows.push(("Bus".into(), InspectorControl::Text(PanelInput::FrameBus)));
+                rows.push(match frame_value(widget, "protocol", "can").as_str() {
+                    "can" => (
+                        "ID (hex)".into(),
+                        InspectorControl::Text(PanelInput::FrameTarget),
+                    ),
+                    "fr" => (
+                        "Slot".into(),
+                        InspectorControl::Text(PanelInput::FrameTarget),
+                    ),
+                    "eth" => (
+                        "Frame".into(),
+                        InspectorControl::Text(PanelInput::FrameTarget),
+                    ),
+                    _ => (
+                        "Service (hex)".into(),
+                        InspectorControl::Text(PanelInput::FrameTarget),
+                    ),
+                });
+                rows.push((
+                    "Data hex".into(),
+                    InspectorControl::Text(PanelInput::FrameData),
+                ));
+            }
+        }
+        _ => {}
+    }
+    rows
+}
+
+enum InspectorControl {
+    Text(PanelInput),
+    Cycle(String, PanelShellAction),
+}
+
+fn draw_p_action_button(
+    hits: &mut Vec<(Rect, Hit)>,
+    view: &mut View<'_>,
+    rect: Rect,
+    label: &str,
+    style: Style,
+    action: PanelShellAction,
+    enabled: bool,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let style = if enabled {
+        style
+    } else {
+        Style::new()
+            .fg(super::theme::palette().dim)
+            .bg(super::theme::palette().btn_bg)
+    };
+    view.fill_char(rect, ' ', style);
+    let text = TableState::clip_text(label, rect.w);
+    let x = rect.x + rect.w.saturating_sub(text_width(&text)) / 2;
+    view.print(x, rect.y, &text, style);
+    hits.push((rect, Hit::Panel(action)));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_p_field(
+    view: &mut View<'_>,
+    rect: Rect,
+    ui: &mut Ui,
+    input: PanelInput,
+    display: &str,
+    placeholder: bool,
+    p: &Palette,
+    ticks: u64,
+    hits: &mut Vec<(Rect, Hit)>,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let active = ui
+        .panel_input
+        .as_ref()
+        .is_some_and(|(key, _)| *key == input);
+    if active && let Some((_, state)) = ui.panel_input.as_mut() {
+        let options = TextInputOptions::default()
+            .styles(
+                Style::new().fg(p.text),
+                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.dim),
+                Style::new().fg(p.bright).bg(p.accent),
+            )
+            .background(Style::new().fg(p.text).bg(p.input_bg));
+        state.render(view, rect, ticks, &options);
+        hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
+        return;
+    }
+    view.print(
+        rect.x,
+        rect.y,
+        &TableState::clip_text(&format!("[{display}]"), rect.w),
+        Style::new()
+            .fg(if placeholder { p.dim } else { p.text })
+            .bg(p.input_bg),
+    );
+    hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
+}
+
+pub(super) fn draw_panel_shell(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    area: Rect,
+    p: &Palette,
+) {
+    let ticks = ui.ticks;
+    let btn = Style::new().fg(p.text).bg(p.btn_bg);
+    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
+    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
+    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let bold = Style::new().fg(p.bright).bold();
+    let error_style = Style::new().fg(p.error).bold();
+
+    let hits = {
+        let mut hits: Vec<(Rect, Hit)> = Vec::new();
+        let Some(page) = ui.panel_book.active().cloned() else {
+            return;
+        };
+        let toolbar_y = area.y;
+        let header = format!(
+            " Panel  ·  {}/{}  {}{} ",
+            ui.panel_book
+                .pages
+                .iter()
+                .position(|entry| entry.id == page.id)
+                .unwrap_or(0)
+                + 1,
+            ui.panel_book.pages.len(),
+            page.name,
+            if ui.panel_edit { "  [EDIT]" } else { "" }
+        );
+        view.print(
+            area.x + 1,
+            toolbar_y,
+            &TableState::clip_text(&header, 34),
+            bold,
+        );
+        let mut bx = area.x + 36;
+        let buttons: Vec<(String, PanelShellAction, Style, bool)> = vec![
+            (
+                "Standard".into(),
+                PanelShellAction::SwitchStandard,
+                btn,
+                true,
+            ),
+            (
+                "Prev".into(),
+                PanelShellAction::PagePrev,
+                btn,
+                ui.panel_book.pages.len() > 1,
+            ),
+            (
+                "Next".into(),
+                PanelShellAction::PageNext,
+                btn,
+                ui.panel_book.pages.len() > 1,
+            ),
+            ("+ Page".into(), PanelShellAction::PageNew, btn, true),
+            ("Copy".into(), PanelShellAction::PageDuplicate, btn, true),
+            ("Name".into(), PanelShellAction::RenamePage, btn, true),
+            (
+                "Delete".into(),
+                PanelShellAction::PageDelete,
+                danger,
+                ui.panel_book.pages.len() > 1,
+            ),
+            (
+                if ui.panel_edit { "Run" } else { "Edit" }.into(),
+                PanelShellAction::EditToggle,
+                primary,
+                true,
+            ),
+            ("Export".into(), PanelShellAction::Export, btn, true),
+            ("Import".into(), PanelShellAction::Import, btn, true),
+        ];
+        for (label, action, style, enabled) in buttons {
+            let w = text_width(&label) + 2;
+            if bx + w > area.right() {
+                break;
+            }
+            draw_p_action_button(
+                &mut hits,
+                view,
+                Rect::new(bx, toolbar_y, w, 1),
+                &label,
+                style,
+                action,
+                enabled,
+            );
+            bx += w + 1;
+        }
+        if ui.panel_edit && bx + 18 < area.right() {
+            let kind = WIDGET_KINDS[ui.panel_add_kind].1;
+            let label = format!("{kind} ▾");
+            let w = text_width(&label) + 2;
+            draw_p_action_button(
+                &mut hits,
+                view,
+                Rect::new(bx, toolbar_y, w, 1),
+                &label,
+                btn,
+                PanelShellAction::AddKindCycle,
+                true,
+            );
+            bx += w + 1;
+            draw_p_action_button(
+                &mut hits,
+                view,
+                Rect::new(bx, toolbar_y, 5, 1),
+                "Add",
+                accent,
+                PanelShellAction::AddWidget,
+                true,
+            );
+        }
+
+        let inspector_h = if ui.panel_edit && ui.panel_selected.is_some() {
+            area.h.saturating_sub(3).min(8)
+        } else {
+            0
+        };
+        let notice_y = area.bottom().saturating_sub(1);
+        let canvas_rect = Rect::new(
+            area.x,
+            toolbar_y + 1,
+            area.w,
+            area.bottom()
+                .saturating_sub(toolbar_y + 2)
+                .saturating_sub(inspector_h),
+        );
+        ui.panel_canvas = Some(canvas_rect);
+        view.fill_bg(canvas_rect, p.bg);
+        view.outline(canvas_rect, Line::thin(p.border));
+        let inner = Rect::new(
+            canvas_rect.x + 1,
+            canvas_rect.y + 1,
+            canvas_rect.w.saturating_sub(2),
+            canvas_rect.h.saturating_sub(2),
+        );
+        if inner.is_empty() {
+            return;
+        }
+        // Right gutter for inspector when selected; the canvas keeps its
+        // aspect ratio inside the inner area.
+        let canvas_w = if inspector_h > 0 {
+            let side_w = 34.min(inner.w / 3);
+            inner.w.saturating_sub(side_w + 1)
+        } else {
+            inner.w
+        };
+        let canvas = Rect::new(inner.x, inner.y, canvas_w, inner.h);
+        view.fill_bg(canvas, p.panel);
+        view.outline(canvas, Line::thin(p.border_soft));
+        if page.widgets.is_empty() {
+            let text = if ui.panel_edit {
+                " Empty page — pick a widget kind above and press Add."
+            } else {
+                " Empty panel page — switch to Edit to add controls."
+            };
+            view.print(
+                canvas.x + 1,
+                canvas.y + canvas.h / 2,
+                &TableState::clip_text(text, canvas.w.saturating_sub(2)),
+                st(p.dim),
+            );
+        }
+        for widget in &page.widgets {
+            let rect = widget_rect(widget, canvas, &page);
+            if rect.w < 1 || rect.h < 1 {
+                continue;
+            }
+            let id = widget_str(widget, "id");
+            let kind = widget_str(widget, "kind");
+            let label = widget_str(widget, "label");
+            let selected = ui.panel_selected.as_deref() == Some(id);
+            let base = if selected {
+                Style::new().fg(p.bright).bg(p.row_sel).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.panel_alt)
+            };
+            view.fill_char(rect, ' ', base);
+            view.outline(rect, Line::thin(if selected { p.accent } else { p.border }));
+            let text_style = if selected {
+                Style::new().fg(p.bright).bg(p.row_sel).bold()
+            } else {
+                st(p.text)
+            };
+            match kind {
+                "button" => {
+                    let text = if !label.is_empty() {
+                        label.to_string()
+                    } else {
+                        match widget_str(widget, "action") {
+                            "send" => "Send".into(),
+                            "script" if !widget_str(widget, "script").is_empty() => {
+                                widget_str(widget, "script").to_string()
+                            }
+                            _ => "Button".into(),
+                        }
+                    };
+                    let clipped = TableState::clip_text(&text, rect.w.saturating_sub(2));
+                    view.print(
+                        rect.x + rect.w.saturating_sub(clipped.len() as u16) / 2,
+                        rect.y + rect.h / 2,
+                        &clipped,
+                        text_style,
+                    );
+                }
+                "value" => {
+                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let digits = widget_u16(widget, "digits", 1);
+                    let label_line = if label.is_empty() {
+                        String::new()
+                    } else {
+                        label.to_string()
+                    };
+                    let value_text = format!("{} {}", format_value(value, digits), unit);
+                    if rect.h >= 2 {
+                        view.print(
+                            rect.x + 1,
+                            rect.y,
+                            &TableState::clip_text(&label_line, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                        view.print(
+                            rect.x + 1,
+                            rect.y + rect.h - 1,
+                            &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                            Style::new()
+                                .fg(p.accent)
+                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bold(),
+                        );
+                    } else {
+                        view.print(
+                            rect.x + 1,
+                            rect.y,
+                            &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                    }
+                }
+                "lamp" => {
+                    let (value, _) = resolve_source(app, widget_str(widget, "source"));
+                    let threshold = widget_f64(widget, "threshold", 0.0);
+                    let lit = value.is_some_and(|value| value >= threshold);
+                    let color = palette_color(p, widget_u16(widget, "color", 1));
+                    let dot = if lit { "●" } else { "○" };
+                    let line = format!(
+                        "{dot} {}",
+                        if label.is_empty() {
+                            widget_str(widget, "source")
+                        } else {
+                            label
+                        }
+                    );
+                    view.print(
+                        rect.x + 1,
+                        rect.y + rect.h / 2,
+                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                        if lit {
+                            Style::new()
+                                .fg(color)
+                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bold()
+                        } else {
+                            text_style
+                        },
+                    );
+                }
+                "bar" => {
+                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let min = widget_f64(widget, "min", 0.0);
+                    let max = widget_f64(widget, "max", 100.0);
+                    let digits = widget_u16(widget, "digits", 1);
+                    let ratio = value
+                        .filter(|_| max > min)
+                        .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    let head = format!(
+                        "{}  {} {}",
+                        if label.is_empty() { "Bar" } else { label },
+                        format_value(value, digits),
+                        unit
+                    );
+                    view.print(
+                        rect.x + 1,
+                        rect.y,
+                        &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                        text_style,
+                    );
+                    let track_y = rect.y + rect.h.saturating_sub(2);
+                    let track_w = rect.w.saturating_sub(2);
+                    if track_w > 0 {
+                        view.print(
+                            rect.x + 1,
+                            track_y,
+                            &"░".repeat(track_w as usize),
+                            st(p.dim),
+                        );
+                        let fill = (f32::from(track_w) * ratio as f32).round() as u16;
+                        if fill > 0 {
+                            view.print(
+                                rect.x + 1,
+                                track_y,
+                                &"█".repeat(fill as usize),
+                                Style::new().fg(p.accent),
+                            );
+                        }
+                    }
+                }
+                "gauge" => {
+                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let digits = widget_u16(widget, "digits", 1);
+                    let head = if label.is_empty() {
+                        "Gauge".to_string()
+                    } else {
+                        label.to_string()
+                    };
+                    view.print(
+                        rect.x + 1,
+                        rect.y,
+                        &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                        text_style,
+                    );
+                    let value_text = format!("{} {}", format_value(value, digits), unit);
+                    view.print(
+                        rect.x + 1,
+                        rect.y + rect.h / 2,
+                        &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                        Style::new()
+                            .fg(p.accent)
+                            .bg(if selected { p.row_sel } else { p.panel_alt })
+                            .bold(),
+                    );
+                    let min = widget_f64(widget, "min", 0.0);
+                    let max = widget_f64(widget, "max", 100.0);
+                    let ratio = value
+                        .filter(|_| max > min)
+                        .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    let track_w = rect.w.saturating_sub(2);
+                    if track_w > 0 && rect.h >= 3 {
+                        let fill = (f32::from(track_w) * ratio as f32).round() as u16;
+                        let y = rect.y + rect.h - 1;
+                        view.print(rect.x + 1, y, &"─".repeat(track_w as usize), st(p.dim));
+                        if fill > 0 {
+                            view.print(
+                                rect.x + 1,
+                                y,
+                                &"━".repeat(fill as usize),
+                                Style::new().fg(p.accent),
+                            );
+                        }
+                    }
+                }
+                "toggle" => {
+                    let reference = widget_str(widget, "sysvar");
+                    let on = parse_sysvar_ref(reference)
+                        .and_then(|(namespace, name)| {
+                            app.snap.sysvars.iter().find(|view| {
+                                view.def.namespace == namespace && view.def.name == name
+                            })
+                        })
+                        .map(|view| view.value != 0.0)
+                        .unwrap_or(false);
+                    let line = format!(
+                        "{}  {}",
+                        if label.is_empty() {
+                            if reference.is_empty() {
+                                "Toggle"
+                            } else {
+                                reference
+                            }
+                        } else {
+                            label
+                        },
+                        if on { "ON" } else { "OFF" }
+                    );
+                    view.print(
+                        rect.x + 1,
+                        rect.y + rect.h / 2,
+                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                        if on {
+                            Style::new()
+                                .fg(p.accent)
+                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bold()
+                        } else {
+                            text_style
+                        },
+                    );
+                }
+                "setpoint" => {
+                    let is_signal = widget_str(widget, "target") == "signal";
+                    let value = if is_signal {
+                        resolve_source(app, widget_str(widget, "source")).0
+                    } else {
+                        parse_sysvar_ref(widget_str(widget, "sysvar"))
+                            .and_then(|(namespace, name)| {
+                                app.snap.sysvars.iter().find(|view| {
+                                    view.def.namespace == namespace && view.def.name == name
+                                })
+                            })
+                            .map(|view| view.value)
+                    };
+                    let digits = widget_u16(widget, "digits", 1);
+                    let line = format!(
+                        "{}  {}",
+                        if label.is_empty() { "Setpoint" } else { label },
+                        format_value(value, digits)
+                    );
+                    view.print(
+                        rect.x + 1,
+                        rect.y + rect.h / 2,
+                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                        text_style,
+                    );
+                }
+                _ => {}
+            }
+            if ui.panel_edit {
+                hits.push((
+                    rect,
+                    Hit::Panel(PanelShellAction::SelectWidget(id.to_string())),
+                ));
+                if selected && rect.w > 0 && rect.h > 0 {
+                    let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
+                    view.print(handle.x, handle.y, "◢", Style::new().fg(p.accent).bold());
+                }
+            } else if matches!(kind, "button" | "toggle" | "setpoint") {
+                hits.push((
+                    rect,
+                    Hit::Panel(PanelShellAction::WidgetPress(id.to_string())),
+                ));
+            }
+        }
+
+        // Edit inspector.
+        if inspector_h > 0 {
+            let side_x = inner.x + inner.w.saturating_sub(34.min(inner.w / 3));
+            let side = Rect::new(
+                side_x,
+                inner.y,
+                inner.w.saturating_sub(side_x.saturating_sub(inner.x)),
+                inner.h,
+            );
+            view.vline(
+                side.x.saturating_sub(1),
+                side.y,
+                side.h,
+                Line::thin(p.border_soft),
+            );
+            if let Some(widget) = page
+                .widgets
+                .iter()
+                .find(|widget| Some(widget_str(widget, "id").to_string()) == ui.panel_selected)
+            {
+                view.print(
+                    side.x + 1,
+                    side.y,
+                    &TableState::clip_text(
+                        &format!(" {} inspector", widget_str(widget, "kind")),
+                        side.w.saturating_sub(1),
+                    ),
+                    bold,
+                );
+                let fields = inspector_fields(widget, &page);
+                let rows_y = side.y + 1;
+                let rows_h = side.h.saturating_sub(2);
+                ui.panel_scroll.set_len(fields.len());
+                ui.panel_scroll.set_viewport(rows_h);
+                let offset = ui.panel_scroll.offset();
+                for (row, (label, control)) in
+                    fields.iter().enumerate().skip(offset).take(rows_h as usize)
+                {
+                    let ry = rows_y + (row - offset) as u16;
+                    if ry >= side.bottom().saturating_sub(1) {
+                        break;
+                    }
+                    view.print(
+                        side.x + 1,
+                        ry,
+                        &TableState::clip_text(label, 9),
+                        st(p.muted),
+                    );
+                    let control_rect = Rect::new(side.x + 10, ry, side.w.saturating_sub(10), 1);
+                    match control {
+                        InspectorControl::Text(key) => {
+                            let value = panel_input_display(ui, widget, key);
+                            draw_p_field(
+                                view,
+                                control_rect,
+                                ui,
+                                key.clone(),
+                                &value,
+                                value.is_empty(),
+                                p,
+                                ticks,
+                                &mut hits,
+                            );
+                        }
+                        InspectorControl::Cycle(value, action) => {
+                            let label = format!("{value} ▾");
+                            let w = (text_width(&label) + 2).min(control_rect.w);
+                            draw_p_action_button(
+                                &mut hits,
+                                view,
+                                Rect::new(control_rect.x, ry, w, 1),
+                                &label,
+                                btn,
+                                action.clone(),
+                                true,
+                            );
+                        }
+                    }
+                }
+                let action_y = side.bottom().saturating_sub(1);
+                draw_p_action_button(
+                    &mut hits,
+                    view,
+                    Rect::new(side.x + 1, action_y, 9, 1),
+                    "Duplicate",
+                    btn,
+                    PanelShellAction::DuplicateWidget,
+                    true,
+                );
+                draw_p_action_button(
+                    &mut hits,
+                    view,
+                    Rect::new(side.x + 11, action_y, 6, 1),
+                    "Delete",
+                    danger,
+                    PanelShellAction::DeleteWidget,
+                    true,
+                );
+            }
+        }
+
+        // Footer notice/hints. An active page-name or setpoint edit takes the
+        // row so the typed value and the Enter/Esc hint are visible.
+        let footer_edit = match ui.panel_input.as_ref() {
+            Some((key @ PanelInput::SetpointValue(_), _)) => Some(("Setpoint", key.clone())),
+            Some((key @ PanelInput::PageName, _)) => Some(("Page name", key.clone())),
+            _ => None,
+        };
+        if let Some((label, key)) = footer_edit {
+            let label_text = format!(" {label} ");
+            let label_w = text_width(&label_text) as u16;
+            view.print(area.x + 1, notice_y, &label_text, bold);
+            let hint_w = 23u16;
+            let field = Rect::new(
+                area.x + 1 + label_w,
+                notice_y,
+                16.min(area.w.saturating_sub(label_w + hint_w + 3)),
+                1,
+            );
+            draw_p_field(view, field, ui, key, "", false, p, ticks, &mut hits);
+            if field.right() + 2 < area.right() {
+                view.print(
+                    field.right() + 2,
+                    notice_y,
+                    &TableState::clip_text(
+                        " Enter apply · Esc cancel",
+                        area.w.saturating_sub(field.right() + 3),
+                    ),
+                    st(p.dim),
+                );
+            }
+        } else {
+            let notice = if !ui.panel_notice.is_empty() {
+                format!(" {}", ui.panel_notice)
+            } else if ui.panel_edit {
+                " Drag a control to move; drag its ◢ corner to resize; arrow keys scroll the inspector."
+                    .to_string()
+            } else {
+                format!(
+                    " Canvas {}×{} px ({}×{} cells) · click buttons, toggles and setpoints to operate.",
+                    u32::from(page.width) * u32::from(PAGE_GRID),
+                    u32::from(page.height) * u32::from(PAGE_GRID),
+                    page.width,
+                    page.height
+                )
+            };
+            view.print(
+                area.x + 1,
+                notice_y,
+                &TableState::clip_text(&notice, area.w.saturating_sub(2)),
+                if !ui.panel_notice.is_empty() {
+                    error_style
+                } else {
+                    st(p.dim)
+                },
+            );
+        }
+        hits
+    };
+    let _ = accent;
+    let _ = bold;
+    ui.hits.extend(hits);
+}
+
+fn palette_color(p: &Palette, slot: u16) -> canvat::Color {
+    p.monitors[usize::from(slot) % p.monitors.len()]
+}
+
+fn panel_input_display(
+    ui: &Ui,
+    widget: &serde_json::Map<String, serde_json::Value>,
+    key: &PanelInput,
+) -> String {
+    let _ = ui;
+    match key {
+        PanelInput::Label => widget_str(widget, "label").to_string(),
+        PanelInput::Source => widget_str(widget, "source").to_string(),
+        PanelInput::Sysvar => widget_str(widget, "sysvar").to_string(),
+        PanelInput::Digits => super::app::fmt_num(widget_f64(widget, "digits", 1.0)),
+        PanelInput::Min => super::app::fmt_num(widget_f64(widget, "min", 0.0)),
+        PanelInput::Max => super::app::fmt_num(widget_f64(widget, "max", 100.0)),
+        PanelInput::Threshold => super::app::fmt_num(widget_f64(widget, "threshold", 0.0)),
+        PanelInput::Color => widget_u16(widget, "color", 1).to_string(),
+        PanelInput::Step => super::app::fmt_num(widget_f64(widget, "step", 1.0)),
+        PanelInput::Script => widget_str(widget, "script").to_string(),
+        PanelInput::Argument => super::app::fmt_num(widget_f64(widget, "argument", 0.0)),
+        PanelInput::PanelShellAction => widget_str(widget, "panelAction").to_string(),
+        PanelInput::FrameBus => frame_value(widget, "bus", "0"),
+        PanelInput::FrameTarget => frame_target_text(widget),
+        PanelInput::FrameData => frame_value(widget, "data", ""),
+        PanelInput::PosX => widget_u16(widget, "x", 0).to_string(),
+        PanelInput::PosY => widget_u16(widget, "y", 0).to_string(),
+        PanelInput::SizeW => widget_u16(widget, "w", 1).to_string(),
+        PanelInput::SizeH => widget_u16(widget, "h", 1).to_string(),
+        PanelInput::PageName => String::new(),
+        PanelInput::SetpointValue(_) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_file(widgets: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "format": PANEL_FILE_FORMAT,
+            "version": 1,
+            "page": {"name": "Imported", "width": 160, "height": 90, "widgets": widgets}
+        })
+    }
+
+    #[test]
+    fn strict_import_rejects_overlap_unknown_and_out_of_bounds() {
+        let good = page_file(serde_json::json!([
+            {"kind":"value","label":"V","source":"sysvar:SysVar::A","digits":1,"x":2,"y":2,"w":16,"h":6}
+        ]));
+        let page = parse_import_page(&good, 0).expect("valid page");
+        assert_eq!(page.widgets.len(), 1);
+        assert_eq!(widget_id(&page.widgets[0]), "value1");
+        let overlap = page_file(serde_json::json!([
+            {"kind":"value","x":0,"y":0,"w":16,"h":6},
+            {"kind":"lamp","x":4,"y":4,"w":10,"h":3}
+        ]));
+        assert!(
+            parse_import_page(&overlap, 0)
+                .unwrap_err()
+                .contains("overlaps")
+        );
+        let unknown = page_file(serde_json::json!([
+            {"kind":"dial","x":0,"y":0,"w":16,"h":6}
+        ]));
+        assert!(
+            parse_import_page(&unknown, 0)
+                .unwrap_err()
+                .contains("unknown type")
+        );
+        let outside = page_file(serde_json::json!([
+            {"kind":"value","x":150,"y":0,"w":16,"h":6}
+        ]));
+        assert!(
+            parse_import_page(&outside, 0)
+                .unwrap_err()
+                .contains("outside")
+        );
+    }
+
+    #[test]
+    fn export_strips_widget_ids_and_round_trips() {
+        let page = PanelPage {
+            id: "page1".into(),
+            name: "Main".into(),
+            width: 160,
+            height: 90,
+            widgets: vec![serde_json::json!({
+                "id":"button1","kind":"button","label":"Go","action":"none","x":1,"y":2,"w":20,"h":6
+            })
+            .as_object()
+            .unwrap()
+            .clone()],
+        };
+        let value = export_page_value(&page);
+        assert!(value["page"]["widgets"][0].get("id").is_none());
+        let back = parse_import_page(&value, 0).expect("round trip");
+        assert_eq!(back.widgets.len(), 1);
+        assert_eq!(widget_id(&back.widgets[0]), "button1");
+    }
+}

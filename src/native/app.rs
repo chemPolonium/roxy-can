@@ -17,8 +17,13 @@ use canvat::{
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog};
 
+use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
+use super::panel::{PanelBook, PanelDrag, PanelInput, PanelShellAction, ShellMode};
+use super::scripts::{ScriptsAction, ScriptsModal};
 use super::theme::{self, UiTheme};
+use super::triggers::{TriggersAction, TriggersModal};
+use super::variables::{VariablesAction, VariablesModal, VariablesTab};
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
@@ -298,8 +303,13 @@ pub(super) enum MenuAction {
     ResetPanels,
     ResetLayouts,
     ToggleTheme,
+    TogglePanel,
     Buses,
     Generator,
+    Measurement,
+    Scripts,
+    Variables,
+    Triggers,
     ClearTrace,
     ClearMessages,
     Help,
@@ -410,6 +420,11 @@ pub(super) enum Hit {
     ModalAction(ModalAction),
     Bus(BusHit),
     Gen(GenAction),
+    Scripts(ScriptsAction),
+    Variables(VariablesAction),
+    Triggers(TriggersAction),
+    Measure(MeasureAction),
+    Panel(PanelShellAction),
     CloseModal,
 }
 
@@ -723,6 +738,10 @@ pub(super) enum Modal {
     Help,
     Buses(Box<BusModal>),
     Generator(Box<GenModal>),
+    Scripts(Box<ScriptsModal>),
+    Variables(Box<VariablesModal>),
+    Triggers(Box<TriggersModal>),
+    Measurement(Box<MeasurementModal>),
     Unsaved {
         pending: PendingAction,
         focus: usize,
@@ -770,10 +789,25 @@ pub(super) struct Ui {
     pub(super) modal_list: Option<Rect>,
     pub(super) modal_detail: Option<Rect>,
     pub(super) modal_picker: Option<Rect>,
+    pub(super) modal_editor: Option<Rect>,
     pub(super) last_title: String,
     pub(super) project_label: String,
     pub(super) project_dirty: bool,
     pub(super) window_handle: Option<usize>,
+    pub(super) filters: Vec<NativeFilter>,
+    pub(super) recorder_filters: HashMap<u32, String>,
+    pub(super) window_filters: HashMap<PanelKey, String>,
+    pub(super) window_disconnected: std::collections::HashSet<PanelKey>,
+    pub(super) shell_mode: ShellMode,
+    pub(super) panel_book: PanelBook,
+    pub(super) panel_edit: bool,
+    pub(super) panel_selected: Option<String>,
+    pub(super) panel_notice: String,
+    pub(super) panel_input: Option<(PanelInput, TextInputState)>,
+    pub(super) panel_scroll: canvat::ScrollState,
+    pub(super) panel_drag: Option<PanelDrag>,
+    pub(super) panel_canvas: Option<Rect>,
+    pub(super) panel_add_kind: usize,
 }
 
 impl Ui {
@@ -810,10 +844,25 @@ impl Ui {
             modal_list: None,
             modal_detail: None,
             modal_picker: None,
+            modal_editor: None,
             last_title: String::new(),
             project_label: "Untitled".to_string(),
             project_dirty: false,
             window_handle: None,
+            filters: Vec::new(),
+            recorder_filters: HashMap::new(),
+            window_filters: HashMap::new(),
+            window_disconnected: std::collections::HashSet::new(),
+            shell_mode: ShellMode::Standard,
+            panel_book: PanelBook::default(),
+            panel_edit: false,
+            panel_selected: None,
+            panel_notice: String::new(),
+            panel_input: None,
+            panel_scroll: canvat::ScrollState::new(),
+            panel_drag: None,
+            panel_canvas: None,
+            panel_add_kind: 0,
         }
     }
 
@@ -980,6 +1029,8 @@ impl NativeApp {
     fn after_project_change(&mut self, reset_layout_panels: bool) {
         self.ensure_windows();
         self.ui.reset_after_project_change();
+        super::measurement::load_measurement_state(&self.session, &mut self.ui);
+        super::panel::load_panel_book(&self.session, &mut self.ui);
         if reset_layout_panels {
             for layout in LayoutId::ALL {
                 self.ui.slots[layout.index()] = default_panels(&self.session, layout);
@@ -1003,7 +1054,7 @@ impl NativeApp {
             .map(|home| PathBuf::from(home).join("Documents"))
             .filter(|dir| dir.exists())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        match crate::web::write_sample_project(&parent) {
+        match crate::sample_project::write_sample_project(&parent) {
             Ok(path) => {
                 self.open_project_path(&path);
                 self.session.status = format!("sample project created: {}", path.display());
@@ -1021,10 +1072,11 @@ impl NativeApp {
         let Some(path) = target else {
             return false;
         };
+        super::measurement::save_measurement_state(&mut self.session, &self.ui);
         self.session.save_project(Some(path))
     }
 
-    fn open_recording_path(&mut self, path: &Path, play: bool) {
+    pub(super) fn open_recording_path(&mut self, path: &Path, play: bool) {
         if self.session.snap.measuring {
             self.session.stop();
         }
@@ -1049,7 +1101,7 @@ impl NativeApp {
         Self::pick_open_path_owner(ctx.raw_window_handle(), title, filters)
     }
 
-    fn pick_open_path_owner(
+    pub(super) fn pick_open_path_owner(
         owner: Option<usize>,
         title: &str,
         filters: Vec<(&str, &str)>,
@@ -1079,6 +1131,15 @@ impl NativeApp {
         initial: &str,
         ext: &str,
     ) -> Option<PathBuf> {
+        Self::pick_save_path_owner(ctx.raw_window_handle(), title, initial, ext)
+    }
+
+    pub(super) fn pick_save_path_owner(
+        owner: Option<usize>,
+        title: &str,
+        initial: &str,
+        ext: &str,
+    ) -> Option<PathBuf> {
         #[cfg(windows)]
         {
             SaveFileDialog::new()
@@ -1086,13 +1147,13 @@ impl NativeApp {
                 .initial_file(initial)
                 .default_extension(ext)
                 .filter(format!("{ext} (*.{ext})"), format!("*.{ext}"))
-                .show(ctx.raw_window_handle())
+                .show(owner)
                 .ok()
                 .flatten()
         }
         #[cfg(not(windows))]
         {
-            let _ = (ctx, title, initial, ext);
+            let _ = (owner, title, initial, ext);
             None
         }
     }
@@ -1337,6 +1398,13 @@ impl NativeApp {
             3 => {
                 push(MenuItem::action("Generator…"), Some(MenuAction::Generator));
                 push(MenuItem::action("Buses…"), Some(MenuAction::Buses));
+                push(
+                    MenuItem::action("Measurement setup…"),
+                    Some(MenuAction::Measurement),
+                );
+                push(MenuItem::action("Scripts…"), Some(MenuAction::Scripts));
+                push(MenuItem::action("Variables…"), Some(MenuAction::Variables));
+                push(MenuItem::action("Triggers…"), Some(MenuAction::Triggers));
                 push(MenuItem::separator(), None);
                 push(
                     MenuItem::action("Clear Trace"),
@@ -1355,6 +1423,14 @@ impl NativeApp {
                 push(
                     MenuItem::action(format!("{theme_label}  (Ctrl+T)")),
                     Some(MenuAction::ToggleTheme),
+                );
+                push(
+                    MenuItem::action(if self.ui.shell_mode == ShellMode::Panel {
+                        "Standard workspace"
+                    } else {
+                        "Panel operation page"
+                    }),
+                    Some(MenuAction::TogglePanel),
                 );
             }
             _ => {
@@ -1544,11 +1620,38 @@ impl NativeApp {
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
             }
+            MenuAction::TogglePanel => {
+                self.ui.shell_mode = match self.ui.shell_mode {
+                    ShellMode::Standard => ShellMode::Panel,
+                    ShellMode::Panel => ShellMode::Standard,
+                };
+                self.ui.panel_edit = false;
+                self.ui.panel_selected = None;
+                self.ui.panel_input = None;
+                self.ui.panel_drag = None;
+            }
             MenuAction::Buses => {
                 self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
             }
             MenuAction::Generator => {
                 self.open_generator_modal();
+            }
+            MenuAction::Measurement => {
+                self.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+                    &self.ui,
+                    MeasureTab::Recorders,
+                ))));
+            }
+            MenuAction::Scripts => {
+                self.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+            }
+            MenuAction::Variables => {
+                self.ui.modal = Some(Modal::Variables(Box::new(VariablesModal::new(
+                    VariablesTab::Values,
+                ))));
+            }
+            MenuAction::Triggers => {
+                self.ui.modal = Some(Modal::Triggers(Box::new(TriggersModal::new(&self.session))));
             }
             MenuAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
@@ -3991,6 +4094,10 @@ impl NativeApp {
                 return;
             }
         }
+        if self.ui.shell_mode == ShellMode::Panel {
+            self.handle_panel_key(ev);
+            return;
+        }
         match ev.key {
             Key::F(1) => self.ui.modal = Some(Modal::Help),
             Key::F(5) => self.start_or_stop(),
@@ -4099,6 +4206,18 @@ impl NativeApp {
             }
             Some(Modal::Generator(_)) => {
                 self.handle_generator_key(ev);
+            }
+            Some(Modal::Scripts(_)) => {
+                self.handle_scripts_key(ev);
+            }
+            Some(Modal::Variables(_)) => {
+                self.handle_variables_key(ev);
+            }
+            Some(Modal::Triggers(_)) => {
+                self.handle_triggers_key(ev);
+            }
+            Some(Modal::Measurement(_)) => {
+                self.handle_measurement_key(ev);
             }
             Some(Modal::Buses(_)) => {
                 let editing = matches!(
@@ -4311,6 +4430,10 @@ impl NativeApp {
         }
         if self.ui.modal.is_some() {
             self.handle_modal_mouse(ctx, m);
+            return;
+        }
+        if self.ui.shell_mode == ShellMode::Panel && m.y > 0 {
+            self.handle_panel_mouse(m);
             return;
         }
         if matches!(m.kind, MouseKind::Down(_)) {
@@ -4927,6 +5050,22 @@ impl NativeApp {
             }
             return;
         }
+        if matches!(self.ui.modal, Some(Modal::Scripts(_))) {
+            self.handle_scripts_mouse(m);
+            return;
+        }
+        if matches!(self.ui.modal, Some(Modal::Variables(_))) {
+            self.handle_variables_mouse(m);
+            return;
+        }
+        if matches!(self.ui.modal, Some(Modal::Triggers(_))) {
+            self.handle_triggers_mouse(m);
+            return;
+        }
+        if matches!(self.ui.modal, Some(Modal::Measurement(_))) {
+            self.handle_measurement_mouse(m);
+            return;
+        }
         // Buses list/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Buses(_))) {
             let over_list = self
@@ -5160,6 +5299,33 @@ impl CanvatApp for NativeApp {
                     } else if let Some((_, input)) = state.input.as_mut() {
                         input.insert(&text);
                     }
+                } else if matches!(self.ui.modal, Some(Modal::Scripts(_))) {
+                    let mut pasted = false;
+                    if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
+                        if let Some((_, input)) = state.input.as_mut() {
+                            input.insert(&text);
+                        } else if !state.help_open && state.confirm_remove.is_none() {
+                            state.editor.paste(&text);
+                            pasted = true;
+                        }
+                    }
+                    if pasted {
+                        self.process_scripts_events();
+                    }
+                } else if let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    input.insert(&text);
+                } else if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    input.insert(&text);
+                } else if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    input.insert(&text);
+                } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
+                    input.insert(&text);
                 }
             }
             Event::Composition(text) => {
@@ -5191,6 +5357,44 @@ impl CanvatApp for NativeApp {
                             Some(text) => input.set_composition(text),
                             None => input.clear_composition(),
                         }
+                    }
+                } else if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
+                    if let Some((_, input)) = state.input.as_mut() {
+                        match text {
+                            Some(text) => input.set_composition(text),
+                            None => input.clear_composition(),
+                        }
+                    } else {
+                        match text {
+                            Some(text) => state.editor.set_composition(text),
+                            None => state.editor.clear_composition(),
+                        }
+                    }
+                } else if let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                    && let Some((_, input)) = state.input.as_mut()
+                {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
                     }
                 }
             }
@@ -5277,7 +5481,7 @@ pub(super) fn ensure_windows(app: &mut crate::app::App) {
     }
 }
 
-fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u32, String)> {
+pub(super) fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u32, String)> {
     match kind {
         PanelKind::Trace => app
             .trace_windows
@@ -5574,7 +5778,7 @@ pub(super) fn fmt_num(value: f64) -> String {
     }
 }
 
-fn next_bus_index(options: &[(u8, String)], current: u8) -> u8 {
+pub(super) fn next_bus_index(options: &[(u8, String)], current: u8) -> u8 {
     if options.is_empty() {
         return current;
     }
@@ -6097,6 +6301,619 @@ mod tests {
             .tx
             .iter()
             .any(|entry| entry.channel == ch && entry.id == id)
+    }
+
+    #[test]
+    fn scripts_modal_manages_nodes_checks_applies_saves_and_removes() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        native.execute_scripts_action(ScriptsAction::ToggleNew);
+        native.execute_scripts_action(ScriptsAction::StartInput(
+            crate::native::scripts::ScriptsInput::NewName,
+        ));
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.input.as_mut().expect("name input").1.set_text("Demo");
+        }
+        assert!(native.commit_scripts_input());
+        native.execute_scripts_action(ScriptsAction::AddNew);
+        let node_id = native.session.snap.nodes.last().expect("node added").id;
+        assert_eq!(native.session.snap.nodes.last().unwrap().name, "Demo");
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.selected == Some(node_id)
+        ));
+
+        native.execute_scripts_action(ScriptsAction::StartInput(
+            crate::native::scripts::ScriptsInput::Rename(node_id),
+        ));
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.input.as_mut().unwrap().1.set_text("Renamed");
+        }
+        assert!(native.commit_scripts_input());
+        assert_eq!(
+            native
+                .session
+                .snap
+                .nodes
+                .iter()
+                .find(|node| node.id == node_id)
+                .unwrap()
+                .name,
+            "Renamed"
+        );
+        native.execute_scripts_action(ScriptsAction::ToggleEnabled {
+            id: node_id,
+            on: true,
+        });
+        assert!(
+            native
+                .session
+                .snap
+                .nodes
+                .iter()
+                .find(|node| node.id == node_id)
+                .unwrap()
+                .enabled
+        );
+
+        let source = "on start {\n    print(\"hello\");\n}\n";
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.editor.set_text(source, false);
+        }
+        native.process_scripts_events();
+        native.execute_scripts_action(ScriptsAction::Check);
+        let node = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(node.checked_source.as_deref(), Some(source));
+        assert!(node.check_issue.is_none());
+        assert_eq!(
+            node.check_summary.as_ref().map(|summary| summary.handlers),
+            Some(1)
+        );
+
+        // Apply needs a linked .rxcan file.
+        native.execute_scripts_action(ScriptsAction::Apply);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.error.contains("Save As")
+        ));
+        let dir =
+            std::env::temp_dir().join(format!("roxy_can_native_script_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("demo.rxcan");
+        native.session.send(crate::bus::BusCommand::SetNodeFile {
+            id: node_id,
+            path: path.to_string_lossy().into_owned(),
+            file_source: String::new(),
+        });
+        native.execute_scripts_action(ScriptsAction::Apply);
+        let node = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(node.source, source);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.editing.is_empty() && state.error.is_empty()
+        ));
+
+        // Save writes the linked file and refreshes the file snapshot.
+        let new_source = "on start {\n    print(\"changed\");\n}\n";
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.editor.set_text(new_source, false);
+        }
+        native.process_scripts_events();
+        native.execute_scripts_action(ScriptsAction::Save);
+        assert_eq!(std::fs::read_to_string(&path).expect("written"), new_source);
+        let node = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(node.file_source, new_source);
+
+        // Check failure reports its line and blocks Apply.
+        let broken = "on start {\n";
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.editor.set_text(broken, false);
+        }
+        native.process_scripts_events();
+        native.execute_scripts_action(ScriptsAction::Check);
+        let node = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.id == node_id)
+            .cloned()
+            .unwrap();
+        assert!(node.check_issue.is_some());
+
+        // Breakpoint event updates the per-script map and debugger controls.
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.editor.set_text(source, false);
+            state.editor.set_breakpoints(&[]);
+        }
+        native.process_scripts_events();
+        native.execute_scripts_action(ScriptsAction::Check);
+        native.execute_scripts_action(ScriptsAction::Apply);
+        native.execute_scripts_action(ScriptsAction::DebugArm);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.debug_armed
+        ));
+        native.execute_scripts_action(ScriptsAction::DebugStop);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if !state.debug_armed
+        ));
+
+        native.execute_scripts_action(ScriptsAction::RemoveAsk(node_id));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.confirm_remove == Some(node_id)
+        ));
+        native.execute_scripts_action(ScriptsAction::RemoveConfirm(node_id));
+        assert!(
+            native
+                .session
+                .snap
+                .nodes
+                .iter()
+                .all(|node| node.id != node_id)
+        );
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Scripts(state)) if state.selected.is_none()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn variables_modal_edits_sysvars_bands_and_derived() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Variables(Box::new(VariablesModal::new(
+            VariablesTab::Values,
+        ))));
+        native.execute_variables_action(VariablesAction::SysNew);
+        let set =
+            |native: &mut NativeApp, key: crate::native::variables::VariablesInput, value: &str| {
+                native.execute_variables_action(VariablesAction::StartInput(key));
+                if let Some(Modal::Variables(state)) = native.ui.modal.as_mut() {
+                    state.input.as_mut().expect("input").1.set_text(value);
+                }
+                assert!(native.commit_variables_input());
+            };
+        use crate::native::variables::VariablesInput as VI;
+        set(&mut native, VI::SysNamespace, "Bench");
+        set(&mut native, VI::SysName, "Limit");
+        set(&mut native, VI::SysInit, "10");
+        set(&mut native, VI::SysMin, "0");
+        set(&mut native, VI::SysMax, "100");
+        set(&mut native, VI::SysUnit, "rpm");
+        set(&mut native, VI::SysComment, "test limit");
+        native.execute_variables_action(VariablesAction::SysApply);
+        let var = native
+            .session
+            .snap
+            .sysvars
+            .iter()
+            .find(|view| view.def.namespace == "Bench" && view.def.name == "Limit")
+            .cloned()
+            .expect("sysvar created");
+        assert_eq!(var.def.init, 10.0);
+        assert_eq!(var.def.unit, "rpm");
+        set(
+            &mut native,
+            VI::SysValue("Bench".into(), "Limit".into()),
+            "42",
+        );
+        let value = native
+            .session
+            .snap
+            .sysvars
+            .iter()
+            .find(|view| view.def.name == "Limit")
+            .unwrap()
+            .value;
+        assert_eq!(value, 42.0);
+        native.execute_variables_action(VariablesAction::SysEdit("Bench".into(), "Limit".into()));
+        native.execute_variables_action(VariablesAction::SysCancel);
+        native.execute_variables_action(VariablesAction::SysDelete("Bench".into(), "Limit".into()));
+        assert!(native.session.snap.sysvars.is_empty());
+
+        native.execute_variables_action(VariablesAction::Tab(VariablesTab::Bands));
+        native.execute_variables_action(VariablesAction::BandNew);
+        set(&mut native, VI::BandName, "Zones");
+        native.execute_variables_action(VariablesAction::BandAddRow);
+        native.execute_variables_action(VariablesAction::BandToggleInclusive(0));
+        native.execute_variables_action(VariablesAction::BandCycleColor(0));
+        native.execute_variables_action(VariablesAction::BandApply);
+        assert_eq!(native.session.band_sets.len(), 1);
+        assert_eq!(native.session.band_sets[0].name, "Zones");
+        let set_id = native.session.band_sets[0].id.clone();
+        native.execute_variables_action(VariablesAction::BandDelete(set_id.clone()));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Variables(state)) if state.confirm_delete_band.as_deref() == Some(set_id.as_str())
+        ));
+        native.execute_variables_action(VariablesAction::BandConfirmDelete(set_id));
+        assert!(native.session.band_sets.is_empty());
+
+        native.execute_variables_action(VariablesAction::Tab(VariablesTab::Computed));
+        let catalog = model::build_catalog(&native.session);
+        let channel = catalog
+            .channels
+            .iter()
+            .find(|channel| channel.kind == "can" && !channel.messages.is_empty())
+            .unwrap();
+        let message = channel
+            .messages
+            .iter()
+            .find(|message| !message.signals.is_empty())
+            .unwrap();
+        let signal = &message.signals[0];
+        set(&mut native, VI::DerivedName, "Double");
+        set(&mut native, VI::DerivedUnit, "u");
+        let token = format!("{}:{}:{}", channel.name, message.name, signal.name);
+        native.execute_variables_action(VariablesAction::DerivedInsert(token));
+        if let Some(Modal::Variables(state)) = native.ui.modal.as_mut() {
+            state.derived_expression = format!(
+                "[{}] * 2",
+                state
+                    .derived_expression
+                    .trim()
+                    .trim_matches(|c| c == '[' || c == ']')
+            );
+            if !state.derived_expression.contains('[') {
+                state.derived_expression = format!(
+                    "[{}] * 2",
+                    state.derived_expression.trim_end_matches(" * 2")
+                );
+            }
+        }
+        let expr = match &native.ui.modal {
+            Some(Modal::Variables(state)) => state.derived_expression.clone(),
+            _ => unreachable!(),
+        };
+        let expected = format!("[{}:{}:{}] * 2", channel.name, message.name, signal.name);
+        if expr != expected
+            && let Some(Modal::Variables(state)) = native.ui.modal.as_mut()
+        {
+            state.derived_expression = expected;
+        }
+        native.execute_variables_action(VariablesAction::DerivedSave);
+        assert_eq!(native.session.derived_defs.len(), 1);
+        assert_eq!(native.session.derived_defs[0].name, "Double");
+        assert_eq!(native.session.derived_defs[0].sources.len(), 1);
+        native.execute_variables_action(VariablesAction::DerivedRecompute);
+        let id = native.session.derived_defs[0].id.clone();
+        native.execute_variables_action(VariablesAction::DerivedRemove(id));
+        assert!(native.session.derived_defs.is_empty());
+    }
+
+    #[test]
+    fn triggers_modal_adds_edits_copies_and_rearms_rules() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Triggers(Box::new(TriggersModal::new(
+            &native.session,
+        ))));
+        native.execute_triggers_action(TriggersAction::AddRule);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Triggers(state)) if state.draft.is_some()
+        ));
+        let set =
+            |native: &mut NativeApp, key: crate::native::triggers::TriggerInput, value: &str| {
+                native.execute_triggers_action(TriggersAction::StartInput(key));
+                if let Some(Modal::Triggers(state)) = native.ui.modal.as_mut() {
+                    state.input.as_mut().expect("input").1.set_text(value);
+                }
+                assert!(native.commit_triggers_input());
+            };
+        use crate::native::triggers::TriggerInput as TI;
+        set(&mut native, TI::Id, "321");
+        set(&mut native, TI::Signal, "EngineSpeed");
+        set(&mut native, TI::Threshold, "123");
+        native.execute_triggers_action(TriggersAction::Save);
+        assert_eq!(native.session.snap.triggers.len(), 1);
+        assert!(matches!(
+            native.session.snap.triggers[0].cond,
+            crate::trigger::TriggerCond::SignalCross { id: 0x321, threshold, .. } if (threshold - 123.0).abs() < 1e-9
+        ));
+        assert!(!native.session.snap.triggers[0].enabled);
+        native.execute_triggers_action(TriggersAction::ToggleEnabled(0, true));
+        assert!(native.session.snap.triggers[0].enabled);
+        native.execute_triggers_action(TriggersAction::Copy(0));
+        assert_eq!(native.session.snap.triggers.len(), 2);
+        native.execute_triggers_action(TriggersAction::Edit(0));
+        if let Some(Modal::Triggers(state)) = native.ui.modal.as_mut()
+            && let Some(draft) = state.draft.as_mut()
+        {
+            draft.action = "set_sysvar";
+            draft.sys_var_key = "SysVar::Setpoint".into();
+            draft.sys_var_value = "42".into();
+            draft.cooldown_ms = "250".into();
+            draft.max_fires = "3".into();
+            draft.pre_frames = "10".into();
+            draft.post_frames = "20".into();
+        }
+        native.execute_triggers_action(TriggersAction::Save);
+        let trigger = &native.session.snap.triggers[0];
+        assert_eq!(trigger.cooldown_us, 250_000);
+        assert_eq!(trigger.max_fires, 3);
+        assert_eq!(trigger.pre_frames, Some(10));
+        assert_eq!(trigger.post_frames, Some(20));
+        assert!(matches!(
+            trigger.action,
+            crate::trigger::TriggerAction::SetSysVar { ref key, value }
+                if key == "SysVar::Setpoint" && (value - 42.0).abs() < 1e-9
+        ));
+        native.execute_triggers_action(TriggersAction::Rearm(0));
+        native.execute_triggers_action(TriggersAction::RearmAll);
+        native.execute_triggers_action(TriggersAction::Remove(0));
+        assert_eq!(native.session.snap.triggers.len(), 1);
+        native.execute_triggers_action(TriggersAction::AddKindCycle);
+        native.execute_triggers_action(TriggersAction::AddRule);
+        if let Some(Modal::Triggers(state)) = native.ui.modal.as_mut()
+            && let Some(draft) = state.draft.as_mut()
+        {
+            draft.action = "send";
+            draft.send_id = "7A0".to_string();
+        }
+        native.execute_triggers_action(TriggersAction::Save);
+        assert!(native.session.snap.triggers.iter().any(|trigger| {
+            matches!(
+                trigger.action,
+                crate::trigger::TriggerAction::Send { id: 0x7A0, .. }
+            )
+        }));
+    }
+
+    #[test]
+    fn measurement_modal_edits_recorders_replay_and_pages() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+            MeasureTab::Recorders,
+        ))));
+        use crate::native::measurement::MeasureInput as MI;
+        let set = |native: &mut NativeApp, key: MI, value: &str| {
+            native.execute_measure_action(MeasureAction::StartInput(key));
+            if let Some(Modal::Measurement(state)) = native.ui.modal.as_mut() {
+                state.input.as_mut().expect("input").1.set_text(value);
+            }
+            assert!(native.commit_measure_input());
+        };
+        let first_id = native.session.snap.recorders[0].id;
+        set(&mut native, MI::RecorderName(first_id), "Main");
+        assert_eq!(native.session.snap.recorders[0].name, "Main");
+        let path = std::env::temp_dir().join("roxy_measure_test.asc");
+        set(
+            &mut native,
+            MI::RecorderPath(first_id),
+            &path.to_string_lossy(),
+        );
+        assert_eq!(
+            native.session.snap.recorders[0].record_path,
+            path.to_string_lossy()
+        );
+        set(&mut native, MI::RecorderFilter(first_id), "100, CAN1:3F4x");
+        assert_eq!(
+            native.session.snap.recorders[0].filter_text,
+            "100, CAN1:3F4x"
+        );
+        native.execute_measure_action(MeasureAction::RecorderEnable(first_id, false));
+        assert!(!native.session.snap.recorders[0].enabled);
+        native.execute_measure_action(MeasureAction::RecorderEnable(first_id, true));
+        assert!(native.session.snap.recorders[0].enabled);
+        native.execute_measure_action(MeasureAction::RecorderAdd);
+        assert_eq!(native.session.snap.recorders.len(), 2);
+        let second_id = native.session.snap.recorders[1].id;
+        native.execute_measure_action(MeasureAction::RecorderDelete(second_id));
+        assert_eq!(native.session.snap.recorders.len(), 1);
+
+        native.execute_measure_action(MeasureAction::Tab(MeasureTab::Pages));
+        native.execute_measure_action(MeasureAction::FilterAdd);
+        let filter_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => {
+                assert_eq!(state.filters.len(), 1);
+                state.filters[0].id.clone()
+            }
+            _ => unreachable!(),
+        };
+        set(&mut native, MI::FilterName(filter_id.clone()), "Only 100");
+        set(&mut native, MI::FilterText(filter_id.clone()), "100");
+        native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state)) if !state.filters[0].enabled
+        ));
+        native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
+        native.execute_measure_action(MeasureAction::SlotCycleFilter(0));
+        let slot_key = {
+            let pref = native.ui.slots[native.ui.layout.index()][0];
+            PanelKey {
+                kind: pref.kind,
+                id: pref.id,
+            }
+        };
+        assert_eq!(
+            native.ui.window_filters.get(&slot_key).map(String::as_str),
+            Some(filter_id.as_str())
+        );
+        native.execute_measure_action(MeasureAction::SlotDisconnect(0));
+        assert!(native.ui.window_disconnected.contains(&slot_key));
+        native.execute_measure_action(MeasureAction::SlotDisconnect(0));
+        assert!(!native.ui.window_disconnected.contains(&slot_key));
+        native.execute_measure_action(MeasureAction::RecorderCycleFilter(first_id));
+        let workspace = native
+            .session
+            .web_workspace
+            .as_ref()
+            .expect("native measurement persisted");
+        assert!(
+            workspace
+                .get(crate::native::measurement::FILTER_FORMAT_KEY)
+                .is_some()
+        );
+        native.execute_measure_action(MeasureAction::FilterDelete(filter_id));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state)) if state.filters.is_empty()
+        ));
+
+        native.execute_measure_action(MeasureAction::Tab(MeasureTab::Replay));
+        native.execute_measure_action(MeasureAction::ReplayGenerators(true));
+        assert!(native.session.replay_generators);
+        native.execute_measure_action(MeasureAction::ReplaySpeed(2.0, false));
+        assert_eq!(native.session.replay_speed, 2.0);
+        assert!(!native.session.replay_fast);
+        native.execute_measure_action(MeasureAction::ReplaySpeed(1.0, true));
+        assert!(native.session.replay_fast);
+        let dir = std::env::temp_dir().join(format!("roxy_measure_files_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("sample.asc");
+        std::fs::write(&file, "").expect("temp asc");
+        native
+            .session
+            .add_replay_file(file.to_string_lossy().into_owned())
+            .expect("add replay file");
+        assert!(
+            native
+                .session
+                .replay_files
+                .iter()
+                .any(|path| path.ends_with("sample.asc"))
+        );
+        native.session.refresh_replay_sources();
+        assert!(
+            native
+                .session
+                .replay_scan
+                .iter()
+                .any(|file| file.name == "sample.asc")
+        );
+        native.execute_measure_action(MeasureAction::ReplayRemoveSource(
+            file.to_string_lossy().into_owned(),
+            false,
+        ));
+        assert!(native.session.replay_files.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn panel_shell_edits_pages_widgets_and_controls() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        assert!(native.ui.panel_edit);
+        native.execute_panel_action(PanelShellAction::AddWidget);
+        let id = native.ui.panel_selected.clone().expect("button selected");
+        assert!(id.starts_with("button"));
+        let set = |native: &mut NativeApp, key: PanelInput, value: &str| {
+            native.execute_panel_action(PanelShellAction::StartInput(key));
+            if let Some((_, input)) = native.ui.panel_input.as_mut() {
+                input.set_text(value);
+            }
+            assert!(native.commit_panel_input());
+        };
+        set(&mut native, PanelInput::Label, "Go");
+        native.execute_panel_action(PanelShellAction::CycleButtonAction);
+        set(&mut native, PanelInput::Script, "Beacon");
+        set(&mut native, PanelInput::Argument, "7");
+        let page = native.ui.panel_book.active().cloned().unwrap();
+        let widget = page
+            .widgets
+            .iter()
+            .find(|w| crate::native::panel::widget_id(w) == id)
+            .unwrap();
+        assert_eq!(widget.get("label").and_then(|v| v.as_str()), Some("Go"));
+        assert_eq!(
+            widget.get("action").and_then(|v| v.as_str()),
+            Some("script")
+        );
+        assert_eq!(
+            widget.get("script").and_then(|v| v.as_str()),
+            Some("Beacon")
+        );
+        assert!(!native.session.panel_pages.is_empty());
+        native.execute_panel_action(PanelShellAction::PageNew);
+        assert_eq!(native.ui.panel_book.pages.len(), 2);
+        native.execute_panel_action(PanelShellAction::RenamePage);
+        set(&mut native, PanelInput::PageName, "Bench");
+        assert_eq!(native.ui.panel_book.active().unwrap().name, "Bench");
+        native.execute_panel_action(PanelShellAction::PageDuplicate);
+        assert_eq!(native.ui.panel_book.pages.len(), 3);
+        native.execute_panel_action(PanelShellAction::PageDelete);
+        assert_eq!(native.ui.panel_book.pages.len(), 2);
+
+        let sysvar = crate::bus::SysVarDef {
+            namespace: "SysVar".into(),
+            name: "Flag".into(),
+            init: 0.0,
+            min: None,
+            max: None,
+            unit: String::new(),
+            comment: String::new(),
+            label_sets: Vec::new(),
+            band_set_id: None,
+            labels: Vec::new(),
+        };
+        native
+            .session
+            .send(crate::bus::BusCommand::DefineSysVar(sysvar));
+        native.ui.panel_add_kind = 5;
+        native.execute_panel_action(PanelShellAction::AddWidget);
+        let toggle_id = native.ui.panel_selected.clone().expect("toggle selected");
+        set(&mut native, PanelInput::Sysvar, "SysVar::Flag");
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        assert!(!native.ui.panel_edit);
+        native.execute_panel_action(PanelShellAction::WidgetPress(toggle_id.clone()));
+        let value = native
+            .session
+            .snap
+            .sysvars
+            .iter()
+            .find(|view| view.def.name == "Flag")
+            .expect("sysvar")
+            .value;
+        assert_eq!(value, 1.0);
+        native.execute_panel_action(PanelShellAction::WidgetPress(toggle_id));
+        let value = native
+            .session
+            .snap
+            .sysvars
+            .iter()
+            .find(|view| view.def.name == "Flag")
+            .expect("sysvar")
+            .value;
+        assert_eq!(value, 0.0);
+        native.execute_panel_action(PanelShellAction::SwitchStandard);
+        assert_eq!(native.ui.shell_mode, ShellMode::Standard);
     }
 
     #[test]

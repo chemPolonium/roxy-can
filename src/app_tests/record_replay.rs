@@ -2144,7 +2144,7 @@ fn a_reference_log_decodes_the_selected_can_signals() {
     let run = crate::reference::load(&path.to_string_lossy(), std::slice::from_ref(&key), &app)
         .expect("reference decodes");
     assert_eq!(run.signals.len(), 1);
-    assert_eq!(run.signals[0].key, crate::web::series_key(&key));
+    assert_eq!(run.signals[0].key, key.text());
     assert!(
         run.signals[0].points.len() >= 4,
         "the reference samples the log"

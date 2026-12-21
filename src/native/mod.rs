@@ -2,15 +2,20 @@
 //!
 //! The main observation panels (Trace / Messages / Rate / Graphic / Values /
 //! State / Statistics / Bus load / Spec / SOME/IP / Write), the Buses window,
-//! the Interactive Generator, and the primary transport/project actions live
-//! here. The browser host remains available through `--web` until the
-//! remaining tool dialogues (Triggers, Variables, Scripts, Panel pages) are
-//! migrated.
+//! the Interactive Generator, Measurement Setup, Variables, Triggers,
+//! Scripts, the Panel operation page, and the primary transport/project
+//! actions live here. This is the only UI host; the Web host was removed.
 
 mod app;
 mod draw;
+mod measurement;
 mod model;
+mod panel;
+mod scripts;
+mod scripts_language;
 mod theme;
+mod triggers;
+mod variables;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -122,7 +127,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("roxy_can_native_live_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let project = crate::web::write_sample_project(&dir).expect("sample project");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
         let mut native = NativeApp::new();
         native.open_project_path(&project);
         assert!(!native.session.is_dirty(), "opening stays clean");
@@ -310,5 +315,196 @@ mod tests {
         assert!(out.contains("Add message to CAN1"), "{out}");
         assert!(out.contains("0x7A0 TestMessage"), "{out}");
         assert!(out.contains("Type to filter"), "{out}");
+    }
+
+    #[test]
+    fn scripts_modal_renders_editor_actions_and_overlays() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.send(crate::bus::BusCommand::AddNode {
+            name: "ClockNode".into(),
+            channel: 0,
+            attached: None,
+        });
+        native.ui.modal = Some(super::app::Modal::Scripts(Box::new(
+            super::scripts::ScriptsModal::new(),
+        )));
+        let id = native.session.snap.nodes[0].id;
+        native
+            .session
+            .send(crate::bus::BusCommand::SetNodeEnabled { id, on: true });
+        let source = "on timer 100 {\n    // tick\n    print(\"tick\");\n}\n";
+        native
+            .session
+            .send(crate::bus::BusCommand::CheckNodeSource {
+                id,
+                source: source.into(),
+            });
+        if let Some(super::app::Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.editor.set_text(source, false);
+            state.editing.insert(id);
+            state.drafts.insert(id, source.to_string());
+        }
+        native.process_scripts_events();
+        for (w, h) in [(112u16, 40u16), (140, 40), (112, 32)] {
+            let buffer = render(&mut native, w, h);
+            let out = text(&buffer, w, h);
+            assert!(out.contains("Node Scripts"), "{out}");
+            assert!(out.contains("ClockNode"), "{out}");
+            assert!(out.contains("Check"), "{out}");
+            assert!(out.contains("Apply"), "{out}");
+            assert!(out.contains("Save As"), "{out}");
+            assert!(out.contains("Debug"), "{out}");
+            assert!(out.contains("on timer 100"), "{out}");
+        }
+        native.session.send(crate::bus::BusCommand::SetNodeName {
+            id,
+            name: "RenamedNode".into(),
+        });
+        native.execute_scripts_action(super::scripts::ScriptsAction::ToggleHelp);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Editor help"), "{out}");
+        assert!(out.contains("Check only compiles"), "{out}");
+        native.execute_scripts_action(super::scripts::ScriptsAction::ToggleHelp);
+        native.execute_scripts_action(super::scripts::ScriptsAction::RemoveAsk(id));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Remove"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn variables_modal_renders_all_tabs() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Variables(Box::new(
+            super::variables::VariablesModal::new(super::variables::VariablesTab::Values),
+        )));
+        native.execute_variables_action(super::variables::VariablesAction::SysNew);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Variables"), "{out}");
+        assert!(out.contains("System variables"), "{out}");
+        assert!(out.contains("Computed channels"), "{out}");
+        assert!(out.contains("Band sets"), "{out}");
+        assert!(out.contains("Namespace"), "{out}");
+        native.execute_variables_action(super::variables::VariablesAction::Tab(
+            super::variables::VariablesTab::Bands,
+        ));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("+ Band set"), "{out}");
+        native.execute_variables_action(super::variables::VariablesAction::BandNew);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Apply"), "{out}");
+        native.execute_variables_action(super::variables::VariablesAction::Tab(
+            super::variables::VariablesTab::Computed,
+        ));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Computed channel"), "{out}");
+        assert!(out.contains("Signals (click to insert"), "{out}");
+    }
+
+    #[test]
+    fn triggers_modal_renders_list_form_and_limits() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Triggers(Box::new(
+            super::triggers::TriggersModal::new(&native.session),
+        )));
+        native.execute_triggers_action(super::triggers::TriggersAction::AddRule);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Triggers"), "{out}");
+        assert!(out.contains("Add"), "{out}");
+        assert!(out.contains("Re-arm"), "{out}");
+        assert!(out.contains("Export"), "{out}");
+        assert!(out.contains("Condition"), "{out}");
+        assert!(out.contains("Action"), "{out}");
+        assert!(out.contains("Limits pre"), "{out}");
+        native.execute_triggers_action(super::triggers::TriggersAction::Save);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Signal crossing"), "{out}");
+        assert!(out.contains("insert marker"), "{out}");
+        assert!(out.contains("fired"), "{out}");
+    }
+
+    #[test]
+    fn measurement_modal_renders_recorders_replay_and_pages() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Measurement(Box::new(
+            super::measurement::MeasurementModal::new(
+                &native.ui,
+                super::measurement::MeasureTab::Recorders,
+            ),
+        )));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Measurement Setup"), "{out}");
+        assert!(out.contains("Recorders"), "{out}");
+        assert!(out.contains("New Recorder"), "{out}");
+        assert!(out.contains("Disconnect"), "{out}");
+        native.execute_measure_action(super::measurement::MeasureAction::Tab(
+            super::measurement::MeasureTab::Replay,
+        ));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Add file"), "{out}");
+        assert!(out.contains("Analyze"), "{out}");
+        assert!(out.contains("Run generators during replay"), "{out}");
+        assert!(out.contains("Channel map"), "{out}");
+        native.execute_measure_action(super::measurement::MeasureAction::Tab(
+            super::measurement::MeasureTab::Pages,
+        ));
+        native.execute_measure_action(super::measurement::MeasureAction::FilterAdd);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("New Filter"), "{out}");
+        assert!(out.contains("Pages & filters"), "{out}");
+        assert!(out.contains("Filter 1"), "{out}");
+        assert!(out.contains("Disconnect"), "{out}");
+        native.execute_measure_action(super::measurement::MeasureAction::SlotDisconnect(0));
+        let buffer = render(&mut native, 112, 32);
+        let out = text(&buffer, 112, 32);
+        assert!(out.contains("Connect"), "{out}");
+        let out = text(&buffer, 112, 32);
+        assert!(out.contains("Connect"), "{out}");
+    }
+
+    #[test]
+    fn panel_shell_renders_canvas_widgets_and_inspector() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = super::panel::ShellMode::Panel;
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Panel"), "{out}");
+        assert!(out.contains("Overview"), "{out}");
+        assert!(out.contains("Edit"), "{out}");
+        assert!(out.contains("Empty panel page"), "{out}");
+        native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
+        native.execute_panel_action(super::panel::PanelShellAction::AddWidget);
+        native.execute_panel_action(super::panel::PanelShellAction::AddKindCycle);
+        native.execute_panel_action(super::panel::PanelShellAction::AddWidget);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("inspector"), "{out}");
+        assert!(out.contains("Label"), "{out}");
+        assert!(out.contains("Value"), "{out}");
+        native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Canvas 1280"), "{out}");
+        assert!(out.contains("Button"), "{out}");
     }
 }

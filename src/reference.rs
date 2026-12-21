@@ -307,7 +307,7 @@ pub fn load(path: &str, keys: &[SigKey], app: &App) -> Result<ReferenceRun, Stri
         .into_iter()
         .filter(|target| !target.points.is_empty())
         .map(|target| ReferenceSignal {
-            key: crate::web::series_key(&target.key),
+            key: target.key.text(),
             name: target.name,
             bus: target.bus,
             unit: target.unit,

@@ -3,8 +3,8 @@
 面向 `roxy-can` 从 Web/CodeMirror 6 迁移到 `canvat` 原生窗口的评估稿。
 
 - 评估基线：`canvat` `v0.6.0`（`98fc104`）
-- 目标项目：`roxy-can`（当前编辑器：`web/src/scriptEditor.ts` + `ScriptCodeEditor.tsx` + `ScriptsModal.tsx`）
-- 状态（2026-12-21）：`canvat` `v0.7.0` 已实现通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断）；roxy-can 侧 Scripts 弹窗与 `.rxcan` 适配器仍待接入。
+- 目标项目：`roxy-can`（原 Web/CodeMirror 6 编辑器已随 Web 宿主一起移除；当前实现为 `src/native/scripts.rs` + `src/native/scripts_language.rs`）
+- 状态（2026-12-21）：`canvat` `v0.7.0` 已实现通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断）；roxy-can 侧的 Scripts 窗口与 `.rxcan` 适配器已接入。
 - 目的：确定 canvat 需要补齐哪些编辑器原语，以及 roxy-can 侧应保留哪些业务/语言逻辑
 
 ## 结论摘要
@@ -21,7 +21,7 @@
 
 ## roxy-can 当前 CodeMirror 能力基线
 
-从当前 Web 实现整理出的实际功能（迁移时建议逐项对齐）：
+原 Web/CodeMirror 实现的功能基线（迁移时逐项对照，现已接入原生编辑器核心）：
 
 ### 编辑与键位
 
@@ -65,7 +65,7 @@
 - 调试：断点行、暂停行、调用栈/局部变量/全局变量（调试面板本身由应用绘制）
 - 测试列表点击跳转到测试行
 
-### 外层 ScriptsModal（应用层，不属于通用编辑器核心）
+### 外层 Scripts 窗口（应用层，不属于通用编辑器核心）
 
 - 脚本列表、名称/总线/绑定节点、Enabled 开关
 - Check / Apply / Revert / Load / Save / Save As / Template

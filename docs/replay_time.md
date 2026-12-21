@@ -73,10 +73,10 @@
 ### 3.3 Host（宿主）
 
 - 宿主统一按 `BusCore::next_deadline`（最早的总线事件、回放停止目标、静默看门狗映射成墙钟）或命令唤醒；空闲、停止或暂停时直接在请求/命令队列上阻塞，不做固定节拍轮询；
-- Web 宿主把命令与 Range 查询合并进一个请求队列，用 `App::headless` 手摇：排空请求 → 到点才推进时钟并执行一步 → 有变化或到发布节拍就发布快照；
+- 原生宿主在 50 ms tick 上用 `App::update()` 手摇：按 `next_deadline` 到点推进时钟并执行一步，读取快照后绘制；
 - 线程路径（`App::new`）阻塞等命令或睡到最近截止时间，与手摇路径共用同一套命令/快照边界；
 - 命令（暂停、调速、改目标、停止）在片边界处理；
-- Web 快照约 10 Hz（`PUBLISH_EVERY = 100 ms`），Fast 回放期间 Web 状态与 Trace 都降到约 4 Hz 并在结束时补一次最终发布；线程路径在事件步发布，Fast RX 轮询时按 10 ms 限流；发布不跟读取热路径绑定；
+- 线程路径在事件步发布快照，Fast RX 轮询时按 10 ms 限流；发布不跟读取热路径绑定；
 - 不追求抢占读取器；单次读取有界即可。
 
 ## 4. 每步规则
@@ -170,9 +170,9 @@ Fast 是模式，不是无穷大：
 - `BusCore::next_deadline` / `next_bus_deadline`：统一列出日志事件、CAN/FlexRay 发生器、回放块、脚本定时器（总线时间）、静默看门狗、SOME/IP 超时与停止目标；空闲或暂停返回 `None`，宿主据此阻塞休眠；
 - `poll_limit_reached(target)`：有限倍速看 cursor，Fast 看下一条未交付事件；
 - 停止判断使用“窗口是否读完”，不使用时钟大小；
-- `BusCommand` / `WebCommand`：Step 链路已删除，只剩 Play for / Play to；
-- `App::replay_fast` 与 Web 状态的 `replayFast` 是端到端的显式模式；工程里用 `replayFastest` 保存，`replaySpeed` 只记最后一次有限倍速；
-- Web 状态直接发布 cursor，不做二次换算。
+- `BusCommand`：Step 链路已删除，只剩 Play for / Play to；
+- `App::replay_fast` 是端到端的显式模式；工程里用 `replayFastest` 保存，`replaySpeed` 只记最后一次有限倍速；
+- 快照直接发布 cursor，UI 不做二次换算。
 
 后续可补：
 

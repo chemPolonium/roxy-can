@@ -33,16 +33,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build web frontend
-        working-directory: web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Test web editor
-        working-directory: web
-        run: npm test
-
       - name: Formatting
         run: cargo fmt --check
 

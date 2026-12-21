@@ -1,4 +1,6 @@
-use std::io::IsTerminal;
+// 核心层保留了一些 Web 宿主移除后暂时未被原生界面调用的能力（reference、
+// state 分段、高级过滤、导出等），迁移完全收口前先不逐项删除。
+#![allow(dead_code)]
 
 mod aggregate;
 mod app;
@@ -34,6 +36,7 @@ mod recorder;
 mod reference;
 mod replay_map;
 mod sample_data;
+mod sample_project;
 mod script;
 mod sim;
 mod source;
@@ -41,7 +44,6 @@ mod spec;
 mod state_seg;
 mod trace;
 mod trigger;
-mod web;
 mod workspace;
 
 /// 主线阶段 2 验收：不开 UI 跑完整仿真 + 录制 + 导出。
@@ -67,10 +69,6 @@ fn main() {
             .cloned()
             .collect();
         run_native(&rest);
-        return;
-    }
-    if args.iter().any(|arg| arg == "--web") {
-        run_web(&args, false);
         return;
     }
     match cli::parse_args(&args) {
@@ -131,19 +129,6 @@ fn main() {
             eprintln!("{msg}\n\n{}", cli::usage());
             std::process::exit(2);
         }
-    }
-}
-
-/// A double-clicked exe owns its console, so an error would disappear with the
-/// window. Bare launches pause before closing; `--web` scripts do not.
-fn run_web(args: &[String], open: bool) {
-    if let Err(error) = web::run(args, open) {
-        eprintln!("error: {error}");
-        if open && std::io::stdin().is_terminal() {
-            eprintln!("Press Enter to close this window.");
-            let _ = std::io::stdin().read_line(&mut String::new());
-        }
-        std::process::exit(1);
     }
 }
 

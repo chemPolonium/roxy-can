@@ -738,6 +738,7 @@ pub struct TraceRow {
     pub kind: &'static str,
     pub addr: String,
     pub id: u32,
+    pub extended: bool,
     pub name: String,
     pub dir: &'static str,
     pub len: u8,
@@ -899,6 +900,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 kind: "can",
                 addr: hex_id(f.id, f.extended),
                 id: f.id,
+                extended: f.extended,
                 name: app
                     .snap
                     .channels
@@ -926,6 +928,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 kind: "fr",
                 addr: format!("slot {}", r.slot),
                 id: u32::from(r.slot),
+                extended: false,
                 name: app.fr_row_name(r).unwrap_or("").to_string(),
                 dir: "Rx",
                 len: r.payload.len().min(u8::MAX as usize) as u8,
@@ -941,6 +944,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 kind: "eth",
                 addr: format!("0x{:04X}", f.ethertype),
                 id: u32::from(f.ethertype),
+                extended: false,
                 name: app.eth_flow_name(&crate::aggregate::EthFlowKey::of_frame(f)),
                 dir: if f.dir == crate::can::frame::Direction::Tx {
                     "Tx"

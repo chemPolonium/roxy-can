@@ -1216,8 +1216,6 @@ fn perf_snapshot_publish_under_load() {
     let idle_p50 = sorted[sorted.len() / 2];
     let idle_p99 = sorted[sorted.len() * 99 / 100];
 
-    let json_bytes = crate::web::state_json_size(&app);
-
     eprintln!();
     eprintln!(
         "=== snapshot publish under load ({} points/curve, {} curves, {}-frame trace) ===",
@@ -1236,7 +1234,6 @@ fn perf_snapshot_publish_under_load() {
         "worst-case ratio vs old design    : {:8.1}x cheaper",
         old_publish_us / dirty_lap_us.max(0.001)
     );
-    eprintln!("published snapshot JSON           : {json_bytes} bytes");
 }
 
 /// The same kind of probe on the FlexRay side: what one refresh of the Trace /

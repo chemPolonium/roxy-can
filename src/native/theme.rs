@@ -1,6 +1,6 @@
 //! Native palette shared by the roxy-can canvat shell and panels.
 //!
-//! The web UI defaults to the light palette; the native shell keeps the same
+//! The native shell defaults to the light palette and keeps the same
 //! flat, square surfaces and offers a dark toggle from the View menu.
 
 use canvat::{Color, Line, PopupStyle, Style, TableStyle};
