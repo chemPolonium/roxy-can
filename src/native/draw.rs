@@ -2327,13 +2327,11 @@ fn draw_graphic_panel(
             let x = map_x(cursor.t_us);
             let color = cursor_colors[index % cursor_colors.len()];
             let active = view_state.active_cursor == Some(cursor.id);
-            chart.dashed_line(
+            chart.line(
                 x,
                 0.0,
                 x,
                 plot_h_f,
-                1.2,
-                1.2,
                 Stroke::new(color, if active { 1.6 } else { 1.0 }),
             );
             let cell_x = plot.x + (x.round() as u16).min(plot_w.saturating_sub(1));

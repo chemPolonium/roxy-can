@@ -38,11 +38,14 @@
   CAN id / 通道 / FlexRay 槽号列表（空文本表示匹配全部）。Filter 对 Trace / Messages 按帧地址
   过滤，对 Graphic / Values / State 按信号地址过滤；这些分配和 Filter 文本随工程保存。
 - **主题与窗口**：`Ctrl+T` 切换深/浅主题；窗口位置与大小写入
-  `%LOCALAPPDATA%\roxy-can\window.state`。
+  `%LOCALAPPDATA%\roxy-can\window.state`。最近打开的 8 个工程保存在
+  `%LOCALAPPDATA%\roxy-can\recent-projects.json`，可在 **Project** 菜单直接重开或清除。
+  未修改时点击窗口右上角关闭立即退出；有未保存改动时先弹出 Save / Discard / Cancel。
 
 ## 打开工程、样例与录制
 
-- **Project** 菜单：Open project… / Sample project / Open recording… / Save / Save as… /
+- **Project** 菜单：Open project… / Recent projects（最近工程列表，点击直接打开；不存在会
+  提示并从列表移除）/ Clear recent projects / Sample project / Open recording… / Save / Save as… /
   Close window。样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
@@ -195,7 +198,7 @@
 
 - **Graphic**：信号通过 `+ Add` 选择；页眉切换时间窗、Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到全部数据跨度）与 `Live/Hold`。状态条显示当前 `LIVE / HOLD / PAUSED / STOPPED`、
-  时间窗与游标时刻/`Δt`。左键点击绘图区新增游标 A/B/C…，拖动游标线移动，拖动空白处平移
+  时间窗与游标时刻/`Δt`。左键点击绘图区新增游标 A/B/C…，拖动实线游标移动，拖动空白处平移
   时间窗（到最右端自动回 LIVE），滚轮缩放（0.1 s–30 天），双击绘图区回 LIVE；右键游标可
   Center / Remove / Clear，右键空白可 Add cursor / Fit / 清除游标 / 载入或清除 Reference
   （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加；载入后可 **Reference offset…** 编辑参考偏移，

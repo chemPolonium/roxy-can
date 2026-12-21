@@ -293,6 +293,8 @@ pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) ->
 #[derive(Clone, Debug)]
 pub(super) enum MenuAction {
     OpenProject,
+    OpenRecentProject(String),
+    ClearRecentProjects,
     SampleProject,
     SaveProject,
     SaveProjectAs,
@@ -977,6 +979,9 @@ impl Ui {
 pub(super) struct NativeApp {
     pub(super) session: crate::app::App,
     pub(super) ui: Ui,
+    /// Machine-local recent-project list file; `None` in tests constructs a
+    /// scratch app without touching the user's profile.
+    recent_store: Option<PathBuf>,
 }
 
 impl NativeApp {
@@ -992,11 +997,18 @@ impl NativeApp {
             let defaults = default_panels(&session, layout);
             ui.slots[layout.index()] = defaults;
         }
-        Self { session, ui }
+        Self {
+            session,
+            ui,
+            recent_store: None,
+        }
     }
 
     pub fn with_args(args: &[String]) -> Result<Self, String> {
         let mut app = Self::new();
+        let recent_store = super::recent_projects_path();
+        app.session.recent_projects = load_recent_projects(&recent_store);
+        app.recent_store = Some(recent_store);
         let project = flag_value(args, "--project");
         let replay = flag_value(args, "--replay");
         let profile = flag_value(args, "--profile");
@@ -1146,6 +1158,13 @@ impl NativeApp {
         self.session.open_project_path(path);
         if self.session.project_path.as_deref() == Some(path) {
             self.after_project_change(true);
+            self.sync_recent_projects();
+        }
+    }
+
+    fn sync_recent_projects(&self) {
+        if let Some(store) = &self.recent_store {
+            save_recent_projects(store, &self.session.recent_projects);
         }
     }
 
@@ -1175,7 +1194,11 @@ impl NativeApp {
         super::measurement::save_measurement_state(&mut self.session, &self.ui);
         save_graphic_state(&mut self.session, &self.ui);
         save_filter_state(&mut self.session, &self.ui);
-        self.session.save_project(Some(path))
+        let saved = self.session.save_project(Some(path));
+        if saved {
+            self.sync_recent_projects();
+        }
+        saved
     }
 
     pub(super) fn open_recording_path(&mut self, path: &Path, play: bool) {
@@ -1385,6 +1408,21 @@ impl NativeApp {
                     MenuItem::action("Open project…").hint("Ctrl+O"),
                     Some(MenuAction::OpenProject),
                 );
+                if !self.session.recent_projects.is_empty() {
+                    push(MenuItem::action("Recent projects").disabled(), None);
+                    for path in self.session.recent_projects.iter().take(8) {
+                        let (label, hint) = recent_project_menu_text(path);
+                        push(
+                            MenuItem::action(label).hint(hint),
+                            Some(MenuAction::OpenRecentProject(path.clone())),
+                        );
+                    }
+                    push(
+                        MenuItem::action("Clear recent projects"),
+                        Some(MenuAction::ClearRecentProjects),
+                    );
+                    push(MenuItem::separator(), None);
+                }
                 push(
                     MenuItem::action("Sample project").hint("Open built-in demo"),
                     Some(MenuAction::SampleProject),
@@ -1658,6 +1696,22 @@ impl NativeApp {
     fn execute_menu_action(&mut self, ctx: &mut Context, action: MenuAction) {
         match action {
             MenuAction::OpenProject => self.open_project_dialog(ctx),
+            MenuAction::OpenRecentProject(path) => {
+                let target = PathBuf::from(&path);
+                if target.exists() {
+                    self.request_pending(ctx, PendingAction::OpenProject(target));
+                } else {
+                    self.session.recent_projects.retain(|entry| entry != &path);
+                    self.sync_recent_projects();
+                    self.session
+                        .fail(format!("recent project not found: {}", target.display()));
+                }
+            }
+            MenuAction::ClearRecentProjects => {
+                self.session.recent_projects.clear();
+                self.sync_recent_projects();
+                self.session.status = "recent projects cleared".to_string();
+            }
             MenuAction::SampleProject => {
                 self.request_pending(ctx, PendingAction::OpenSample);
             }
@@ -6581,8 +6635,12 @@ impl CanvatApp for NativeApp {
                 self.ui.menu = None;
             }
             Event::CloseRequested => {
-                ctx.cancel_close();
-                self.request_pending(ctx, PendingAction::Close);
+                if self.session.is_dirty() {
+                    ctx.cancel_close();
+                    self.request_pending(ctx, PendingAction::Close);
+                } else {
+                    ctx.quit();
+                }
             }
         }
         if refresh_info {
@@ -6601,6 +6659,56 @@ impl CanvatApp for NativeApp {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
+
+fn recent_project_menu_text(path: &str) -> (String, String) {
+    let parsed = Path::new(path);
+    let name = parsed
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.to_string());
+    let parent = parsed
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let hint = if parent.chars().count() > 36 {
+        let tail: String = parent.chars().skip(parent.chars().count() - 35).collect();
+        format!("…{tail}")
+    } else {
+        parent
+    };
+    (name, hint)
+}
+
+fn load_recent_projects(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<String>>(&text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.trim().to_string();
+        if entry.is_empty() || out.iter().any(|existing| existing == &entry) {
+            continue;
+        }
+        out.push(entry);
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
+fn save_recent_projects(path: &Path, projects: &[String]) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(projects) {
+        let _ = std::fs::write(path, text);
+    }
+}
 
 const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
 const FILTER_STATE_KEY: &str = "nativeFilters";
@@ -8605,6 +8713,80 @@ mod tests {
         let keys = native.filtered_chart_keys(graphic_key);
         assert_eq!(keys.len(), 1);
         assert_eq!(keys[0], signals[1]);
+    }
+
+    #[test]
+    fn recent_projects_load_dedup_cap_and_build_menu_items() {
+        let dir =
+            std::env::temp_dir().join(format!("roxy_recent_projects_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("recent-projects.json");
+        let projects: Vec<String> = (0..10)
+            .map(|index| format!(r"C:\projects\p{index}.rxproj"))
+            .collect();
+        save_recent_projects(&file, &projects);
+        let loaded = load_recent_projects(&file);
+        assert_eq!(loaded.len(), 8, "menu list is capped");
+        assert_eq!(loaded[0], projects[0]);
+        save_recent_projects(
+            &file,
+            &[
+                "a".to_string(),
+                "a".to_string(),
+                "  ".to_string(),
+                "b".to_string(),
+            ],
+        );
+        assert_eq!(load_recent_projects(&file), vec!["a", "b"]);
+
+        let mut native = NativeApp::new();
+        native.session.recent_projects = vec![projects[0].clone(), projects[1].clone()];
+        let (items, actions) = native.build_top_menu(0);
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Some(MenuAction::OpenRecentProject(path)) if path == &projects[0]))
+        );
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Some(MenuAction::ClearRecentProjects)))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Recent projects"))
+        );
+        let (label, hint) =
+            recent_project_menu_text(r"C:\a\very\long\folder\path\that\keeps\going\demo.rxproj");
+        assert_eq!(label, "demo.rxproj");
+        assert!(hint.chars().count() <= 36);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_project_updates_the_recent_projects_file() {
+        let dir =
+            std::env::temp_dir().join(format!("roxy_recent_open_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let store = dir.join("recent-projects.json");
+        let mut native = NativeApp::new();
+        native.recent_store = Some(store.clone());
+        native.open_project_path(&project);
+        let expected = project.to_string_lossy().to_string();
+        let loaded = load_recent_projects(&store);
+        assert_eq!(loaded.first(), Some(&expected));
+        native.open_project_path(&project);
+        let loaded = load_recent_projects(&store);
+        assert_eq!(
+            loaded.iter().filter(|entry| *entry == &expected).count(),
+            1,
+            "reopening moves the project to the front without duplication"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -101,7 +101,8 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
   信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源、Panel 页与布局存一个
   JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在打开工程或退出前
-  询问 Save / Discard / Cancel。
+  询问 Save / Discard / Cancel。Project 菜单保留最近 8 个工程（机器本地
+  `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
 Web 宿主与 Preact 前端已移除；剩余主面板能力（SOME/IP Services / Availability / Database

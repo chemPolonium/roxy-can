@@ -24,11 +24,24 @@ use std::time::Duration;
 
 const TITLE: &str = "roxy-can — Native Standard workspace";
 
+fn data_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(|dir| PathBuf::from(dir).join("roxy-can"))
+}
+
 fn window_state_path() -> PathBuf {
-    if let Some(dir) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA")) {
-        return PathBuf::from(dir).join("roxy-can").join("window.state");
+    if let Some(dir) = data_dir() {
+        return dir.join("window.state");
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.window-state")
+}
+
+pub(super) fn recent_projects_path() -> PathBuf {
+    if let Some(dir) = data_dir() {
+        return dir.join("recent-projects.json");
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.recent-projects.json")
 }
 
 /// Run the native window on the main thread.
