@@ -1,0 +1,3576 @@
+//! Native canvat shell for the roxy-can Standard workspace.
+//!
+//! The stateful UI (layout presets, per-panel table/scroll state, overlays)
+//! lives in [`Ui`]; [`NativeApp`] owns the core-facing [`App`] plus that UI.
+//! Rendering is in `draw.rs` and fills immediate-mode hit regions used by the
+//! event handlers here.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use canvat::{
+    App as CanvatApp, Context, Event, Key, KeyEvent, MenuItem, MenuOutcome, MenuState, MouseButton,
+    MouseEvent, MouseKind, PointerShape, Rect, SortState, SplitState, TableEvent, TableState,
+    TextInputState, View,
+};
+#[cfg(windows)]
+use canvat::{OpenFileDialog, SaveFileDialog};
+
+use super::model::{self, CatalogSignal, RatePoint, TraceRow};
+use super::theme::{self, UiTheme};
+
+pub(super) const DEFAULT_W: u16 = 140;
+pub(super) const DEFAULT_H: u16 = 40;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PanelKind {
+    Trace,
+    Messages,
+    Rate,
+    Graphic,
+    Values,
+    State,
+    Statistics,
+    Bus,
+    Spec,
+    SomeIp,
+    Write,
+}
+
+impl PanelKind {
+    pub(super) const ALL: [PanelKind; 11] = [
+        PanelKind::Trace,
+        PanelKind::Messages,
+        PanelKind::Rate,
+        PanelKind::Graphic,
+        PanelKind::Values,
+        PanelKind::State,
+        PanelKind::Statistics,
+        PanelKind::Bus,
+        PanelKind::Spec,
+        PanelKind::SomeIp,
+        PanelKind::Write,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            PanelKind::Trace => "Trace",
+            PanelKind::Messages => "Messages",
+            PanelKind::Rate => "Rate",
+            PanelKind::Graphic => "Graphic",
+            PanelKind::Values => "Values",
+            PanelKind::State => "State",
+            PanelKind::Statistics => "Messages stats",
+            PanelKind::Bus => "Bus load",
+            PanelKind::Spec => "Spec",
+            PanelKind::SomeIp => "SOME/IP",
+            PanelKind::Write => "Write",
+        }
+    }
+
+    pub(super) fn is_multi(self) -> bool {
+        matches!(
+            self,
+            PanelKind::Trace
+                | PanelKind::Messages
+                | PanelKind::Graphic
+                | PanelKind::Values
+                | PanelKind::State
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct PanelRef {
+    pub(super) kind: PanelKind,
+    /// Stable instance id for multi-instance panels; 0 for singletons.
+    pub(super) id: u32,
+}
+
+impl PanelRef {
+    pub(super) fn singleton(kind: PanelKind) -> Self {
+        Self { kind, id: 0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct PanelKey {
+    pub(super) kind: PanelKind,
+    pub(super) id: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LayoutId {
+    Focus,
+    Split,
+    MainSide,
+    Quad,
+}
+
+impl LayoutId {
+    pub(super) const ALL: [LayoutId; 4] = [
+        LayoutId::Focus,
+        LayoutId::Split,
+        LayoutId::MainSide,
+        LayoutId::Quad,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            LayoutId::Focus => "Focus",
+            LayoutId::Split => "Split",
+            LayoutId::MainSide => "Main + side",
+            LayoutId::Quad => "Quad",
+        }
+    }
+
+    pub(super) fn index(self) -> usize {
+        match self {
+            LayoutId::Focus => 0,
+            LayoutId::Split => 1,
+            LayoutId::MainSide => 2,
+            LayoutId::Quad => 3,
+        }
+    }
+
+    pub(super) fn slot_count(self) -> usize {
+        match self {
+            LayoutId::Focus => 1,
+            LayoutId::Split => 2,
+            LayoutId::MainSide => 3,
+            LayoutId::Quad => 4,
+        }
+    }
+
+    pub(super) fn slot_labels(self) -> &'static [&'static str] {
+        match self {
+            LayoutId::Focus => &["Page"],
+            LayoutId::Split => &["Left", "Right"],
+            LayoutId::MainSide => &["Main", "Side top", "Side bottom"],
+            LayoutId::Quad => &["Top left", "Top right", "Bottom left", "Bottom right"],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum DockSplit {
+    SplitX,
+    MainX,
+    MainY,
+    QuadY,
+    QuadLeftX,
+    QuadRightX,
+}
+
+pub(super) struct DockSplits {
+    pub(super) split_x: SplitState,
+    pub(super) main_x: SplitState,
+    pub(super) main_y: SplitState,
+    pub(super) quad_y: SplitState,
+    pub(super) quad_left: SplitState,
+    pub(super) quad_right: SplitState,
+}
+
+impl DockSplits {
+    fn new() -> Self {
+        Self {
+            split_x: SplitState::horizontal(68).min_size(30).min_other(30),
+            main_x: SplitState::horizontal(84).min_size(36).min_other(28),
+            main_y: SplitState::vertical(18).min_size(6).min_other(6),
+            quad_y: SplitState::vertical(18).min_size(8).min_other(8),
+            quad_left: SplitState::horizontal(68).min_size(28).min_other(28),
+            quad_right: SplitState::horizontal(68).min_size(28).min_other(28),
+        }
+    }
+
+    pub(super) fn get_mut(&mut self, which: DockSplit) -> &mut SplitState {
+        match which {
+            DockSplit::SplitX => &mut self.split_x,
+            DockSplit::MainX => &mut self.main_x,
+            DockSplit::MainY => &mut self.main_y,
+            DockSplit::QuadY => &mut self.quad_y,
+            DockSplit::QuadLeftX => &mut self.quad_left,
+            DockSplit::QuadRightX => &mut self.quad_right,
+        }
+    }
+
+    pub(super) fn get(&self, which: DockSplit) -> &SplitState {
+        match which {
+            DockSplit::SplitX => &self.split_x,
+            DockSplit::MainX => &self.main_x,
+            DockSplit::MainY => &self.main_y,
+            DockSplit::QuadY => &self.quad_y,
+            DockSplit::QuadLeftX => &self.quad_left,
+            DockSplit::QuadRightX => &self.quad_right,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DockDivider {
+    pub(super) which: DockSplit,
+    pub(super) layout: canvat::SplitLayout,
+}
+
+#[derive(Clone)]
+pub(super) struct DockGeometry {
+    pub(super) slots: [Rect; 4],
+    pub(super) slot_count: usize,
+    pub(super) dividers: Vec<DockDivider>,
+}
+
+pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) -> DockGeometry {
+    let mut slots = [Rect::new(0, 0, 0, 0); 4];
+    let mut dividers = Vec::new();
+    match layout {
+        LayoutId::Focus => {
+            slots[0] = area;
+        }
+        LayoutId::Split => {
+            let x = splits.split_x.layout(area);
+            slots[0] = x.first;
+            slots[1] = x.second;
+            dividers.push(DockDivider {
+                which: DockSplit::SplitX,
+                layout: x,
+            });
+        }
+        LayoutId::MainSide => {
+            let x = splits.main_x.layout(area);
+            let y = splits.main_y.layout(x.second);
+            slots[0] = x.first;
+            slots[1] = y.first;
+            slots[2] = y.second;
+            dividers.push(DockDivider {
+                which: DockSplit::MainX,
+                layout: x,
+            });
+            dividers.push(DockDivider {
+                which: DockSplit::MainY,
+                layout: y,
+            });
+        }
+        LayoutId::Quad => {
+            let row = splits.quad_y.layout(area);
+            let left = splits.quad_left.layout(row.first);
+            let right = splits.quad_right.layout(row.second);
+            slots[0] = left.first;
+            slots[1] = right.first;
+            slots[2] = left.second;
+            slots[3] = right.second;
+            dividers.push(DockDivider {
+                which: DockSplit::QuadY,
+                layout: row,
+            });
+            dividers.push(DockDivider {
+                which: DockSplit::QuadLeftX,
+                layout: left,
+            });
+            dividers.push(DockDivider {
+                which: DockSplit::QuadRightX,
+                layout: right,
+            });
+        }
+    }
+    DockGeometry {
+        slots,
+        slot_count: layout.slot_count(),
+        dividers,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum MenuAction {
+    OpenProject,
+    SampleProject,
+    SaveProject,
+    SaveProjectAs,
+    OpenRecording,
+    Quit,
+    Start,
+    Stop,
+    PauseTrace(bool),
+    SetRunMode(crate::app::Mode),
+    ReplaySpeed(f64, bool),
+    ToggleRecord,
+    SetLayout(LayoutId),
+    ResetPanels,
+    ResetLayouts,
+    ToggleTheme,
+    Buses,
+    ClearTrace,
+    ClearMessages,
+    Help,
+    SlotSet {
+        layout: LayoutId,
+        slot: usize,
+        panel: PanelRef,
+    },
+    SlotSwap {
+        layout: LayoutId,
+        from: usize,
+        to: usize,
+    },
+    SlotNew {
+        layout: LayoutId,
+        slot: usize,
+        kind: PanelKind,
+    },
+    ValuesRow {
+        window: usize,
+        key: crate::observe::SigKey,
+        action: RowAction,
+    },
+    StateRow {
+        window: usize,
+        key: crate::observe::SigKey,
+    },
+    TraceRow {
+        text: String,
+        filter: String,
+    },
+    MessageRow {
+        key: String,
+        kind: &'static str,
+        bus: u8,
+        id: u32,
+        extended: bool,
+        frame: Option<String>,
+        action: MessageAction,
+    },
+    ChartCursor {
+        window: usize,
+        action: ChartCursorAction,
+    },
+    ChartSignal {
+        window: usize,
+        key: crate::observe::SigKey,
+        action: ChartSignalAction,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowAction {
+    ToggleBar,
+    MoveUp,
+    MoveDown,
+    Remove,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MessageAction {
+    ToggleExpand,
+    AddToValues,
+    AddToGraphic,
+    AddToState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChartSignalAction {
+    Remove,
+    AddValues,
+    AddState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChartCursorAction {
+    SetB(u64),
+    Clear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PanelAction {
+    TogglePause,
+    ClearTrace,
+    CollapseMessages,
+    ClearMessages,
+    ValuesAdd,
+    ValuesColumns,
+    ValuesClear,
+    StateAdd,
+    StateWindowCycle,
+    StateClear,
+    GraphicAdd,
+    GraphicWindowCycle,
+    GraphicToggleStack,
+    SpecClear,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Hit {
+    TopMenuAt(usize, Rect),
+    Toolbar(MenuAction),
+    SlotHeader(usize),
+    PanelAction { key: PanelKey, action: PanelAction },
+    Search { key: PanelKey },
+    Row { key: PanelKey, index: usize },
+    ChartLegend { key: PanelKey, index: usize },
+    ModalAction(ModalAction),
+    CloseModal,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ModalAction {
+    BusesAddCan,
+    BusesAddFr,
+    BusesAddEth,
+    BusesBindDescription,
+    BusesSimulateNodes,
+    BusesClose,
+    UnsavedSave,
+    UnsavedDiscard,
+    UnsavedCancel,
+}
+
+pub(super) struct PopupMenu {
+    pub(super) menu: MenuState,
+    pub(super) actions: Vec<Option<MenuAction>>,
+    pub(super) rect: Rect,
+}
+
+pub(super) struct TraceCache {
+    pub(super) sort: Option<SortState>,
+    pub(super) fingerprint: (u64, u64, u64, u64, usize, usize, usize, String),
+    pub(super) rows: Vec<TraceRow>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ChartArea {
+    pub(super) plot: Rect,
+    pub(super) from_us: u64,
+    pub(super) to_us: u64,
+    pub(super) window_id: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Picker {
+    pub(super) target: PickTarget,
+    pub(super) catalog: model::Catalog,
+    pub(super) query: TextInputState,
+    pub(super) entries: Vec<PickerEntry>,
+    pub(super) selected: usize,
+    pub(super) scroll: usize,
+    pub(super) layout: Option<PickerLayout>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PickTarget {
+    Values(usize),
+    Graphic(usize),
+    State(usize),
+}
+
+impl PickTarget {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            PickTarget::Values(_) => "Values",
+            PickTarget::Graphic(_) => "Graphic",
+            PickTarget::State(_) => "State",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PickerEntry {
+    pub(super) signal: CatalogSignal,
+    pub(super) bus: String,
+    pub(super) message: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PickerLayout {
+    pub(super) rect: Rect,
+    pub(super) search: Rect,
+    pub(super) list: Rect,
+    pub(super) rows: u16,
+}
+
+pub(super) struct BusEntry {
+    pub(super) kind: &'static str,
+    pub(super) index: u8,
+    pub(super) label: String,
+    pub(super) detail: String,
+}
+
+pub(super) struct BusModal {
+    pub(super) selected: usize,
+    pub(super) scroll: canvat::ScrollState,
+}
+
+pub(super) enum Modal {
+    Help,
+    Buses(BusModal),
+    Unsaved {
+        pending: PendingAction,
+        focus: usize,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PendingAction {
+    None,
+    Close,
+    OpenProject(PathBuf),
+    OpenSample,
+    OpenRecording(PathBuf),
+}
+
+pub(super) struct Ui {
+    pub(super) layout: LayoutId,
+    pub(super) slots: [[PanelRef; 4]; 4],
+    pub(super) splits: DockSplits,
+    pub(super) tables: HashMap<PanelKey, TableState>,
+    pub(super) table_areas: HashMap<PanelKey, Rect>,
+    pub(super) scrolls: HashMap<PanelKey, canvat::ScrollState>,
+    pub(super) auto_follow: HashMap<PanelKey, bool>,
+    pub(super) queries: HashMap<PanelKey, String>,
+    pub(super) active_input: Option<(PanelKey, TextInputState)>,
+    pub(super) trace_cache: HashMap<PanelKey, TraceCache>,
+    pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
+    pub(super) chart_cursors: HashMap<u32, (Option<u64>, Option<u64>)>,
+    pub(super) rate_series: VecDeque<RatePoint>,
+    pub(super) rate_window: VecDeque<(Instant, u64)>,
+    pub(super) last_rate_push: Instant,
+    pub(super) fps: f64,
+    pub(super) hits: Vec<(Rect, Hit)>,
+    pub(super) menu: Option<PopupMenu>,
+    pub(super) picker: Option<Picker>,
+    pub(super) modal: Option<Modal>,
+    pub(super) overlay_hit_start: usize,
+    pub(super) ticks: u64,
+    pub(super) focused_table: Option<PanelKey>,
+    pub(super) active_table: Option<PanelKey>,
+    pub(super) active_split: Option<DockSplit>,
+    pub(super) dock_geometry: Option<DockGeometry>,
+    pub(super) workspace: Rect,
+    pub(super) picker_layout: Option<PickerLayout>,
+    pub(super) modal_list: Option<Rect>,
+    pub(super) last_title: String,
+    pub(super) project_label: String,
+    pub(super) project_dirty: bool,
+}
+
+impl Ui {
+    fn new() -> Self {
+        Self {
+            layout: LayoutId::MainSide,
+            slots: [[PanelRef::singleton(PanelKind::Messages); 4]; 4],
+            splits: DockSplits::new(),
+            tables: HashMap::new(),
+            table_areas: HashMap::new(),
+            scrolls: HashMap::new(),
+            auto_follow: HashMap::new(),
+            queries: HashMap::new(),
+            active_input: None,
+            trace_cache: HashMap::new(),
+            chart_areas: HashMap::new(),
+            chart_cursors: HashMap::new(),
+            rate_series: VecDeque::with_capacity(121),
+            rate_window: VecDeque::new(),
+            last_rate_push: Instant::now() - Duration::from_secs(1),
+            fps: 0.0,
+            hits: Vec::new(),
+            menu: None,
+            picker: None,
+            modal: None,
+            overlay_hit_start: 0,
+            ticks: 0,
+            focused_table: None,
+            active_table: None,
+            active_split: None,
+            dock_geometry: None,
+            workspace: Rect::new(0, 0, 0, 0),
+            picker_layout: None,
+            modal_list: None,
+            last_title: String::new(),
+            project_label: "Untitled".to_string(),
+            project_dirty: false,
+        }
+    }
+
+    fn reset_after_project_change(&mut self) {
+        self.project_dirty = false;
+        self.project_label = "Untitled".to_string();
+        self.tables.clear();
+        self.table_areas.clear();
+        self.scrolls.clear();
+        self.auto_follow.clear();
+        self.queries.clear();
+        self.active_input = None;
+        self.trace_cache.clear();
+        self.chart_areas.clear();
+        self.chart_cursors.clear();
+        self.rate_series.clear();
+        self.rate_window.clear();
+        self.fps = 0.0;
+        self.hits.clear();
+        self.menu = None;
+        self.picker = None;
+        self.modal = None;
+        self.overlay_hit_start = 0;
+        self.focused_table = None;
+        self.active_table = None;
+        self.active_split = None;
+    }
+}
+
+pub(super) struct NativeApp {
+    pub(super) session: crate::app::App,
+    pub(super) ui: Ui,
+}
+
+impl NativeApp {
+    pub fn new() -> Self {
+        let mut session = crate::app::App::blank();
+        ensure_windows(&mut session);
+        session.mark_clean();
+        let mut ui = Ui::new();
+        reset_slots(&mut ui, &session, LayoutId::MainSide);
+        // Fill every layout preset with its defaults so switching layouts
+        // immediately shows useful panels.
+        for layout in LayoutId::ALL {
+            let defaults = default_panels(&session, layout);
+            ui.slots[layout.index()] = defaults;
+        }
+        Self { session, ui }
+    }
+
+    pub fn with_args(args: &[String]) -> Result<Self, String> {
+        let mut app = Self::new();
+        let project = flag_value(args, "--project");
+        let replay = flag_value(args, "--replay");
+        let profile = flag_value(args, "--profile");
+        if project.is_some() && replay.is_some() {
+            return Err("--project and --replay are mutually exclusive".to_string());
+        }
+        if profile.is_some() && project.is_none() {
+            return Err("--profile overlays a --project; give both".to_string());
+        }
+        // Reject unknown flags instead of silently ignoring a typo.
+        let mut skip_next = false;
+        for arg in args {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            match arg.as_str() {
+                "--project" | "--replay" | "--profile" => skip_next = true,
+                other if other.starts_with("--") => {
+                    return Err(format!("unknown native window flag: {other}"));
+                }
+                other => return Err(format!("unexpected native window argument: {other}")),
+            }
+        }
+        if let Some(path) = project {
+            app.open_project_path(Path::new(&path));
+            if let Some(profile) = profile {
+                let dir = Path::new(&path).parent().unwrap_or_else(|| Path::new("."));
+                match crate::profile::apply_profile(&mut app.session, dir, &profile) {
+                    Ok(summary) => {
+                        app.session.status = format!("{}; profile: {summary}", app.session.status)
+                    }
+                    Err(error) => app.session.fail(format!("profile failed: {error}")),
+                }
+            }
+        }
+        if let Some(path) = replay {
+            app.open_recording_path(Path::new(&path), true);
+        }
+        Ok(app)
+    }
+
+    fn sync_title(&mut self, ctx: &mut Context) {
+        let project = self
+            .session
+            .project_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".to_string());
+        let dirty = self.session.is_dirty();
+        self.ui.project_label = project.clone();
+        self.ui.project_dirty = dirty;
+        let suffix = if dirty { " *" } else { "" };
+        let title = format!("roxy-can — {project}{suffix}");
+        if title != self.ui.last_title {
+            ctx.set_title(title.clone());
+            self.ui.last_title = title;
+        }
+    }
+
+    fn sample_rate(&mut self) {
+        let now = Instant::now();
+        let snap = &self.session.snap;
+        let running = snap.measuring && !snap.trace_paused;
+        if !running {
+            self.ui.fps = 0.0;
+            self.ui.rate_window.clear();
+            return;
+        }
+        self.ui.rate_window.push_back((now, snap.frame_counter));
+        while self.ui.rate_window.len() > 2
+            && now.duration_since(self.ui.rate_window[0].0) > Duration::from_secs(1)
+        {
+            self.ui.rate_window.pop_front();
+        }
+        let (started, frames_then) = self.ui.rate_window[0];
+        let elapsed = now.duration_since(started).as_secs_f64();
+        if elapsed >= 0.4 {
+            self.ui.fps = snap.frame_counter.saturating_sub(frames_then) as f64 / elapsed;
+        }
+        if now.duration_since(self.ui.last_rate_push) >= Duration::from_millis(100) {
+            self.ui.last_rate_push = now;
+            let bus_count = snap.channels.len();
+            let mut bus_rates: Vec<f64> = snap
+                .bus_loads
+                .iter()
+                .map(|load| load.frame_rate())
+                .collect();
+            if bus_rates.len() < bus_count {
+                bus_rates.resize(bus_count, 0.0);
+            }
+            self.ui.rate_series.push_back(RatePoint {
+                total: self.ui.fps,
+                bus_rates,
+            });
+            while self.ui.rate_series.len() > 120 {
+                self.ui.rate_series.pop_front();
+            }
+        }
+    }
+
+    fn tick(&mut self) {
+        self.session.update();
+        self.sample_rate();
+    }
+
+    pub(super) fn ensure_windows(&mut self) {
+        ensure_windows(&mut self.session);
+    }
+
+    fn after_project_change(&mut self, reset_layout_panels: bool) {
+        self.ensure_windows();
+        self.ui.reset_after_project_change();
+        if reset_layout_panels {
+            for layout in LayoutId::ALL {
+                self.ui.slots[layout.index()] = default_panels(&self.session, layout);
+            }
+        }
+        self.session.mark_clean();
+    }
+
+    pub(super) fn open_project_path(&mut self, path: &Path) {
+        if self.session.snap.measuring {
+            self.session.stop();
+        }
+        self.session.open_project_path(path);
+        if self.session.project_path.as_deref() == Some(path) {
+            self.after_project_change(true);
+        }
+    }
+
+    fn open_sample_project(&mut self) {
+        let parent = std::env::var_os("USERPROFILE")
+            .map(|home| PathBuf::from(home).join("Documents"))
+            .filter(|dir| dir.exists())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        match crate::web::write_sample_project(&parent) {
+            Ok(path) => {
+                self.open_project_path(&path);
+                self.session.status = format!("sample project created: {}", path.display());
+            }
+            Err(error) => self.session.fail(format!("sample project failed: {error}")),
+        }
+    }
+
+    fn save_project(&mut self, force_dialog: bool, ctx: &mut Context) -> bool {
+        let target = if force_dialog || self.session.project_path.is_none() {
+            pick_save_path(ctx, "Save roxy-can project", "roxy-can.rxproj", "rxproj")
+        } else {
+            self.session.project_path.clone()
+        };
+        let Some(path) = target else {
+            return false;
+        };
+        self.session.save_project(Some(path))
+    }
+
+    fn open_recording_path(&mut self, path: &Path, play: bool) {
+        if self.session.snap.measuring {
+            self.session.stop();
+        }
+        let path_text = path.to_string_lossy().into_owned();
+        self.session.load_log(&path_text);
+        if self.session.log_path == path_text && !self.session.status.contains("failed") {
+            self.session.clear_message_expanded();
+            self.session.send(crate::bus::BusCommand::ClearTrace);
+            self.session.send(crate::bus::BusCommand::ClearAggregates);
+            self.session
+                .send(crate::bus::BusCommand::SetRunMode(crate::app::Mode::Replay));
+            self.ui.trace_cache.clear();
+            self.ui.rate_series.clear();
+            self.ui.rate_window.clear();
+            if play {
+                self.session.start_selected();
+            }
+        }
+    }
+
+    fn pick_open_path(ctx: &Context, title: &str, filters: Vec<(&str, &str)>) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            let mut dialog = OpenFileDialog::new().title(title);
+            for (name, pattern) in filters {
+                dialog = dialog.filter(name, pattern);
+            }
+            dialog
+                .show(ctx.raw_window_handle())
+                .ok()
+                .flatten()
+                .and_then(|paths| paths.into_iter().next())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (ctx, title, filters);
+            None
+        }
+    }
+
+    fn pick_save_path_inner(
+        ctx: &Context,
+        title: &str,
+        initial: &str,
+        ext: &str,
+    ) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            SaveFileDialog::new()
+                .title(title)
+                .initial_file(initial)
+                .default_extension(ext)
+                .filter(format!("{ext} (*.{ext})"), format!("*.{ext}"))
+                .show(ctx.raw_window_handle())
+                .ok()
+                .flatten()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (ctx, title, initial, ext);
+            None
+        }
+    }
+
+    fn request_pending(&mut self, ctx: &mut Context, pending: PendingAction) {
+        if !self.session.is_dirty() {
+            self.run_pending(ctx, pending);
+            return;
+        }
+        self.ui.menu = None;
+        self.ui.picker = None;
+        self.ui.modal = Some(Modal::Unsaved { pending, focus: 0 });
+    }
+
+    fn run_pending(&mut self, ctx: &mut Context, pending: PendingAction) {
+        match pending {
+            PendingAction::None => {}
+            PendingAction::Close => ctx.quit(),
+            PendingAction::OpenProject(path) => self.open_project_path(&path),
+            PendingAction::OpenSample => self.open_sample_project(),
+            PendingAction::OpenRecording(path) => self.open_recording_path(&path, true),
+        }
+    }
+
+    fn open_project_dialog(&mut self, ctx: &mut Context) {
+        let Some(path) = Self::pick_open_path(
+            ctx,
+            "Open roxy-can project",
+            vec![("roxy-can project (*.rxproj)", "*.rxproj")],
+        ) else {
+            return;
+        };
+        self.request_pending(ctx, PendingAction::OpenProject(path));
+    }
+
+    fn open_recording_dialog(&mut self, ctx: &mut Context) {
+        let Some(path) = Self::pick_open_path(
+            ctx,
+            "Open recording",
+            vec![
+                (
+                    "Recordings (*.asc *.blf *.pcap *.pcapng)",
+                    "*.asc;*.blf;*.pcap;*.pcapng",
+                ),
+                ("ASC (*.asc)", "*.asc"),
+                ("BLF (*.blf)", "*.blf"),
+                ("PCAP (*.pcap *.pcapng)", "*.pcap;*.pcapng"),
+            ],
+        ) else {
+            return;
+        };
+        self.request_pending(ctx, PendingAction::OpenRecording(path));
+    }
+
+    fn start_or_stop(&mut self) {
+        if self.session.snap.measuring {
+            self.session.stop();
+            self.ui.rate_window.clear();
+        } else if self.session.snap.run_mode == crate::app::Mode::Replay
+            && self.session.log_path.trim().is_empty()
+        {
+            self.session
+                .fail("replay needs a log; choose a recording first");
+        } else {
+            self.session.start_selected();
+            self.ui.rate_window.clear();
+        }
+    }
+
+    fn set_run_mode(&mut self, mode: crate::app::Mode) {
+        if self.session.snap.measuring {
+            self.session.stop();
+        }
+        self.session.send(crate::bus::BusCommand::SetRunMode(mode));
+        self.session.status = match mode {
+            crate::app::Mode::Virtual => "simulation mode".to_string(),
+            crate::app::Mode::Replay if self.session.log_path.is_empty() => {
+                "replay mode · load a log".to_string()
+            }
+            crate::app::Mode::Replay => "replay mode".to_string(),
+        };
+    }
+
+    fn toggle_record(&mut self) {
+        if self.session.record_path_buf.trim().is_empty() {
+            self.session.record_path_buf = "record".to_string();
+        }
+        self.session.toggle_record();
+    }
+
+    // -----------------------------------------------------------------------
+    // Menus and actions
+    // -----------------------------------------------------------------------
+
+    fn open_top_menu(&mut self, ctx: &mut Context, index: usize, anchor: Rect) {
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let (items, actions) = self.build_top_menu(index);
+        let mut menu = MenuState::new(items);
+        menu.open();
+        let max_rows = ctx.height.saturating_sub(anchor.bottom()).max(4);
+        let rect = menu.layout(
+            anchor,
+            bounds,
+            ctx.width.saturating_sub(1),
+            max_rows,
+            canvat::PopupPlacement::Below,
+            0,
+        );
+        self.ui.menu = Some(PopupMenu {
+            menu,
+            actions,
+            rect,
+        });
+        self.ui.active_input = None;
+    }
+
+    fn build_top_menu(&self, index: usize) -> (Vec<MenuItem>, Vec<Option<MenuAction>>) {
+        let mut items = Vec::new();
+        let mut actions = Vec::new();
+        let mut push = |item: MenuItem, action: Option<MenuAction>| {
+            items.push(item);
+            actions.push(action);
+        };
+        match index {
+            0 => {
+                push(
+                    MenuItem::action("Open project…").hint("Ctrl+O"),
+                    Some(MenuAction::OpenProject),
+                );
+                push(
+                    MenuItem::action("Sample project").hint("Open built-in demo"),
+                    Some(MenuAction::SampleProject),
+                );
+                push(
+                    MenuItem::action("Open recording…").hint("Ctrl+R"),
+                    Some(MenuAction::OpenRecording),
+                );
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Save").hint(if self.session.project_path.is_some() {
+                        "Ctrl+S"
+                    } else {
+                        "Save As"
+                    }),
+                    Some(MenuAction::SaveProject),
+                );
+                push(
+                    MenuItem::action("Save as…").hint("Ctrl+Shift+S"),
+                    Some(MenuAction::SaveProjectAs),
+                );
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Close window").hint("Ctrl+Q"),
+                    Some(MenuAction::Quit),
+                );
+            }
+            1 => {
+                let measuring = self.session.snap.measuring;
+                push(
+                    MenuItem::action(if measuring { "Stop" } else { "Start" }).hint("F5"),
+                    Some(if measuring {
+                        MenuAction::Stop
+                    } else {
+                        MenuAction::Start
+                    }),
+                );
+                push(
+                    MenuItem::action(if self.session.snap.trace_paused {
+                        "Resume trace"
+                    } else {
+                        "Pause trace"
+                    })
+                    .hint("F9"),
+                    Some(MenuAction::PauseTrace(!self.session.snap.trace_paused)),
+                );
+                push(
+                    MenuItem::action("Toggle record"),
+                    Some(MenuAction::ToggleRecord),
+                );
+                push(MenuItem::separator(), None);
+                let virtual_mode = self.session.snap.run_mode == crate::app::Mode::Virtual;
+                push(
+                    MenuItem::action(format!(
+                        "{}Simulation mode",
+                        if virtual_mode { "● " } else { "  " }
+                    )),
+                    Some(MenuAction::SetRunMode(crate::app::Mode::Virtual)),
+                );
+                push(
+                    MenuItem::action(format!(
+                        "{}Replay mode",
+                        if virtual_mode { "  " } else { "● " }
+                    )),
+                    Some(MenuAction::SetRunMode(crate::app::Mode::Replay)),
+                );
+                push(
+                    MenuItem::action("Choose recording…"),
+                    Some(MenuAction::OpenRecording),
+                );
+                push(MenuItem::separator(), None);
+                for (label, speed, fast) in [
+                    ("Speed 0.5x", 0.5, false),
+                    ("Speed 1x", 1.0, false),
+                    ("Speed 2x", 2.0, false),
+                    ("Speed 4x", 4.0, false),
+                    ("Fast replay", self.session.replay_speed, true),
+                ] {
+                    let active = if fast {
+                        self.session.replay_fast
+                    } else {
+                        !self.session.replay_fast
+                            && (self.session.replay_speed - speed).abs() < 1e-6
+                    };
+                    push(
+                        MenuItem::action(format!("{}{label}", if active { "● " } else { "  " })),
+                        Some(MenuAction::ReplaySpeed(speed, fast)),
+                    );
+                }
+            }
+            2 => {
+                for layout in LayoutId::ALL {
+                    let active = self.ui.layout == layout;
+                    push(
+                        MenuItem::action(format!(
+                            "{}{}",
+                            if active { "● " } else { "  " },
+                            layout.label()
+                        )),
+                        Some(MenuAction::SetLayout(layout)),
+                    );
+                }
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Reset this layout's panels"),
+                    Some(MenuAction::ResetPanels),
+                );
+                push(
+                    MenuItem::action("Reset all layouts"),
+                    Some(MenuAction::ResetLayouts),
+                );
+            }
+            3 => {
+                push(MenuItem::action("Buses…"), Some(MenuAction::Buses));
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Clear Trace"),
+                    Some(MenuAction::ClearTrace),
+                );
+                push(
+                    MenuItem::action("Clear Messages"),
+                    Some(MenuAction::ClearMessages),
+                );
+            }
+            4 => {
+                let theme_label = match theme::active_theme() {
+                    UiTheme::Light => "Theme: Light",
+                    UiTheme::Dark => "Theme: Dark",
+                };
+                push(
+                    MenuItem::action(format!("{theme_label}  (Ctrl+T)")),
+                    Some(MenuAction::ToggleTheme),
+                );
+            }
+            _ => {
+                push(
+                    MenuItem::action("Keyboard shortcuts  (F1)"),
+                    Some(MenuAction::Help),
+                );
+            }
+        }
+        (items, actions)
+    }
+
+    fn open_slot_menu(&mut self, ctx: &mut Context, slot: usize, anchor: Rect) {
+        let layout = self.ui.layout;
+        if slot >= layout.slot_count() {
+            return;
+        }
+        let mut items = Vec::new();
+        let mut actions = Vec::new();
+        let current = self.ui.slots[layout.index()][slot];
+        let mut push = |item: MenuItem, action: Option<MenuAction>| {
+            items.push(item);
+            actions.push(action);
+        };
+        push(
+            MenuItem::action(format!("Slot: {}", layout.slot_labels()[slot])),
+            None,
+        );
+        push(MenuItem::separator(), None);
+        for kind in PanelKind::ALL {
+            let instances = panel_instances(&self.session, kind);
+            for (idx, (id, title)) in instances.into_iter().enumerate() {
+                let panel = PanelRef { kind, id };
+                let active = current == panel;
+                let label = if kind.is_multi() {
+                    format!("{}{}", if active { "● " } else { "  " }, title)
+                } else {
+                    format!("{}{}", if active { "● " } else { "  " }, kind.label())
+                };
+                let _ = idx;
+                push(
+                    MenuItem::action(label),
+                    Some(MenuAction::SlotSet {
+                        layout,
+                        slot,
+                        panel,
+                    }),
+                );
+            }
+        }
+        push(MenuItem::separator(), None);
+        for kind in [
+            PanelKind::Trace,
+            PanelKind::Messages,
+            PanelKind::Graphic,
+            PanelKind::Values,
+            PanelKind::State,
+        ] {
+            push(
+                MenuItem::action(format!("New {} window", kind.label())),
+                Some(MenuAction::SlotNew { layout, slot, kind }),
+            );
+        }
+        if layout.slot_count() > 1 {
+            push(MenuItem::separator(), None);
+            for to in 0..layout.slot_count() {
+                if to != slot {
+                    push(
+                        MenuItem::action(format!("Move / swap with {}", layout.slot_labels()[to])),
+                        Some(MenuAction::SlotSwap {
+                            layout,
+                            from: slot,
+                            to,
+                        }),
+                    );
+                }
+            }
+        }
+        let mut menu = MenuState::new(items);
+        menu.open();
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let rect = menu.layout(
+            anchor,
+            bounds,
+            ctx.width.saturating_sub(2),
+            ctx.height.saturating_sub(2),
+            canvat::PopupPlacement::Below,
+            0,
+        );
+        self.ui.menu = Some(PopupMenu {
+            menu,
+            actions,
+            rect,
+        });
+        self.ui.active_input = None;
+    }
+
+    fn open_menu_at(
+        &mut self,
+        ctx: &mut Context,
+        anchor: Rect,
+        items: Vec<MenuItem>,
+        actions: Vec<Option<MenuAction>>,
+    ) {
+        let mut menu = MenuState::new(items);
+        menu.open();
+        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let rect = menu.layout(
+            anchor,
+            bounds,
+            ctx.width.saturating_sub(2),
+            ctx.height.saturating_sub(2),
+            canvat::PopupPlacement::Below,
+            0,
+        );
+        self.ui.menu = Some(PopupMenu {
+            menu,
+            actions,
+            rect,
+        });
+    }
+
+    fn execute_menu_action(&mut self, ctx: &mut Context, action: MenuAction) {
+        match action {
+            MenuAction::OpenProject => self.open_project_dialog(ctx),
+            MenuAction::SampleProject => {
+                self.request_pending(ctx, PendingAction::OpenSample);
+            }
+            MenuAction::SaveProject => {
+                if !self.save_project(false, ctx) {
+                    self.session.fail("save needs a project path; use Save as");
+                }
+            }
+            MenuAction::SaveProjectAs => {
+                if !self.save_project(true, ctx) {
+                    self.session.fail("save cancelled");
+                }
+            }
+            MenuAction::OpenRecording => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                self.open_recording_dialog(ctx);
+            }
+            MenuAction::Quit => {
+                self.request_pending(ctx, PendingAction::Close);
+            }
+            MenuAction::Start => {
+                if !self.session.snap.measuring {
+                    self.start_or_stop();
+                }
+            }
+            MenuAction::Stop => {
+                if self.session.snap.measuring {
+                    self.start_or_stop();
+                }
+            }
+            MenuAction::PauseTrace(on) => {
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
+            }
+            MenuAction::SetRunMode(mode) => self.set_run_mode(mode),
+            MenuAction::ReplaySpeed(speed, fast) => {
+                if fast {
+                    self.session.set_replay_fast(true);
+                } else if speed.is_finite() && speed > 0.0 {
+                    self.session.set_replay_speed(speed);
+                }
+            }
+            MenuAction::ToggleRecord => self.toggle_record(),
+            MenuAction::SetLayout(layout) => {
+                self.ui.layout = layout;
+                self.ui.focused_table = None;
+                self.ui.active_input = None;
+            }
+            MenuAction::ResetPanels => {
+                let layout = self.ui.layout;
+                self.ui.slots[layout.index()] = default_panels(&self.session, layout);
+            }
+            MenuAction::ResetLayouts => {
+                for layout in LayoutId::ALL {
+                    self.ui.slots[layout.index()] = default_panels(&self.session, layout);
+                }
+                self.ui.layout = LayoutId::MainSide;
+            }
+            MenuAction::ToggleTheme => {
+                theme::toggle_theme();
+            }
+            MenuAction::Buses => {
+                self.ui.modal = Some(Modal::Buses(BusModal {
+                    selected: 0,
+                    scroll: canvat::ScrollState::new(),
+                }));
+            }
+            MenuAction::ClearTrace => {
+                self.session.send(crate::bus::BusCommand::ClearTrace);
+                self.ui.trace_cache.clear();
+            }
+            MenuAction::ClearMessages => {
+                self.session.clear_messages();
+            }
+            MenuAction::Help => self.ui.modal = Some(Modal::Help),
+            MenuAction::SlotSet {
+                layout,
+                slot,
+                panel,
+            } => {
+                let slots = &mut self.ui.slots[layout.index()];
+                if let Some(other) = slots.iter().position(|existing| *existing == panel)
+                    && other != slot
+                {
+                    slots.swap(slot, other);
+                } else {
+                    slots[slot] = panel;
+                }
+                self.ui.layout = layout;
+            }
+            MenuAction::SlotSwap { layout, from, to } => {
+                self.ui.slots[layout.index()].swap(from, to);
+                self.ui.layout = layout;
+            }
+            MenuAction::SlotNew { layout, slot, kind } => {
+                let id = create_window(&mut self.session, kind);
+                self.ui.slots[layout.index()][slot] = PanelRef { kind, id };
+                self.ui.layout = layout;
+            }
+            MenuAction::ValuesRow {
+                window,
+                key,
+                action,
+            } => {
+                self.values_row_action(window, key, action);
+            }
+            MenuAction::StateRow { window, key } => {
+                if let Some(cfg) = self.session.state_trackers.get_mut(window) {
+                    cfg.signals.retain(|signal| signal.key != key);
+                }
+                self.session.prune_signal(&key);
+            }
+            MenuAction::TraceRow { text, filter } => {
+                if !filter.is_empty() {
+                    // Apply the exact-address query to the first Trace window.
+                    if let Some(first) = self.session.trace_windows.first() {
+                        let key = PanelKey {
+                            kind: PanelKind::Trace,
+                            id: first.id,
+                        };
+                        self.ui.queries.insert(key, filter);
+                        self.ui.trace_cache.remove(&key);
+                        self.ui.active_input = None;
+                    }
+                } else if !text.is_empty() {
+                    ctx.set_clipboard(text);
+                    self.session.status = "copied trace row".to_string();
+                }
+            }
+            MenuAction::MessageRow {
+                key,
+                kind,
+                bus,
+                id,
+                extended,
+                frame,
+                action,
+            } => match action {
+                MessageAction::ToggleExpand => {
+                    let now = self.session.expanded_messages.contains(&key);
+                    self.session.set_message_expanded(&key, !now);
+                }
+                MessageAction::AddToValues => {
+                    self.add_message_signals(kind, bus, id, extended, frame.as_deref(), "values");
+                }
+                MessageAction::AddToGraphic => {
+                    self.add_message_signals(kind, bus, id, extended, frame.as_deref(), "graphic");
+                }
+                MessageAction::AddToState => {
+                    self.add_message_signals(kind, bus, id, extended, frame.as_deref(), "state");
+                }
+            },
+            MenuAction::ChartCursor { window, action } => match action {
+                ChartCursorAction::SetB(t_us) => {
+                    let entry = self.ui.chart_cursors.entry(window as u32).or_default();
+                    entry.1 = Some(t_us);
+                }
+                ChartCursorAction::Clear => {
+                    self.ui.chart_cursors.remove(&(window as u32));
+                }
+            },
+            MenuAction::ChartSignal {
+                window,
+                key,
+                action,
+            } => match action {
+                ChartSignalAction::Remove => {
+                    if let Some(cfg) = self.session.graphics.get_mut(window) {
+                        cfg.signals.retain(|signal| signal.key != key);
+                    }
+                    self.session.prune_signal(&key);
+                }
+                ChartSignalAction::AddValues => {
+                    if self.session.values_windows.is_empty() {
+                        self.session.new_values_window();
+                    }
+                    self.session.set_win_signal(
+                        crate::workspace::PopupTarget::Values(0),
+                        key,
+                        true,
+                    );
+                }
+                ChartSignalAction::AddState => {
+                    if self.session.state_trackers.is_empty() {
+                        self.session.new_state_window();
+                    }
+                    self.session
+                        .set_win_signal(crate::workspace::PopupTarget::State(0), key, true);
+                }
+            },
+        }
+    }
+
+    fn values_row_action(&mut self, window: usize, key: crate::observe::SigKey, action: RowAction) {
+        match action {
+            RowAction::ToggleBar => {
+                if let Some(cfg) = self.session.values_windows.get_mut(window)
+                    && let Some(row) = cfg.rows.iter_mut().find(|row| row.key == key)
+                {
+                    row.bar = match row.bar {
+                        crate::observe::ValueBar::None => crate::observe::ValueBar::Range,
+                        crate::observe::ValueBar::Range => crate::observe::ValueBar::Bands,
+                        crate::observe::ValueBar::Bands => crate::observe::ValueBar::None,
+                    };
+                }
+            }
+            RowAction::MoveUp | RowAction::MoveDown => {
+                let Some(cfg) = self.session.values_windows.get_mut(window) else {
+                    return;
+                };
+                let Some(pos) = cfg.rows.iter().position(|row| row.key == key) else {
+                    return;
+                };
+                let to = match action {
+                    RowAction::MoveUp => pos.saturating_sub(1),
+                    _ => (pos + 1).min(cfg.rows.len().saturating_sub(1)),
+                };
+                if to != pos {
+                    let row = cfg.rows.remove(pos);
+                    cfg.rows.insert(to, row);
+                }
+            }
+            RowAction::Remove => {
+                if let Some(cfg) = self.session.values_windows.get_mut(window) {
+                    cfg.rows.retain(|row| row.key != key);
+                }
+                self.session.prune_signal(&key);
+            }
+        }
+    }
+
+    fn add_message_signals(
+        &mut self,
+        kind: &str,
+        bus: u8,
+        id: u32,
+        extended: bool,
+        frame: Option<&str>,
+        target: &str,
+    ) {
+        let catalog = model::build_catalog(&self.session);
+        let mut added = 0usize;
+        let Some(channel) = catalog
+            .channels
+            .iter()
+            .find(|channel| channel.kind == kind && channel.index == bus)
+        else {
+            self.session.fail("that bus has no signal catalog");
+            return;
+        };
+        let message = channel.messages.iter().find(|message| {
+            if kind == "can" {
+                message.addr == crate::native::model::hex_addr(id, extended)
+            } else if kind == "eth" {
+                frame.is_some_and(|name| message.name == name)
+            } else {
+                id == message
+                    .addr
+                    .strip_prefix("slot ")
+                    .and_then(|slot| slot.parse::<u32>().ok())
+                    .unwrap_or(u32::MAX)
+            }
+        });
+        let Some(message) = message else {
+            self.session.fail("no decoded signals in this frame");
+            return;
+        };
+        for signal in &message.signals {
+            match target {
+                "values" => {
+                    if self.session.values_windows.is_empty() {
+                        self.session.new_values_window();
+                    }
+                    let before = self.session.values_windows[0].rows.len();
+                    self.session.set_win_signal(
+                        crate::workspace::PopupTarget::Values(0),
+                        signal.key.clone(),
+                        true,
+                    );
+                    if self.session.values_windows[0].rows.len() > before {
+                        added += 1;
+                    }
+                }
+                "graphic" => {
+                    if self.session.graphics.is_empty() {
+                        self.session.new_graphics_window();
+                    }
+                    let before = self.session.graphics[0].signals.len();
+                    self.session.set_win_signal(
+                        crate::workspace::PopupTarget::Graphics(0),
+                        signal.key.clone(),
+                        true,
+                    );
+                    if self.session.graphics[0].signals.len() > before {
+                        added += 1;
+                    }
+                }
+                "state" => {
+                    if self.session.state_trackers.is_empty() {
+                        self.session.new_state_window();
+                    }
+                    let before = self.session.state_trackers[0].signals.len();
+                    self.session.set_win_signal(
+                        crate::workspace::PopupTarget::State(0),
+                        signal.key.clone(),
+                        true,
+                    );
+                    if self.session.state_trackers[0].signals.len() > before {
+                        added += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if added == 0 {
+            self.session
+                .fail(format!("signals are already in {target}"));
+        } else {
+            self.session.status = format!("{added} signal(s) added to {target}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Signal picker
+    // -----------------------------------------------------------------------
+
+    pub(super) fn open_picker(&mut self, target: PickTarget) {
+        let catalog = model::build_catalog(&self.session);
+        let mut picker = Picker {
+            target,
+            catalog,
+            query: TextInputState::new(),
+            entries: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            layout: None,
+        };
+        rebuild_picker_entries(&mut picker);
+        self.ui.picker = Some(picker);
+        self.ui.active_input = None;
+        self.ui.menu = None;
+    }
+
+    fn picker_add(&mut self, index: usize) {
+        let Some(picker) = self.ui.picker.as_mut() else {
+            return;
+        };
+        let Some(entry) = picker.entries.get(index).cloned() else {
+            return;
+        };
+        let key = entry.signal.key;
+        let target = picker.target;
+        let added = match target {
+            PickTarget::Values(idx) => {
+                let before = self
+                    .session
+                    .values_windows
+                    .get(idx)
+                    .map_or(0, |w| w.rows.len());
+                self.session.set_win_signal(
+                    crate::workspace::PopupTarget::Values(idx),
+                    key.clone(),
+                    true,
+                );
+                self.session
+                    .values_windows
+                    .get(idx)
+                    .map_or(0, |w| w.rows.len())
+                    > before
+            }
+            PickTarget::Graphic(idx) => {
+                let before = self
+                    .session
+                    .graphics
+                    .get(idx)
+                    .map_or(0, |w| w.signals.len());
+                self.session.set_win_signal(
+                    crate::workspace::PopupTarget::Graphics(idx),
+                    key.clone(),
+                    true,
+                );
+                self.session
+                    .graphics
+                    .get(idx)
+                    .map_or(0, |w| w.signals.len())
+                    > before
+            }
+            PickTarget::State(idx) => {
+                let before = self
+                    .session
+                    .state_trackers
+                    .get(idx)
+                    .map_or(0, |w| w.signals.len());
+                self.session.set_win_signal(
+                    crate::workspace::PopupTarget::State(idx),
+                    key.clone(),
+                    true,
+                );
+                self.session
+                    .state_trackers
+                    .get(idx)
+                    .map_or(0, |w| w.signals.len())
+                    > before
+            }
+        };
+        if added {
+            self.session.status = format!("added {} to {}", entry.signal.name, target.title());
+        } else {
+            self.session.status = format!("{} is already in {}", entry.signal.name, target.title());
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Panel actions
+    // -----------------------------------------------------------------------
+
+    fn panel_action(&mut self, key: PanelKey, action: PanelAction) {
+        let window_idx = instance_index(&self.session, key.kind, key.id);
+        match action {
+            PanelAction::TogglePause => {
+                let on = !self.session.snap.trace_paused;
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
+            }
+            PanelAction::ClearTrace => {
+                self.session.send(crate::bus::BusCommand::ClearTrace);
+                self.ui.trace_cache.remove(&key);
+            }
+            PanelAction::CollapseMessages => {
+                self.session.clear_message_expanded();
+            }
+            PanelAction::ClearMessages => {
+                self.session.clear_messages();
+            }
+            PanelAction::ValuesAdd => {
+                if let Some(idx) = window_idx {
+                    self.open_picker(PickTarget::Values(idx));
+                }
+            }
+            PanelAction::ValuesColumns => {
+                if let Some(idx) = window_idx {
+                    let columns = self.session.values_windows[idx].columns;
+                    self.session
+                        .set_values_columns(idx, if columns >= 2 { 1 } else { 2 });
+                }
+            }
+            PanelAction::ValuesClear => {
+                if let Some(idx) = window_idx {
+                    let keys: Vec<_> = self.session.values_windows[idx]
+                        .rows
+                        .iter()
+                        .map(|row| row.key.clone())
+                        .collect();
+                    self.session.values_windows[idx].rows.clear();
+                    for key in keys {
+                        self.session.prune_signal(&key);
+                    }
+                }
+            }
+            PanelAction::StateAdd => {
+                if let Some(idx) = window_idx {
+                    self.open_picker(PickTarget::State(idx));
+                }
+            }
+            PanelAction::StateWindowCycle => {
+                if let Some(idx) = window_idx {
+                    let cfg = &mut self.session.state_trackers[idx];
+                    cfg.time_window_s = match cfg.time_window_s as i64 {
+                        5 => 20.0,
+                        20 => 60.0,
+                        60 => 300.0,
+                        300 => 1800.0,
+                        _ => 5.0,
+                    };
+                }
+            }
+            PanelAction::StateClear => {
+                if let Some(idx) = window_idx {
+                    let keys: Vec<_> = self.session.state_trackers[idx]
+                        .signals
+                        .iter()
+                        .map(|signal| signal.key.clone())
+                        .collect();
+                    self.session.state_trackers[idx].signals.clear();
+                    for key in keys {
+                        self.session.prune_signal(&key);
+                    }
+                }
+            }
+            PanelAction::GraphicAdd => {
+                if let Some(idx) = window_idx {
+                    self.open_picker(PickTarget::Graphic(idx));
+                }
+            }
+            PanelAction::GraphicWindowCycle => {
+                if let Some(idx) = window_idx {
+                    let cfg = &mut self.session.graphics[idx];
+                    cfg.time_window_s = match cfg.time_window_s as i64 {
+                        5 => 10.0,
+                        10 => 30.0,
+                        30 => 60.0,
+                        60 => 5.0,
+                        _ => 10.0,
+                    };
+                }
+            }
+            PanelAction::GraphicToggleStack => {
+                if let Some(idx) = window_idx {
+                    let cfg = &mut self.session.graphics[idx];
+                    cfg.stacked = !cfg.stacked;
+                }
+            }
+            PanelAction::SpecClear => {
+                self.session.send(crate::bus::BusCommand::ClearSpec);
+            }
+        }
+    }
+
+    fn execute_modal_action(&mut self, ctx: &mut Context, action: ModalAction) {
+        match action {
+            ModalAction::BusesAddCan => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                self.session.add_empty_channel();
+                self.session.status = format!(
+                    "CAN{} added; bind a DBC or ARXML description",
+                    self.session.snap.channel_count
+                );
+            }
+            ModalAction::BusesAddFr => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match self.session.add_flexray_bus() {
+                    Some(bus) => {
+                        self.session.status =
+                            format!("FR{bus} added; bind a FIBEX/ARXML description")
+                    }
+                    None => self.session.fail("no free FlexRay bus slot"),
+                }
+            }
+            ModalAction::BusesAddEth => {
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                match self.session.add_eth_bus() {
+                    Some(bus) => {
+                        self.session.status = format!("ETH{bus} added; bind an ARXML description")
+                    }
+                    None => self.session.fail("no free Ethernet bus slot"),
+                }
+            }
+            ModalAction::BusesBindDescription => {
+                let entries = bus_entries(&self.session);
+                let Some(entry) = entries.get(match &self.ui.modal {
+                    Some(Modal::Buses(state)) => state.selected,
+                    _ => 0,
+                }) else {
+                    self.session.fail("select a bus first");
+                    return;
+                };
+                let kind = entry.kind;
+                let bus = entry.index;
+                let Some(path) = Self::pick_open_path(
+                    ctx,
+                    &format!("Bind description to {}", entry.label),
+                    vec![
+                        (
+                            "Descriptions (*.dbc *.arxml *.xml *.fibex)",
+                            "*.dbc;*.arxml;*.xml;*.fibex",
+                        ),
+                        ("DBC (*.dbc)", "*.dbc"),
+                        ("ARXML / FIBEX", "*.arxml;*.xml;*.fibex"),
+                    ],
+                ) else {
+                    return;
+                };
+                if self.session.snap.measuring {
+                    self.session.stop();
+                }
+                let path_text = path.to_string_lossy().into_owned();
+                let lower = path_text.to_ascii_lowercase();
+                match kind {
+                    "can" if lower.ends_with(".dbc") => {
+                        self.session.add_can_dbc(bus, &path_text);
+                    }
+                    "can" => {
+                        self.session.scan_arxml(&path_text);
+                        if let Some(scan) = self.session.arxml_scan.clone()
+                            && let Some((_, cluster)) =
+                                scan.clusters.iter().find(|(kind, _)| kind == "can")
+                        {
+                            if let Err(error) =
+                                self.session.load_can_arxml_on_bus(&path_text, cluster, bus)
+                            {
+                                self.session.fail(format!("CAN{}: {error}", bus + 1));
+                            }
+                        } else {
+                            self.session.fail("no CAN cluster found in that ARXML");
+                        }
+                    }
+                    "flexray" => {
+                        let cluster = self.pick_arxml_cluster(&path_text, "flexray");
+                        let source =
+                            crate::channel::description_source(&path_text, cluster.as_deref());
+                        if let Err(error) = self.session.add_fr_description(bus, source) {
+                            self.session.fail(format!("FR{bus}: {error}"));
+                        }
+                    }
+                    "ethernet" => {
+                        let cluster = self.pick_arxml_cluster(&path_text, "ethernet");
+                        let source =
+                            crate::channel::description_source(&path_text, cluster.as_deref());
+                        if let Err(error) = self.session.add_eth_description(bus, source) {
+                            self.session.fail(format!("ETH{bus}: {error}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ModalAction::BusesSimulateNodes => {
+                let entries = bus_entries(&self.session);
+                let Some(entry) = entries.get(match &self.ui.modal {
+                    Some(Modal::Buses(state)) => state.selected,
+                    _ => 0,
+                }) else {
+                    return;
+                };
+                if entry.kind != "can" {
+                    self.session
+                        .fail("only CAN DBC nodes have simulation roles");
+                    return;
+                }
+                let nodes: Vec<String> = self
+                    .session
+                    .snap
+                    .channels
+                    .get(entry.index as usize)
+                    .and_then(|channel| channel.dbc.as_ref())
+                    .map(|db| db.nodes.clone())
+                    .unwrap_or_default();
+                if nodes.is_empty() {
+                    self.session.fail("that bus has no DBC nodes");
+                    return;
+                }
+                for node in &nodes {
+                    self.session
+                        .set_node_role(entry.index, node, crate::app::NodeRole::Simulated);
+                }
+                self.session.status = format!("{} node(s) simulated", nodes.len());
+            }
+            ModalAction::BusesClose => {
+                self.ui.modal = None;
+            }
+            ModalAction::UnsavedSave => {
+                let pending = match &self.ui.modal {
+                    Some(Modal::Unsaved { pending, .. }) => pending.clone(),
+                    _ => PendingAction::None,
+                };
+                if self.save_project(false, ctx) {
+                    self.ui.modal = None;
+                    self.run_pending(ctx, pending);
+                }
+            }
+            ModalAction::UnsavedDiscard => {
+                let pending = match &self.ui.modal {
+                    Some(Modal::Unsaved { pending, .. }) => pending.clone(),
+                    _ => PendingAction::None,
+                };
+                self.ui.modal = None;
+                self.run_pending(ctx, pending);
+            }
+            ModalAction::UnsavedCancel => {
+                self.ui.modal = None;
+            }
+        }
+    }
+
+    fn pick_arxml_cluster(&mut self, path: &str, kind: &str) -> Option<String> {
+        let lower = path.to_ascii_lowercase();
+        if lower.ends_with(".fibex") || lower.ends_with(".xml") && !lower.contains("arxml") {
+            return None;
+        }
+        self.session.scan_arxml(path);
+        let scan = self.session.arxml_scan.clone()?;
+        scan.clusters
+            .iter()
+            .find(|(cluster_kind, _)| {
+                cluster_kind == kind || kind == "ethernet" && cluster_kind == "eth"
+            })
+            .or_else(|| scan.clusters.first())
+            .map(|(_, cluster)| cluster.clone())
+    }
+
+    // -----------------------------------------------------------------------
+    // Event handling
+    // -----------------------------------------------------------------------
+
+    fn handle_key(&mut self, ctx: &mut Context, ev: KeyEvent) {
+        if self.ui.menu.is_some() {
+            let outcome = self
+                .ui
+                .menu
+                .as_mut()
+                .map(|menu| menu.menu.handle_key(ev.key))
+                .unwrap_or(MenuOutcome::Ignored);
+            match outcome {
+                MenuOutcome::Activate(index) => {
+                    let action = self
+                        .ui
+                        .menu
+                        .as_ref()
+                        .and_then(|menu| menu.actions.get(index).cloned().flatten());
+                    self.ui.menu = None;
+                    if let Some(action) = action {
+                        self.execute_menu_action(ctx, action);
+                    }
+                }
+                MenuOutcome::Close => self.ui.menu = None,
+                _ => {}
+            }
+            return;
+        }
+        if self.ui.picker.is_some() {
+            self.handle_picker_key(ev);
+            return;
+        }
+        if self.ui.modal.is_some() {
+            self.handle_modal_key(ctx, ev);
+            return;
+        }
+        if let Some((key, input)) = self.ui.active_input.as_mut() {
+            if matches!(ev.key, Key::Esc | Key::Enter | Key::Tab) && !ev.shift {
+                let text = input.text().to_string();
+                self.ui.queries.insert(*key, text);
+                self.ui.active_input = None;
+                return;
+            }
+            let changed = input.handle_key(ev, self.ui.ticks);
+            if changed {
+                let text = input.text().to_string();
+                self.ui.queries.insert(*key, text);
+                if key.kind == PanelKind::Trace {
+                    self.ui.trace_cache.remove(key);
+                }
+            }
+            return;
+        }
+        // Global shortcuts.
+        if ev.ctrl && !ev.alt {
+            if ev.is_ctrl('o') {
+                self.open_project_dialog(ctx);
+                return;
+            }
+            if ev.is_ctrl('s') {
+                if !self.save_project(ev.shift, ctx) && !ev.shift {
+                    self.session.fail("save cancelled; use Save as");
+                }
+                return;
+            }
+            if ev.is_ctrl('r') {
+                self.open_recording_dialog(ctx);
+                return;
+            }
+            if ev.is_ctrl('t') {
+                theme::toggle_theme();
+                return;
+            }
+            if ev.is_ctrl('q') {
+                self.request_pending(ctx, PendingAction::Close);
+                return;
+            }
+            if ev.is_ctrl('c')
+                && let Some(key) = self.ui.focused_table
+            {
+                self.copy_table_selection(ctx, key);
+                return;
+            }
+        }
+        match ev.key {
+            Key::F(1) => self.ui.modal = Some(Modal::Help),
+            Key::F(5) => self.start_or_stop(),
+            Key::F(9) => {
+                let on = !self.session.snap.trace_paused;
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
+            }
+            Key::Esc => {
+                self.ui.focused_table = None;
+                self.ui.menu = None;
+            }
+            Key::Tab => {
+                // Cycle the focused slot's panel table/list focus is handled
+                // by clicking; Tab moves panel focus among visible slots.
+                self.cycle_focus();
+            }
+            key => {
+                if let Some(focused) = self.ui.focused_table {
+                    let Some(table) = self.ui.tables.get_mut(&focused) else {
+                        return;
+                    };
+                    if let Some(event) = table.handle_key(key) {
+                        self.handle_table_event(ctx, focused, event);
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_picker_key(&mut self, ev: KeyEvent) {
+        let Some(picker) = self.ui.picker.as_mut() else {
+            return;
+        };
+        match ev.key {
+            Key::Esc => {
+                self.ui.picker = None;
+                return;
+            }
+            Key::Up => {
+                if picker.selected > 0 {
+                    picker.selected -= 1;
+                }
+                ensure_picker_visible(picker);
+                return;
+            }
+            Key::Down => {
+                if picker.selected + 1 < picker.entries.len() {
+                    picker.selected += 1;
+                }
+                ensure_picker_visible(picker);
+                return;
+            }
+            Key::PageUp => {
+                picker.selected = picker.selected.saturating_sub(8);
+                ensure_picker_visible(picker);
+                return;
+            }
+            Key::PageDown => {
+                picker.selected = (picker.selected + 8).min(picker.entries.len().saturating_sub(1));
+                ensure_picker_visible(picker);
+                return;
+            }
+            Key::Enter => {
+                let index = picker.selected;
+                self.picker_add(index);
+                return;
+            }
+            _ => {}
+        }
+        let before = picker.query.text().to_string();
+        if picker.query.handle_key(ev, self.ui.ticks) && picker.query.text() != before {
+            rebuild_picker_entries(picker);
+        }
+    }
+
+    fn handle_modal_key(&mut self, ctx: &mut Context, ev: KeyEvent) {
+        match self.ui.modal {
+            Some(Modal::Help) => {
+                if matches!(ev.key, Key::Esc | Key::Enter | Key::Char(' ')) {
+                    self.ui.modal = None;
+                }
+            }
+            Some(Modal::Unsaved { .. }) => {
+                if let Some(Modal::Unsaved { focus, .. }) = self.ui.modal.as_mut() {
+                    match ev.key {
+                        Key::Esc => {
+                            self.ui.modal = None;
+                        }
+                        Key::Left | Key::Right | Key::Tab => {
+                            *focus = (*focus + 1) % 3;
+                        }
+                        Key::Enter | Key::Char(' ') => {
+                            let focus = *focus;
+                            let action = match focus {
+                                0 => ModalAction::UnsavedSave,
+                                1 => ModalAction::UnsavedDiscard,
+                                _ => ModalAction::UnsavedCancel,
+                            };
+                            self.execute_modal_action(ctx, action);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some(Modal::Buses(_)) => {
+                if ev.key == Key::Esc {
+                    self.ui.modal = None;
+                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    let count = bus_entries(&self.session).len();
+                    match ev.key {
+                        Key::Up if count > 0 => {
+                            state.selected = state.selected.saturating_sub(1);
+                        }
+                        Key::Down if count > 0 => {
+                            state.selected = (state.selected + 1).min(count - 1);
+                        }
+                        Key::Enter => {
+                            self.execute_modal_action(ctx, ModalAction::BusesBindDescription)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn cycle_focus(&mut self) {
+        let geometry = self.ui.dock_geometry.clone();
+        let Some(geometry) = geometry else {
+            return;
+        };
+        let mut candidates = Vec::new();
+        for slot in 0..geometry.slot_count {
+            let pref = self.ui.slots[self.ui.layout.index()][slot];
+            candidates.push(panel_key(&self.session, pref));
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let current = self
+            .ui
+            .focused_table
+            .and_then(|key| candidates.iter().position(|candidate| *candidate == key));
+        let next = current.map_or(0, |index| (index + 1) % candidates.len());
+        let key = candidates[next];
+        if matches!(
+            key.kind,
+            PanelKind::Trace
+                | PanelKind::Messages
+                | PanelKind::Statistics
+                | PanelKind::Spec
+                | PanelKind::SomeIp
+        ) {
+            self.ui.focused_table = Some(key);
+        } else {
+            self.ui.focused_table = None;
+        }
+    }
+
+    fn copy_table_selection(&mut self, ctx: &mut Context, key: PanelKey) {
+        let Some(table) = self.ui.tables.get(&key) else {
+            return;
+        };
+        let Some(row) = table.selected_row() else {
+            return;
+        };
+        let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+        let text = match key.kind {
+            PanelKind::Trace => {
+                let rows = self.trace_rows_for(key, &query);
+                rows.get(row).map(|row| {
+                    format!(
+                        "{:.6}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        row.t_us as f64 / 1e6,
+                        row.bus_name,
+                        row.addr,
+                        row.name,
+                        row.dir,
+                        row.len,
+                        row.data
+                    )
+                })
+            }
+            PanelKind::Messages => model::messages(&self.session, &query).get(row).map(|row| {
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    row.bus_name, row.addr, row.name, row.count, row.cycle_ms, row.data
+                )
+            }),
+            PanelKind::Statistics => model::stats_rows(&self.session).get(row).map(|row| {
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.label,
+                    row.bus,
+                    row.count,
+                    row.min_ms,
+                    row.avg_ms,
+                    row.max_ms,
+                    row.jitter_ms,
+                    row.share,
+                    row.len
+                )
+            }),
+            PanelKind::Spec => model::spec_rows(&self.session).get(row).map(|row| {
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.name, row.addr, row.bus, row.rule, row.declared, row.measured, row.count
+                )
+            }),
+            PanelKind::SomeIp => model::someip_rows(&self.session).get(row).map(|row| {
+                format!(
+                    "{:.6}\tETH{}\t{}\t0x{:04X}/0x{:04X}\t{}\t{}",
+                    row.t_us as f64 / 1e6,
+                    row.bus,
+                    row.dir,
+                    row.service,
+                    row.method,
+                    row.fields,
+                    row.sd
+                )
+            }),
+            _ => None,
+        };
+        if let Some(text) = text {
+            ctx.set_clipboard(text);
+            self.session.status = "copied selected row".to_string();
+        }
+    }
+
+    fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        if let Some(menu) = self.ui.menu.as_mut() {
+            match m.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    if menu.rect.contains(m.x, m.y) {
+                        let outcome = menu.menu.handle_mouse(menu.rect, m);
+                        if let MenuOutcome::Activate(index) = outcome {
+                            let action = menu.actions.get(index).cloned().flatten();
+                            self.ui.menu = None;
+                            if let Some(action) = action {
+                                self.execute_menu_action(ctx, action);
+                            }
+                        }
+                    } else {
+                        self.ui.menu = None;
+                    }
+                    return;
+                }
+                MouseKind::Move => {
+                    if menu.rect.contains(m.x, m.y) {
+                        menu.menu.handle_mouse(menu.rect, m);
+                    }
+                    return;
+                }
+                MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                    if menu.rect.contains(m.x, m.y) {
+                        menu.menu.handle_mouse(menu.rect, m);
+                    }
+                    return;
+                }
+                _ => return,
+            }
+        }
+        if self.ui.picker.is_some() {
+            self.handle_picker_mouse(m);
+            return;
+        }
+        if self.ui.modal.is_some() {
+            self.handle_modal_mouse(ctx, m);
+            return;
+        }
+        if matches!(m.kind, MouseKind::Down(_)) {
+            self.blur_active_input();
+        }
+        // Split drag / hover.
+        let split_consumed = self.handle_split_mouse(ctx, m);
+        if split_consumed
+            && matches!(
+                m.kind,
+                MouseKind::Down(_) | MouseKind::Drag(_) | MouseKind::Up(_)
+            )
+        {
+            return;
+        }
+        // Active table drag capture.
+        if let Some(key) = self.ui.active_table
+            && matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_))
+        {
+            let Some(area) = self.ui.table_areas.get(&key).copied() else {
+                self.ui.active_table = None;
+                return;
+            };
+            let event = self
+                .ui
+                .tables
+                .get_mut(&key)
+                .and_then(|table| table.handle_mouse(area, m));
+            if matches!(m.kind, MouseKind::Up(_)) {
+                self.ui.active_table = None;
+            }
+            if let Some(event) = event {
+                self.handle_table_event(ctx, key, event);
+            }
+            return;
+        }
+        // Table areas get all mouse events before generic hits.
+        if let Some((key, area)) = self
+            .ui
+            .table_areas
+            .iter()
+            .find(|(_, area)| area.contains(m.x, m.y))
+            .map(|(key, area)| (*key, *area))
+        {
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                self.ui.focused_table = Some(key);
+                self.ui.active_table = Some(key);
+            }
+            let event = self
+                .ui
+                .tables
+                .get_mut(&key)
+                .and_then(|table| table.handle_mouse(area, m));
+            if let Some(event) = event {
+                self.handle_table_event(ctx, key, event);
+            }
+            return;
+        }
+        // Chart plots: click sets cursor A; right-click opens cursor actions.
+        if let Some((ch_key, chart)) = self
+            .ui
+            .chart_areas
+            .iter()
+            .find(|(_, chart)| chart.plot.contains(m.x, m.y))
+            .map(|(key, chart)| (*key, *chart))
+        {
+            match m.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    let rel = if chart.plot.w <= 1 {
+                        0.0
+                    } else {
+                        ((m.x - chart.plot.x) as f64 / (chart.plot.w - 1) as f64).clamp(0.0, 1.0)
+                    };
+                    let t_us = chart.from_us as f64
+                        + rel * chart.to_us.saturating_sub(chart.from_us) as f64;
+                    let entry = self.ui.chart_cursors.entry(chart.window_id).or_default();
+                    entry.0 = Some(t_us as u64);
+                }
+                MouseKind::Down(MouseButton::Right) => {
+                    let rel = if chart.plot.w <= 1 {
+                        0.0
+                    } else {
+                        ((m.x - chart.plot.x) as f64 / (chart.plot.w - 1) as f64).clamp(0.0, 1.0)
+                    };
+                    let t_us = (chart.from_us as f64
+                        + rel * chart.to_us.saturating_sub(chart.from_us) as f64)
+                        as u64;
+                    let items = vec![
+                        MenuItem::action("Set cursor B here"),
+                        MenuItem::action("Clear cursors"),
+                    ];
+                    let actions = vec![
+                        Some(MenuAction::ChartCursor {
+                            window: chart.window_id as usize,
+                            action: ChartCursorAction::SetB(t_us),
+                        }),
+                        Some(MenuAction::ChartCursor {
+                            window: chart.window_id as usize,
+                            action: ChartCursorAction::Clear,
+                        }),
+                    ];
+                    self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+                }
+                _ => {}
+            }
+            let _ = ch_key;
+            return;
+        }
+        // Wheel over custom-scrolling panels.
+        if matches!(
+            m.kind,
+            MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
+        ) {
+            let slot = self.slot_at(m.x, m.y);
+            if let Some(slot) = slot {
+                let pref = self.ui.slots[self.ui.layout.index()][slot];
+                let key = panel_key(&self.session, pref);
+                if let Some(scroll) = self.ui.scrolls.get_mut(&key) {
+                    let delta = match m.kind {
+                        MouseKind::ScrollUp => -3,
+                        MouseKind::ScrollDown => 3,
+                        _ => 0,
+                    };
+                    if delta != 0 {
+                        scroll.scroll_by(delta);
+                        if key.kind == PanelKind::Write {
+                            self.ui.auto_follow.insert(key, false);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(m.kind, MouseKind::Move) {
+            return;
+        }
+        if let MouseKind::Down(button) = m.kind {
+            let hit = self
+                .ui
+                .hits
+                .iter()
+                .rev()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
+                .map(|(_, hit)| hit.clone());
+            if let Some(hit) = hit {
+                self.activate_hit(ctx, hit, m, button);
+            }
+        }
+    }
+
+    fn blur_active_input(&mut self) {
+        if let Some((key, input)) = self.ui.active_input.take() {
+            let text = input.text().to_string();
+            self.ui.queries.insert(key, text);
+        }
+    }
+
+    fn activate_hit(&mut self, ctx: &mut Context, hit: Hit, m: MouseEvent, button: MouseButton) {
+        match hit {
+            Hit::TopMenuAt(index, anchor) => {
+                if button == MouseButton::Left {
+                    self.open_top_menu(ctx, index, anchor);
+                }
+            }
+            Hit::Toolbar(action) => {
+                if button == MouseButton::Left {
+                    self.execute_menu_action(ctx, action);
+                }
+            }
+            Hit::SlotHeader(slot) => {
+                if button == MouseButton::Left {
+                    let anchor = self
+                        .ui
+                        .dock_geometry
+                        .as_ref()
+                        .map(|geometry| {
+                            let rect = geometry.slots[slot];
+                            Rect::new(rect.x, rect.y + 1, 1, 1)
+                        })
+                        .unwrap_or(Rect::new(0, 1, 1, 1));
+                    self.open_slot_menu(ctx, slot, anchor);
+                }
+            }
+            Hit::PanelAction { key, action } => {
+                if button == MouseButton::Left {
+                    self.panel_action(key, action);
+                }
+            }
+            Hit::Search { key } => {
+                if button == MouseButton::Left {
+                    let text = self.ui.queries.get(&key).cloned().unwrap_or_default();
+                    let mut input = TextInputState::with_text(text);
+                    input.move_line_edge(1, true, false);
+                    self.ui.active_input = Some((key, input));
+                    self.ui.focused_table = None;
+                }
+            }
+            Hit::Row { key, index } => {
+                if button == MouseButton::Left {
+                    self.ui.focused_table = None;
+                }
+                self.context_row_hit(ctx, key, index, m, button);
+            }
+            Hit::ChartLegend { key, index } if button == MouseButton::Right => {
+                self.open_chart_legend_menu(ctx, key, index, m);
+            }
+            _ => {}
+        }
+    }
+
+    fn context_row_hit(
+        &mut self,
+        ctx: &mut Context,
+        key: PanelKey,
+        index: usize,
+        m: MouseEvent,
+        button: MouseButton,
+    ) {
+        let window = instance_index(&self.session, key.kind, key.id).unwrap_or(0);
+        match key.kind {
+            PanelKind::Values => {
+                let view = model::values_view(&self.session, window, "");
+                let Some(card) = view.rows.get(index) else {
+                    return;
+                };
+                if button == MouseButton::Right {
+                    let items = vec![
+                        MenuItem::action("Toggle bar (none / range / bands)"),
+                        MenuItem::action("Move up"),
+                        MenuItem::action("Move down"),
+                        MenuItem::separator(),
+                        MenuItem::action("Remove row").danger(),
+                    ];
+                    let actions = vec![
+                        Some(MenuAction::ValuesRow {
+                            window,
+                            key: card.key.clone(),
+                            action: RowAction::ToggleBar,
+                        }),
+                        Some(MenuAction::ValuesRow {
+                            window,
+                            key: card.key.clone(),
+                            action: RowAction::MoveUp,
+                        }),
+                        Some(MenuAction::ValuesRow {
+                            window,
+                            key: card.key.clone(),
+                            action: RowAction::MoveDown,
+                        }),
+                        None,
+                        Some(MenuAction::ValuesRow {
+                            window,
+                            key: card.key.clone(),
+                            action: RowAction::Remove,
+                        }),
+                    ];
+                    self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+                }
+            }
+            PanelKind::State => {
+                let view = model::state_view(&self.session, window);
+                let Some(row) = view.rows.get(index) else {
+                    return;
+                };
+                if button == MouseButton::Right {
+                    let items = vec![MenuItem::action("Remove row").danger()];
+                    let actions = vec![Some(MenuAction::StateRow {
+                        window,
+                        key: row.key.clone(),
+                    })];
+                    self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+                }
+            }
+            PanelKind::SomeIp => {}
+            _ => {}
+        }
+    }
+
+    fn open_chart_legend_menu(
+        &mut self,
+        ctx: &mut Context,
+        key: PanelKey,
+        index: usize,
+        m: MouseEvent,
+    ) {
+        let window = instance_index(&self.session, key.kind, key.id).unwrap_or(0);
+        let Some(cfg) = self.session.graphics.get(window) else {
+            return;
+        };
+        let Some(signal) = cfg.signals.get(index) else {
+            return;
+        };
+        let items = vec![
+            MenuItem::action("Add to Values"),
+            MenuItem::action("Add to State"),
+            MenuItem::separator(),
+            MenuItem::action("Remove from graphic").danger(),
+        ];
+        let actions = vec![
+            Some(MenuAction::ChartSignal {
+                window,
+                key: signal.key.clone(),
+                action: ChartSignalAction::AddValues,
+            }),
+            Some(MenuAction::ChartSignal {
+                window,
+                key: signal.key.clone(),
+                action: ChartSignalAction::AddState,
+            }),
+            None,
+            Some(MenuAction::ChartSignal {
+                window,
+                key: signal.key.clone(),
+                action: ChartSignalAction::Remove,
+            }),
+        ];
+        self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+    }
+
+    fn handle_table_event(&mut self, ctx: &mut Context, key: PanelKey, event: TableEvent) {
+        match event {
+            TableEvent::ActivateCell { row, .. } => match key.kind {
+                PanelKind::Messages => {
+                    let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+                    let rows = model::messages(&self.session, &query);
+                    let display = message_display_rows(&self.session, &rows);
+                    if let Some(entry) = display.get(row) {
+                        let msg = &rows[entry.msg];
+                        let now = self.session.expanded_messages.contains(&msg.key);
+                        self.session.set_message_expanded(&msg.key, !now);
+                    }
+                }
+                PanelKind::Trace => {
+                    let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+                    let rows = self.trace_rows_for(key, &query);
+                    if let Some(row) = rows.get(row) {
+                        let filter = format!("id:0x{:X}", row.id);
+                        let text = format!(
+                            "{:.6}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            row.t_us as f64 / 1e6,
+                            row.bus_name,
+                            row.addr,
+                            row.name,
+                            row.dir,
+                            row.len,
+                            row.data
+                        );
+                        let items = vec![
+                            MenuItem::action("Copy row"),
+                            MenuItem::action(format!("Filter {filter}")),
+                        ];
+                        let actions = vec![
+                            Some(MenuAction::TraceRow {
+                                text,
+                                filter: String::new(),
+                            }),
+                            Some(MenuAction::TraceRow {
+                                text: String::new(),
+                                filter,
+                            }),
+                        ];
+                        let area = self
+                            .ui
+                            .table_areas
+                            .get(&key)
+                            .copied()
+                            .unwrap_or(Rect::new(0, 0, 1, 1));
+                        self.open_menu_at(
+                            ctx,
+                            Rect::new(area.x + 1, area.y + 1, 1, 1),
+                            items,
+                            actions,
+                        );
+                    }
+                }
+                _ => {}
+            },
+            TableEvent::ContextMenu { row, col } => {
+                self.open_table_context_menu(ctx, key, row, col);
+            }
+            _ => {}
+        }
+    }
+
+    fn open_table_context_menu(
+        &mut self,
+        ctx: &mut Context,
+        key: PanelKey,
+        row: usize,
+        col: usize,
+    ) {
+        let window = instance_index(&self.session, key.kind, key.id).unwrap_or(0);
+        let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+        match key.kind {
+            PanelKind::Messages => {
+                let rows = model::messages(&self.session, &query);
+                let display = message_display_rows(&self.session, &rows);
+                let Some(entry) = display.get(row) else {
+                    return;
+                };
+                let msg = &rows[entry.msg];
+                let expanded = self.session.expanded_messages.contains(&msg.key);
+                let items = vec![
+                    MenuItem::action(if expanded {
+                        "Collapse"
+                    } else {
+                        "Expand signals"
+                    }),
+                    MenuItem::separator(),
+                    MenuItem::action("Add all frame signals to Graphic"),
+                    MenuItem::action("Add all frame signals to Values"),
+                    MenuItem::action("Add all frame signals to State"),
+                ];
+                let actions = vec![
+                    Some(MenuAction::MessageRow {
+                        key: msg.key.clone(),
+                        kind: msg.kind,
+                        bus: msg.bus,
+                        id: msg.id,
+                        extended: msg.extended,
+                        frame: (msg.kind == "eth").then(|| msg.name.clone()),
+                        action: MessageAction::ToggleExpand,
+                    }),
+                    None,
+                    Some(MenuAction::MessageRow {
+                        key: msg.key.clone(),
+                        kind: msg.kind,
+                        bus: msg.bus,
+                        id: msg.id,
+                        extended: msg.extended,
+                        frame: (msg.kind == "eth").then(|| msg.name.clone()),
+                        action: MessageAction::AddToGraphic,
+                    }),
+                    Some(MenuAction::MessageRow {
+                        key: msg.key.clone(),
+                        kind: msg.kind,
+                        bus: msg.bus,
+                        id: msg.id,
+                        extended: msg.extended,
+                        frame: (msg.kind == "eth").then(|| msg.name.clone()),
+                        action: MessageAction::AddToValues,
+                    }),
+                    Some(MenuAction::MessageRow {
+                        key: msg.key.clone(),
+                        kind: msg.kind,
+                        bus: msg.bus,
+                        id: msg.id,
+                        extended: msg.extended,
+                        frame: (msg.kind == "eth").then(|| msg.name.clone()),
+                        action: MessageAction::AddToState,
+                    }),
+                ];
+                let area = self
+                    .ui
+                    .table_areas
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(Rect::new(0, 0, 1, 1));
+                let anchor = Rect::new(area.x + col as u16, area.y + row as u16 + 1, 1, 1);
+                self.open_menu_at(ctx, anchor, items, actions);
+            }
+            PanelKind::Trace => {
+                let rows = self.trace_rows_for(key, &query);
+                let Some(row_data) = rows.get(row) else {
+                    return;
+                };
+                let filter = format!("id:0x{:X}", row_data.id);
+                let text = format!(
+                    "{:.6}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row_data.t_us as f64 / 1e6,
+                    row_data.bus_name,
+                    row_data.addr,
+                    row_data.name,
+                    row_data.dir,
+                    row_data.len,
+                    row_data.data
+                );
+                let items = vec![
+                    MenuItem::action("Copy row"),
+                    MenuItem::action(format!("Filter {filter}")),
+                ];
+                let actions = vec![
+                    Some(MenuAction::TraceRow {
+                        text,
+                        filter: String::new(),
+                    }),
+                    Some(MenuAction::TraceRow {
+                        text: String::new(),
+                        filter,
+                    }),
+                ];
+                let area = self
+                    .ui
+                    .table_areas
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(Rect::new(0, 0, 1, 1));
+                let anchor = Rect::new(area.x + col as u16, area.y + row as u16 + 1, 1, 1);
+                self.open_menu_at(ctx, anchor, items, actions);
+            }
+            PanelKind::Statistics | PanelKind::Spec | PanelKind::SomeIp => {
+                if let Some(table) = self.ui.tables.get_mut(&key) {
+                    table.select_cell(row, col);
+                }
+                self.copy_table_selection(ctx, key);
+            }
+            _ => {
+                let _ = window;
+            }
+        }
+    }
+
+    fn handle_split_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
+        let Some(geometry) = self.ui.dock_geometry.clone() else {
+            return false;
+        };
+        let mut consumed = false;
+        let mut hovered = None;
+        for divider in &geometry.dividers {
+            let on = divider.layout.divider.contains(m.x, m.y);
+            if on && m.kind == MouseKind::Move {
+                hovered = Some(divider.which);
+            }
+            if matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_))
+                && self.ui.active_split.is_none()
+            {
+                continue;
+            }
+            if !on
+                && self.ui.active_split != Some(divider.which)
+                && !matches!(m.kind, MouseKind::Move)
+            {
+                continue;
+            }
+            let state = self.ui.splits.get_mut(divider.which);
+            let event = state.handle_mouse(divider.layout.area, m);
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && on {
+                self.ui.active_split = Some(divider.which);
+                consumed = true;
+            }
+            if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                self.ui.active_split = None;
+            }
+            if event.is_some() {
+                consumed = true;
+            }
+            if on && matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                consumed = true;
+            }
+        }
+        if m.kind == MouseKind::Move {
+            let shape = match hovered.or(self.ui.active_split) {
+                Some(
+                    DockSplit::SplitX
+                    | DockSplit::MainX
+                    | DockSplit::QuadLeftX
+                    | DockSplit::QuadRightX,
+                ) => PointerShape::ResizeHorizontal,
+                Some(DockSplit::MainY | DockSplit::QuadY) => PointerShape::ResizeVertical,
+                None => PointerShape::Arrow,
+            };
+            ctx.set_cursor(shape);
+        }
+        if matches!(m.kind, MouseKind::Drag(MouseButton::Left)) && self.ui.active_split.is_some() {
+            consumed = true;
+        }
+        consumed
+    }
+
+    fn handle_picker_mouse(&mut self, m: MouseEvent) {
+        let Some(picker) = self.ui.picker.as_mut() else {
+            return;
+        };
+        let Some(layout) = picker.layout else {
+            return;
+        };
+        match m.kind {
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                let rows = layout.rows.max(1) as usize;
+                if m.kind == MouseKind::ScrollUp {
+                    picker.scroll = picker.scroll.saturating_sub(3);
+                } else {
+                    let max = picker.entries.len().saturating_sub(rows);
+                    picker.scroll = (picker.scroll + 3).min(max);
+                }
+                let _ = layout;
+            }
+            MouseKind::Down(MouseButton::Left) => {
+                if layout.list.contains(m.x, m.y) {
+                    let row = (m.y - layout.list.y) as usize + picker.scroll;
+                    let index = row;
+                    if index < picker.entries.len() {
+                        self.picker_add(index);
+                    }
+                } else if layout.rect.contains(m.x, m.y) && !layout.search.contains(m.x, m.y) {
+                    // Clicking modal chrome keeps it open; Esc or clicking
+                    // outside the dialog closes it.
+                } else if !layout.rect.contains(m.x, m.y) {
+                    self.ui.picker = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_modal_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        let modal_is_help = matches!(self.ui.modal, Some(Modal::Help));
+        if modal_is_help {
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                self.ui.modal = None;
+            }
+            return;
+        }
+        // Bus list wheel scrolling.
+        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
+            && let Some(list) = self.ui.modal_list
+            && list.contains(m.x, m.y)
+        {
+            match m.kind {
+                MouseKind::ScrollUp => {
+                    state.scroll.scroll_by(-1);
+                    return;
+                }
+                MouseKind::ScrollDown => {
+                    state.scroll.scroll_by(1);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let MouseKind::Down(button) = m.kind {
+            let hit = self
+                .ui
+                .hits
+                .iter()
+                .skip(self.ui.overlay_hit_start)
+                .rev()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
+                .map(|(_, hit)| hit.clone());
+            match hit {
+                Some(Hit::ModalAction(action)) if button == MouseButton::Left => {
+                    self.execute_modal_action(ctx, action);
+                }
+                Some(Hit::CloseModal) if button == MouseButton::Left => {
+                    self.ui.modal = None;
+                }
+                Some(Hit::Row { index, .. }) if button == MouseButton::Left => {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.selected = index;
+                    }
+                }
+                Some(Hit::Row { index, .. }) if button == MouseButton::Right => {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.selected = index;
+                    }
+                    self.execute_modal_action(ctx, ModalAction::BusesBindDescription);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn slot_at(&self, x: u16, y: u16) -> Option<usize> {
+        let geometry = self.ui.dock_geometry.as_ref()?;
+        (0..geometry.slot_count).find(|&slot| geometry.slots[slot].contains(x, y))
+    }
+
+    fn trace_rows_for(&mut self, key: PanelKey, query: &str) -> &[TraceRow] {
+        let fingerprint = model::trace_fingerprint(&self.session, query);
+        let needs = self
+            .ui
+            .trace_cache
+            .get(&key)
+            .is_none_or(|cache| cache.fingerprint != fingerprint);
+        if needs {
+            let rows = model::build_trace_rows(&self.session, query, 50_000);
+            self.ui.trace_cache.insert(
+                key,
+                TraceCache {
+                    sort: None,
+                    fingerprint,
+                    rows,
+                },
+            );
+        }
+        self.ui
+            .trace_cache
+            .get(&key)
+            .map(|cache| cache.rows.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+impl CanvatApp for NativeApp {
+    fn update(&mut self, ctx: &mut Context, event: Event) {
+        self.ui.ticks = self.ui.ticks.wrapping_add(1).max(ctx.ticks);
+        let refresh_info = match &event {
+            Event::Tick
+            | Event::Wake
+            | Event::Key(_)
+            | Event::Paste(_)
+            | Event::FilesDropped(_)
+            | Event::CloseRequested => true,
+            Event::Mouse(m) => matches!(m.kind, MouseKind::Down(_)),
+            _ => false,
+        };
+        match event {
+            Event::Tick | Event::Wake => self.tick(),
+            Event::Resize(_, _) => {}
+            Event::Key(ev) => self.handle_key(ctx, ev),
+            Event::Mouse(m) => {
+                self.handle_mouse(ctx, m);
+                if !self.session.snap.measuring {
+                    self.session.update();
+                }
+            }
+            Event::Paste(text) => {
+                if let Some((key, input)) = self.ui.active_input.as_mut() {
+                    input.insert(&text);
+                    let text = input.text().to_string();
+                    self.ui.queries.insert(*key, text);
+                    if key.kind == PanelKind::Trace {
+                        self.ui.trace_cache.remove(key);
+                    }
+                } else if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.query.insert(&text);
+                    rebuild_picker_entries(picker);
+                }
+            }
+            Event::Composition(text) => {
+                if let Some((_, input)) = self.ui.active_input.as_mut() {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some(picker) = self.ui.picker.as_mut() {
+                    match text {
+                        Some(text) => picker.query.set_composition(text),
+                        None => picker.query.clear_composition(),
+                    }
+                }
+            }
+            Event::FilesDropped(paths) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let lower = path.to_string_lossy().to_ascii_lowercase();
+                    if lower.ends_with(".rxproj") {
+                        self.request_pending(ctx, PendingAction::OpenProject(path));
+                    } else if matches!(
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("asc" | "blf" | "pcap" | "pcapng")
+                    ) {
+                        self.request_pending(ctx, PendingAction::OpenRecording(path));
+                    } else {
+                        self.session.fail(format!(
+                            "drop binding is not migrated yet; bind {} in Setup → Buses",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+            Event::Blur => {
+                self.ui.menu = None;
+            }
+            Event::CloseRequested => {
+                ctx.cancel_close();
+                self.request_pending(ctx, PendingAction::Close);
+            }
+        }
+        if refresh_info {
+            self.sync_title(ctx);
+        }
+    }
+
+    fn draw(&mut self, view: &mut View<'_>) {
+        if !self.session.snap.measuring {
+            self.session.update();
+        }
+        super::draw::draw_ui(&self.session, &mut self.ui, view);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+pub(super) fn pick_save_path(
+    ctx: &Context,
+    title: &str,
+    initial: &str,
+    ext: &str,
+) -> Option<PathBuf> {
+    NativeApp::pick_save_path_inner(ctx, title, initial, ext)
+}
+
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|arg| arg == flag)
+        .and_then(|index| args.get(index + 1))
+        .cloned()
+}
+
+pub(super) fn ensure_windows(app: &mut crate::app::App) {
+    if app.trace_windows.is_empty() {
+        app.new_trace_window();
+    }
+    if app.msg_windows.is_empty() {
+        app.new_msg_window();
+    }
+    if app.stats_windows.is_empty() {
+        app.new_stats_window();
+    }
+    if app.graphics.is_empty() {
+        app.new_graphics_window();
+    }
+    if app.values_windows.is_empty() {
+        app.new_values_window();
+    }
+    if app.state_trackers.is_empty() {
+        app.new_state_window();
+    }
+}
+
+fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u32, String)> {
+    match kind {
+        PanelKind::Trace => app
+            .trace_windows
+            .iter()
+            .map(|window| (window.id, window.name.clone()))
+            .collect(),
+        PanelKind::Messages => app
+            .msg_windows
+            .iter()
+            .map(|window| (window.id, window.name.clone()))
+            .collect(),
+        PanelKind::Graphic => app
+            .graphics
+            .iter()
+            .map(|window| (window.id, window.name.clone()))
+            .collect(),
+        PanelKind::Values => app
+            .values_windows
+            .iter()
+            .map(|window| (window.id, window.name.clone()))
+            .collect(),
+        PanelKind::State => app
+            .state_trackers
+            .iter()
+            .map(|window| (window.id, window.name.clone()))
+            .collect(),
+        PanelKind::Rate
+        | PanelKind::Statistics
+        | PanelKind::Bus
+        | PanelKind::Spec
+        | PanelKind::SomeIp
+        | PanelKind::Write => vec![(0, kind.label().to_string())],
+    }
+}
+
+pub(super) fn first_ref(app: &crate::app::App, kind: PanelKind) -> PanelRef {
+    let id = match kind {
+        PanelKind::Trace => app.trace_windows.first().map(|w| w.id).unwrap_or(0),
+        PanelKind::Messages => app.msg_windows.first().map(|w| w.id).unwrap_or(0),
+        PanelKind::Graphic => app.graphics.first().map(|w| w.id).unwrap_or(0),
+        PanelKind::Values => app.values_windows.first().map(|w| w.id).unwrap_or(0),
+        PanelKind::State => app.state_trackers.first().map(|w| w.id).unwrap_or(0),
+        _ => 0,
+    };
+    PanelRef { kind, id }
+}
+
+pub(super) fn default_panels(app: &crate::app::App, layout: LayoutId) -> [PanelRef; 4] {
+    let kinds: &[PanelKind] = match layout {
+        LayoutId::Focus => &[PanelKind::Messages],
+        LayoutId::Split => &[PanelKind::Trace, PanelKind::Rate],
+        LayoutId::MainSide => &[PanelKind::Messages, PanelKind::Rate, PanelKind::Statistics],
+        LayoutId::Quad => &[
+            PanelKind::Trace,
+            PanelKind::Graphic,
+            PanelKind::Rate,
+            PanelKind::Statistics,
+        ],
+    };
+    let mut out = [first_ref(app, PanelKind::Messages); 4];
+    for (slot, kind) in kinds.iter().enumerate() {
+        out[slot] = first_ref(app, *kind);
+    }
+    out
+}
+
+fn reset_slots(ui: &mut Ui, app: &crate::app::App, layout: LayoutId) {
+    for each in LayoutId::ALL {
+        ui.slots[each.index()] = default_panels(app, each);
+    }
+    ui.layout = layout;
+}
+
+fn create_window(app: &mut crate::app::App, kind: PanelKind) -> u32 {
+    match kind {
+        PanelKind::Trace => {
+            app.new_trace_window();
+            app.trace_windows.last().map(|w| w.id).unwrap_or(0)
+        }
+        PanelKind::Messages => {
+            app.new_msg_window();
+            app.msg_windows.last().map(|w| w.id).unwrap_or(0)
+        }
+        PanelKind::Graphic => {
+            app.new_graphics_window();
+            app.graphics.last().map(|w| w.id).unwrap_or(0)
+        }
+        PanelKind::Values => {
+            app.new_values_window();
+            app.values_windows.last().map(|w| w.id).unwrap_or(0)
+        }
+        PanelKind::State => {
+            app.new_state_window();
+            app.state_trackers.last().map(|w| w.id).unwrap_or(0)
+        }
+        _ => 0,
+    }
+}
+
+pub(super) fn panel_title(app: &crate::app::App, pref: PanelRef) -> String {
+    match pref.kind {
+        PanelKind::Trace => app
+            .trace_windows
+            .iter()
+            .find(|window| window.id == pref.id)
+            .map(|window| window.name.clone()),
+        PanelKind::Messages => app
+            .msg_windows
+            .iter()
+            .find(|window| window.id == pref.id)
+            .map(|window| window.name.clone()),
+        PanelKind::Graphic => app
+            .graphics
+            .iter()
+            .find(|window| window.id == pref.id)
+            .map(|window| window.name.clone()),
+        PanelKind::Values => app
+            .values_windows
+            .iter()
+            .find(|window| window.id == pref.id)
+            .map(|window| window.name.clone()),
+        PanelKind::State => app
+            .state_trackers
+            .iter()
+            .find(|window| window.id == pref.id)
+            .map(|window| window.name.clone()),
+        _ => Some(pref.kind.label().to_string()),
+    }
+    .unwrap_or_else(|| format!("{} (missing)", pref.kind.label()))
+}
+
+pub(super) fn instance_index(app: &crate::app::App, kind: PanelKind, id: u32) -> Option<usize> {
+    match kind {
+        PanelKind::Trace => app.trace_windows.iter().position(|w| w.id == id),
+        PanelKind::Messages => app.msg_windows.iter().position(|w| w.id == id),
+        PanelKind::Graphic => app.graphics.iter().position(|w| w.id == id),
+        PanelKind::Values => app.values_windows.iter().position(|w| w.id == id),
+        PanelKind::State => app.state_trackers.iter().position(|w| w.id == id),
+        PanelKind::Rate
+        | PanelKind::Statistics
+        | PanelKind::Bus
+        | PanelKind::Spec
+        | PanelKind::SomeIp
+        | PanelKind::Write => Some(0),
+    }
+}
+
+pub(super) fn panel_key(app: &crate::app::App, pref: PanelRef) -> PanelKey {
+    // Keep the slot selector as the key id for singletons; for multi-instance
+    // panels the selector already is the stable window id.
+    let _ = app;
+    PanelKey {
+        kind: pref.kind,
+        id: pref.id,
+    }
+}
+
+pub(super) fn panel_queries(ui: &Ui, key: PanelKey) -> String {
+    ui.queries.get(&key).cloned().unwrap_or_default()
+}
+
+pub(super) struct MessageDisplay {
+    pub(super) msg: usize,
+    pub(super) child: Option<usize>,
+}
+
+pub(super) fn message_display_rows(
+    app: &crate::app::App,
+    rows: &[model::MessageRow],
+) -> Vec<MessageDisplay> {
+    let mut out = Vec::new();
+    for (msg, row) in rows.iter().enumerate() {
+        out.push(MessageDisplay { msg, child: None });
+        if app.expanded_messages.contains(&row.key) {
+            for child in 0..row.signals.len() {
+                out.push(MessageDisplay {
+                    msg,
+                    child: Some(child),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn rebuild_picker_entries(picker: &mut Picker) {
+    let needle = picker.query.text().trim().to_lowercase();
+    let mut entries = Vec::new();
+    let mut push_signal = |bus: &str, message: &str, signal: &CatalogSignal| {
+        let hay = format!("{} {} {} {}", bus, message, signal.name, signal.unit).to_lowercase();
+        if needle.is_empty() || hay.contains(&needle) {
+            entries.push(PickerEntry {
+                signal: signal.clone(),
+                bus: bus.to_string(),
+                message: message.to_string(),
+            });
+        }
+    };
+    for channel in &picker.catalog.channels {
+        for message in &channel.messages {
+            for signal in &message.signals {
+                push_signal(&channel.name, &message.name, signal);
+            }
+        }
+    }
+    for signal in &picker.catalog.derived {
+        push_signal("Derived", "Derived channel", signal);
+    }
+    entries.sort_by(|a, b| {
+        a.bus
+            .cmp(&b.bus)
+            .then_with(|| a.message.cmp(&b.message))
+            .then_with(|| a.signal.name.cmp(&b.signal.name))
+    });
+    picker.entries = entries;
+    picker.selected = 0;
+    picker.scroll = 0;
+}
+
+fn ensure_picker_visible(picker: &mut Picker) {
+    let rows = picker
+        .layout
+        .map(|layout| layout.rows.max(1) as usize)
+        .unwrap_or(10);
+    if picker.selected < picker.scroll {
+        picker.scroll = picker.selected;
+    } else if picker.selected >= picker.scroll + rows {
+        picker.scroll = picker.selected + 1 - rows;
+    }
+}
+
+pub(super) fn bus_entries(app: &crate::app::App) -> Vec<BusEntry> {
+    let mut entries = Vec::new();
+    for (index, channel) in app.snap.channels.iter().enumerate() {
+        let descs: Vec<String> = channel
+            .dbc_paths
+            .iter()
+            .filter(|path| !path.trim().is_empty())
+            .cloned()
+            .chain(
+                app.can_arxml
+                    .get(&(index as u8))
+                    .into_iter()
+                    .flatten()
+                    .map(|(path, cluster)| format!("{path} [{cluster}]")),
+            )
+            .collect();
+        let frames = channel.dbc.as_ref().map_or(0, |db| db.order.len());
+        entries.push(BusEntry {
+            kind: "can",
+            index: index as u8,
+            label: channel.name.clone(),
+            detail: if descs.is_empty() {
+                format!("no description · {frames} frames")
+            } else {
+                format!(
+                    "{} kbit/s · {frames} frames · {}",
+                    channel.bitrate_kbps,
+                    descs.join(", ")
+                )
+            },
+        });
+    }
+    for bus in app.fr_buses.keys() {
+        let descs: Vec<String> = app
+            .fr_sources
+            .get(bus)
+            .into_iter()
+            .flatten()
+            .map(|source| match source {
+                crate::model::ClusterSource::Arxml { path, cluster } => {
+                    format!("{path} [{cluster}]")
+                }
+                crate::model::ClusterSource::Fibex { path } => path.clone(),
+                crate::model::ClusterSource::Dbc { path } => path.clone(),
+                crate::model::ClusterSource::Manual => "manual".to_string(),
+            })
+            .collect();
+        entries.push(BusEntry {
+            kind: "flexray",
+            index: *bus,
+            label: app.fr_bus_name(*bus),
+            detail: descs.join(", "),
+        });
+    }
+    for bus in app.eth_buses.keys() {
+        let descs: Vec<String> = app
+            .eth_sources
+            .get(bus)
+            .into_iter()
+            .flatten()
+            .map(|source| match source {
+                crate::model::ClusterSource::Arxml { path, cluster } => {
+                    format!("{path} [{cluster}]")
+                }
+                crate::model::ClusterSource::Fibex { path } => path.clone(),
+                crate::model::ClusterSource::Dbc { path } => path.clone(),
+                crate::model::ClusterSource::Manual => "manual".to_string(),
+            })
+            .collect();
+        entries.push(BusEntry {
+            kind: "ethernet",
+            index: *bus,
+            label: app.eth_bus_label(*bus),
+            detail: descs.join(", "),
+        });
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_adds_signals_to_values_graphic_and_state() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        for (target, kind) in [
+            (PickTarget::Values(0), PanelKind::Values),
+            (PickTarget::Graphic(0), PanelKind::Graphic),
+            (PickTarget::State(0), PanelKind::State),
+        ] {
+            native.open_picker(target);
+            let picker = native.ui.picker.as_ref().expect("picker opens");
+            assert!(!picker.entries.is_empty(), "catalog has sample signals");
+            native.picker_add(0);
+            let count = match kind {
+                PanelKind::Values => native.session.values_windows[0].rows.len(),
+                PanelKind::Graphic => native.session.graphics[0].signals.len(),
+                PanelKind::State => native.session.state_trackers[0].signals.len(),
+                _ => unreachable!(),
+            };
+            assert_eq!(count, 1, "{kind:?} received the signal");
+            native.ui.picker = None;
+        }
+    }
+
+    #[test]
+    fn values_row_actions_reorder_toggle_and_remove() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key_a = native
+            .session
+            .can_key(0, 0x100, false, "EngineSpeed".to_string());
+        let key_b = native
+            .session
+            .can_key(0, 0x200, false, "VehicleSpeed".to_string());
+        native.session.set_win_signal(
+            crate::workspace::PopupTarget::Values(0),
+            key_a.clone(),
+            true,
+        );
+        native.session.set_win_signal(
+            crate::workspace::PopupTarget::Values(0),
+            key_b.clone(),
+            true,
+        );
+        native.values_row_action(0, key_a.clone(), RowAction::ToggleBar);
+        assert_eq!(
+            native.session.values_windows[0].rows[0].bar,
+            crate::observe::ValueBar::Range
+        );
+        native.values_row_action(0, key_b.clone(), RowAction::MoveUp);
+        assert_eq!(native.session.values_windows[0].rows[0].key, key_b);
+        native.values_row_action(0, key_b, RowAction::Remove);
+        assert_eq!(native.session.values_windows[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn panel_actions_cycle_columns_windows_and_stack() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let values = native.ui.slots[LayoutId::MainSide.index()][0];
+        let _ = values;
+        let values_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Values),
+        );
+        native.panel_action(values_key, PanelAction::ValuesColumns);
+        assert_eq!(native.session.values_windows[0].columns, 2);
+        let state_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::State),
+        );
+        native.panel_action(state_key, PanelAction::StateWindowCycle);
+        assert_eq!(native.session.state_trackers[0].time_window_s, 60.0);
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicToggleStack);
+        assert!(native.session.graphics[0].stacked);
+    }
+
+    #[test]
+    fn every_top_menu_builds_actions() {
+        let native = NativeApp::new();
+        for index in 0..6 {
+            let (items, actions) = native.build_top_menu(index);
+            assert_eq!(items.len(), actions.len());
+            assert!(!items.is_empty());
+            assert!(actions.iter().any(|action| action.is_some()));
+        }
+    }
+
+    #[test]
+    fn shell_opens_with_main_side_defaults() {
+        let app = NativeApp::new();
+        let layout = app.ui.layout;
+        assert_eq!(layout, LayoutId::MainSide);
+        let slots = app.ui.slots[layout.index()];
+        assert_eq!(slots[0].kind, PanelKind::Messages);
+        assert_eq!(slots[1].kind, PanelKind::Rate);
+        assert_eq!(slots[2].kind, PanelKind::Statistics);
+        assert!(!app.session.trace_windows.is_empty());
+        assert!(!app.session.graphics.is_empty());
+        assert!(!app.session.values_windows.is_empty());
+        assert!(!app.session.state_trackers.is_empty());
+    }
+
+    #[test]
+    fn dock_geometry_tiles_the_workspace() {
+        let splits = DockSplits::new();
+        let area = Rect::new(0, 0, 100, 30);
+        for layout in LayoutId::ALL {
+            let geometry = compute_dock(layout, &splits, area);
+            assert_eq!(geometry.slot_count, layout.slot_count());
+            for slot in 0..geometry.slot_count {
+                assert!(!geometry.slots[slot].is_empty());
+                assert!(area.contains(geometry.slots[slot].x, geometry.slots[slot].y));
+            }
+        }
+    }
+
+    #[test]
+    fn opening_sample_like_project_keeps_default_windows() {
+        let mut app = NativeApp::new();
+        app.ensure_windows();
+        assert_eq!(app.session.trace_windows.len(), 1);
+        assert_eq!(app.session.values_windows.len(), 1);
+        assert_eq!(app.session.state_trackers.len(), 1);
+    }
+}

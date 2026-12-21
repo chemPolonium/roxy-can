@@ -1,6 +1,18 @@
 # 使用说明
 
-各面板能做什么、数字按什么口径算、出错时说什么。界面是固定的 Web 外壳：
+各面板能做什么、数字按什么口径算、出错时说什么。默认界面是 **canvat 原生 Standard 工作台**：
+Focus / Split / Main + side / Quad 四种布局，每个槽位点击页眉 **▾** 选择/移动面板，
+Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP /
+Write 主面板可直接操作；`+ Add` 打开信号选择器，右键行 / 图例 / 曲线打开对应菜单，
+Graphic 左键设 A 游标、右键设 B 游标或清除。原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S`
+保存、`Ctrl+Shift+S` 另存、`Ctrl+R` 打开录制、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、
+`F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
+Buses 弹窗可添加 CAN/FR/ETH 空总线、绑定 DBC/ARXML/FIBEX 描述、把 CAN DBC 节点切到模拟；
+硬件 Attach、逐节点角色、Generator / Triggers / Variables / Scripts 弹窗和 Panel 页暂未迁到
+原生窗口，需要时用 `roxy-can --web`。下面关于布局、面板语义与 Panel 页的说明以 Web 界面为主，
+原生侧已迁移的主面板沿用同一口径。
+
+旧 Web 界面（`--web`）是固定的 Web 外壳：
 Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每个槽位用页眉菜单
 选面板；顶栏 Standard / 页名切换工作区与 Panel 页。文中“窗口”指对应的 core 观测模型与页面。
 总览与快速上手见 `README.md`，脚本语法见 `docs/script_language.md`。左上角 **R** 菜单的 **Sample project** 会生成一份带两条 DBC、一条会周期发帧并响应 Panel 按钮的 `.rxcan` 脚本、一组可复用 BandSet 和一个含数值/条形/指示灯/按钮的 Panel 页的工程，可用来直接查看各功能。**R → Open recording…**（空工作区也有同名按钮；拖入日志和 **Run mode → Choose recording…** 等价）选 ASC/BLF/PCAP/PCAPNG 后立即切到 Replay 并开始播放。**R → Exit**（Ctrl+Q）会先确认，再停止本地 Web 服务并退出程序（终端 Ctrl+C 同效）；未保存的工程改动不会自动写入磁盘。打开/新建其他工程、打开拖入的 `.rxproj` 或退出时如有未保存改动，会统一询问 **Save / Discard / Cancel**（没有工程路径时 Save 先走另存为）。
@@ -51,8 +63,12 @@ Standard 工作区可选 Focus / Split / Main + side / Quad 四种布局，每�
 ## 命令行（无头模式）
 
 ```
-roxy-can                                  打开 Web UI（默认，127.0.0.1:2010）
-roxy-can --replay <log>                   回放日志，不开窗口
+roxy-can                                  打开 canvat 原生 Standard 工作台（默认）
+roxy-can --native --project <p> [--profile <name>]
+                                          用原生窗口打开工程
+roxy-can --native --replay <log>          用原生窗口载入并开始回放
+roxy-can --web [--port <n>]               打开旧 Web UI（默认 127.0.0.1:2010）
+roxy-can --replay <log>                   无头回放日志，不开窗口
 roxy-can --project <p.rxproj>             无头仿真整个工程
 roxy-can --check-script <f.rxcan>         校验节点脚本（flag 可重复）
 roxy-can --convert <in> <out.asc>         BLF/ASC 转存为 ASC
@@ -85,7 +101,7 @@ roxy-can -h                               完整帮助
   ```
 - `--check-script`：编译脚本，全部通过退出码 0，任一失败非 0 并列出 `line N:M`。通过时顺带打印静态收发集合与响应映射。配 `--dbc`（可重复）与 `--node` 时，GUI 启动节点那套装配检查照跑（信号引用、发送集对照、漏实现、`set_sig` 范围）。
 - 回放模式不能录制（录回放只是复刻日志）。
-- release 版是控制台程序：双击会保留一个终端窗口，服务地址、启动失败原因都打印在那里。不带参数启动只在普通交互终端里自动打开默认浏览器；以管理员身份运行、或输出被重定向（脚本/代理运行、`cargo run > log`）时不自动打开（前者会启动管理员浏览器，后者会打断浏览器单实例握手，都会弹权限提示），按打印的地址手动打开，`ROXY_WEB_NO_OPEN=1` 可关闭自动打开。
+- 默认启动打开 canvat 原生窗口；`--web` 仍是控制台程序：双击会保留一个终端窗口，服务地址、启动失败原因都打印在那里。Web 模式在普通交互终端里自动打开默认浏览器；以管理员身份运行、或输出被重定向（脚本/代理运行、`cargo run > log`）时不自动打开（前者会启动管理员浏览器，后者会打断浏览器单实例握手，都会弹权限提示），按打印的地址手动打开，`ROXY_WEB_NO_OPEN=1` 可关闭自动打开。
 
 ## 仿真节点（脚本编辑器）
 

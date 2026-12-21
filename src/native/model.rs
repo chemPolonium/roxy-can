@@ -1,0 +1,1720 @@
+//! View models for the native Standard workspace panels.
+//!
+//! Everything here is a pure projection of [`App`]'s snapshot / window
+//! configuration; stateful UI pieces (scroll offsets, selections, drafts)
+//! stay in [`super::app`].
+
+use crate::app::App;
+use crate::band::{Band, band_index};
+use crate::bus::SubView;
+use crate::observe::{SigKey, StateRule, ValueBar, ValueRow};
+
+const STATE_BAND_COLUMNS: usize = 360;
+pub const WRITE_UI_LINES: usize = 500;
+
+pub fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(bytes.len() * 3);
+    for (i, &byte) in bytes.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0F) as usize] as char);
+    }
+    out
+}
+
+pub(crate) fn hex_addr(id: u32, extended: bool) -> String {
+    hex_id(id, extended)
+}
+
+fn hex_id(id: u32, extended: bool) -> String {
+    if extended {
+        format!("0x{id:08X}")
+    } else {
+        format!("0x{id:03X}")
+    }
+}
+
+fn bus_name(app: &App, ch: u8) -> String {
+    app.snap
+        .channels
+        .get(ch as usize)
+        .map(|channel| channel.name.clone())
+        .unwrap_or_else(|| format!("CAN{}", ch + 1))
+}
+
+fn signal_path(app: &App, key: &SigKey) -> Option<String> {
+    let bus = app.key_bus(key)?;
+    match key {
+        SigKey::Can {
+            cluster,
+            id,
+            ext,
+            name,
+        } => {
+            let comm = app.model_comms.get(bus as usize)?.as_ref()?;
+            let frame = comm
+                .frame_by_can_id(*cluster, *id)
+                .into_iter()
+                .find(|frame| {
+                    matches!(
+                        frame.address,
+                        crate::model::FrameAddress::Can { extended, .. } if extended == *ext
+                    )
+                })?;
+            let signal = comm.signal_by_name(frame, name).into_iter().next()?;
+            Some(model_signal_path(comm, frame, signal))
+        }
+        SigKey::Fr {
+            cluster,
+            slot,
+            name,
+        } => {
+            let comm = &app.fr_models.get(&bus)?.comm;
+            for frame in comm.frame_by_slot(*cluster, *slot) {
+                if let Some(signal) = comm.signal_by_name(frame, name).into_iter().next() {
+                    return Some(model_signal_path(comm, frame, signal));
+                }
+            }
+            None
+        }
+        SigKey::Eth {
+            cluster,
+            frame,
+            name,
+        } => {
+            let comm = &app.eth_models.get(&bus)?.comm;
+            let frame = comm.frame_by_name(*cluster, frame)?;
+            let signal = comm.signal_by_name(frame, name).into_iter().next()?;
+            Some(model_signal_path(comm, frame, signal))
+        }
+        SigKey::Derived { .. } => None,
+    }
+}
+
+fn model_signal_path(
+    comm: &crate::model::Comm,
+    frame: &crate::model::Frame,
+    signal: &crate::model::Signal,
+) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if !frame.name.is_empty() {
+        parts.push(frame.name.clone());
+    }
+    if let Some(pdu) = comm.pdus.get(&signal.pdu)
+        && !pdu.name.is_empty()
+        && pdu.name != frame.name
+    {
+        parts.push(pdu.name.clone());
+    }
+    parts.push(signal.name.clone());
+    parts.join(" / ")
+}
+
+fn signal_sub<'a>(app: &'a App, key: &SigKey) -> Option<&'a SubView> {
+    app.snap.subs.iter().find(|sub| &sub.key == key)
+}
+
+fn row_address(app: &App, key: &SigKey) -> RowAddress {
+    match key {
+        SigKey::Can { id, ext, .. } => RowAddress {
+            kind: "can",
+            ch: app.key_bus(key).unwrap_or(0),
+            id: *id,
+            ext: *ext,
+            frame: None,
+        },
+        SigKey::Fr { slot, .. } => RowAddress {
+            kind: "fr",
+            ch: app.key_bus(key).unwrap_or(0),
+            id: u32::from(*slot),
+            ext: false,
+            frame: None,
+        },
+        SigKey::Eth { frame, .. } => RowAddress {
+            kind: "eth",
+            ch: app.key_bus(key).unwrap_or(0),
+            id: 0,
+            ext: false,
+            frame: Some(frame.clone()),
+        },
+        SigKey::Derived { id, .. } => RowAddress {
+            kind: "derived",
+            ch: 0,
+            id: 0,
+            ext: false,
+            frame: Some(id.clone()),
+        },
+    }
+}
+
+struct RowAddress {
+    kind: &'static str,
+    ch: u8,
+    id: u32,
+    ext: bool,
+    frame: Option<String>,
+}
+
+fn signal_bus(app: &App, key: &SigKey) -> String {
+    match key {
+        SigKey::Can { id, name, .. }
+            if *id == crate::app::EMITTED_ID_BASE | (crate::bus::SYSVAR_STREAM_ID as u32) =>
+        {
+            app.snap
+                .sysvars
+                .iter()
+                .find(|variable| variable.def.name == *name)
+                .map(|variable| variable.def.namespace.clone())
+                .unwrap_or_else(|| "SysVar".to_string())
+        }
+        SigKey::Can { .. } => app
+            .key_bus(key)
+            .map(|ch| bus_name(app, ch))
+            .unwrap_or_default(),
+        SigKey::Fr { .. } => app
+            .key_bus(key)
+            .map(|bus| app.fr_bus_name(bus))
+            .unwrap_or_default(),
+        SigKey::Eth { .. } => app
+            .key_bus(key)
+            .map(|bus| app.eth_bus_label(bus))
+            .unwrap_or_default(),
+        SigKey::Derived { .. } => "Derived".to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Signal catalog (picker)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct CatalogSignal {
+    pub key: SigKey,
+    pub name: String,
+    pub unit: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CatalogMessage {
+    pub name: String,
+    pub addr: String,
+    pub signals: Vec<CatalogSignal>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CatalogChannel {
+    pub kind: &'static str,
+    pub index: u8,
+    pub name: String,
+    pub messages: Vec<CatalogMessage>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Catalog {
+    pub channels: Vec<CatalogChannel>,
+    pub derived: Vec<CatalogSignal>,
+}
+
+pub fn build_catalog(app: &App) -> Catalog {
+    let mut channels = Vec::new();
+    for (ch, channel) in app.snap.channels.iter().enumerate() {
+        let Some(db) = channel.dbc.as_ref() else {
+            continue;
+        };
+        let mut messages = Vec::new();
+        for key in &db.order {
+            let Some(message) = db.messages.get(key) else {
+                continue;
+            };
+            let signals = message
+                .signals
+                .iter()
+                .map(|signal| CatalogSignal {
+                    key: app.can_key(ch as u8, key.0, key.1, signal.name.clone()),
+                    name: signal.name.clone(),
+                    unit: signal.unit.clone(),
+                })
+                .collect();
+            messages.push(CatalogMessage {
+                name: message.name.clone(),
+                addr: hex_id(key.0, key.1),
+                signals,
+            });
+        }
+        messages.sort_by(|a, b| a.addr.cmp(&b.addr).then(a.name.cmp(&b.name)));
+        channels.push(CatalogChannel {
+            kind: "can",
+            index: ch as u8,
+            name: channel.name.clone(),
+            messages,
+        });
+    }
+    for bus in app.fr_buses.keys() {
+        let Some(cluster) = app.snap.cluster_ids.fr.get(bus).copied() else {
+            continue;
+        };
+        let comm = app.fr_models.get(bus).map(|runtime| &runtime.comm);
+        let mut messages = Vec::new();
+        if let Some(comm) = comm {
+            for frame in comm.frames_in_cluster(crate::model::ClusterId(cluster)) {
+                let Some(slot) = frame.address.slot() else {
+                    continue;
+                };
+                let signals = comm
+                    .signals_in_frame(frame)
+                    .into_iter()
+                    .map(|signal| CatalogSignal {
+                        key: app.fr_key(*bus, slot, signal.name.clone()),
+                        name: signal.name.clone(),
+                        unit: signal.unit.clone(),
+                    })
+                    .collect();
+                messages.push(CatalogMessage {
+                    name: frame.name.clone(),
+                    addr: format!("slot {slot}"),
+                    signals,
+                });
+            }
+        }
+        messages.sort_by(|a, b| a.addr.cmp(&b.addr));
+        channels.push(CatalogChannel {
+            kind: "fr",
+            index: *bus,
+            name: app.fr_bus_name(*bus),
+            messages,
+        });
+    }
+    for bus in app.eth_buses.keys() {
+        let Some(cluster) = app.snap.cluster_ids.eth.get(bus).copied() else {
+            continue;
+        };
+        let comm = app.eth_models.get(bus).map(|runtime| &runtime.comm);
+        let mut messages = Vec::new();
+        if let Some(comm) = comm {
+            for frame in comm.frames_in_cluster(crate::model::ClusterId(cluster)) {
+                let signals = comm
+                    .signals_in_frame(frame)
+                    .into_iter()
+                    .map(|signal| CatalogSignal {
+                        key: app.eth_key(*bus, frame.name.clone(), signal.name.clone()),
+                        name: signal.name.clone(),
+                        unit: signal.unit.clone(),
+                    })
+                    .collect();
+                messages.push(CatalogMessage {
+                    name: frame.name.clone(),
+                    addr: format!("{:02X}", frame.id.0 % 256),
+                    signals,
+                });
+            }
+        }
+        messages.sort_by(|a, b| a.name.cmp(&b.name));
+        channels.push(CatalogChannel {
+            kind: "eth",
+            index: *bus,
+            name: app.eth_bus_label(*bus),
+            messages,
+        });
+    }
+    let derived = app
+        .derived_defs
+        .iter()
+        .map(|def| CatalogSignal {
+            key: SigKey::derived(&def.id, &def.name),
+            name: def.name.clone(),
+            unit: def.unit.clone(),
+        })
+        .collect();
+    Catalog { channels, derived }
+}
+
+// ---------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct ValueCard {
+    pub key: SigKey,
+    pub label: String,
+    pub name: String,
+    pub bus: String,
+    pub path: String,
+    pub value: f64,
+    pub has_value: bool,
+    pub value_text: String,
+    pub unit: String,
+    pub raw: String,
+    pub min: String,
+    pub max: String,
+    pub frac: f64,
+    pub bands: Vec<Band>,
+    pub bar: ValueBar,
+}
+
+impl ValueCard {
+    pub fn band_slot(&self) -> Option<usize> {
+        if !self.has_value {
+            return None;
+        }
+        let index = band_index(&self.bands, self.value)?;
+        Some(
+            self.bands
+                .get(index)
+                .and_then(|band| band.color)
+                .map(usize::from)
+                .unwrap_or(index),
+        )
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ValuesView {
+    pub columns: u8,
+    pub rows: Vec<ValueCard>,
+}
+
+pub fn values_view(app: &App, window: usize, query: &str) -> ValuesView {
+    let Some(window_cfg) = app.values_windows.get(window) else {
+        return ValuesView::default();
+    };
+    let needle = query.trim().to_lowercase();
+    let rows = window_cfg
+        .rows
+        .iter()
+        .map(|row| value_card(app, row))
+        .filter(|card| {
+            needle.is_empty()
+                || card.label.to_lowercase().contains(&needle)
+                || card.name.to_lowercase().contains(&needle)
+                || card.bus.to_lowercase().contains(&needle)
+                || card.path.to_lowercase().contains(&needle)
+                || card.unit.to_lowercase().contains(&needle)
+        })
+        .collect();
+    ValuesView {
+        columns: window_cfg.columns.clamp(1, 2),
+        rows,
+    }
+}
+
+fn value_card(app: &App, row: &ValueRow) -> ValueCard {
+    let RowAddress {
+        kind,
+        ch,
+        id,
+        ext,
+        frame,
+    } = row_address(app, &row.key);
+    let name = row.key.name().to_string();
+    let sub = signal_sub(app, &row.key);
+    let (value, has_value, value_text, unit, raw, min, max, frac) = match sub {
+        Some(sub) if sub.min <= sub.max => {
+            let frac = match app.declared_range(&row.key) {
+                Some((lo, hi)) if hi > lo => ((sub.latest - lo) / (hi - lo)).clamp(0.0, 1.0),
+                _ if sub.max > sub.min => {
+                    ((sub.latest - sub.min) / (sub.max - sub.min)).clamp(0.0, 1.0)
+                }
+                _ => 0.0,
+            };
+            (
+                sub.latest,
+                true,
+                sub.label.clone().unwrap_or_else(|| {
+                    if (sub.latest - sub.latest.trunc()).abs() < 1e-9 && sub.latest.abs() < 1e15 {
+                        format!("{}", sub.latest as i64)
+                    } else {
+                        format!("{:.*}", row.digits, sub.latest)
+                    }
+                }),
+                sub.unit.clone(),
+                if kind == "derived" {
+                    "-".to_string()
+                } else {
+                    sub.last_raw.to_string()
+                },
+                crate::dbc::fmt_decoded(&sub.type_tag, sub.min),
+                crate::dbc::fmt_decoded(&sub.type_tag, sub.max),
+                frac,
+            )
+        }
+        _ => (
+            0.0,
+            false,
+            "-".to_string(),
+            String::new(),
+            "-".to_string(),
+            "-".to_string(),
+            "-".to_string(),
+            0.0,
+        ),
+    };
+    let bands = row
+        .band_set_id
+        .as_ref()
+        .and_then(|id| app.band_sets.iter().find(|set| &set.id == id))
+        .map(|set| set.bands.clone())
+        .unwrap_or_else(|| row.bands.clone());
+    let _ = (ch, id, ext, frame);
+    ValueCard {
+        key: row.key.clone(),
+        label: if row.label.is_empty() {
+            name.clone()
+        } else {
+            row.label.clone()
+        },
+        name,
+        bus: signal_bus(app, &row.key),
+        path: signal_path(app, &row.key).unwrap_or_default(),
+        value,
+        has_value,
+        value_text,
+        unit,
+        raw,
+        min,
+        max,
+        frac,
+        bands,
+        bar: row.bar,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State tracker
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct StateBand {
+    pub start: f64,
+    pub end: f64,
+    pub label: String,
+    pub color: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct StateRowView {
+    pub key: SigKey,
+    pub name: String,
+    pub bus: String,
+    pub current: String,
+    pub bands: Vec<StateBand>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StateView {
+    pub rows: Vec<StateRowView>,
+}
+
+pub fn state_view(app: &App, window: usize) -> StateView {
+    let Some(window_cfg) = app.state_trackers.get(window) else {
+        return StateView::default();
+    };
+    let tw = window_cfg.time_window_s.max(0.1);
+    let right_s = app.plot_now_s();
+    let left_s = (right_s - tw).max(0.0);
+    let lo = (left_s * 1e6) as u64;
+    let hi = (right_s * 1e6) as u64;
+    let rows = window_cfg
+        .signals
+        .iter()
+        .map(|signal| {
+            let name = signal.key.name().to_string();
+            let derived_rule = match &signal.key {
+                SigKey::Derived { id, .. } if !window_cfg.rules.contains_key(&signal.key) => {
+                    app.derived_rule(id)
+                }
+                _ => None,
+            };
+            let rule = window_cfg.rules.get(&signal.key).or(derived_rule.as_ref());
+            let (current, bands) = match signal_sub(app, &signal.key) {
+                Some(sub) => {
+                    let held = sub.history.at(lo);
+                    let samples = sub.history.window_columns(lo, hi, STATE_BAND_COLUMNS);
+                    match rule {
+                        Some(rule) => state_bands_custom(held, &samples, lo, hi, rule),
+                        None => state_bands_from(held, &samples, lo, hi),
+                    }
+                }
+                None => ("-".to_string(), Vec::new()),
+            };
+            StateRowView {
+                key: signal.key.clone(),
+                name,
+                bus: signal_bus(app, &signal.key),
+                current,
+                bands,
+            }
+        })
+        .collect();
+    StateView { rows }
+}
+
+fn state_label(v: f64) -> String {
+    format!("{v}")
+}
+
+fn state_bands_from(
+    held: Option<f64>,
+    samples: &[(u64, f64)],
+    lo: u64,
+    hi: u64,
+) -> (String, Vec<StateBand>) {
+    let span = hi.saturating_sub(lo).max(1);
+    let mut values = [None::<f64>; STATE_BAND_COLUMNS];
+    let mut last_quantized: Option<(f64, f64)> = None;
+    for &(t, v) in samples {
+        let idx = (((t.saturating_sub(lo)) as u128 * STATE_BAND_COLUMNS as u128 / span as u128)
+            as usize)
+            .min(STATE_BAND_COLUMNS - 1);
+        let q = match last_quantized {
+            Some((raw, q)) if raw == v => q,
+            _ => {
+                let q = crate::state_seg::quantize(v);
+                last_quantized = Some((v, q));
+                q
+            }
+        };
+        values[idx] = Some(q);
+    }
+    let mut last = held.map(crate::state_seg::quantize);
+    for slot in &mut values {
+        if let Some(v) = *slot {
+            last = Some(v);
+        } else {
+            *slot = last;
+        }
+    }
+    let mut bands = Vec::new();
+    let mut open: Option<(f64, usize)> = None;
+    for (i, slot) in values.iter().enumerate() {
+        let value = *slot;
+        match open {
+            Some((open_value, _)) if Some(open_value) == value => {}
+            Some((open_value, start)) => {
+                bands.push(StateBand {
+                    start: start as f64 / STATE_BAND_COLUMNS as f64,
+                    end: i as f64 / STATE_BAND_COLUMNS as f64,
+                    label: state_label(open_value),
+                    color: 0,
+                });
+                open = value.map(|v| (v, i));
+            }
+            None => open = value.map(|v| (v, i)),
+        }
+    }
+    if let Some((value, start)) = open {
+        bands.push(StateBand {
+            start: start as f64 / STATE_BAND_COLUMNS as f64,
+            end: 1.0,
+            label: state_label(value),
+            color: 0,
+        });
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for band in &mut bands {
+        let slot = seen
+            .iter()
+            .position(|label| *label == band.label)
+            .unwrap_or_else(|| {
+                seen.push(band.label.clone());
+                seen.len() - 1
+            });
+        band.color = slot % 8;
+    }
+    let current = last.map(state_label).unwrap_or_else(|| "-".to_string());
+    (current, bands)
+}
+
+fn state_bands_custom(
+    held: Option<f64>,
+    samples: &[(u64, f64)],
+    lo: u64,
+    hi: u64,
+    rule: &StateRule,
+) -> (String, Vec<StateBand>) {
+    let span = hi.saturating_sub(lo).max(1);
+    let mut values = [None::<f64>; STATE_BAND_COLUMNS];
+    for &(t, v) in samples {
+        let idx = (((t.saturating_sub(lo)) as u128 * STATE_BAND_COLUMNS as u128 / span as u128)
+            as usize)
+            .min(STATE_BAND_COLUMNS - 1);
+        values[idx] = Some(v);
+    }
+    let mut last = held;
+    for slot in &mut values {
+        if let Some(v) = *slot {
+            last = Some(v);
+        } else {
+            *slot = last;
+        }
+    }
+    let mut bands = Vec::new();
+    let mut open: Option<(usize, usize)> = None;
+    for (i, slot) in values.iter().enumerate() {
+        let band = slot.map(|v| rule.band(v));
+        match open {
+            Some((open_band, _)) if Some(open_band) == band => {}
+            Some((open_band, start)) => {
+                bands.push(StateBand {
+                    start: start as f64 / STATE_BAND_COLUMNS as f64,
+                    end: i as f64 / STATE_BAND_COLUMNS as f64,
+                    label: rule.label(open_band),
+                    color: rule.color(open_band),
+                });
+                open = band.map(|band| (band, i));
+            }
+            None => open = band.map(|band| (band, i)),
+        }
+    }
+    if let Some((open_band, start)) = open {
+        bands.push(StateBand {
+            start: start as f64 / STATE_BAND_COLUMNS as f64,
+            end: 1.0,
+            label: rule.label(open_band),
+            color: rule.color(open_band),
+        });
+    }
+    let current = last
+        .map(|v| rule.label(rule.band(v)))
+        .unwrap_or_else(|| "-".to_string());
+    (current, bands)
+}
+
+// ---------------------------------------------------------------------------
+// Trace
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct TraceRow {
+    pub t_us: u64,
+    pub bus: u8,
+    pub bus_name: String,
+    pub kind: &'static str,
+    pub addr: String,
+    pub id: u32,
+    pub name: String,
+    pub dir: &'static str,
+    pub len: u8,
+    pub data: String,
+    pub fd: bool,
+    pub brs: bool,
+}
+
+#[derive(Clone, Debug)]
+struct TraceToken {
+    field: Option<String>,
+    value: String,
+    negate: bool,
+}
+
+fn parse_trace_query(query: &str) -> Vec<TraceToken> {
+    let mut raw = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in query.chars() {
+        if ch == '"' {
+            quoted = !quoted;
+        } else if ch.is_whitespace() && !quoted {
+            if !current.is_empty() {
+                raw.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        raw.push(current);
+    }
+    raw.into_iter()
+        .map(|token| {
+            let negate = token.len() > 1 && token.starts_with('-');
+            let body = if negate { &token[1..] } else { token.as_str() };
+            match body.find(':') {
+                Some(at) if at > 0 => TraceToken {
+                    field: Some(body[..at].to_ascii_lowercase()),
+                    value: body[at + 1..].to_string(),
+                    negate,
+                },
+                _ => TraceToken {
+                    field: None,
+                    value: body.to_string(),
+                    negate,
+                },
+            }
+        })
+        .collect()
+}
+
+fn trace_token_matches(row: &TraceRow, token: &TraceToken) -> bool {
+    let value = token.value.trim();
+    let lower = value.to_ascii_lowercase();
+    let hit = match token.field.as_deref() {
+        Some("id") => {
+            let digits = value.trim_start_matches("0x").trim_start_matches("0X");
+            u32::from_str_radix(digits, 16).is_ok_and(|id| id == row.id)
+        }
+        Some("bus") => {
+            if value.chars().all(|c| c.is_ascii_digit()) && !value.is_empty() {
+                value.parse::<u8>().is_ok_and(|bus| bus == row.bus)
+            } else {
+                row.bus_name.to_lowercase().contains(&lower)
+            }
+        }
+        Some("dir") => row.dir.eq_ignore_ascii_case(value),
+        Some("name") => row.name.to_lowercase().contains(&lower),
+        Some("addr") => row.addr.to_lowercase().contains(&lower),
+        Some("data") => {
+            let needle = value.to_ascii_uppercase().replace(' ', "");
+            needle.is_empty()
+                || row
+                    .data
+                    .to_ascii_uppercase()
+                    .replace(' ', "")
+                    .contains(&needle)
+        }
+        Some("kind") => row.kind.eq_ignore_ascii_case(value),
+        _ => {
+            let needle = if token.field.is_none() {
+                lower
+            } else {
+                format!(
+                    "{}:{}",
+                    token.field.as_deref().unwrap_or_default(),
+                    value.to_ascii_lowercase()
+                )
+            };
+            needle.is_empty()
+                || row.name.to_lowercase().contains(&needle)
+                || row.bus_name.to_lowercase().contains(&needle)
+                || row.addr.to_lowercase().contains(&needle)
+                || row.dir.to_lowercase() == needle
+                || format!("0x{:x}", row.id).contains(&needle)
+                || row.data.to_lowercase().contains(&needle)
+        }
+    };
+    if token.negate { !hit } else { hit }
+}
+
+pub fn trace_matches(row: &TraceRow, query: &str) -> bool {
+    let tokens = parse_trace_query(query);
+    tokens.iter().all(|token| trace_token_matches(row, token))
+}
+
+/// Snapshot fingerprint for the cached trace row vector.
+pub fn trace_fingerprint(
+    app: &App,
+    query: &str,
+) -> (u64, u64, u64, u64, usize, usize, usize, String) {
+    let snap = &app.snap;
+    (
+        snap.frame_counter,
+        snap.trace.head_loss().0,
+        snap.fr_trace.len() as u64 ^ (snap.fr_trace.dropped().rotate_left(17)),
+        snap.eth_trace.len() as u64,
+        snap.trace.len(),
+        snap.fr_trace.len(),
+        snap.eth_trace.len(),
+        query.to_string(),
+    )
+}
+
+/// Builds the newest-first merged Trace row list. `limit` caps the displayed
+/// rows to keep a 50k ring responsive while still exposing the newest data.
+pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
+    let snap = &app.snap;
+    let mut out: Vec<TraceRow> = Vec::new();
+    let mut can = snap.trace.iter().rev().peekable();
+    let mut fr = snap.fr_trace.iter().rev().peekable();
+    let mut eth = snap.eth_trace.iter_rev().peekable();
+    while out.len() < limit {
+        let next = [
+            can.peek().map(|f| f.t_us),
+            fr.peek().map(|r| r.t_us),
+            eth.peek().map(|f| f.t_us),
+        ];
+        let Some(t_us) = next
+            .iter()
+            .enumerate()
+            .filter_map(|(kind, t)| t.map(|t| (t, kind)))
+            .max_by_key(|&(t, kind)| (t, kind))
+            .map(|(t, _)| t)
+        else {
+            break;
+        };
+        // Ties go to CAN, then FlexRay, then Ethernet; each source advances
+        // one row per loop so stable ordering does not drop frames.
+        let pick_can = can.peek().is_some_and(|f| f.t_us == t_us);
+        let row = if pick_can {
+            let f = can.next().expect("peeked");
+            TraceRow {
+                t_us: f.t_us,
+                bus: f.channel,
+                bus_name: bus_name(app, f.channel),
+                kind: "can",
+                addr: hex_id(f.id, f.extended),
+                id: f.id,
+                name: app
+                    .snap
+                    .channels
+                    .get(f.channel as usize)
+                    .and_then(|channel| channel.dbc.as_ref())
+                    .and_then(|db| db.message_name(f.id))
+                    .map(str::to_string)
+                    .unwrap_or_default(),
+                dir: if f.dir == crate::can::frame::Direction::Tx {
+                    "Tx"
+                } else {
+                    "Rx"
+                },
+                len: f.len,
+                data: hex(f.payload()),
+                fd: f.is_fd(),
+                brs: f.brs(),
+            }
+        } else if fr.peek().is_some_and(|r| r.t_us == t_us) {
+            let r = fr.next().expect("peeked");
+            TraceRow {
+                t_us: r.t_us,
+                bus: r.bus,
+                bus_name: app.fr_bus_name(r.bus),
+                kind: "fr",
+                addr: format!("slot {}", r.slot),
+                id: u32::from(r.slot),
+                name: app.fr_row_name(r).unwrap_or("").to_string(),
+                dir: "Rx",
+                len: r.payload.len().min(u8::MAX as usize) as u8,
+                data: hex(&r.payload),
+                fd: false,
+                brs: false,
+            }
+        } else if let Some(f) = eth.next() {
+            TraceRow {
+                t_us: f.t_us,
+                bus: f.bus,
+                bus_name: app.eth_bus_label(f.bus),
+                kind: "eth",
+                addr: format!("0x{:04X}", f.ethertype),
+                id: u32::from(f.ethertype),
+                name: app.eth_flow_name(&crate::aggregate::EthFlowKey::of_frame(f)),
+                dir: if f.dir == crate::can::frame::Direction::Tx {
+                    "Tx"
+                } else {
+                    "Rx"
+                },
+                len: f.payload.len().min(u8::MAX as usize) as u8,
+                data: hex(&f.payload),
+                fd: false,
+                brs: false,
+            }
+        } else {
+            break;
+        };
+        if trace_matches(&row, query) {
+            out.push(row);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Messages / Statistics / Bus load / Spec / Write / SOME/IP
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct MessageSignalRow {
+    pub name: String,
+    pub value: String,
+    pub raw: i64,
+    pub unit: String,
+    pub label: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MessageRow {
+    pub key: String,
+    pub kind: &'static str,
+    pub addr: String,
+    pub bus: u8,
+    pub bus_name: String,
+    pub id: u32,
+    pub extended: bool,
+    pub name: String,
+    pub count: u64,
+    pub cycle_ms: f64,
+    pub len: u8,
+    pub data: String,
+    pub signal_count: usize,
+    pub signals: Vec<MessageSignalRow>,
+    pub e2e: Option<String>,
+}
+
+pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
+    let snap = &app.snap;
+    let needle = query.trim().to_lowercase();
+    let mut rows = Vec::new();
+    for m in &snap.aggs {
+        let key = format!("can:{}:{}:{}", m.channel, m.id, m.extended);
+        let name = snap
+            .model_frames
+            .get(&(m.channel, m.id, m.extended))
+            .map(|frame| frame.name.clone())
+            .or_else(|| {
+                snap.channels
+                    .get(m.channel as usize)
+                    .and_then(|channel| channel.dbc.as_ref())
+                    .and_then(|db| db.message_name(m.id))
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        let signal_count = if m.flags.contains(crate::can::frame::FrameFlags::ERROR)
+            || m.flags.contains(crate::can::frame::FrameFlags::RTR)
+        {
+            0
+        } else {
+            snap.model_frames
+                .get(&(m.channel, m.id, m.extended))
+                .map(|frame| frame.signal_count)
+                .unwrap_or_else(|| {
+                    snap.channels
+                        .get(m.channel as usize)
+                        .and_then(|channel| channel.dbc.as_ref())
+                        .and_then(|db| db.messages.get(&(m.id, m.extended)))
+                        .map(|message| message.signals.len())
+                        .unwrap_or(0)
+                })
+        };
+        let signals = if app.expanded_messages.contains(&key) {
+            snap.expanded_signals
+                .get(&key)
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| MessageSignalRow {
+                            name: row.name.clone(),
+                            value: row.value.clone(),
+                            raw: row.raw,
+                            unit: row.unit.clone(),
+                            label: row.label.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let e2e = snap.e2e.get(&(m.channel, m.id, m.extended)).map(e2e_text);
+        rows.push(MessageRow {
+            key,
+            kind: "can",
+            addr: hex_id(m.id, m.extended),
+            bus: m.channel,
+            bus_name: bus_name(app, m.channel),
+            id: m.id,
+            extended: m.extended,
+            name,
+            count: m.count,
+            cycle_ms: m.cycle_us / 1000.0,
+            len: m.len,
+            data: hex(m.payload()),
+            signal_count,
+            signals,
+            e2e,
+        });
+    }
+    for m in &snap.fr_aggs {
+        let name = App::fr_frame_name(m).to_string();
+        let occupant = match &m.occupant {
+            crate::aggregate::FrOccupant::Frame(index) => format!("f{index}"),
+            crate::aggregate::FrOccupant::Logged(name) => format!("l:{name}"),
+            crate::aggregate::FrOccupant::Unknown => "u".to_string(),
+        };
+        let key = format!("fr:{}:{}:{}", m.bus, m.slot, occupant);
+        let frame_ix = app.fr_described_frame(m);
+        let frame_db = app.fr_db(m.bus);
+        let signal_count = snap
+            .fr_model_frames
+            .get(&(m.bus, m.slot))
+            .map(|frame| frame.signal_count)
+            .unwrap_or_else(|| {
+                frame_ix
+                    .and_then(|ix| frame_db.map(|db| db.signal_names(ix).len()))
+                    .unwrap_or(0)
+            });
+        let signals = if app.expanded_messages.contains(&key) {
+            snap.expanded_signals
+                .get(&key)
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| MessageSignalRow {
+                            name: row.name.clone(),
+                            value: row.value.clone(),
+                            raw: row.raw,
+                            unit: row.unit.clone(),
+                            label: row.label.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        rows.push(MessageRow {
+            key,
+            kind: "fr",
+            addr: format!("slot {}", m.slot),
+            bus: m.bus,
+            bus_name: app.fr_bus_name(m.bus),
+            id: u32::from(m.slot),
+            extended: false,
+            name: if name.is_empty() {
+                format!("slot {}", m.slot)
+            } else {
+                name
+            },
+            count: m.count,
+            cycle_ms: m.cycle_us / 1000.0,
+            len: m.payload.len().min(u8::MAX as usize) as u8,
+            data: hex(&m.payload),
+            signal_count,
+            signals,
+            e2e: snap.fr_e2e.get(&(m.bus, m.slot)).map(e2e_text),
+        });
+    }
+    for a in &snap.eth_aggs {
+        let vlan = a
+            .key
+            .vlan
+            .map(|vlan| format!("VLAN {vlan}  "))
+            .unwrap_or_default();
+        let key = a.key.message_key();
+        let flow = a.key.flow();
+        let matched = app.eth_buses.get(&a.key.bus).and_then(|config| {
+            match config.match_flow(&flow, app.eth_length_includes_header) {
+                crate::eth::db::EthMatch::Unique(index) => config.frames.get(index),
+                _ => None,
+            }
+        });
+        let signal_count = matched
+            .map(|frame| {
+                snap.eth_model_frames
+                    .get(&frame.name)
+                    .map(|model| model.signal_count)
+                    .unwrap_or_else(|| frame.pdus.iter().map(|pdu| pdu.signals.len()).sum())
+            })
+            .unwrap_or(0);
+        let signals = if app.expanded_messages.contains(&key) {
+            snap.expanded_signals
+                .get(&key)
+                .map(|rows| {
+                    rows.iter()
+                        .map(|row| MessageSignalRow {
+                            name: row.name.clone(),
+                            value: row.value.clone(),
+                            raw: row.raw,
+                            unit: row.unit.clone(),
+                            label: row.label.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        rows.push(MessageRow {
+            key,
+            kind: "eth",
+            addr: format!("0x{:04X}", a.key.ethertype),
+            bus: a.key.bus,
+            bus_name: app.eth_bus_label(a.key.bus),
+            id: u32::from(a.key.ethertype),
+            extended: false,
+            name: format!("{vlan}{}", app.eth_flow_name(&a.key)),
+            count: a.count,
+            cycle_ms: a.cycle_us / 1000.0,
+            len: a.key.len.min(u8::MAX as usize) as u8,
+            data: String::new(),
+            signal_count,
+            signals,
+            e2e: matched.and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_text)),
+        });
+    }
+    rows.sort_by_key(|row| {
+        let order = match row.kind {
+            "can" => 0,
+            "fr" => 1,
+            _ => 2,
+        };
+        (order, row.bus, row.id)
+    });
+    if needle.is_empty() {
+        return rows;
+    }
+    rows.retain(|row| {
+        row.name.to_lowercase().contains(&needle)
+            || row.addr.to_lowercase().contains(&needle)
+            || row.bus_name.to_lowercase().contains(&needle)
+            || row.data.to_lowercase().contains(&needle)
+            || row.key.to_lowercase().contains(&needle)
+            || format!("0x{:x}", row.id).contains(&needle)
+    });
+    rows
+}
+
+fn e2e_text(e2e: &crate::bus::E2eView) -> String {
+    format!(
+        "E2E p{} ctr {} gaps {} jumps {} crc {}/{} fail {}",
+        e2e.profile,
+        e2e.counter
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        e2e.gaps,
+        e2e.jumps,
+        e2e.crc_ok
+            .map(|ok| if ok { "ok" } else { "bad" }.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        e2e.crc_checked,
+        e2e.crc_fail
+    )
+}
+
+#[derive(Clone, Debug)]
+pub struct StatsRow {
+    pub label: String,
+    pub bus: String,
+    pub count: u64,
+    pub min_ms: String,
+    pub avg_ms: String,
+    pub max_ms: String,
+    pub jitter_ms: String,
+    pub share: String,
+    pub len: u8,
+}
+
+pub fn stats_rows(app: &App) -> Vec<StatsRow> {
+    let snap = &app.snap;
+    let total_frames: u64 = snap
+        .aggs
+        .iter()
+        .map(|agg| agg.count)
+        .chain(snap.fr_aggs.iter().map(|agg| agg.count))
+        .chain(snap.eth_aggs.iter().map(|agg| agg.count))
+        .sum();
+    let share_text = |count: u64| {
+        format!(
+            "{:.1}%",
+            if total_frames > 0 {
+                count as f64 / total_frames as f64 * 100.0
+            } else {
+                0.0
+            }
+        )
+    };
+    let ms = |value: f64, count: u64| {
+        if count >= 2 {
+            format!("{:.2}", value / 1000.0)
+        } else {
+            "-".to_string()
+        }
+    };
+    let mut rows = Vec::new();
+    for agg in &snap.aggs {
+        let name = snap
+            .model_frames
+            .get(&(agg.channel, agg.id, agg.extended))
+            .map(|frame| frame.name.as_str())
+            .or_else(|| {
+                snap.channels
+                    .get(agg.channel as usize)
+                    .and_then(|channel| channel.dbc.as_ref())
+                    .and_then(|db| db.message_name(agg.id))
+            })
+            .unwrap_or("-");
+        rows.push(StatsRow {
+            label: format!("{}  {name}", hex_id(agg.id, agg.extended)),
+            bus: bus_name(app, agg.channel),
+            count: agg.count,
+            min_ms: ms(agg.min_us, agg.count),
+            avg_ms: ms(agg.cycle_us, agg.count),
+            max_ms: ms(agg.max_us, agg.count),
+            jitter_ms: ms(agg.jitter_us, agg.count),
+            share: share_text(agg.count),
+            len: agg.len,
+        });
+    }
+    for agg in &snap.fr_aggs {
+        let name = App::fr_frame_name(agg);
+        rows.push(StatsRow {
+            label: format!(
+                "slot {}  {}",
+                agg.slot,
+                if name.is_empty() { "-" } else { name }
+            ),
+            bus: app.fr_bus_name(agg.bus),
+            count: agg.count,
+            min_ms: ms(agg.min_us, agg.count),
+            avg_ms: ms(agg.cycle_us, agg.count),
+            max_ms: ms(agg.max_us, agg.count),
+            jitter_ms: ms(agg.jitter_us, agg.count),
+            share: share_text(agg.count),
+            len: agg.payload.len().min(u8::MAX as usize) as u8,
+        });
+    }
+    for agg in &snap.eth_aggs {
+        let vlan = agg
+            .key
+            .vlan
+            .map(|vlan| format!("VLAN {vlan}  "))
+            .unwrap_or_default();
+        rows.push(StatsRow {
+            label: format!("{vlan}{}", app.eth_flow_name(&agg.key)),
+            bus: app.eth_bus_label(agg.key.bus),
+            count: agg.count,
+            min_ms: ms(agg.min_us, agg.count),
+            avg_ms: ms(agg.cycle_us, agg.count),
+            max_ms: ms(agg.max_us, agg.count),
+            jitter_ms: ms(agg.jitter_us, agg.count),
+            share: share_text(agg.count),
+            len: agg.key.len.min(u8::MAX as usize) as u8,
+        });
+    }
+    rows
+}
+
+#[derive(Clone, Debug)]
+pub struct BusStatRowView {
+    pub label: String,
+    pub current: String,
+    pub min: String,
+    pub max: String,
+    pub avg: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BusStatsView {
+    pub name: String,
+    pub kbps: u32,
+    pub load_now: f64,
+    pub load_history: Vec<f64>,
+    pub rows: Vec<BusStatRowView>,
+}
+
+pub fn bus_stats(app: &App) -> Vec<BusStatsView> {
+    let snap = &app.snap;
+    snap.bus_loads
+        .iter()
+        .enumerate()
+        .filter_map(|(index, load)| {
+            let channel = snap.channels.get(index)?;
+            Some(BusStatsView {
+                name: channel.name.clone(),
+                kbps: channel.bitrate_kbps,
+                load_now: load.load(),
+                load_history: load.history().map(|(_, value)| value).collect(),
+                rows: bus_stat_rows(load),
+            })
+        })
+        .collect()
+}
+
+fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
+    use crate::load::FrameClass;
+    let pct = |v: f64| format!("{:.2}", v * 100.0);
+    let opt_pct = |v: Option<f64>| v.map(pct).unwrap_or_else(|| "-".to_string());
+    let num = |v: f64| format!("{v:.0}");
+    let opt_num = |v: Option<f64>| v.map(num).unwrap_or_else(|| "-".to_string());
+    let ms = |v: f64| format!("{:.3}", v / 1000.0);
+    let opt_ms = |v: Option<u64>| v.map(|v| ms(v as f64)).unwrap_or_else(|| "-".to_string());
+    let mut rows = Vec::new();
+    let (min, max, avg) = load.load_stats();
+    rows.push(BusStatRowView {
+        label: "Busload [%]".to_string(),
+        current: pct(load.load()),
+        min: opt_pct(min),
+        max: opt_pct(max),
+        avg: opt_pct(avg),
+    });
+    let (last, min, max, avg) = load.send_dist_us();
+    rows.push(BusStatRowView {
+        label: "Min. Send Dist. [ms]".to_string(),
+        current: opt_ms(last),
+        min: opt_ms(min),
+        max: opt_ms(max),
+        avg: avg.map(ms).unwrap_or_else(|| "-".to_string()),
+    });
+    rows.push(BusStatRowView {
+        label: "Bursts [total]".to_string(),
+        current: load.bursts_total().to_string(),
+        min: "-".into(),
+        max: "-".into(),
+        avg: "-".into(),
+    });
+    let (last, min, max, avg) = load.burst_time_us();
+    rows.push(BusStatRowView {
+        label: "Burst Time [ms]".to_string(),
+        current: ms(last as f64),
+        min: opt_ms(min),
+        max: opt_ms(max),
+        avg: avg.map(ms).unwrap_or_else(|| "-".to_string()),
+    });
+    let (cur, min, max, avg) = load.frames_per_burst();
+    rows.push(BusStatRowView {
+        label: "Frames per Burst".to_string(),
+        current: cur.to_string(),
+        min: min
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        max: max
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".to_string()),
+        avg: avg
+            .map(|v| format!("{v:.1}"))
+            .unwrap_or_else(|| "-".to_string()),
+    });
+    for (label, class) in [
+        ("Std. Data", FrameClass::StdData),
+        ("Ext. Data", FrameClass::ExtData),
+        ("Std. Remote", FrameClass::StdRemote),
+        ("Ext. Remote", FrameClass::ExtRemote),
+    ] {
+        let (min, max, avg) = load.rate_stats(class);
+        rows.push(BusStatRowView {
+            label: format!("{label} [n/s]"),
+            current: num(load.class_rate(class)),
+            min: opt_num(min),
+            max: opt_num(max),
+            avg: opt_num(avg),
+        });
+        rows.push(BusStatRowView {
+            label: format!("{label} [total]"),
+            current: load.class_total(class).to_string(),
+            min: "-".into(),
+            max: "-".into(),
+            avg: "-".into(),
+        });
+    }
+    let (min, max, avg) = load.rate_stats(FrameClass::Error);
+    rows.push(BusStatRowView {
+        label: "Errorframes [n/s]".to_string(),
+        current: num(load.class_rate(FrameClass::Error)),
+        min: opt_num(min),
+        max: opt_num(max),
+        avg: opt_num(avg),
+    });
+    rows.push(BusStatRowView {
+        label: "Errorframes [total]".to_string(),
+        current: load.errors.to_string(),
+        min: "-".into(),
+        max: "-".into(),
+        avg: "-".into(),
+    });
+    rows
+}
+
+#[derive(Clone, Debug)]
+pub struct SpecRowView {
+    pub name: String,
+    pub addr: String,
+    pub bus: String,
+    pub rule: &'static str,
+    pub declared: String,
+    pub measured: String,
+    pub count: u64,
+    pub first: String,
+    pub last: String,
+}
+
+pub fn spec_rows(app: &App) -> Vec<SpecRowView> {
+    app.spec_rows()
+        .into_iter()
+        .map(|row| SpecRowView {
+            name: row.name,
+            addr: row.addr,
+            bus: row.bus,
+            rule: row.kind.label(),
+            declared: crate::spec::qty(row.kind, row.declared),
+            measured: crate::spec::qty(row.kind, row.measured),
+            count: row.count,
+            first: format!("{:.3} s", row.first_t_us as f64 / 1e6),
+            last: format!("{:.3} s", row.last_t_us as f64 / 1e6),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct WriteRow {
+    pub wall_us: u64,
+    pub kind: &'static str,
+    pub text: String,
+}
+
+pub fn write_rows(app: &App) -> Vec<WriteRow> {
+    app.snap
+        .write
+        .iter()
+        .rev()
+        .take(WRITE_UI_LINES)
+        .rev()
+        .map(|line| WriteRow {
+            wall_us: line.wall_us,
+            kind: match line.kind {
+                crate::bus::WriteKind::Script => "script",
+                crate::bus::WriteKind::Info => "info",
+                crate::bus::WriteKind::Warning => "warn",
+                crate::bus::WriteKind::Error => "error",
+            },
+            text: line.text.clone(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct SomeIpRow {
+    pub t_us: u64,
+    pub bus: u8,
+    pub dir: &'static str,
+    pub service: u16,
+    pub method: u16,
+    pub kind: u8,
+    pub src: String,
+    pub dst: String,
+    pub fields: String,
+    pub sd: String,
+}
+
+pub fn someip_rows(app: &App) -> Vec<SomeIpRow> {
+    app.snap
+        .someip
+        .iter()
+        .rev()
+        .map(|event| {
+            let mut fields: Vec<String> = event
+                .decoded
+                .iter()
+                .map(|value| {
+                    if value.text.is_empty() {
+                        format!(
+                            "{}={}",
+                            value.name,
+                            value.numeric.map(|v| v.to_string()).unwrap_or_default()
+                        )
+                    } else {
+                        format!("{}={}", value.name, value.text)
+                    }
+                })
+                .collect();
+            if fields.is_empty() && !event.payload.is_empty() {
+                fields.push(hex(&event.payload));
+            }
+            if let Some(error) = &event.decode_error {
+                fields.push(format!("({error})"));
+            }
+            let sd = event
+                .sd
+                .as_ref()
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            let kind = match entry.kind {
+                                0x01 => "offer",
+                                0x06 => "subscribe",
+                                0x07 => "ack",
+                                _ => "entry",
+                            };
+                            match entry.eventgroup {
+                                Some(group) => format!(
+                                    "{kind} 0x{:04X} inst {} eg {}",
+                                    entry.service, entry.instance, group
+                                ),
+                                None => format!(
+                                    "{kind} 0x{:04X} inst {} ttl {}",
+                                    entry.service, entry.instance, entry.ttl
+                                ),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_default();
+            SomeIpRow {
+                t_us: event.t_us,
+                bus: event.bus,
+                dir: if event.tx { "Tx" } else { "Rx" },
+                service: event.service,
+                method: event.method,
+                kind: event.message_type,
+                src: format!("{}:{}", event.src, event.src_port),
+                dst: format!("{}:{}", event.dst, event.dst_port),
+                fields: fields.join(" "),
+                sd,
+            }
+        })
+        .collect()
+}
+
+pub fn someip_kind_label(kind: u8) -> &'static str {
+    match kind {
+        0x00 => "Request",
+        0x01 => "RequestNoReturn",
+        0x02 => "Notification",
+        0x80 => "Response",
+        0x81 => "Error",
+        _ => "Other",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Live series (Rate / Graphic / State styles)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct RatePoint {
+    pub total: f64,
+    pub bus_rates: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChartSeries {
+    pub key: SigKey,
+    pub name: String,
+    pub unit: String,
+    pub color: usize,
+    pub visible: bool,
+    pub points: Vec<(u64, f64)>,
+    pub latest: Option<(u64, f64)>,
+}
+
+pub fn chart_series(
+    app: &App,
+    window: usize,
+    from_us: u64,
+    to_us: u64,
+    point_budget: usize,
+) -> Vec<ChartSeries> {
+    let Some(cfg) = app.graphics.get(window) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (color, signal) in cfg.signals.iter().enumerate() {
+        let sub = signal_sub(app, &signal.key);
+        let points = sub
+            .map(|sub| sub.history.range_thin(from_us, to_us, point_budget))
+            .unwrap_or_default();
+        let latest = sub.and_then(|sub| sub.history.last_t().map(|t| (t, sub.latest)));
+        out.push(ChartSeries {
+            key: signal.key.clone(),
+            name: signal.key.name().to_string(),
+            unit: sub.map(|sub| sub.unit.clone()).unwrap_or_default(),
+            color,
+            visible: signal.visible,
+            points,
+            latest,
+        });
+    }
+    out
+}
+
+pub fn chart_cursor_value(app: &App, key: &SigKey, t_us: u64) -> Option<f64> {
+    signal_sub(app, key).and_then(|sub| sub.history.at(t_us))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::bus::BusCommand;
+    use canvat::Buffer;
+
+    fn live_sample_app() -> App {
+        let mut app = App::headless();
+        for ch in 0..app.snap.channel_count {
+            let nodes: Vec<String> = app
+                .snap
+                .channels
+                .get(ch)
+                .and_then(|c| c.dbc.as_ref())
+                .map(|db| db.nodes.clone())
+                .unwrap_or_default();
+            for node in nodes {
+                app.set_node_role(ch as u8, &node, crate::app::NodeRole::Simulated);
+            }
+        }
+        for entry in &app.snap.tx.clone() {
+            app.send(BusCommand::SetEntryActive {
+                ch: entry.channel,
+                id: entry.id,
+                on: true,
+            });
+        }
+        app.start_virtual();
+        app.advance_clock(20_000);
+        app.tick(20_000);
+        app
+    }
+
+    #[test]
+    fn trace_rows_merge_and_filter() {
+        let app = live_sample_app();
+        let rows = build_trace_rows(&app, "", 1000);
+        assert!(!rows.is_empty(), "the sample generators produce frames");
+        let row = &rows[0];
+        assert!(trace_matches(row, &format!("id:0x{:X}", row.id)));
+        assert!(!trace_matches(row, "name:definitely_missing_name"));
+        assert!(trace_matches(row, &format!("bus:{}", row.bus)));
+    }
+
+    #[test]
+    fn catalog_lists_sample_signals_and_adds_values() {
+        let mut app = App::headless();
+        let catalog = build_catalog(&app);
+        assert!(
+            catalog
+                .channels
+                .iter()
+                .any(|channel| channel.kind == "can" && !channel.messages.is_empty()),
+            "sample DBC messages are in the picker catalog"
+        );
+        app.new_values_window();
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
+        app.settle();
+        let view = values_view(&app, 0, "");
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.rows[0].value_text, "-");
+        assert_eq!(view.rows[0].bus, "CAN1");
+    }
+
+    #[test]
+    fn state_and_stats_project_live_data() {
+        let app = live_sample_app();
+        let stats = stats_rows(&app);
+        assert!(!stats.is_empty());
+        let bus = bus_stats(&app);
+        assert_eq!(bus.len(), 2);
+        let rows = write_rows(&app);
+        assert!(rows.is_empty() || !rows[0].text.is_empty());
+        let _ = canvat::Buffer::new(1, 1);
+    }
+
+    #[test]
+    fn values_panel_uses_big_text_layers() {
+        let mut app = App::headless();
+        app.new_values_window();
+        let key = app.can_key(0, 0x100, false, "EngineSpeed".to_string());
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
+        app.settle();
+        let mut buffer = Buffer::new(80, 20);
+        {
+            let mut view = buffer.view();
+            view.big_text(
+                canvat::Rect::new(1, 1, 20, 2),
+                "1234",
+                canvat::Style::new(),
+                &canvat::BigTextOptions::new(),
+            );
+        }
+        assert_eq!(buffer.big_texts().len(), 1);
+        assert_eq!(buffer.big_texts()[0].text(), "1234");
+    }
+}

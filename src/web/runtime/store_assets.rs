@@ -70,7 +70,7 @@ on panel_action("Beacon") {
 /// Writes the built-in starter databases next to a fresh project file, so
 /// the sample behaves like any other file-based project. Picking a folder
 /// that already holds this sample only opens it again.
-fn write_sample_project(parent: &std::path::Path) -> Result<std::path::PathBuf, String> {
+pub(crate) fn write_sample_project(parent: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let dir = sample_project_dir(parent)?;
     let project_path = dir.join(SAMPLE_PROJECT_FILE);
     if project_path.exists() {
@@ -587,4 +587,3 @@ struct SelectedSignal {
 }
 
 const SIGNAL_PALETTE: usize = 8;
-

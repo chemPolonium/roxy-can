@@ -1,6 +1,6 @@
 # roxy-can
 
-基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用本地 Web UI（axum + Preact，见 [web/README.md](web/README.md)）。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
+基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，默认使用 `canvat` 原生窗口（Standard 主面板迁移中），并保留 `--web` 本地 Web UI（axum + Preact，见 [web/README.md](web/README.md)）。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
 ![Main + side: Graphic, Values and Rate](screenshot.png)
 
@@ -16,7 +16,19 @@
 
 ## 功能
 
-界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**
+默认界面是 **canvat 原生 Standard 工作台**（不需要浏览器，启动即打开窗口）：顶栏 Project / Run /
+Layout / Setup / View / Help 菜单与 Start / Pause / Record 工具条，Focus / Split / Main + side /
+Quad 四种布局、可拖动分隔条，槽位页眉 **▾** 选择或移动面板；Trace / Messages / Rate / Graphic /
+Values / State / Messages stats / Bus load / Spec / SOME/IP / Write 主面板均可显示实时数据。
+Values 的大数字使用 `canvat::View::big_text` 图层；`+ Add` 打开可搜索信号选择器，右键行 / 图例
+有对应操作；Graphic 点击设 A 游标，右键设 B / 清除；Buses 弹窗可增删基础总线与绑定 DBC/ARXML/FIBEX；
+Open project / Sample project / Open recording / Start / Stop / Pause / Record / Replay speed/Fast、
+Buses 与模糊输入失败都留在状态栏，未保存改动在打开工程或退出前询问 Save / Discard / Cancel。
+`Ctrl+T` 切换深/浅主题，窗口位置与大小写入 `%LOCALAPPDATA%\roxy-can\window.state`。
+需要完整旧界面（Panel 操作页、Generator / Triggers / Variables / Scripts 弹窗、高级 filter 等）时用
+`roxy-can --web`；原生主面板的迁移范围与剩余项见 [TODO.md](TODO.md)。
+
+Web 界面是固定的 Web 外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad**
 四种布局，每个槽位用页眉菜单选面板或移动；顶栏 **Standard / 页名** 切换工作区与 Panel 页。
 Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load /
 Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Messages / Graphic 可多实例**。**Layout → Pages…**（或点状态条 **Record** 直达 Recorder）集中管理实例、命名、删除与槽位，并以 Filter 为父节点展示 Measurement Setup；模块可拖到 Filter 分配，也可在行上右键（或 Shift+F10）选 Assign filter，拖到 Unassigned 解除，断开的面板空状态可直接跳到该实例的 Input filter。入口与操作见
@@ -53,10 +65,13 @@ Spec / SOME/IP / Write 都可放进任意槽位；**Values / State / Trace / Mes
 需要 Rust 工具链（edition 2024）。Web UI 还需要先构建前端。
 
 ```sh
-cd web && npm install && npm run build && cd ..
-cargo run                                         # http://127.0.0.1:2010
-cargo run -- --web --project <path.rxproj>        # 载入工程（停止状态）
-cargo run -- --web --replay <path.asc|blf|pcap|pcapng> # 载入并开始回放
+cd web && npm install && npm run build && cd ..   # 仍需要，构建 Web 静态资源给 --web 使用
+cargo run                                         # 默认：canvat 原生 Standard 工作台
+cargo run -- --native --project <path.rxproj>     # 原生窗口载入工程（停止状态）
+cargo run -- --native --replay <path.asc|blf|pcap|pcapng> # 原生窗口载入并开始回放
+cargo run -- --web                                # 旧 Web UI：http://127.0.0.1:2010
+cargo run -- --web --project <path.rxproj>        # Web 载入工程（停止状态）
+cargo run -- --web --replay <path.asc|blf|pcap|pcapng> # Web 载入并开始回放
 ```
 
 运行测试：
@@ -65,12 +80,13 @@ cargo run -- --web --replay <path.asc|blf|pcap|pcapng> # 载入并开始回放
 cargo test
 ```
 
-`cargo build --release` 产出的 exe 已内嵌前端资源，可以单独拷走运行。双击会
-保留一个终端窗口，服务地址和启动失败原因都打印在那里；`--port <n>` 可换端口。
-不带参数启动会在普通交互终端里自动打开默认浏览器；**以管理员身份运行、或输出被
-重定向（脚本/代理运行、`cargo run > log`）时不会自动打开**——前者会启动管理员浏览器，
-后者会打断浏览器的单实例握手，都会弹权限提示——按终端打印的地址手动打开即可。
-`ROXY_WEB_NO_OPEN=1` 可完全关闭自动打开。界面左上角 **R** 菜单的 **Exit**（或 Ctrl+Q）可带确认地停止本地 Web 服务并退出程序，与终端 Ctrl+C 走同一条优雅退出路径。
+`cargo build --release` 产出的 exe 可以单独拷走运行：默认直接打开 canvat 原生窗口
+（窗口位置/大小存 `%LOCALAPPDATA%\roxy-can\window.state`）。`--web` 模式仍内嵌前端资源，
+需要先构建 `web/dist`；双击会保留一个终端窗口，服务地址和启动失败原因都打印在那里；
+`--port <n>` 可换端口。`--web` 且不带 `--port` 时会在普通交互终端里自动打开默认浏览器；
+**以管理员身份运行、或输出被重定向（脚本/代理运行、`cargo run > log`）时不会自动打开**——
+前者会启动管理员浏览器，后者会打断浏览器的单实例握手，都会弹权限提示——按终端打印的地址
+手动打开即可。`ROXY_WEB_NO_OPEN=1` 可完全关闭自动打开。Web 界面左上角 **R** 菜单的 **Exit**（或 Ctrl+Q）可带确认地停止本地 Web 服务并退出程序，与终端 Ctrl+C 走同一条优雅退出路径。
 
 ## 上手
 
@@ -107,7 +123,8 @@ roxy-can --vector-tx-probe 2                    # 打印该通道实际收到的
 
 ## 主要依赖
 
-- [axum](https://github.com/tokio-rs/axum) + [Preact](https://preactjs.com/)：本地 Web 宿主与前端
+- [canvat](https://github.com/chemPolonium/canvat)：原生窗口、字符网格/矢量/大字绘制与控件原语
+- [axum](https://github.com/tokio-rs/axum) + [Preact](https://preactjs.com/)：`--web` 本地 Web 宿主与前端
 - [can-dbc](https://github.com/marcelbuesing/can-dbc)：DBC 解析
 - [memmap2](https://github.com/Razaek/memmap2-rs)：ASC/BLF 大文件流式读取
 - [flate2](https://github.com/emoryns/rust-flate2)（rust_backend）：BLF zlib 容器解压

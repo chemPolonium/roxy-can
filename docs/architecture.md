@@ -23,7 +23,7 @@ BusCore（Web 宿主线程内手摇；也可由 bus-core 线程驱动）
 ```
 
 - **归属划分**：核心拥有全部总线状态与执行；Web 前端拥有面板布局、弹窗与草稿态（数字/源码/路径的未提交草稿）、文字节流、状态行文案。边界记录在 `BusCommand`（事件）与一组原子旋钮（步长/容差/宽限等连续量，前端每帧写、核心每轮读）。
-- **双驱动**：Web 宿主和 CLI 当前都用 `App::headless` 手摇驱动（命令同步执行、时钟手动推进）；`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对前端的隐式直读在线程驱动下当场 panic——前端对总线的每一条读写都必须"读经快照、写经命令"。
+- **双驱动**：Web 宿主、原生 canvat 宿主和 CLI 当前都用 `App::blank`/`App::headless` 手摇驱动（命令同步执行、时钟手动推进；原生宿主在 50 ms tick 上调 `App::update()` 推进一步并读取快照）。`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对前端的隐式直读在线程驱动下当场 panic——前端对总线的每一条读写都必须"读经快照、写经命令"。
 - **纪律**：每步结束代码可编译、测试全部通过、程序可用、可发版；重构期间冻结新功能。
 - **代码分工**：`src/bus.rs` 只放共享类型、常量与 `BusCore` 字段；`src/bus/kernel.rs` 放内核时间轴（`Pacemaker`、协议无关的 `BusFrame` / `FrameQueue`、统一下一次截止时间与事件投递）；`src/bus/core_command.rs` / `core_publish.rs` / `core_eth.rs` / `core_view.rs` / `core_channels.rs` / `core_models.rs` / `core_replay.rs` / `core_send.rs` / `core_run.rs` / `core_triggers.rs` / `core_someip.rs` 各放一组 `impl BusCore`，跨文件方法用 `pub(super)`，测试在 `src/bus/tests.rs`。`src/node.rs` 只留 `ScriptNode` 类型与静态检查，方法按生命周期/信号刷新/分发/出站分到 `src/node/core_*.rs`，测试在 `src/node/tests.rs`。Web 侧 `app/support.ts` 放保存视图的解析与小工具，`app/StatsBar.tsx` 放统计条与回放条，`app/panels.tsx` 放面板页眉、固定外壳与 Panel 页动作（上下文由 App 组装成 `PanelRenderContext` 传入）。
 
@@ -104,7 +104,15 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 - **恢复不发送**：生成器条目与仿真节点恢复后静默，回放块默认停用，由用户显式开启（CLI 无头仿真是唯一例外，按文件里的 active 位武装）。
 - **会话状态与工程状态**：CAN 硬件挂载（驱动 + 通道）随工程保存，打开工程时重连；Trace 行选中、Trace 光标位置等属于这一轮会话，不写入工程。
 
-## Web 宿主与前端
+## 原生 canvat 宿主（Standard 主面板）
+
+- **范围**：默认启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.6.0`，仅启用 `window` 特性；Direct2D/DirectWrite 原生窗口）。当前迁移了 Standard 工作台主面板：Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、四种固定布局、槽位页眉选择/交换、信号选择器、右键行/图例/曲线菜单、Buses 基础弹窗、工程/样例/录制打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认。Panel 操作页与 Generator/Triggers/Variables/Scripts 弹窗仍在 Web（`--web`）。
+- **模块**：`src/native/mod.rs` 创建 `WindowConfig`（图标、`state_path`、50 ms tick）并测试绘制；`app.rs` 持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器与 Buses/Help/Unsaved 模态；`draw.rs` 是立即模式渲染，同时把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；`model.rs` 把核心快照/窗口配置投影成面板行模型（不复制业务逻辑）；`theme.rs` 提供深/浅调色板。
+- **表格与曲线**：表格用 canvat `TableState`（列宽拖拽、三态排序、虚拟滚动、内置矢量滚动条）；Trace 行按快照指纹缓存并在排序变化时原地重排，Values / State / Bus load / Write 用 `ScrollState` 手写列表，Graphic / Rate / State strip 用 `View::vector` 绘制，Values 数值用 `View::big_text`（终端/`--dump` 回退普通字符）。信号选择器与 Buses 列表可搜索/滚动，模态通过 `View::darken` + `View::cover` 遮住底层内容。
+- **临时依赖**：样例工程生成仍调用 `web::write_sample_project`，移除 Web 前应提取为独立模块；原生测试覆盖 140×40 与 112×32 下全部面板绘制、Picker/Help/Buses、样例工程实时数据与 BigText 图层。
+- **canvat 需求**：BigText 布局缓存淘汰策略等框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`；代码编辑器建议见 `docs/canvat_code_editor_proposal.md`。
+
+## Web 宿主与前端（`--web` 保留）
 
 - **单进程本地服务**：axum 只监听本机（默认 `127.0.0.1:2010`）。`GET /api/state` 返回 DTO 快照；`POST /api/command` 把 `WebCommand` 翻成 `BusCommand`——默认值、合法性、总线写入都留在 core。catalog / scripts / nodes / debug / recording 等按需端点只是同一份状态的投影。
 - **快照只读、写入集中**：前端轮询状态（10 Hz；Fast 回放降到 4 Hz，页面隐藏时暂停），从不改写后端数据；用户动作都通过 `Command`，由 `app.tsx` 的 `run()` 发出。新增命令要同时落到 `WebCommand`、TypeScript `Command` 与调用点，并补一条无头测试。

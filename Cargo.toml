@@ -4,6 +4,9 @@ version = "0.51.0"
 edition = "2024"
 
 [dependencies]
+# Native window shell and widgets (Direct2D/DirectWrite); the browser host
+# below is still kept for `--web` until the main panels are fully migrated.
+canvat = { version = "0.6.0", default-features = false, features = ["window"] }
 # The local axum host for the Vite build, and the async runtime it needs.
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time", "signal", "fs", "io-util"] }

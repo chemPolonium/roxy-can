@@ -1,0 +1,2604 @@
+//! Immediate-mode rendering for the native Standard workspace.
+//!
+//! Drawing fills hit regions into [`Ui`] (`hits`, table/chart area maps,
+//! split geometry) so mouse handling in `app.rs` can use the last frame's
+//! exact layout without recomputing nested split rectangles.
+
+use canvat::{
+    Align, BigTextOptions, Color, Fill, Line, Rect, SortState, SplitLayout, SplitStyle, Stroke,
+    Style, TableColumn, TableState, TextInputOptions, TextInputState, VAlign, View, text_width,
+};
+
+use crate::app::App as Session;
+use crate::observe::ValueBar;
+
+use super::app::{
+    ChartArea, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
+    PanelKind, PanelRef, PickerLayout, TraceCache, Ui, bus_entries, compute_dock, instance_index,
+    message_display_rows, panel_queries, panel_title,
+};
+use super::model::{
+    self, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard, WriteRow,
+};
+use super::theme::{self, Palette, palette, popup_style, st, table_style};
+
+const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
+
+pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
+    let w = view.width();
+    let h = view.height();
+    let p = *palette();
+    view.fill_bg(view.rect(), p.bg);
+    ui.hits.clear();
+    ui.table_areas.clear();
+    ui.chart_areas.clear();
+    ui.overlay_hit_start = 0;
+    ui.modal_list = None;
+    ui.picker_layout = None;
+
+    if w < 40 || h < 8 {
+        view.print(1, 0, "roxy-can — window too small", st(p.error));
+        return;
+    }
+
+    let replay_bar = show_replay_bar(app);
+    let rows_top = if replay_bar { 4 } else { 3 };
+    let workspace_y = rows_top;
+    let status_y = h.saturating_sub(1);
+    let workspace_h = status_y.saturating_sub(workspace_y);
+    let workspace = Rect::new(0, workspace_y, w, workspace_h);
+
+    draw_top_menu(app, ui, view, w, &p);
+    draw_toolbar(app, ui, view, 1, w, &p);
+    draw_stats_bar(app, ui, view, 2, w, &p);
+    if replay_bar {
+        draw_replay_bar(app, ui, view, 3, w, &p);
+    }
+
+    let geometry = compute_dock(ui.layout, &ui.splits, workspace);
+    ui.workspace = workspace;
+    ui.dock_geometry = Some(geometry.clone());
+    let slots = ui.slots[ui.layout.index()];
+    for (slot, pref) in slots.iter().enumerate().take(geometry.slot_count) {
+        draw_panel(app, ui, view, slot, *pref, geometry.slots[slot], &p);
+    }
+    let split_style = SplitStyle {
+        normal: st(p.border),
+        hovered: st(p.accent),
+        dragging: Style::new().fg(p.accent).bold(),
+    };
+    for divider in &geometry.dividers {
+        let layout = divider.layout;
+        draw_split_divider(ui, divider.which, view, &layout, &split_style);
+    }
+
+    draw_status_bar(app, ui, view, status_y, w, &p);
+
+    // Overlays last, topmost interaction first.
+    if let Some(menu) = ui.menu.as_mut() {
+        view.cover(menu.rect, Style::new().fg(p.popup_bg).bg(p.popup_bg));
+        menu.menu.render(view, menu.rect, &popup_style());
+        let _ = &menu.actions;
+    }
+    if ui.picker.is_some() {
+        draw_picker(app, ui, view, &p);
+    }
+    if ui.modal.is_some() {
+        draw_modal(app, ui, view, &p);
+    }
+}
+
+fn draw_split_divider(
+    ui: &mut Ui,
+    which: super::app::DockSplit,
+    view: &mut View<'_>,
+    layout: &SplitLayout,
+    style: &SplitStyle,
+) {
+    if layout.divider.is_empty() {
+        return;
+    }
+    let hovered = ui.splits.get(which).is_hovered();
+    let dragging = ui.splits.get(which).is_dragging();
+    let eff = if dragging {
+        style.dragging
+    } else if hovered {
+        style.hovered
+    } else {
+        style.normal
+    };
+    if layout.divider.w == 1 && layout.divider.h > 1 {
+        for y in layout.divider.y..layout.divider.bottom() {
+            view.print(layout.divider.x, y, "│", eff);
+        }
+    } else {
+        for x in layout.divider.x..layout.divider.right() {
+            view.print(x, layout.divider.y, "─", eff);
+        }
+    }
+}
+
+fn show_replay_bar(app: &Session) -> bool {
+    app.snap.run_mode == crate::app::Mode::Replay
+        || app.snap.mode == crate::app::Mode::Replay
+        || app.snap.replay.is_some()
+        || !app.log_path.is_empty()
+}
+
+fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Palette) {
+    view.fill_bg(Rect::new(0, 0, w, 1), p.header_bg);
+    // Brand mark + title.
+    view.print(
+        1,
+        0,
+        " R ",
+        Style::new().fg(Color::hex(0xffffff)).bg(p.accent).bold(),
+    );
+    view.print(
+        4,
+        0,
+        " roxy-can ",
+        Style::new().fg(p.bright).bg(p.header_bg).bold(),
+    );
+    let mut x = 14u16;
+    for (index, title) in MENU_TITLES.iter().enumerate() {
+        let label = format!(" {title} ");
+        let width = text_width(&label);
+        if x + width >= w.saturating_sub(16) {
+            break;
+        }
+        view.print(x, 0, &label, Style::new().fg(p.text).bg(p.header_bg));
+        let hit_rect = Rect::new(x, 0, width, 1);
+        ui.hits.push((hit_rect, Hit::TopMenuAt(index, hit_rect)));
+        x += width;
+    }
+    let project = &ui.project_label;
+    let dirty = if ui.project_dirty { " *" } else { "" };
+    let project_text = format!("{project}{dirty}");
+    let mode = match app.snap.run_mode {
+        crate::app::Mode::Virtual => "Simulation",
+        crate::app::Mode::Replay => "Replay",
+    };
+    let right = format!("{mode}  ·  {project_text} ");
+    let rw = text_width(&right).min(w.saturating_sub(x + 2));
+    if rw > 0 {
+        let clipped = TableState::clip_text(&right, rw);
+        view.print_aligned(
+            w.saturating_sub(rw + 1),
+            0,
+            rw,
+            &clipped,
+            Align::Right,
+            st(p.muted),
+        );
+    }
+}
+
+fn draw_button(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    rect: Rect,
+    label: &str,
+    style: Style,
+    hit: Option<Hit>,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    view.fill_char(rect, ' ', style);
+    let text = TableState::clip_text(label, rect.w);
+    let x = rect.x + rect.w.saturating_sub(text_width(&text)) / 2;
+    view.print(x, rect.y, &text, style);
+    if let Some(hit) = hit {
+        ui.hits.push((rect, hit));
+    }
+}
+
+fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+    let rect = Rect::new(0, y, w, 1);
+    view.fill_bg(rect, p.panel_alt);
+    let measuring = app.snap.measuring;
+    let paused = app.snap.trace_paused;
+    let mut x = 1u16;
+    let normal = Style::new().fg(p.text).bg(p.btn_bg);
+    let accent = Style::new().fg(p.bright).bg(p.accent).bold();
+    let warning = Style::new().fg(p.warn).bg(p.btn_bg).bold();
+    let danger = Style::new().fg(Color::hex(0xffffff)).bg(p.error).bold();
+
+    let put = |ui: &mut Ui,
+               view: &mut View<'_>,
+               x: &mut u16,
+               label: &str,
+               style: Style,
+               hit: &dyn Fn(Rect) -> Hit| {
+        let width = (text_width(label) + 1) as u16;
+        if *x + width > w.saturating_sub(1) {
+            return;
+        }
+        let rect = Rect::new(*x, y, width, 1);
+        draw_button(ui, view, rect, label, style, Some(hit(rect)));
+        *x += width + 1;
+    };
+    if measuring {
+        put(ui, view, &mut x, "■ Stop", accent, &|_| {
+            Hit::Toolbar(MenuAction::Stop)
+        });
+    } else {
+        put(ui, view, &mut x, "▶ Start (F5)", accent, &|_| {
+            Hit::Toolbar(MenuAction::Start)
+        });
+    }
+    put(
+        ui,
+        view,
+        &mut x,
+        if paused { "▶ Resume" } else { "⏸ Pause" },
+        if paused { warning } else { normal },
+        &|_| Hit::Toolbar(MenuAction::PauseTrace(!paused)),
+    );
+    let record_label = if app.snap.recording {
+        "● REC"
+    } else {
+        "● Record"
+    };
+    put(
+        ui,
+        view,
+        &mut x,
+        record_label,
+        if app.snap.recording { danger } else { normal },
+        &|_| Hit::Toolbar(MenuAction::ToggleRecord),
+    );
+    let mode_label = format!(
+        "Mode: {} ▾",
+        match app.snap.run_mode {
+            crate::app::Mode::Virtual => "Simulation",
+            crate::app::Mode::Replay => "Replay",
+        }
+    );
+    put(ui, view, &mut x, &mode_label, normal, &|rect| {
+        Hit::TopMenuAt(1, rect)
+    });
+    let layout_label = format!("Layout: {} ▾", ui.layout.label());
+    put(ui, view, &mut x, &layout_label, normal, &|rect| {
+        Hit::TopMenuAt(2, rect)
+    });
+    put(ui, view, &mut x, "Buses…", normal, &|_| {
+        Hit::Toolbar(MenuAction::Buses)
+    });
+}
+
+fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+    let rect = Rect::new(0, y, w, 1);
+    view.fill_bg(rect, p.panel_alt);
+    let snap = &app.snap;
+    let trace_len = snap.trace.len() + snap.fr_trace.len() + snap.eth_trace.len();
+    let recording = if snap.recording {
+        "REC"
+    } else if snap.recorders.iter().any(|r| r.enabled) {
+        "Armed"
+    } else {
+        "Off"
+    };
+    let attached = snap.hw.len();
+    let bus_mode = if snap.mode == crate::app::Mode::Replay {
+        "Wire-free".to_string()
+    } else if attached == 0 {
+        "Local only".to_string()
+    } else if snap.real_bus {
+        format!("Real bus · {attached}")
+    } else {
+        format!("Local only · {attached}")
+    };
+    let fps = if snap.measuring && !snap.trace_paused {
+        ui.fps
+    } else {
+        0.0
+    };
+    let items: [(&str, String, Color); 6] = [
+        ("Frames", snap.frame_counter.to_string(), p.text),
+        ("Frame rate", format!("{fps:.0} f/s"), p.text),
+        ("Trace ring", trace_len.to_string(), p.text),
+        (
+            "Sim time",
+            format!("{:.2} s", snap.sim_t_us as f64 / 1e6),
+            p.text,
+        ),
+        (
+            "Record",
+            recording.to_string(),
+            if snap.recording { p.error } else { p.text },
+        ),
+        ("Bus mode", bus_mode, p.text),
+    ];
+    let mut x = 1u16;
+    for (label, value, color) in items {
+        let left = format!("{label} ");
+        let right = format!(" {value}  ");
+        let width = text_width(&left) + text_width(&right);
+        if x + width > w.saturating_sub(1) {
+            break;
+        }
+        view.print(x, y, &left, st(p.muted));
+        view.print(
+            x + text_width(&left),
+            y,
+            &right,
+            Style::new().fg(color).bold(),
+        );
+        x += width;
+    }
+    if let Some(modal) = &ui.modal {
+        let _ = modal;
+    }
+}
+
+fn draw_replay_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+    let rect = Rect::new(0, y, w, 1);
+    view.fill_bg(rect, p.panel_alt);
+    let mut x = 1u16;
+    let tag = " Replay ";
+    let tw = text_width(tag);
+    view.print(x, y, tag, Style::new().fg(p.accent).bg(p.accent_bg).bold());
+    x += tw + 1;
+    let text = match (app.snap.replay, app.snap.replay_analysis.as_ref()) {
+        (Some((pos, dur)), _) => format!("{:.3} s / {:.3} s", pos as f64 / 1e6, dur as f64 / 1e6),
+        (None, Some(analysis)) => analysis
+            .duration_us
+            .map(|dur| format!("0.000 s / {:.3} s", dur as f64 / 1e6))
+            .unwrap_or_else(|| "no position".to_string()),
+        _ if app.replay_scan_active() => "analyzing…".to_string(),
+        _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
+        _ => "no recording".to_string(),
+    };
+    let tw = text_width(&text).min(w.saturating_sub(x + 20));
+    if tw > 0 {
+        view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));
+        x += tw + 2;
+    }
+    let fast = app.replay_fast;
+    let speed_label = if fast {
+        "Speed: Fast ▾".to_string()
+    } else {
+        format!("Speed: {}x ▾", app.replay_speed)
+    };
+    let width = (text_width(&speed_label) + 1) as u16;
+    if x + width < w {
+        let rect = Rect::new(x, y, width, 1);
+        draw_button(
+            ui,
+            view,
+            rect,
+            &speed_label,
+            Style::new().fg(p.text).bg(p.btn_bg),
+            Some(Hit::TopMenuAt(1, rect)),
+        );
+        x += width + 1;
+    }
+    let fast_label = if fast { "Fast: on" } else { "Fast: off" };
+    let width = (text_width(fast_label) + 1) as u16;
+    if x + width < w {
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, width, 1),
+            fast_label,
+            if fast {
+                Style::new().fg(p.bright).bg(theme::palette().accent).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.btn_bg)
+            },
+            Some(Hit::Toolbar(MenuAction::ReplaySpeed(1.0, !fast))),
+        );
+        x += width + 1;
+    }
+    let log = std::path::Path::new(&app.log_path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !log.is_empty() && x + 6 < w {
+        let info = match &app.log_info {
+            Some(info) if !info.is_empty() => format!("{log} [{info}]"),
+            _ => log,
+        };
+        let avail = w.saturating_sub(x + 1);
+        view.print(x, y, &TableState::clip_text(&info, avail), st(p.muted));
+    }
+}
+
+fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+    let rect = Rect::new(0, y, w, 1);
+    view.fill_bg(rect, p.status_bg);
+    let text = if app.status.is_empty() {
+        "Ready".to_string()
+    } else {
+        app.status.clone()
+    };
+    let lower = text.to_lowercase();
+    let color = if lower.contains("fail") || lower.contains("error") || lower.contains("refused") {
+        p.error
+    } else if lower.contains("needs") || lower.contains("choose") || lower.contains("stopped") {
+        p.muted
+    } else {
+        p.text
+    };
+    let hint = "Ctrl+O Open · Ctrl+S Save · Ctrl+R Recording · F1 Help";
+    let hint_w = text_width(hint) as u16;
+    let avail = w.saturating_sub(2 + if w > hint_w + 20 { hint_w + 2 } else { 0 });
+    let clip = TableState::clip_text(&text, avail);
+    view.print(1, y, &clip, st(color));
+    if w > hint_w + 20 {
+        view.print_aligned(
+            w.saturating_sub(hint_w + 1),
+            y,
+            hint_w,
+            hint,
+            Align::Right,
+            st(p.muted),
+        );
+    }
+    if let Some(menu) = &ui.menu {
+        let _ = menu;
+    }
+}
+
+fn panel_has_filter(kind: PanelKind) -> bool {
+    matches!(
+        kind,
+        PanelKind::Trace | PanelKind::Messages | PanelKind::SomeIp
+    )
+}
+
+fn header_button_defs(
+    kind: PanelKind,
+    app: &Session,
+    ui: &Ui,
+    key: PanelKey,
+) -> Vec<(&'static str, PanelAction)> {
+    match kind {
+        PanelKind::Trace => vec![
+            (
+                if app.snap.trace_paused {
+                    "Resume"
+                } else {
+                    "Pause"
+                },
+                PanelAction::TogglePause,
+            ),
+            ("Clear", PanelAction::ClearTrace),
+        ],
+        PanelKind::Messages => vec![
+            ("Collapse", PanelAction::CollapseMessages),
+            ("Clear", PanelAction::ClearMessages),
+        ],
+        PanelKind::Values => {
+            let window = instance_index(app, kind, key.id).unwrap_or(0);
+            let cols = app
+                .values_windows
+                .get(window)
+                .map(|window| window.columns)
+                .unwrap_or(1);
+            vec![
+                ("+ Add", PanelAction::ValuesAdd),
+                (
+                    if cols >= 2 { "2 col" } else { "1 col" },
+                    PanelAction::ValuesColumns,
+                ),
+                ("Clear", PanelAction::ValuesClear),
+            ]
+        }
+        PanelKind::State => {
+            let window = instance_index(app, kind, key.id).unwrap_or(0);
+            let seconds = app
+                .state_trackers
+                .get(window)
+                .map(|window| window.time_window_s)
+                .unwrap_or(20.0);
+            let label = if seconds >= 60.0 {
+                "Window 1 min"
+            } else {
+                "Window 20 s"
+            };
+            // The cycle button shows the actual window via a small dynamic
+            // label drawn separately; this fixed label keeps the layout code
+            // simple and matches the four common presets.
+            let _ = label;
+            let _ = ui;
+            let text: &'static str = match seconds as i64 {
+                5 => "5 s",
+                20 => "20 s",
+                60 => "1 min",
+                300 => "5 min",
+                1800 => "30 min",
+                _ => "Window",
+            };
+            vec![
+                ("+ Add", PanelAction::StateAdd),
+                (text, PanelAction::StateWindowCycle),
+                ("Clear", PanelAction::StateClear),
+            ]
+        }
+        PanelKind::Graphic => {
+            let window = instance_index(app, kind, key.id).unwrap_or(0);
+            let cfg = app.graphics.get(window);
+            let seconds = cfg.map(|cfg| cfg.time_window_s).unwrap_or(10.0);
+            let label: &'static str = match seconds as i64 {
+                5 => "5 s",
+                10 => "10 s",
+                30 => "30 s",
+                60 => "60 s",
+                _ => "Window",
+            };
+            let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
+                "Stacked"
+            } else {
+                "Overlay"
+            };
+            vec![
+                ("+ Add", PanelAction::GraphicAdd),
+                (label, PanelAction::GraphicWindowCycle),
+                (stack, PanelAction::GraphicToggleStack),
+            ]
+        }
+        PanelKind::Spec => vec![("Clear", PanelAction::SpecClear)],
+        _ => Vec::new(),
+    }
+}
+
+fn draw_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    slot: usize,
+    pref: PanelRef,
+    slot_rect: Rect,
+    p: &Palette,
+) {
+    if slot_rect.is_empty() {
+        return;
+    }
+    let key = PanelKey {
+        kind: pref.kind,
+        id: pref.id,
+    };
+    let header = Rect::new(slot_rect.x, slot_rect.y, slot_rect.w, 1);
+    view.fill_bg(header, p.header_bg);
+    if slot_rect.y < slot_rect.bottom() {
+        view.hline(
+            slot_rect.x,
+            slot_rect.y + 1,
+            slot_rect.w,
+            Line::thin(p.border),
+        );
+    }
+    let title = panel_title(app, pref);
+    let title_text = format!(" ▾ {title} ");
+    let defs = header_button_defs(pref.kind, app, ui, key);
+    let mut occupied =
+        slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
+    // Reserve space for buttons right-to-left.
+    let mut buttons: Vec<(Rect, &'static str, PanelAction)> = Vec::new();
+    let mut right = slot_rect.right().saturating_sub(1);
+    for (label, action) in defs.iter().rev() {
+        let width = (text_width(label) + 1) as u16;
+        if width == 0 || right < slot_rect.x + width {
+            break;
+        }
+        let start = right.saturating_sub(width);
+        if start < occupied.saturating_add(2) {
+            break;
+        }
+        buttons.push((Rect::new(start, slot_rect.y, width, 1), *label, *action));
+        right = start.saturating_sub(1);
+    }
+    buttons.reverse();
+    occupied = occupied.min(right.saturating_add(1));
+    let title_clip = TableState::clip_text(
+        &title_text,
+        occupied.saturating_sub(slot_rect.x).min(slot_rect.w),
+    );
+    view.print(slot_rect.x, slot_rect.y, &title_clip, st(p.bright).bold());
+    ui.hits.push((
+        Rect::new(
+            slot_rect.x,
+            slot_rect.y,
+            occupied.saturating_sub(slot_rect.x).max(1),
+            1,
+        ),
+        Hit::SlotHeader(slot),
+    ));
+    for (rect, label, action) in buttons {
+        draw_button(
+            ui,
+            view,
+            rect,
+            label,
+            Style::new().fg(p.text).bg(p.btn_bg),
+            Some(Hit::PanelAction { key, action }),
+        );
+    }
+
+    let body = Rect::new(
+        slot_rect.x,
+        slot_rect.y.saturating_add(1),
+        slot_rect.w,
+        slot_rect.h.saturating_sub(1),
+    );
+    if body.is_empty() || body.w == 0 || body.h == 0 {
+        return;
+    }
+    let content = if panel_has_filter(pref.kind) {
+        if body.h < 2 {
+            return;
+        }
+        draw_search_row(app, ui, view, key, Rect::new(body.x, body.y, body.w, 1), p);
+        Rect::new(body.x, body.y + 1, body.w, body.h - 1)
+    } else {
+        body
+    };
+    if content.is_empty() || content.w == 0 || content.h == 0 {
+        return;
+    }
+    match pref.kind {
+        PanelKind::Trace => draw_trace_panel(app, ui, view, key, content, p),
+        PanelKind::Messages => draw_messages_panel(app, ui, view, key, content, p),
+        PanelKind::Rate => draw_rate_panel(app, ui, view, key, content, p),
+        PanelKind::Graphic => draw_graphic_panel(app, ui, view, key, content, p),
+        PanelKind::Values => draw_values_panel(app, ui, view, key, content, p),
+        PanelKind::State => draw_state_panel(app, ui, view, key, content, p),
+        PanelKind::Statistics => draw_stats_panel(app, ui, view, key, content, p),
+        PanelKind::Bus => draw_bus_panel(app, ui, view, key, content, p),
+        PanelKind::Spec => draw_spec_panel(app, ui, view, key, content, p),
+        PanelKind::SomeIp => draw_someip_panel(app, ui, view, key, content, p),
+        PanelKind::Write => draw_write_panel(app, ui, view, key, content, p),
+    }
+}
+
+fn draw_search_row(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    rect: Rect,
+    p: &Palette,
+) {
+    let _ = app;
+    view.fill_bg(rect, p.panel_alt);
+    let label = " Search ";
+    let label_w = text_width(label) as u16;
+    view.print(rect.x, rect.y, label, st(p.muted));
+    let input_rect = Rect::new(
+        rect.x.saturating_add(label_w),
+        rect.y,
+        rect.w.saturating_sub(label_w),
+        1,
+    );
+    if input_rect.w == 0 {
+        return;
+    }
+    ui.hits.push((input_rect, Hit::Search { key }));
+    let query = ui.queries.get(&key).cloned().unwrap_or_default();
+    let active = ui
+        .active_input
+        .as_ref()
+        .is_some_and(|(active_key, _)| *active_key == key);
+    let options = TextInputOptions::default()
+        .styles(
+            Style::new().fg(p.text),
+            Style::new().fg(p.bright).bg(p.accent_bg),
+            Style::new().fg(p.dim),
+            Style::new().fg(p.bright).bg(p.accent),
+        )
+        .placeholder("filter: id:0x100 name:Engine bus:0 -tx")
+        .background(Style::new().fg(p.text).bg(p.input_bg))
+        .show_cursor(active);
+    if active {
+        let (_, input) = ui
+            .active_input
+            .as_mut()
+            .expect("active input checked above");
+        input.render(view, input_rect, ui.ticks, &options);
+    } else {
+        let mut input = TextInputState::with_text(query);
+        input.render(view, input_rect, ui.ticks, &options);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Empty state / table helper
+// ---------------------------------------------------------------------------
+
+fn draw_empty(view: &mut View<'_>, rect: Rect, title: &str, hint: &str, p: &Palette) {
+    if rect.w < 8 || rect.h < 1 {
+        return;
+    }
+    let y = rect.y + rect.h.saturating_sub(2) / 2;
+    let title = TableState::clip_text(title, rect.w.saturating_sub(2));
+    let tx = rect.x + (rect.w.saturating_sub(text_width(&title) as u16)) / 2;
+    view.print(tx, y, &title, Style::new().fg(p.muted).bold());
+    if rect.h >= 3 && !hint.is_empty() {
+        let hint = TableState::clip_text(hint, rect.w.saturating_sub(2));
+        let hx = rect.x + (rect.w.saturating_sub(text_width(&hint) as u16)) / 2;
+        view.print(hx, y + 1, &hint, st(p.dim));
+    }
+}
+
+fn table_columns(kind: PanelKind) -> Vec<TableColumn> {
+    let left = |title: &str, width: u16| TableColumn::new(format!(" {title}"), width);
+    let right = |title: &str, width: u16| TableColumn::new(format!(" {title}"), width).right();
+    match kind {
+        PanelKind::Trace => vec![
+            right("Time s", 10),
+            left("Bus", 5).sortable(false),
+            left("ID", 10),
+            left("Name", 15),
+            left("Dir", 4),
+            right("Len", 4),
+            left("Data", 20),
+        ],
+        PanelKind::Messages => vec![
+            left("Bus", 5).sortable(false),
+            left("Addr", 10),
+            left("Name", 16),
+            right("Count", 7),
+            right("Cycle", 8),
+            right("Len", 4),
+            left("Data", 16),
+        ],
+        PanelKind::Statistics => vec![
+            left("Label", 20),
+            left("Bus", 5),
+            right("Count", 7),
+            right("Min ms", 7),
+            right("Avg ms", 7),
+            right("Max ms", 7),
+            right("Jitter", 7),
+            right("Share", 6),
+            right("Len", 4),
+        ],
+        PanelKind::Spec => vec![
+            left("Name", 15),
+            left("Addr", 9),
+            left("Bus", 5),
+            left("Rule", 12),
+            right("Declared", 9),
+            right("Measured", 9),
+            right("Count", 6),
+            right("First", 8),
+            right("Last", 8),
+        ],
+        PanelKind::SomeIp => vec![
+            right("Time s", 11),
+            left("Bus", 5),
+            left("Dir", 4),
+            left("Service", 8),
+            left("Method", 8),
+            left("Type", 12),
+            left("Endpoint", 20),
+            left("Fields", 24),
+            left("SD", 16),
+        ],
+        _ => vec![left("Value", 20)],
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_data_table(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    kind: PanelKind,
+    area: Rect,
+    row_count: usize,
+    cell: &dyn Fn(usize, usize) -> (String, Style),
+    empty_title: &str,
+    empty_hint: &str,
+    p: &Palette,
+) {
+    view.fill_bg(area, p.table_bg);
+    if area.is_empty() {
+        return;
+    }
+    let tstyle = table_style();
+    let table = ui
+        .tables
+        .entry(key)
+        .or_insert_with(|| TableState::new(table_columns(kind)));
+    table.set_row_count(row_count);
+    let layout = table.layout(area);
+    let visible_cols = table.visible_columns(&layout);
+    let columns = table.columns().to_vec();
+    for row in table.visible_rows() {
+        if let Some(rr) = table.row_rect(&layout, row) {
+            let bg = if table.is_row_selected(row) {
+                p.row_sel
+            } else if row % 2 == 1 {
+                p.table_alt
+            } else {
+                p.table_bg
+            };
+            view.fill_bg(rr, bg);
+        }
+        for &col in &visible_cols {
+            let Some(cr) = table.cell_rect(&layout, row, col) else {
+                continue;
+            };
+            let (text, base) = cell(row, col);
+            let padded = format!(" {text}");
+            let clipped = TableState::clip_text(&padded, cr.w);
+            let eff = table.cell_style(row, col, base, &tstyle);
+            let align = columns
+                .get(col)
+                .map(|column| column.align)
+                .unwrap_or(Align::Left);
+            view.print_aligned(cr.x, cr.y, cr.w, &clipped, align, eff);
+        }
+    }
+    table.render_header(view, &layout, &tstyle);
+    table.render_scrollbars(view, &layout, &tstyle);
+    if row_count == 0 {
+        draw_empty(view, layout.body, empty_title, empty_hint, p);
+    }
+    ui.table_areas.insert(key, area);
+}
+
+fn sort_rows<T, F>(rows: &mut [T], sort: Option<SortState>, compare: F)
+where
+    F: Fn(&T, &T) -> std::cmp::Ordering,
+{
+    let Some(sort) = sort else {
+        return;
+    };
+    rows.sort_by(|a, b| {
+        let order = compare(a, b);
+        if sort.ascending {
+            order
+        } else {
+            order.reverse()
+        }
+    });
+}
+
+fn compare_text(a: &str, b: &str) -> std::cmp::Ordering {
+    a.cmp(b)
+}
+
+fn compare_num(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(a), Ok(b)) => a.total_cmp(&b),
+        _ => a.cmp(b),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Trace / Messages / Statistics / Spec / SOME/IP tables
+// ---------------------------------------------------------------------------
+
+fn draw_trace_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let query = panel_queries(ui, key);
+    let fingerprint = model::trace_fingerprint(app, &query);
+    let mut cache = ui
+        .trace_cache
+        .remove(&key)
+        .filter(|cache| cache.fingerprint == fingerprint)
+        .unwrap_or_else(|| TraceCache {
+            sort: None,
+            fingerprint,
+            rows: model::build_trace_rows(app, &query, 50_000),
+        });
+    let sort = ui.tables.get(&key).and_then(|table| table.sort());
+    if cache.sort != sort {
+        match sort {
+            Some(sort) => {
+                let col = sort.col;
+                cache.rows.sort_by(|a, b| {
+                    let order = trace_cell_text(a, col).cmp(&trace_cell_text(b, col));
+                    if sort.ascending {
+                        order
+                    } else {
+                        order.reverse()
+                    }
+                });
+            }
+            None => cache.rows = model::build_trace_rows(app, &query, 50_000),
+        }
+        cache.sort = sort;
+    }
+    let row_count = cache.rows.len();
+    let row_data = &cache.rows;
+    let cell = |row: usize, col: usize| -> (String, Style) {
+        let Some(r) = row_data.get(row) else {
+            return (String::new(), st(p.text));
+        };
+        match col {
+            0 => (format!("{:.6}", r.t_us as f64 / 1e6), st(p.muted)),
+            1 => (r.bus_name.clone(), st(p.text)),
+            2 => {
+                let tag = if r.kind == "can" {
+                    if r.fd {
+                        if r.brs { " FD·B" } else { " FD" }
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                };
+                (format!("{}{}", r.addr, tag), Style::new().fg(p.text).bold())
+            }
+            3 => (r.name.clone(), st(p.text)),
+            4 => (
+                r.dir.to_string(),
+                st(if r.dir == "Tx" { p.tx } else { p.rx }),
+            ),
+            5 => (r.len.to_string(), st(p.text)),
+            _ => (r.data.clone(), st(p.muted)),
+        }
+    };
+    let (title, hint) = if query.trim().is_empty() {
+        (
+            "No frames yet",
+            "Open a recording or Start a measurement to fill the Trace.",
+        )
+    } else {
+        (
+            "No frames match the filter",
+            "Try a different quick query, e.g. id:0x100 name:Engine -tx.",
+        )
+    };
+    draw_data_table(
+        ui,
+        view,
+        key,
+        PanelKind::Trace,
+        area,
+        row_count,
+        &cell,
+        title,
+        hint,
+        p,
+    );
+    ui.trace_cache.insert(key, cache);
+}
+
+fn trace_cell_text(row: &TraceRow, col: usize) -> String {
+    match col {
+        0 => format!("{:020}", row.t_us),
+        1 => row.bus_name.clone(),
+        2 => row.addr.clone(),
+        3 => row.name.clone(),
+        4 => row.dir.to_string(),
+        5 => row.len.to_string(),
+        _ => row.data.clone(),
+    }
+}
+
+fn draw_messages_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let query = panel_queries(ui, key);
+    let mut rows = model::messages(app, &query);
+    let sort = ui.tables.get(&key).and_then(|table| table.sort());
+    sort_rows(
+        &mut rows,
+        sort,
+        |a: &MessageRow, b: &MessageRow| match sort {
+            Some(s) if s.col == 0 => compare_text(&a.bus_name, &b.bus_name),
+            Some(s) if s.col == 1 => compare_text(&a.addr, &b.addr),
+            Some(s) if s.col == 2 => compare_text(&a.name, &b.name),
+            Some(s) if s.col == 3 => a.count.cmp(&b.count),
+            Some(s) if s.col == 4 => a.cycle_ms.total_cmp(&b.cycle_ms),
+            Some(s) if s.col == 5 => a.len.cmp(&b.len),
+            _ => compare_text(&a.data, &b.data),
+        },
+    );
+    let display: Vec<MessageDisplay> = message_display_rows(app, &rows);
+    let row_count = display.len();
+    let cell = |row: usize, col: usize| -> (String, Style) {
+        let Some(entry) = display.get(row) else {
+            return (String::new(), st(p.text));
+        };
+        let msg = &rows[entry.msg];
+        if let Some(child) = entry.child {
+            let Some(signal) = msg.signals.get(child) else {
+                return (String::new(), st(p.text));
+            };
+            return match col {
+                2 => (format!("  ↳ {}", signal.name), st(p.text)),
+                3 => (
+                    format!(
+                        "{}{}",
+                        signal.value,
+                        if signal.unit.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", signal.unit)
+                        }
+                    ),
+                    st(p.bright),
+                ),
+                5 => (signal.raw.to_string(), st(p.muted)),
+                6 => (signal.label.clone().unwrap_or_default(), st(p.muted)),
+                _ => (String::new(), st(p.muted)),
+            };
+        }
+        match col {
+            0 => (msg.bus_name.clone(), st(p.muted)),
+            1 => (msg.addr.clone(), Style::new().fg(p.text).bold()),
+            2 => {
+                let marker = if msg.signal_count == 0 {
+                    " "
+                } else if app.expanded_messages.contains(&msg.key) {
+                    "▾"
+                } else {
+                    "▸"
+                };
+                (format!("{marker} {}", msg.name), st(p.text))
+            }
+            3 => (msg.count.to_string(), st(p.text)),
+            4 => (
+                if msg.count >= 2 {
+                    format!("{:.2}", msg.cycle_ms)
+                } else {
+                    "-".to_string()
+                },
+                st(p.text),
+            ),
+            5 => (msg.len.to_string(), st(p.text)),
+            _ => (
+                match &msg.e2e {
+                    Some(e2e) => format!("{}  {e2e}", msg.data),
+                    None => msg.data.clone(),
+                },
+                st(p.muted),
+            ),
+        }
+    };
+    let (title, hint) = if query.trim().is_empty() {
+        (
+            "No messages yet",
+            "Start a measurement to collect per-ID counts, cycle and payload.",
+        )
+    } else {
+        (
+            "No messages match the filter",
+            "Try a different name, ID, bus or payload substring.",
+        )
+    };
+    draw_data_table(
+        ui,
+        view,
+        key,
+        PanelKind::Messages,
+        area,
+        row_count,
+        &cell,
+        title,
+        hint,
+        p,
+    );
+}
+
+fn draw_stats_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let mut rows = model::stats_rows(app);
+    let sort = ui.tables.get(&key).and_then(|table| table.sort());
+    sort_rows(&mut rows, sort, |a: &StatsRow, b: &StatsRow| match sort {
+        Some(s) => match s.col {
+            0 => compare_text(&a.label, &b.label),
+            1 => compare_text(&a.bus, &b.bus),
+            2 => a.count.cmp(&b.count),
+            3 => compare_num(&a.min_ms, &b.min_ms),
+            4 => compare_num(&a.avg_ms, &b.avg_ms),
+            5 => compare_num(&a.max_ms, &b.max_ms),
+            6 => compare_num(&a.jitter_ms, &b.jitter_ms),
+            7 => compare_num(a.share.trim_end_matches('%'), b.share.trim_end_matches('%')),
+            _ => a.len.cmp(&b.len),
+        },
+        None => std::cmp::Ordering::Equal,
+    });
+    let row_count = rows.len();
+    let cell = |row: usize, col: usize| -> (String, Style) {
+        let Some(r) = rows.get(row) else {
+            return (String::new(), st(p.text));
+        };
+        match col {
+            0 => (r.label.clone(), st(p.text)),
+            1 => (r.bus.clone(), st(p.muted)),
+            2 => (r.count.to_string(), Style::new().fg(p.bright).bold()),
+            3 => (r.min_ms.clone(), st(p.text)),
+            4 => (r.avg_ms.clone(), st(p.text)),
+            5 => (r.max_ms.clone(), st(p.text)),
+            6 => (r.jitter_ms.clone(), st(p.text)),
+            7 => (r.share.clone(), st(p.muted)),
+            _ => (r.len.to_string(), st(p.muted)),
+        }
+    };
+    draw_data_table(
+        ui,
+        view,
+        key,
+        PanelKind::Statistics,
+        area,
+        row_count,
+        &cell,
+        "No message statistics yet",
+        "Start a measurement; cycle, jitter and share accumulate per message.",
+        p,
+    );
+}
+
+fn draw_spec_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let mut rows = model::spec_rows(app);
+    let sort = ui.tables.get(&key).and_then(|table| table.sort());
+    sort_rows(
+        &mut rows,
+        sort,
+        |a: &SpecRowView, b: &SpecRowView| match sort {
+            Some(s) => match s.col {
+                0 => compare_text(&a.name, &b.name),
+                1 => compare_text(&a.addr, &b.addr),
+                2 => compare_text(&a.bus, &b.bus),
+                3 => compare_text(a.rule, b.rule),
+                4 => compare_num(&a.declared, &b.declared),
+                5 => compare_num(&a.measured, &b.measured),
+                6 => a.count.cmp(&b.count),
+                7 => compare_text(&a.first, &b.first),
+                _ => compare_text(&a.last, &b.last),
+            },
+            None => std::cmp::Ordering::Equal,
+        },
+    );
+    let row_count = rows.len();
+    let cell = |row: usize, col: usize| -> (String, Style) {
+        let Some(r) = rows.get(row) else {
+            return (String::new(), st(p.text));
+        };
+        match col {
+            0 => (r.name.clone(), Style::new().fg(p.text).bold()),
+            1 => (r.addr.clone(), st(p.text)),
+            2 => (r.bus.clone(), st(p.muted)),
+            3 => (r.rule.to_string(), Style::new().fg(p.warn)),
+            4 => (r.declared.clone(), st(p.muted)),
+            5 => (r.measured.clone(), st(p.text)),
+            6 => (r.count.to_string(), st(p.text)),
+            7 => (r.first.clone(), st(p.muted)),
+            _ => (r.last.clone(), st(p.muted)),
+        }
+    };
+    let hint = format!(
+        "Tolerance {}% · grace {}x: rules judge unknown ids, DLC, cycle and dropped periodic messages.",
+        app.spec_tol_pct, app.spec_grace
+    );
+    draw_data_table(
+        ui,
+        view,
+        key,
+        PanelKind::Spec,
+        area,
+        row_count,
+        &cell,
+        "No violations",
+        &hint,
+        p,
+    );
+}
+
+fn draw_someip_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let query = panel_queries(ui, key).trim().to_lowercase();
+    let mut rows: Vec<SomeIpRow> = model::someip_rows(app);
+    if !query.is_empty() {
+        rows.retain(|row| {
+            format!(
+                "eth{} {} {:04X} {:04X} {} {} {} {} {}",
+                row.bus,
+                row.dir,
+                row.service,
+                row.method,
+                model::someip_kind_label(row.kind),
+                row.src,
+                row.dst,
+                row.fields,
+                row.sd
+            )
+            .to_lowercase()
+            .contains(&query)
+        });
+    }
+    let sort = ui.tables.get(&key).and_then(|table| table.sort());
+    sort_rows(&mut rows, sort, |a: &SomeIpRow, b: &SomeIpRow| match sort {
+        Some(s) => match s.col {
+            0 => a.t_us.cmp(&b.t_us),
+            1 => a.bus.cmp(&b.bus),
+            2 => compare_text(a.dir, b.dir),
+            3 => a.service.cmp(&b.service),
+            4 => a.method.cmp(&b.method),
+            5 => compare_text(
+                model::someip_kind_label(a.kind),
+                model::someip_kind_label(b.kind),
+            ),
+            6 => compare_text(
+                &format!("{} → {}", a.src, a.dst),
+                &format!("{} → {}", b.src, b.dst),
+            ),
+            7 => compare_text(&a.fields, &b.fields),
+            _ => compare_text(&a.sd, &b.sd),
+        },
+        None => std::cmp::Ordering::Equal,
+    });
+    let row_count = rows.len();
+    let cell = |row: usize, col: usize| -> (String, Style) {
+        let Some(r) = rows.get(row) else {
+            return (String::new(), st(p.text));
+        };
+        match col {
+            0 => (format!("{:.6}", r.t_us as f64 / 1e6), st(p.muted)),
+            1 => (format!("ETH{}", r.bus), st(p.text)),
+            2 => (
+                r.dir.to_string(),
+                st(if r.dir == "Tx" { p.tx } else { p.rx }),
+            ),
+            3 => (
+                format!("0x{:04X}", r.service),
+                Style::new().fg(p.text).bold(),
+            ),
+            4 => (format!("0x{:04X}", r.method), st(p.text)),
+            5 => (model::someip_kind_label(r.kind).to_string(), st(p.text)),
+            6 => (format!("{} → {}", r.src, r.dst), st(p.muted)),
+            7 => (r.fields.clone(), st(p.text)),
+            _ => (r.sd.clone(), st(p.muted)),
+        }
+    };
+    let (title, hint) = if query.is_empty() {
+        (
+            "No SOME/IP traffic yet",
+            "Load an Ethernet ARXML and capture or replay SOME/IP traffic.",
+        )
+    } else {
+        (
+            "No SOME/IP events match the filter",
+            "Try a service, method, endpoint or payload substring.",
+        )
+    };
+    draw_data_table(
+        ui,
+        view,
+        key,
+        PanelKind::SomeIp,
+        area,
+        row_count,
+        &cell,
+        title,
+        hint,
+        p,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Custom panels: Values / State / Graphic / Rate / Bus load / Write
+// ---------------------------------------------------------------------------
+
+fn draw_values_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let window = instance_index(app, PanelKind::Values, key.id).unwrap_or(0);
+    let data = model::values_view(app, window, "");
+    if data.rows.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No signals yet",
+            "Click + Add to watch live, raw and scaled values.",
+            p,
+        );
+        return;
+    }
+    let columns = if data.columns >= 2 && area.w >= 44 {
+        2
+    } else {
+        1
+    };
+    let card_h = if area.h >= 9 { 4 } else { 3 };
+    let groups: Vec<Vec<(usize, &ValueCard)>> = data
+        .rows
+        .iter()
+        .enumerate()
+        .collect::<Vec<_>>()
+        .chunks(columns)
+        .map(|chunk| chunk.to_vec())
+        .collect();
+    let scrollbar_w = 1u16;
+    let content_w = area.w.saturating_sub(scrollbar_w);
+    let (offset, visible, can_scroll) = {
+        let scroll = ui.scrolls.entry(key).or_default();
+        scroll.set_len(groups.len());
+        scroll.set_viewport(area.h / card_h);
+        (scroll.offset(), scroll.visible_range(), scroll.can_scroll())
+    };
+    view.fill_bg(area, p.table_bg);
+    let col_w = content_w.saturating_sub(columns.saturating_sub(1) as u16) / columns as u16;
+    for (row_index, group) in groups
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = area.y + (row_index - offset) as u16 * card_h;
+        if y >= area.bottom() {
+            break;
+        }
+        for (col, (card_index, card)) in group.iter().enumerate() {
+            let x = area.x + col as u16 * (col_w + 1);
+            let card_rect = Rect::new(
+                x,
+                y,
+                col_w.min(area.right().saturating_sub(x)),
+                card_h.min(area.bottom().saturating_sub(y)),
+            );
+            if card_rect.w < 6 || card_rect.h == 0 {
+                continue;
+            }
+            draw_value_card(ui, view, key, *card_index, card, card_rect, p);
+        }
+    }
+    if can_scroll && let Some(scroll) = ui.scrolls.get(&key) {
+        scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(area.right() - 1, area.y, 1, area.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+}
+
+fn draw_value_card(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    card_index: usize,
+    card: &ValueCard,
+    rect: Rect,
+    p: &Palette,
+) {
+    view.fill_bg(rect, p.panel_alt);
+    ui.hits.push((
+        rect,
+        Hit::Row {
+            key,
+            index: card_index,
+        },
+    ));
+    // Header line: label left, unit right; path/bus line when height allows.
+    let label = if card.label.is_empty() {
+        &card.name
+    } else {
+        &card.label
+    };
+    let unit_w = text_width(&card.unit).min(rect.w / 3) as u16;
+    let label_w = rect.w.saturating_sub(unit_w + 2);
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &TableState::clip_text(label, label_w),
+        Style::new().fg(p.bright).bold(),
+    );
+    if !card.unit.is_empty() && unit_w > 0 {
+        view.print_aligned(
+            rect.x + rect.w.saturating_sub(unit_w + 1),
+            rect.y,
+            unit_w,
+            &card.unit,
+            Align::Right,
+            st(p.muted),
+        );
+    }
+    let value_color = if card.has_value {
+        card.band_slot()
+            .map(|slot| p.monitors[slot % p.monitors.len()])
+            .unwrap_or(p.accent)
+    } else {
+        p.dim
+    };
+    let value_text = if card.has_value {
+        card.value_text.as_str()
+    } else {
+        "-"
+    };
+    if rect.h >= 4 {
+        // Big value over two rows, stats/bar on the last row.
+        let value_rect = Rect::new(rect.x + 1, rect.y + 1, rect.w.saturating_sub(2), 2);
+        if value_rect.w > 3 {
+            view.big_text(
+                value_rect,
+                value_text,
+                Style::new().fg(value_color).bold(),
+                &BigTextOptions::new()
+                    .align(Align::Right)
+                    .valign(VAlign::Middle),
+            );
+        }
+        let bottom = Rect::new(rect.x + 1, rect.y + rect.h - 1, rect.w.saturating_sub(2), 1);
+        if card.bar != ValueBar::None && card.has_value {
+            draw_value_bar(view, bottom, card, value_color, p);
+        } else {
+            let stats = format!("raw {}  min {}  max {}", card.raw, card.min, card.max);
+            view.print(
+                bottom.x,
+                bottom.y,
+                &TableState::clip_text(&stats, bottom.w),
+                st(p.muted),
+            );
+        }
+    } else {
+        let value = format!("{value_text} {}", card.unit);
+        view.print_aligned(
+            rect.x,
+            rect.y + 1,
+            rect.w.saturating_sub(1),
+            &TableState::clip_text(&value, rect.w),
+            Align::Right,
+            Style::new().fg(value_color).bold(),
+        );
+    }
+}
+
+fn draw_value_bar(view: &mut View<'_>, rect: Rect, card: &ValueCard, color: Color, p: &Palette) {
+    if rect.is_empty() {
+        return;
+    }
+    view.fill_bg(rect, p.border_soft);
+    let frac = card.frac.clamp(0.0, 1.0);
+    let filled = ((frac * rect.w as f64).round() as u16).min(rect.w);
+    if filled > 0 {
+        view.fill_bg(Rect::new(rect.x, rect.y, filled, 1), color);
+    }
+    let text = format!("{:.0}%", frac * 100.0);
+    if usize::from(rect.w) > text.len() + 2 {
+        view.print(
+            rect.x + 1,
+            rect.y,
+            &text,
+            Style::new().fg(p.bright).bg(p.table_bg),
+        );
+    }
+}
+
+fn draw_state_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let window = instance_index(app, PanelKind::State, key.id).unwrap_or(0);
+    let data = model::state_view(app, window);
+    if data.rows.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No signals yet",
+            "Click + Add to watch a signal's history as state bands.",
+            p,
+        );
+        return;
+    }
+    let row_h = 2u16;
+    let scroll = ui.scrolls.entry(key).or_default();
+    scroll.set_len(data.rows.len());
+    scroll.set_viewport(area.h / row_h);
+    view.fill_bg(area, p.table_bg);
+    let visible = scroll.visible_range();
+    let strip_w = area.w.saturating_sub(1);
+    for (index, row) in data
+        .rows
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = area.y + (index - visible.start) as u16 * row_h;
+        if y >= area.bottom() {
+            break;
+        }
+        let row_rect = Rect::new(area.x, y, area.w, row_h.min(area.bottom() - y));
+        ui.hits.push((row_rect, Hit::Row { key, index }));
+        let name = format!(" {}  {}", row.name, row.bus);
+        let current_w = text_width(&row.current).min(area.w / 3) as u16;
+        let name_w = area.w.saturating_sub(current_w + 3);
+        view.print(
+            area.x,
+            y,
+            &TableState::clip_text(&name, name_w),
+            Style::new().fg(p.bright).bold(),
+        );
+        view.print_aligned(
+            area.x + area.w.saturating_sub(current_w + 1),
+            y,
+            current_w,
+            &row.current,
+            Align::Right,
+            Style::new().fg(p.accent).bold(),
+        );
+        if row_rect.h >= 2 && strip_w > 2 {
+            let strip = Rect::new(area.x + 1, y + 1, strip_w, 1);
+            view.fill_bg(strip, p.state_bg);
+            let distinct: std::collections::HashSet<&str> =
+                row.bands.iter().map(|band| band.label.as_str()).collect();
+            let mut chart = view.vector(strip);
+            if distinct.len() > p.states.len() {
+                chart.fill_rect(0.0, 0.0, strip.w as f32, 1.0, Fill::new(p.state_neutral));
+            } else {
+                for band in &row.bands {
+                    let x = band.start as f32 * strip.w as f32;
+                    let bw = ((band.end - band.start) as f32 * strip.w as f32).max(1.0);
+                    let color = p.states[band.color % p.states.len()];
+                    chart.fill_rect(
+                        x,
+                        0.0,
+                        bw.min(strip.w as f32 - x).max(1.0),
+                        1.0,
+                        Fill::new(color).alpha(0.82),
+                    );
+                }
+            }
+            for band in &row.bands {
+                let start_x = band.start * strip.w as f64;
+                let width_cells = (band.end - band.start) * strip.w as f64;
+                let label_w = text_width(&band.label) as f64 + 1.0;
+                if width_cells >= label_w + 2.0 {
+                    view.print(
+                        strip.x + start_x as u16 + 1,
+                        strip.y,
+                        &TableState::clip_text(&band.label, width_cells as u16),
+                        Style::new().fg(p.state_label).bold(),
+                    );
+                }
+            }
+        }
+    }
+    if scroll.can_scroll() {
+        scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(area.right() - 1, area.y, 1, area.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+}
+
+fn draw_graphic_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let window = instance_index(app, PanelKind::Graphic, key.id).unwrap_or(0);
+    let Some(cfg) = app.graphics.get(window) else {
+        draw_empty(view, area, "Graphic window missing", "", p);
+        return;
+    };
+    if cfg.signals.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No signals yet",
+            "Click + Add to plot live signal curves.",
+            p,
+        );
+        return;
+    }
+    let now_s = app.plot_now_s();
+    let window_s = cfg.time_window_s.max(0.1);
+    let from_s = (now_s - window_s).max(0.0);
+    let from_us = (from_s * 1e6) as u64;
+    let to_us = (now_s * 1e6) as u64;
+    let series = model::chart_series(app, window, from_us, to_us, 2000);
+    let visible: Vec<usize> = series
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.visible)
+        .map(|(index, _)| index)
+        .collect();
+    if visible.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No visible signals",
+            "Right-click a legend row to add/remove signals or use + Add.",
+            p,
+        );
+        return;
+    }
+    let gutter_w = (area.w / 4).clamp(10, 22).min(area.w.saturating_sub(4));
+    let plot_x = area.x + gutter_w;
+    let plot_w = area.w.saturating_sub(gutter_w);
+    let plot_h = area.h.saturating_sub(1);
+    if plot_w < 4 || plot_h < 2 {
+        return;
+    }
+    let plot = Rect::new(plot_x, area.y, plot_w, plot_h);
+    let axis_row = area.y + plot_h;
+    let (cursor_a, cursor_b) = ui
+        .chart_cursors
+        .get(&cfg.id)
+        .copied()
+        .unwrap_or((None, None));
+
+    view.fill_bg(plot, p.table_bg);
+    let mut ranges: Vec<(f64, f64)> = Vec::new();
+    if cfg.stacked {
+        for &index in &visible {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for &(_, value) in &series[index].points {
+                if value.is_finite() {
+                    lo = lo.min(value);
+                    hi = hi.max(value);
+                }
+            }
+            if !lo.is_finite() || !hi.is_finite() {
+                let fallback = app.declared_range(&series[index].key).unwrap_or((0.0, 1.0));
+                lo = fallback.0;
+                hi = fallback.1;
+            }
+            if hi <= lo {
+                hi = lo + 1.0;
+            }
+            ranges.push((lo, hi));
+        }
+    } else {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for &index in &visible {
+            for &(_, value) in &series[index].points {
+                if value.is_finite() {
+                    lo = lo.min(value);
+                    hi = hi.max(value);
+                }
+            }
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            let fallback = app
+                .declared_range(&series[visible[0]].key)
+                .unwrap_or((0.0, 1.0));
+            lo = fallback.0;
+            hi = fallback.1;
+        }
+        if hi <= lo {
+            hi = lo + 1.0;
+        }
+        let pad = (hi - lo) * 0.05;
+        let range = (lo - pad, hi + pad);
+        ranges = vec![range; visible.len()];
+    }
+    let mut cursor_labels: Vec<(u16, u16, &'static str, Color)> = Vec::new();
+    {
+        let mut chart = view.vector(plot);
+        let grid_color = p.chart_grid;
+        for tick in 0..=4u16 {
+            let x = tick as f32 * plot.w as f32 / 4.0;
+            chart.dashed_line(
+                x,
+                0.0,
+                x,
+                plot.h as f32,
+                1.0,
+                1.0,
+                Stroke::new(grid_color, 1.0),
+            );
+            let y = tick as f32 * plot.h as f32 / 4.0;
+            chart.dashed_line(
+                0.0,
+                y,
+                plot.w as f32,
+                y,
+                1.0,
+                1.0,
+                Stroke::new(grid_color, 1.0),
+            );
+        }
+        let span_us = to_us.saturating_sub(from_us).max(1) as f64;
+        if cfg.stacked {
+            let lane_h = plot.h as f32 / visible.len().max(1) as f32;
+            for (lane, &index) in visible.iter().enumerate() {
+                let (lo, hi) = ranges[lane];
+                let color = p.signals[series[index].color % p.signals.len()];
+                let mut pts = Vec::new();
+                for &(t_us, value) in &series[index].points {
+                    if t_us < from_us || t_us > to_us || !value.is_finite() {
+                        continue;
+                    }
+                    let x = ((t_us - from_us) as f32 / span_us as f32) * plot.w as f32;
+                    let y = lane as f32 * lane_h
+                        + (1.0 - ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32)
+                            * (lane_h - 1.0);
+                    pts.push((x, y));
+                }
+                if pts.len() >= 2 {
+                    chart.polyline(&pts, Stroke::new(color, 1.4));
+                } else if let Some(&(x, y)) = pts.first() {
+                    chart.fill_circle(x, y, 0.35, Fill::new(color));
+                }
+                let sep_y = lane as f32 * lane_h;
+                if lane > 0 {
+                    chart.dashed_line(
+                        0.0,
+                        sep_y,
+                        plot.w as f32,
+                        sep_y,
+                        1.0,
+                        1.0,
+                        Stroke::new(p.border_soft, 1.0),
+                    );
+                }
+            }
+        } else {
+            let (lo, hi) = ranges[0];
+            for &index in &visible {
+                let color = p.signals[series[index].color % p.signals.len()];
+                let mut pts = Vec::new();
+                for &(t_us, value) in &series[index].points {
+                    if t_us < from_us || t_us > to_us || !value.is_finite() {
+                        continue;
+                    }
+                    let x = ((t_us - from_us) as f32 / span_us as f32) * plot.w as f32;
+                    let y =
+                        (1.0 - ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32) * plot.h as f32;
+                    pts.push((x, y));
+                }
+                if pts.len() >= 2 {
+                    chart.polyline(&pts, Stroke::new(color, 1.4));
+                } else if let Some(&(x, y)) = pts.first() {
+                    chart.fill_circle(x, y, 0.35, Fill::new(color));
+                }
+            }
+        }
+        for (label, time, color) in [("A", cursor_a, p.warn), ("B", cursor_b, p.signals[3])] {
+            if let Some(t) = time
+                && t >= from_us
+                && t <= to_us
+            {
+                let x = ((t - from_us) as f32 / span_us as f32) * plot.w as f32;
+                chart.dashed_line(x, 0.0, x, plot.h as f32, 1.5, 1.5, Stroke::new(color, 1.2));
+                let cx = plot.x + x.floor().min(plot.w.saturating_sub(1) as f32) as u16;
+                cursor_labels.push((cx, plot.y, label, color));
+            }
+        }
+    }
+    for (cx, cy, label, color) in cursor_labels {
+        view.print(cx, cy, label, Style::new().fg(color).bold());
+    }
+    ui.chart_areas.insert(
+        key,
+        ChartArea {
+            plot,
+            from_us,
+            to_us,
+            window_id: cfg.id,
+        },
+    );
+    // Legend in the left gutter.
+    let max_legend = area.h.saturating_sub(1) as usize;
+    for (row, &index) in visible.iter().enumerate().take(max_legend) {
+        let s = &series[index];
+        let color = p.signals[s.color % p.signals.len()];
+        let y = area.y + row as u16;
+        view.fill_bg(Rect::new(area.x, y, gutter_w, 1), p.panel);
+        view.print(area.x, y, "●", Style::new().fg(color));
+        let unit_space = !s.unit.is_empty();
+        let value_text = if let Some(t) = cursor_a.or(cursor_b) {
+            model::chart_cursor_value(app, &s.key, t)
+                .or_else(|| s.latest.map(|(_, v)| v))
+                .map(|v| format!("{}{}", fmt_axis_value(v), if unit_space { " " } else { "" }))
+        } else {
+            s.latest
+                .map(|(_, v)| format!("{}{}", fmt_axis_value(v), if unit_space { " " } else { "" }))
+        }
+        .map(|text| {
+            if unit_space {
+                format!("{text}{}", s.unit)
+            } else {
+                text
+            }
+        })
+        .unwrap_or_else(|| "—".to_string());
+        let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
+        let name_w = gutter_w.saturating_sub(value_w + 4);
+        view.print(
+            area.x + 2,
+            y,
+            &TableState::clip_text(&s.name, name_w),
+            st(p.text),
+        );
+        view.print_aligned(
+            area.x + gutter_w.saturating_sub(value_w + 1),
+            y,
+            value_w,
+            &value_text,
+            Align::Right,
+            st(p.muted),
+        );
+        ui.hits.push((
+            Rect::new(area.x, y, gutter_w, 1),
+            Hit::ChartLegend {
+                key,
+                index: s.color.min(series.len().saturating_sub(1)),
+            },
+        ));
+    }
+    // Time axis labels.
+    if axis_row < area.bottom() {
+        let span_s = window_s;
+        for tick in 0..=4u16 {
+            let x = plot.x + tick * plot.w / 4;
+            let t = from_s + span_s * tick as f64 / 4.0;
+            let label = format!("{:.2}s", t);
+            let lw = text_width(&label) as u16;
+            let lx = if tick == 0 {
+                plot.x
+            } else if tick == 4 {
+                plot.right().saturating_sub(lw)
+            } else {
+                x.saturating_sub(lw / 2)
+            };
+            if lx >= plot.x && lx + lw <= plot.right() && x < area.right() {
+                view.print(lx, axis_row, &label, st(p.muted));
+            }
+        }
+    }
+}
+
+fn fmt_axis_value(value: f64) -> String {
+    if !value.is_finite() {
+        return "—".into();
+    }
+    let abs = value.abs();
+    if abs >= 1e9 {
+        format!("{:.1}G", value / 1e9)
+    } else if abs >= 1e6 {
+        format!("{:.1}M", value / 1e6)
+    } else if abs >= 1e4 {
+        format!("{:.1}k", value / 1e3)
+    } else if abs >= 100.0 {
+        format!("{value:.0}")
+    } else if abs >= 1.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+fn draw_rate_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    _key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    view.fill_bg(area, p.table_bg);
+    if ui.rate_series.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No rate samples yet",
+            "Start a measurement to see frame rate and bus load.",
+            p,
+        );
+        return;
+    }
+    let fps = if app.snap.measuring && !app.snap.trace_paused {
+        ui.fps
+    } else {
+        0.0
+    };
+    let header = format!(" rate {fps:.0} f/s");
+    view.print(area.x, area.y, &header, Style::new().fg(p.bright).bold());
+    let snap = &app.snap;
+    let mut x = area.x + text_width(&header) as u16 + 2;
+    for (index, channel) in snap.channels.iter().enumerate() {
+        let rate = snap
+            .bus_loads
+            .get(index)
+            .map(|load| load.frame_rate())
+            .unwrap_or(0.0);
+        let load = snap
+            .bus_loads
+            .get(index)
+            .map(|load| load.load() * 100.0)
+            .unwrap_or(0.0);
+        let text = format!("{}: {rate:.0} f/s {load:.1}%  ", channel.name);
+        let w = text_width(&text) as u16;
+        if x + w > area.right() {
+            break;
+        }
+        let color = p.buses[index % p.buses.len()];
+        view.print(x, area.y, &text, Style::new().fg(color));
+        x += w;
+    }
+    if area.h < 4 {
+        return;
+    }
+    let plot = Rect::new(area.x, area.y + 1, area.w, area.h.saturating_sub(2));
+    let max_total = ui
+        .rate_series
+        .iter()
+        .map(|point| point.total)
+        .fold(0.0f64, f64::max)
+        .max(10.0)
+        * 1.1;
+    let len = ui.rate_series.len();
+    {
+        let mut chart = view.vector(plot);
+        for tick in 0..=3u16 {
+            let y = tick as f32 * plot.h as f32 / 3.0;
+            chart.dashed_line(
+                0.0,
+                y,
+                plot.w as f32,
+                y,
+                1.0,
+                1.0,
+                Stroke::new(p.chart_grid, 1.0),
+            );
+        }
+        let sample_x = |index: usize| -> f32 {
+            if len <= 1 {
+                0.0
+            } else {
+                index as f32 / (len - 1) as f32 * plot.w.saturating_sub(1) as f32
+            }
+        };
+        let total_pts: Vec<(f32, f32)> = ui
+            .rate_series
+            .iter()
+            .enumerate()
+            .map(|(index, point)| {
+                let y = (1.0 - (point.total / max_total).clamp(0.0, 1.0)) as f32 * plot.h as f32;
+                (sample_x(index), y)
+            })
+            .collect();
+        if total_pts.len() >= 2 {
+            chart.polyline(&total_pts, Stroke::new(p.accent, 2.0));
+        }
+        let bus_count = snap.channels.len();
+        for bus in 0..bus_count {
+            let color = p.buses[bus % p.buses.len()];
+            let pts: Vec<(f32, f32)> = ui
+                .rate_series
+                .iter()
+                .enumerate()
+                .filter_map(|(index, point)| {
+                    point.bus_rates.get(bus).map(|rate| {
+                        let y = (1.0 - (rate / max_total).clamp(0.0, 1.0)) as f32 * plot.h as f32;
+                        (sample_x(index), y)
+                    })
+                })
+                .collect();
+            if pts.len() >= 2 {
+                chart.polyline(&pts, Stroke::new(color, 1.2));
+            }
+        }
+    }
+    let labels = ["-12 s", "-9 s", "-6 s", "-3 s", "now"];
+    if area.h >= 3 {
+        let y = area.y + area.h - 1;
+        for (i, label) in labels.iter().enumerate() {
+            let lx = area.x + i as u16 * area.w.saturating_sub(4) / 4;
+            if lx + text_width(label) as u16 <= area.right() {
+                view.print(lx, y, label, st(p.muted));
+            }
+        }
+    }
+}
+
+fn draw_bus_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let buses = model::bus_stats(app);
+    if buses.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No bus statistics yet",
+            "Add a bus in Setup → Buses and Start a measurement.",
+            p,
+        );
+        return;
+    }
+    let mut lines: Vec<(String, Style)> = Vec::new();
+    for (index, bus) in buses.iter().enumerate() {
+        let color = p.buses[index % p.buses.len()];
+        lines.push((
+            format!(
+                "● {}  {} kbit/s  load {:.2}%",
+                bus.name,
+                bus.kbps,
+                bus.load_now * 100.0
+            ),
+            Style::new().fg(color).bold(),
+        ));
+        let spark = sparkline(&bus.load_history, area.w.saturating_sub(10) as usize);
+        lines.push((format!("  {spark}"), Style::new().fg(color)));
+        for row in &bus.rows {
+            let range = if row.min == "-" && row.max == "-" && row.avg == "-" {
+                String::new()
+            } else {
+                format!("  min {} max {} avg {}", row.min, row.max, row.avg)
+            };
+            lines.push((
+                format!("  {:<24} {:>10}{}", row.label, row.current, range),
+                st(p.text),
+            ));
+        }
+        lines.push((String::new(), st(p.dim)));
+    }
+    draw_scrollable_lines(ui, view, key, area, &lines, p, false);
+}
+
+fn sparkline(points: &[f64], width: usize) -> String {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    if points.is_empty() || width == 0 {
+        return String::new();
+    }
+    let peak = points.iter().copied().fold(0.0f64, f64::max).max(0.25);
+    let step = (points.len() as f64 / width as f64).max(1.0);
+    let mut out = String::new();
+    for slot in 0..width {
+        let start = (slot as f64 * step) as usize;
+        let end = (((slot + 1) as f64 * step) as usize)
+            .min(points.len())
+            .max(start + 1);
+        if start >= points.len() {
+            break;
+        }
+        let peak_bucket = points[start..end.min(points.len())]
+            .iter()
+            .copied()
+            .fold(0.0f64, f64::max);
+        let level = ((peak_bucket / peak).clamp(0.0, 1.0) * 7.0).round() as usize;
+        out.push(BARS[level.min(7)]);
+    }
+    out
+}
+
+fn draw_write_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    p: &Palette,
+) {
+    let rows: Vec<WriteRow> = model::write_rows(app);
+    if rows.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "Nothing reported yet",
+            "Command results, node output and bus events land here.",
+            p,
+        );
+        return;
+    }
+    let lines: Vec<(String, Style)> = rows
+        .iter()
+        .map(|row| {
+            let total_ms = row.wall_us / 1000;
+            let h = (total_ms / 3_600_000) % 24;
+            let m = (total_ms / 60_000) % 60;
+            let s = (total_ms / 1000) % 60;
+            let ms = total_ms % 1000;
+            let color = match row.kind {
+                "error" => p.error,
+                "warn" => p.warn,
+                "script" => p.accent,
+                _ => p.text,
+            };
+            (
+                format!(" {h:02}:{m:02}:{s:02}.{ms:03}  {}", row.text),
+                Style::new().fg(color),
+            )
+        })
+        .collect();
+    let auto = ui.auto_follow.entry(key).or_insert(true);
+    let scroll = ui.scrolls.entry(key).or_default();
+    scroll.set_len(lines.len());
+    scroll.set_viewport(area.h);
+    if *auto {
+        scroll.scroll_to(scroll.max_offset());
+    }
+    view.fill_bg(area, p.table_bg);
+    let visible = scroll.visible_range();
+    let viewport_h = area.h;
+    for (index, (text, style)) in lines
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = area.y + (index - visible.start) as u16;
+        view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
+    }
+    if scroll.can_scroll() && viewport_h > 0 {
+        scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(area.right() - 1, area.y, 1, area.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+}
+
+fn draw_scrollable_lines(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    lines: &[(String, Style)],
+    p: &Palette,
+    auto_follow: bool,
+) {
+    let scroll = ui.scrolls.entry(key).or_default();
+    scroll.set_len(lines.len());
+    scroll.set_viewport(area.h);
+    if auto_follow {
+        scroll.scroll_to(scroll.max_offset());
+    }
+    view.fill_bg(area, p.table_bg);
+    let visible = scroll.visible_range();
+    for (index, (text, style)) in lines
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = area.y + (index - visible.start) as u16;
+        view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
+    }
+    if scroll.can_scroll() {
+        scroll.draw_scrollbar_chars(
+            view,
+            Rect::new(area.right() - 1, area.y, 1, area.h),
+            Style::new().fg(p.border_soft),
+            Style::new().fg(p.dim),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Overlays
+// ---------------------------------------------------------------------------
+
+fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(picker) = ui.picker.as_mut() else {
+        return;
+    };
+    let full = view.rect();
+    view.darken(full, 0.45);
+    let width = picker_width(view.width()).min(view.width().saturating_sub(2));
+    let height = (view.height().saturating_sub(2)).min(24);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    let title = format!(" Add signal to {} ", picker.target.title());
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let count = format!(" {} / {} ", picker.entries.len(), picker.entries.len());
+    let _ = count;
+    if rect.h < 6 {
+        return;
+    }
+    let search = Rect::new(rect.x + 2, rect.y + 1, rect.w.saturating_sub(4), 1);
+    view.fill_bg(search, p.panel_alt);
+    view.print(search.x, search.y, " Search ", st(p.muted));
+    let input_rect = Rect::new(
+        search.x + text_width(" Search ") as u16,
+        search.y,
+        search.w.saturating_sub(text_width(" Search ") as u16),
+        1,
+    );
+    let options = TextInputOptions::default()
+        .styles(
+            Style::new().fg(p.text),
+            Style::new().fg(p.bright).bg(p.accent_bg),
+            Style::new().fg(p.dim),
+            Style::new().fg(p.bright).bg(p.accent),
+        )
+        .placeholder("signal, message, bus or unit")
+        .background(Style::new().fg(p.text).bg(p.input_bg));
+    picker.query.render(view, input_rect, ui.ticks, &options);
+    let list = Rect::new(
+        rect.x + 1,
+        rect.y + 2,
+        rect.w.saturating_sub(2),
+        rect.h.saturating_sub(4),
+    );
+    view.fill_bg(list, p.table_bg);
+    let rows = list.h;
+    let rows_n = rows.max(1) as usize;
+    if picker.selected < picker.scroll {
+        picker.scroll = picker.selected;
+    } else if picker.selected >= picker.scroll + rows_n {
+        picker.scroll = picker.selected + 1 - rows_n;
+    }
+    for row in 0..rows_n {
+        let index = picker.scroll + row;
+        let Some(entry) = picker.entries.get(index) else {
+            break;
+        };
+        let y = list.y + row as u16;
+        if index == picker.selected {
+            view.fill_bg(Rect::new(list.x, y, list.w, 1), p.row_sel);
+        }
+        let unit = if entry.signal.unit.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", entry.signal.unit)
+        };
+        let unit_w = text_width(&unit).min(list.w / 3) as u16;
+        let left_w = list.w.saturating_sub(unit_w + 2);
+        let text = format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name);
+        view.print(
+            list.x,
+            y,
+            &TableState::clip_text(&text, left_w),
+            if index == picker.selected {
+                Style::new().fg(p.bright).bold()
+            } else {
+                st(p.text)
+            },
+        );
+        if unit_w > 0 {
+            view.print(
+                list.x + list.w.saturating_sub(unit_w),
+                y,
+                &unit,
+                st(p.muted),
+            );
+        }
+    }
+    if picker.entries.is_empty() {
+        draw_empty(
+            view,
+            list,
+            "No matching signals",
+            "Try a different signal, message, bus or unit.",
+            p,
+        );
+    }
+    if rect.h >= 2 {
+        let footer = " ↑/↓ select · Enter add · Esc close · click row to add";
+        let y = rect.y + rect.h - 1;
+        view.print(
+            rect.x + 1,
+            y,
+            &TableState::clip_text(footer, rect.w.saturating_sub(2)),
+            st(p.muted),
+        );
+    }
+    picker.layout = Some(PickerLayout {
+        rect,
+        search,
+        list,
+        rows,
+    });
+    ui.overlay_hit_start = ui.hits.len();
+    let _ = app;
+}
+
+fn picker_width(w: u16) -> u16 {
+    w.saturating_sub(8).clamp(40, 88)
+}
+
+fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    ui.overlay_hit_start = ui.hits.len();
+    let kind = match ui.modal.as_ref() {
+        Some(Modal::Help) => 0,
+        Some(Modal::Buses(_)) => 1,
+        Some(Modal::Unsaved { .. }) => 2,
+        None => return,
+    };
+    view.darken(view.rect(), 0.45);
+    match kind {
+        0 => draw_help_modal(view, ui, p),
+        1 => draw_buses_modal(app, ui, view, p),
+        _ => draw_unsaved_modal(app, ui, view, p),
+    }
+}
+
+fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
+    let width = view.width().saturating_sub(8).clamp(40, 76);
+    let height = view.height().saturating_sub(4).min(25);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " roxy-can — Native Standard workspace ",
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let lines = [
+        "",
+        "Standard workspace panels",
+        "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
+        "  Messages    per-ID counts, cycle, payload; double-click expands decoded signals",
+        "  Rate        frame rate and per-bus rate/load, last 12 s",
+        "  Graphic     live signal curves, A/B cursors (click = A), legend right-click menu",
+        "  Values      live value cards with big numbers, raw/min/max and optional bar",
+        "  State       state bands over a trailing window; Window cycles 5 s .. 30 min",
+        "  Messages stats / Bus load / Spec / SOME/IP / Write",
+        "",
+        "Shortcuts",
+        "  Ctrl+O Open project    Ctrl+S Save    Ctrl+R Open recording    Ctrl+T Theme",
+        "  F5 Start/Stop          F9 Pause trace F1 Help                   Tab Next table",
+        "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
+        "  Right-click rows, chart legend or plot for per-item actions",
+        "",
+        "Press Esc or click to close.",
+    ];
+    let max_lines = rect.h.saturating_sub(1) as usize;
+    for (index, line) in lines.iter().take(max_lines).enumerate() {
+        let style = if index == 0 || line.starts_with("Standard") || line.starts_with("Shortcuts") {
+            Style::new().fg(p.accent).bold()
+        } else {
+            st(p.text)
+        };
+        view.print(
+            rect.x + 2,
+            rect.y + 1 + index as u16,
+            &TableState::clip_text(line, rect.w.saturating_sub(4)),
+            style,
+        );
+    }
+    ui.hits.push((rect, Hit::CloseModal));
+}
+
+fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let width = view.width().saturating_sub(8).clamp(48, 86);
+    let height = view.height().saturating_sub(4).min(24);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " Buses ",
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    view.print(
+        rect.x + 9,
+        rect.y,
+        "select a bus · Enter/right-click binds a description · Esc closes",
+        st(p.muted),
+    );
+    let entries = bus_entries(app);
+    let list = Rect::new(
+        rect.x + 2,
+        rect.y + 2,
+        rect.w.saturating_sub(4),
+        rect.h.saturating_sub(6),
+    );
+    ui.modal_list = Some(list);
+    view.fill_bg(list, p.table_bg);
+    let (selected, scroll_offset) = match ui.modal.as_mut() {
+        Some(Modal::Buses(state)) => {
+            state.selected = state.selected.min(entries.len().saturating_sub(1));
+            state.scroll.set_len(entries.len());
+            state.scroll.set_viewport(list.h);
+            state.scroll.ensure_visible(state.selected);
+            (state.selected, state.scroll.offset())
+        }
+        _ => (0, 0),
+    };
+    if entries.is_empty() {
+        draw_empty(
+            view,
+            list,
+            "No buses yet",
+            "Add a CAN, FlexRay or Ethernet bus with the buttons below.",
+            p,
+        );
+    } else {
+        for (row, (index, entry)) in entries
+            .iter()
+            .enumerate()
+            .skip(scroll_offset)
+            .take(list.h as usize)
+            .enumerate()
+        {
+            let y = list.y + row as u16;
+            let selectable = Rect::new(list.x, y, list.w, 1);
+            ui.hits.push((
+                selectable,
+                Hit::Row {
+                    key: PanelKey {
+                        kind: PanelKind::Bus,
+                        id: 0,
+                    },
+                    index,
+                },
+            ));
+            if index == selected {
+                view.fill_bg(selectable, p.row_sel);
+            }
+            let text = format!(" {}  {}", entry.label, entry.detail);
+            view.print(
+                list.x,
+                y,
+                &TableState::clip_text(&text, list.w),
+                if index == selected {
+                    Style::new().fg(p.bright).bold()
+                } else {
+                    st(p.text)
+                },
+            );
+        }
+    }
+    let detail_y = rect.y + rect.h.saturating_sub(4);
+    if let Some(entry) = entries.get(selected) {
+        let text = format!(" {} ({}): {}", entry.label, entry.kind, entry.detail);
+        view.print(
+            rect.x + 2,
+            detail_y,
+            &TableState::clip_text(&text, rect.w.saturating_sub(4)),
+            st(p.muted),
+        );
+    }
+    let buttons: [(&str, ModalAction); 6] = [
+        ("+ CAN", ModalAction::BusesAddCan),
+        ("+ FR", ModalAction::BusesAddFr),
+        ("+ ETH", ModalAction::BusesAddEth),
+        ("Bind description…", ModalAction::BusesBindDescription),
+        ("Simulate nodes", ModalAction::BusesSimulateNodes),
+        ("Close", ModalAction::BusesClose),
+    ];
+    let y = rect.y + rect.h.saturating_sub(2);
+    let mut x = rect.x + 2;
+    for (label, action) in buttons {
+        let width = (text_width(label) + 2) as u16;
+        if x + width > rect.right().saturating_sub(2) {
+            break;
+        }
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, width, 1),
+            label,
+            Style::new().fg(p.text).bg(p.btn_bg),
+            Some(Hit::ModalAction(action)),
+        );
+        x += width + 1;
+    }
+}
+
+fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let width = view.width().saturating_sub(8).clamp(40, 60);
+    let height = 8u16.min(view.height().saturating_sub(2));
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " Unsaved changes ",
+        Style::new().fg(p.bright).bg(p.panel).bold(),
+    );
+    let project = app
+        .project_path
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Untitled".to_string());
+    let lines = [
+        format!(" {project} has unsaved changes."),
+        " Save before continuing, discard them, or cancel.".to_string(),
+    ];
+    for (index, line) in lines.iter().enumerate() {
+        view.print(
+            rect.x + 2,
+            rect.y + 2 + index as u16,
+            &TableState::clip_text(line, rect.w.saturating_sub(4)),
+            st(p.text),
+        );
+    }
+    let focus = match ui.modal.as_ref() {
+        Some(Modal::Unsaved { focus, .. }) => *focus,
+        _ => 0,
+    };
+    let buttons: [(&str, ModalAction); 3] = [
+        ("Save", ModalAction::UnsavedSave),
+        ("Discard", ModalAction::UnsavedDiscard),
+        ("Cancel", ModalAction::UnsavedCancel),
+    ];
+    let y = rect.y + rect.h.saturating_sub(2);
+    let mut x = rect.x + 2;
+    for (index, (label, action)) in buttons.iter().enumerate() {
+        let width = (text_width(label) + 4) as u16;
+        let style = if index == focus {
+            Style::new().fg(p.bright).bg(p.accent).bold()
+        } else if index == 1 {
+            Style::new().fg(p.error).bg(p.btn_bg)
+        } else {
+            Style::new().fg(p.text).bg(p.btn_bg)
+        };
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, width, 1),
+            label,
+            style,
+            Some(Hit::ModalAction(action.clone())),
+        );
+        x += width + 1;
+    }
+}

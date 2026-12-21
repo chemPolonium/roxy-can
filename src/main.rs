@@ -25,6 +25,7 @@ mod log;
 // 4 runtime switch are its first consumers.
 #[allow(dead_code)]
 mod model;
+mod native;
 mod node;
 mod observe;
 mod profile;
@@ -56,8 +57,16 @@ mod test_assets_data;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        let open = std::env::var_os("ROXY_WEB_NO_OPEN").is_none();
-        run_web(&args, open);
+        run_native(&[]);
+        return;
+    }
+    if args.iter().any(|arg| arg == "--native") {
+        let rest: Vec<String> = args
+            .iter()
+            .filter(|arg| arg.as_str() != "--native")
+            .cloned()
+            .collect();
+        run_native(&rest);
         return;
     }
     if args.iter().any(|arg| arg == "--web") {
@@ -134,6 +143,13 @@ fn run_web(args: &[String], open: bool) {
             eprintln!("Press Enter to close this window.");
             let _ = std::io::stdin().read_line(&mut String::new());
         }
+        std::process::exit(1);
+    }
+}
+
+fn run_native(args: &[String]) {
+    if let Err(error) = native::run(args) {
+        eprintln!("error: {error}");
         std::process::exit(1);
     }
 }

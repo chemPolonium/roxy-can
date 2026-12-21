@@ -2,6 +2,18 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
+## canvat 原生迁移
+
+已完成 **Standard 主面板**：默认启动进入 canvat 原生窗口，含 Focus / Split / Main + side / Quad、槽位页眉选择/交换、Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write、信号选择器、行/图例/曲线右键菜单、Graphic A/B 游标、Values 大数字 BigText、Buses 基础弹窗、打开工程/样例/录制、Start/Stop/Pause/Record、Run mode、Replay speed/Fast、深浅主题、窗口几何持久化、未保存 Save/Discard/Cancel 确认；`--web` 保留旧 Web UI。
+
+待做：
+
+- **Panel 操作页**：字符网格画布、`.rxpanel` v1 导入/转 v2、编辑/拖动/缩放与控件属性；先不着急，等主面板稳定后再评估。
+- **工具弹窗与脚本编辑器**：Generator / Triggers / Variables / Scripts 仍在 Web；编辑器与补全/签名/断点/调试按 `docs/canvat_code_editor_proposal.md` 推进。
+- **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索/Input filter/Disconnect，Values/State/Graphic 搜索，Graphic Y 轴模式/Reference CSV/缩放与 PNG 导出，SOME/IP Services / Availability / Database 标签与字段编辑，Spec 容差/宽限编辑，Write 分类过滤/导出/0x 跳转，Buses 硬件 Attach、逐节点角色与描述删除。
+- **原生窗口清理**：样例工程生成暂时复用 `web::write_sample_project`，移除 Web 前提取为独立模块；补 1280×800 / 1024×768 原生窗口实机走查与高频刷新性能压测。
+- **canvat 框架需求**：BigText 布局缓存改有上限 LRU 的建议已写入 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，等 canvat 修复后 roxy-can 无需改动调用点。
+
 ## 稳定性改进顺序
 
 按实际使用中的影响排序，逐步处理：
