@@ -7,6 +7,7 @@
 //! actions live here. This is the only UI host; the Web host was removed.
 
 mod app;
+pub(crate) mod chart;
 mod draw;
 mod measurement;
 mod model;
@@ -478,6 +479,53 @@ mod tests {
         assert!(out.contains("Connect"), "{out}");
         let out = text(&buffer, 112, 32);
         assert!(out.contains("Connect"), "{out}");
+    }
+
+    #[test]
+    fn graphic_panel_renders_smart_axis_cursors_and_status() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        native.session.graphics[0].stacked = true;
+        let window_id = native.session.graphics[0].id;
+        let view = super::app::ChartView {
+            cursors: vec![
+                super::chart::ChartCursor {
+                    id: 1,
+                    t_us: 500_000,
+                },
+                super::chart::ChartCursor {
+                    id: 2,
+                    t_us: 1_200_000,
+                },
+            ],
+            next_cursor: 3,
+            active_cursor: Some(2),
+            ..Default::default()
+        };
+        native.ui.chart_views.insert(window_id, view);
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("LIVE"), "{out}");
+        assert!(out.contains("A 0.500s"), "{out}");
+        assert!(out.contains("B 1.200s"), "{out}");
+        assert!(out.contains("Δt"), "{out}");
+        assert!(out.contains("Stacked"), "{out}");
+        assert!(out.contains("Fit"), "{out}");
     }
 
     #[test]

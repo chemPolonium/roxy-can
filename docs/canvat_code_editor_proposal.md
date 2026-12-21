@@ -4,7 +4,7 @@
 
 - 评估基线：`canvat` `v0.6.0`（`98fc104`）
 - 目标项目：`roxy-can`（原 Web/CodeMirror 6 编辑器已随 Web 宿主一起移除；当前实现为 `src/native/scripts.rs` + `src/native/scripts_language.rs`）
-- 状态（2026-12-21）：`canvat` `v0.7.0` 已实现通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断）；roxy-can 侧的 Scripts 窗口与 `.rxcan` 适配器已接入。
+- 状态（2026-12-22）：`canvat` `v0.7.0` 实现了通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断），`v0.8.0` 增补表格交替行、离屏 PNG 渲染与像素文字层；roxy-can 侧的 Scripts 窗口与 `.rxcan` 适配器已接入。
 - 目的：确定 canvat 需要补齐哪些编辑器原语，以及 roxy-can 侧应保留哪些业务/语言逻辑
 
 ## 结论摘要

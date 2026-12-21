@@ -184,9 +184,23 @@
 
 ### Graphic / Values / State
 
-- **Graphic**：信号通过 `+ Add` 选择；页眉切换时间窗（5/10/30/60 s 等）与 Overlay/Stacked；
-  左键在绘图区设/移动游标 A，右键菜单可设 B 或清除；图下方/左侧读取 A/B 游标处信号值；图例
-  支持右键移除/加入其他观察器，`View::vector` 绘制网格与曲线。
+- **Graphic**：信号通过 `+ Add` 选择；页眉切换时间窗、Overlay/Stacked、`+ Cur`（中间加游标）、
+  `Fit`（缩放到全部数据跨度）与 `Live/Hold`。状态条显示当前 `LIVE / HOLD / PAUSED / STOPPED`、
+  时间窗与游标时刻/`Δt`。左键点击绘图区新增游标 A/B/C…，拖动游标线移动，拖动空白处平移
+  时间窗（到最右端自动回 LIVE），滚轮缩放（0.1 s–30 天），双击绘图区回 LIVE；右键游标可
+  Center / Remove / Clear，右键空白可 Add cursor / Fit / 清除游标 / 载入或清除 Reference
+  （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加）。每个信号在自动坐标轴上带阈值触发 marker
+  虚线，Stacked 模式每 lane 有独立 Y 轴与刻度；自动轴会先给曲线上下留白，再把两端吸附到
+  1/2/2.5/4/5×10ⁿ 的整刻度，因此曲线不会顶到上下边缘。图例右键可 Move up/down、Add to
+  Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
+  显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
+  绘制样本点。Input filter 与搜索行可过滤 lane；`Y: Auto` 按可见窗口计算，`Lock` 冻结首次
+  显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
+  回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
+  再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
+  工程 workspace 保存恢复。页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前窗口画面离屏
+  渲染为 PNG（canvat `save_buffer_png`，保存对话框选路径）；Reference offset 编辑与最大化
+  读数统计/区间 CSV 尚未迁入原生。
 - **Values**：每个信号一张卡片，显示标签、值/单位、raw、min/max 与可选 Bar；页眉调节列数、
   清空；`+ Add` 选择信号，右键行可切换 Bar、上移/下移、移除或打开行设置（小数位/BandSet）。
   大数字用 `big_text` 图层。

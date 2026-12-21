@@ -1626,11 +1626,38 @@ pub struct RatePoint {
 pub struct ChartSeries {
     pub key: SigKey,
     pub name: String,
+    pub bus: String,
+    pub path: String,
     pub unit: String,
     pub color: usize,
     pub visible: bool,
     pub points: Vec<(u64, f64)>,
     pub latest: Option<(u64, f64)>,
+    pub observed: Option<(f64, f64)>,
+    pub declared: Option<(f64, f64)>,
+}
+
+pub fn chart_observed_range(app: &App, key: &SigKey) -> Option<(f64, f64)> {
+    let sub = signal_sub(app, key)?;
+    (sub.min.is_finite() && sub.max.is_finite()).then_some((sub.min, sub.max))
+}
+
+pub fn chart_data_bounds(app: &App, window: usize) -> Option<(u64, u64)> {
+    let cfg = app.graphics.get(window)?;
+    let mut first: Option<u64> = None;
+    let mut last: Option<u64> = None;
+    for signal in &cfg.signals {
+        let Some(sub) = signal_sub(app, &signal.key) else {
+            continue;
+        };
+        if let Some(t) = sub.history.first_t() {
+            first = Some(first.map_or(t, |cur| cur.min(t)));
+        }
+        if let Some(t) = sub.history.last_t() {
+            last = Some(last.map_or(t, |cur| cur.max(t)));
+        }
+    }
+    first.zip(last)
 }
 
 pub fn chart_series(
@@ -1653,11 +1680,15 @@ pub fn chart_series(
         out.push(ChartSeries {
             key: signal.key.clone(),
             name: signal.key.name().to_string(),
+            bus: signal_bus(app, &signal.key),
+            path: signal_path(app, &signal.key).unwrap_or_default(),
             unit: sub.map(|sub| sub.unit.clone()).unwrap_or_default(),
             color,
             visible: signal.visible,
             points,
             latest,
+            observed: chart_observed_range(app, &signal.key),
+            declared: app.declared_range(&signal.key),
         });
     }
     out

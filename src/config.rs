@@ -1346,7 +1346,10 @@ impl ProjectSettings {
                 id: g.id,
                 name: g.name,
                 signals: sig_keys(&maps, &g.signals),
-                time_window_s: g.time_window_s.clamp(0.1, 3600.0),
+                time_window_s: g.time_window_s.clamp(
+                    crate::native::chart::MIN_CHART_WINDOW_S,
+                    crate::native::chart::MAX_CHART_WINDOW_S,
+                ),
                 stacked: g.stacked,
                 opened: g.opened,
                 #[cfg(test)]

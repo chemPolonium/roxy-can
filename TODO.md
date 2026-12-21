@@ -13,14 +13,19 @@
    分配；多实例（Trace/Messages/Graphic/Values/State）的改名、删除与隐藏实例列表尚未在原生的
    Pages 页提供（目前通过槽位菜单 New / Move 使用）。另外上游 Filter 多级/树级联与 Ethernet
    recorder 过滤仍属数据路径缺口。
-2. **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索（当前 Trace/Messages/SOME/IP
-   是文本查询，Values/State/Graphic 仅支持 Measurement Input filter），Graphic Y 轴模式 /
-   Reference CSV / 缩放与 PNG 导出，SOME/IP Services / Availability / Database 标签与字段编辑，
-   Spec 容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。
+2. **主面板进阶能力**：共享 AND/OR/NOT 高级 filter 树与每实例搜索（当前 Trace/Messages/SOME/IP/
+   Graphic 有文本查询，Values/State 仅支持 Measurement Input filter）；Graphic 已补多游标/
+   拖拽/缩放平移/Fit/Live/Hold、智能整刻度 Y 轴与 Auto/Lock/Fit all/DBC、Reference 日志/CSV
+   叠加、marker、搜索、`YMode`、图例隐藏 lane 的读写分离、workspace 持久化与 PNG 导出；尚未
+   补 Reference offset 编辑、最大化读数统计/区间 CSV；表格深浅行已交由 canvat `TableStyle`
+   的 `row_style` / `row_alt_style` + `TableState::render_rows` 绘制。SOME/IP Services /
+   Availability / Database 标签与字段编辑，Spec 容差/宽限编辑，Write 分类过滤 / 导出 / 0x
+   跳转。
 3. **Panel 深层绑定**：已有 7 类控件、Edit/Run、画布按格拖动缩放、严格 `.rxpanel` 导入导出；
-   尚未接入每个 Value/Bar/Gauge/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、
+   尚未接入每个 Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、
    已知 CAN/FR/ETH 帧的物理值编码（当前 Send message 填 hex / 目标地址）、面板内多重撤销/重做
-   与剪贴板快捷键。
+   与剪贴板快捷键。**Gauge 控件计划弃用**：不再扩展，也不加入 canvat；后续清理时移除控件注册
+   与旧页面兼容时可给明确提示。
 4. **Generator 缺口**：FlexRay 激励源与纯 CAN ARXML 静态物理值（当前 Static values 通过 DBC
    编码）。
 5. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
@@ -28,8 +33,10 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-**canvat 框架需求**：canvat v0.7.0 已落地 BigText 布局缓存的有界 LRU（512 项）与通用代码编辑器
-核心；后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见
+**canvat 框架需求**：canvat v0.8.0 已落地 BigText LRU（512 项）、通用代码编辑器核心、
+`TableStyle` 交替行条纹（`row_style` / `row_alt_style` + `TableState::render_rows`）、
+离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` / `save_buffer_png`）与像素文字层
+（`TextLayer`）；后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见
 `docs/canvat_code_editor_proposal.md`。
 
 ## 能力缺口

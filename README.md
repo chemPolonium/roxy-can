@@ -25,7 +25,10 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
-  Graphic 左键设 A 游标、右键设 B 游标或清除；Values 大数字用 `canvat::View::big_text`；
+  Graphic 支持多游标点击/拖拽、平移/滚轮缩放/Fit/Live/Hold、Overlay/Stacked 独立 Y 轴与
+  智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
+  叠加、搜索过滤、图例隐藏 lane 的只读读数、游标/视图持久化与 PNG 导出；Values 大数字用
+  `canvat::View::big_text`；
   Trace / Messages / SOME/IP 支持快速查询，表格用 canvat `TableState`（虚拟滚动、列宽拖拽、
   三态排序）。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
@@ -52,7 +55,7 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.7.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.8.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
   160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /
@@ -99,9 +102,9 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   询问 Save / Discard / Cancel。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-Web 宿主与 Preact 前端已移除；高级主面板能力（共享 AND/OR/NOT filter 树、Graphic Y 轴模式 /
-Reference CSV / 缩放 / PNG 导出、SOME/IP 标签页与字段编辑、Spec 容差/宽限编辑、Write 分类过滤 /
-导出等）仍按 [TODO.md](TODO.md) 推进。
+Web 宿主与 Preact 前端已移除；剩余主面板能力（共享 AND/OR/NOT filter 树、Graphic Reference
+offset 编辑与最大化读数统计/区间 CSV、SOME/IP 标签页与字段编辑、Spec 容差/宽限编辑、Write
+分类过滤 / 导出等）仍按 [TODO.md](TODO.md) 推进。
 
 ## 构建与运行
 

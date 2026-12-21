@@ -17,6 +17,7 @@ use canvat::{
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog};
 
+use super::chart::{ChartCursor, NiceAxis};
 use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
 use super::panel::{PanelBook, PanelDrag, PanelInput, PanelShellAction, ShellMode};
@@ -359,6 +360,20 @@ pub(super) enum MenuAction {
         key: crate::observe::SigKey,
         action: ChartSignalAction,
     },
+    ChartReference {
+        window: usize,
+        action: ChartReferenceAction,
+    },
+    ChartExportPng {
+        key: PanelKey,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChartReferenceAction {
+    LoadLog,
+    LoadCsv,
+    Clear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,12 +397,19 @@ pub(super) enum ChartSignalAction {
     Remove,
     AddValues,
     AddState,
+    MoveUp,
+    MoveDown,
+    ToggleVisible,
+    SetYMode(crate::observe::YMode),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ChartCursorAction {
-    SetB(u64),
+    Add(u64),
+    Center(u64),
+    Remove(u64),
     Clear,
+    Fit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +427,10 @@ pub(super) enum PanelAction {
     GraphicAdd,
     GraphicWindowCycle,
     GraphicToggleStack,
+    GraphicAddCursor,
+    GraphicFit,
+    GraphicToggleLive,
+    GraphicExportPng,
     SpecClear,
 }
 
@@ -453,6 +479,32 @@ pub(super) struct ChartArea {
     pub(super) from_us: u64,
     pub(super) to_us: u64,
     pub(super) window_id: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct ChartView {
+    /// `None` follows the live edge; `Some(seconds)` freezes a historical view.
+    pub end_s: Option<f64>,
+    pub cursors: Vec<ChartCursor>,
+    pub next_cursor: u64,
+    pub active_cursor: Option<u64>,
+    pub y_locks: HashMap<String, NiceAxis>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ChartDragMode {
+    Cursor(u64),
+    Pan {
+        start_fx: f32,
+        start_end_s: f64,
+        moved: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ChartDrag {
+    pub window_id: u32,
+    pub mode: ChartDragMode,
 }
 
 #[derive(Clone, Debug)]
@@ -769,7 +821,8 @@ pub(super) struct Ui {
     pub(super) active_input: Option<(PanelKey, TextInputState)>,
     pub(super) trace_cache: HashMap<PanelKey, TraceCache>,
     pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
-    pub(super) chart_cursors: HashMap<u32, (Option<u64>, Option<u64>)>,
+    pub(super) chart_views: HashMap<u32, ChartView>,
+    pub(super) chart_drag: Option<ChartDrag>,
     pub(super) rate_series: VecDeque<RatePoint>,
     pub(super) rate_window: VecDeque<(Instant, u64)>,
     pub(super) last_rate_push: Instant,
@@ -824,7 +877,8 @@ impl Ui {
             active_input: None,
             trace_cache: HashMap::new(),
             chart_areas: HashMap::new(),
-            chart_cursors: HashMap::new(),
+            chart_views: HashMap::new(),
+            chart_drag: None,
             rate_series: VecDeque::with_capacity(121),
             rate_window: VecDeque::new(),
             last_rate_push: Instant::now() - Duration::from_secs(1),
@@ -877,7 +931,8 @@ impl Ui {
         self.active_input = None;
         self.trace_cache.clear();
         self.chart_areas.clear();
-        self.chart_cursors.clear();
+        self.chart_views.clear();
+        self.chart_drag = None;
         self.rate_series.clear();
         self.rate_window.clear();
         self.fps = 0.0;
@@ -1047,6 +1102,7 @@ impl NativeApp {
         self.ui.reset_after_project_change();
         super::measurement::load_measurement_state(&self.session, &mut self.ui);
         super::panel::load_panel_book(&self.session, &mut self.ui);
+        load_graphic_state(&self.session, &mut self.ui);
         if reset_layout_panels {
             for layout in LayoutId::ALL {
                 self.ui.slots[layout.index()] = default_panels(&self.session, layout);
@@ -1089,6 +1145,7 @@ impl NativeApp {
             return false;
         };
         super::measurement::save_measurement_state(&mut self.session, &self.ui);
+        save_graphic_state(&mut self.session, &self.ui);
         self.session.save_project(Some(path))
     }
 
@@ -1754,15 +1811,50 @@ impl NativeApp {
                     self.add_message_signals(kind, bus, id, extended, frame.as_deref(), "state");
                 }
             },
-            MenuAction::ChartCursor { window, action } => match action {
-                ChartCursorAction::SetB(t_us) => {
-                    let entry = self.ui.chart_cursors.entry(window as u32).or_default();
-                    entry.1 = Some(t_us);
+            MenuAction::ChartCursor { window, action } => {
+                let Some(window_id) = self.session.graphics.get(window).map(|cfg| cfg.id) else {
+                    return;
+                };
+                match action {
+                    ChartCursorAction::Add(t_us) => {
+                        self.add_chart_cursor(window_id, t_us);
+                    }
+                    ChartCursorAction::Center(id) => {
+                        let Some(cursor) = self
+                            .ui
+                            .chart_views
+                            .get(&window_id)
+                            .and_then(|view| view.cursors.iter().find(|c| c.id == id))
+                            .copied()
+                        else {
+                            return;
+                        };
+                        let window_s = self
+                            .session
+                            .graphics
+                            .get(window)
+                            .map(|cfg| cfg.time_window_s)
+                            .unwrap_or(10.0);
+                        let view = self.ui.chart_views.entry(window_id).or_default();
+                        view.end_s = Some(cursor.t_us as f64 / 1e6 + window_s / 2.0);
+                    }
+                    ChartCursorAction::Remove(id) => {
+                        if let Some(view) = self.ui.chart_views.get_mut(&window_id) {
+                            view.cursors.retain(|cursor| cursor.id != id);
+                            if view.active_cursor == Some(id) {
+                                view.active_cursor = None;
+                            }
+                        }
+                    }
+                    ChartCursorAction::Clear => {
+                        if let Some(view) = self.ui.chart_views.get_mut(&window_id) {
+                            view.cursors.clear();
+                            view.active_cursor = None;
+                        }
+                    }
+                    ChartCursorAction::Fit => self.fit_chart_window(window),
                 }
-                ChartCursorAction::Clear => {
-                    self.ui.chart_cursors.remove(&(window as u32));
-                }
-            },
+            }
             MenuAction::ChartSignal {
                 window,
                 key,
@@ -1791,7 +1883,49 @@ impl NativeApp {
                     self.session
                         .set_win_signal(crate::workspace::PopupTarget::State(0), key, true);
                 }
+                ChartSignalAction::MoveUp | ChartSignalAction::MoveDown => {
+                    if let Some(cfg) = self.session.graphics.get_mut(window)
+                        && let Some(index) = cfg.signals.iter().position(|signal| signal.key == key)
+                    {
+                        let to = if matches!(action, ChartSignalAction::MoveUp) {
+                            index.saturating_sub(1)
+                        } else {
+                            (index + 1).min(cfg.signals.len().saturating_sub(1))
+                        };
+                        if to != index {
+                            let signal = cfg.signals.remove(index);
+                            cfg.signals.insert(to, signal);
+                        }
+                    }
+                }
+                ChartSignalAction::ToggleVisible => {
+                    if let Some(cfg) = self.session.graphics.get_mut(window)
+                        && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
+                    {
+                        signal.visible = !signal.visible;
+                    }
+                }
+                ChartSignalAction::SetYMode(mode) => {
+                    if let Some(cfg) = self.session.graphics.get_mut(window)
+                        && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
+                    {
+                        signal.y_mode = mode;
+                        if let Some(view) = self.ui.chart_views.get_mut(&cfg.id) {
+                            view.y_locks.remove(&key.text());
+                        }
+                    }
+                }
             },
+            MenuAction::ChartReference { window, action } => match action {
+                ChartReferenceAction::LoadLog => self.load_chart_reference_log(ctx, window),
+                ChartReferenceAction::LoadCsv => self.load_chart_reference_csv(ctx, window),
+                ChartReferenceAction::Clear => {
+                    self.session.reference = None;
+                    self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
+                    self.session.status = "reference cleared".into();
+                }
+            },
+            MenuAction::ChartExportPng { key } => self.export_chart_png(ctx, key),
         }
     }
 
@@ -2100,12 +2234,14 @@ impl NativeApp {
             PanelAction::GraphicWindowCycle => {
                 if let Some(idx) = window_idx {
                     let cfg = &mut self.session.graphics[idx];
-                    cfg.time_window_s = match cfg.time_window_s as i64 {
-                        5 => 10.0,
-                        10 => 30.0,
-                        30 => 60.0,
-                        60 => 5.0,
-                        _ => 10.0,
+                    cfg.time_window_s = if cfg.time_window_s < 10.0 {
+                        10.0
+                    } else if cfg.time_window_s < 30.0 {
+                        30.0
+                    } else if cfg.time_window_s < 60.0 {
+                        60.0
+                    } else {
+                        5.0
                     };
                 }
             }
@@ -2115,6 +2251,40 @@ impl NativeApp {
                     cfg.stacked = !cfg.stacked;
                 }
             }
+            PanelAction::GraphicAddCursor => {
+                if let Some(idx) = window_idx {
+                    let id = self.session.graphics[idx].id;
+                    let window_s = self.session.graphics[idx].time_window_s;
+                    let end_s = self
+                        .ui
+                        .chart_views
+                        .get(&id)
+                        .and_then(|view| view.end_s)
+                        .unwrap_or_else(|| self.session.plot_now_s());
+                    let t_us = ((end_s - window_s / 2.0).max(0.0) * 1e6) as u64;
+                    self.add_chart_cursor(id, t_us);
+                }
+            }
+            PanelAction::GraphicFit => {
+                if let Some(idx) = window_idx {
+                    self.fit_chart_window(idx);
+                }
+            }
+            PanelAction::GraphicToggleLive => {
+                if let Some(idx) = window_idx {
+                    let id = self.session.graphics[idx].id;
+                    let current_end = model::chart_data_bounds(&self.session, idx)
+                        .map(|(_, last)| last as f64 / 1e6)
+                        .unwrap_or_else(|| self.session.plot_now_s());
+                    let view = self.ui.chart_views.entry(id).or_default();
+                    view.end_s = if view.end_s.is_some() {
+                        None
+                    } else {
+                        Some(current_end)
+                    };
+                }
+            }
+            PanelAction::GraphicExportPng => {}
             PanelAction::SpecClear => {
                 self.session.send(crate::bus::BusCommand::ClearSpec);
             }
@@ -4455,6 +4625,10 @@ impl NativeApp {
         if matches!(m.kind, MouseKind::Down(_)) {
             self.blur_active_input();
         }
+        // Chart cursor/pan drags keep receiving events outside the plot.
+        if self.handle_chart_drag(m) {
+            return;
+        }
         // Split drag / hover.
         let split_consumed = self.handle_split_mouse(ctx, m);
         if split_consumed
@@ -4508,54 +4682,159 @@ impl NativeApp {
             }
             return;
         }
-        // Chart plots: click sets cursor A; right-click opens cursor actions.
-        if let Some((ch_key, chart)) = self
+        // Chart plots: drag cursors/pans; click places a cursor; wheel zooms.
+        if let Some((panel_key, chart)) = self
             .ui
             .chart_areas
             .iter()
             .find(|(_, chart)| chart.plot.contains(m.x, m.y))
             .map(|(key, chart)| (*key, *chart))
         {
+            let window = instance_index(&self.session, PanelKind::Graphic, panel_key.id);
             match m.kind {
+                MouseKind::Down(MouseButton::Left) if m.clicks >= 2 => {
+                    if let Some(view) = self.ui.chart_views.get_mut(&chart.window_id) {
+                        view.end_s = None;
+                    }
+                }
                 MouseKind::Down(MouseButton::Left) => {
-                    let rel = if chart.plot.w <= 1 {
-                        0.0
+                    if let Some(id) = self.chart_cursor_at(&chart, m.fx(), m.fy()) {
+                        if let Some(view) = self.ui.chart_views.get_mut(&chart.window_id) {
+                            view.active_cursor = Some(id);
+                        }
+                        self.ui.chart_drag = Some(ChartDrag {
+                            window_id: chart.window_id,
+                            mode: ChartDragMode::Cursor(id),
+                        });
                     } else {
-                        ((m.x - chart.plot.x) as f64 / (chart.plot.w - 1) as f64).clamp(0.0, 1.0)
-                    };
-                    let t_us = chart.from_us as f64
-                        + rel * chart.to_us.saturating_sub(chart.from_us) as f64;
-                    let entry = self.ui.chart_cursors.entry(chart.window_id).or_default();
-                    entry.0 = Some(t_us as u64);
+                        self.ui.chart_drag = Some(ChartDrag {
+                            window_id: chart.window_id,
+                            mode: ChartDragMode::Pan {
+                                start_fx: m.fx(),
+                                start_end_s: chart.to_us as f64 / 1e6,
+                                moved: false,
+                            },
+                        });
+                    }
                 }
                 MouseKind::Down(MouseButton::Right) => {
-                    let rel = if chart.plot.w <= 1 {
-                        0.0
+                    if let Some(id) = self.chart_cursor_at(&chart, m.fx(), m.fy()) {
+                        let window_index = window.unwrap_or(0);
+                        let items = vec![
+                            MenuItem::action("Center view on cursor"),
+                            MenuItem::separator(),
+                            MenuItem::action("Remove cursor").danger(),
+                            MenuItem::action("Clear all cursors"),
+                        ];
+                        let actions = vec![
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Center(id),
+                            }),
+                            None,
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Remove(id),
+                            }),
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Clear,
+                            }),
+                        ];
+                        self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
                     } else {
-                        ((m.x - chart.plot.x) as f64 / (chart.plot.w - 1) as f64).clamp(0.0, 1.0)
+                        let t_us = Self::chart_time_us_at(&chart, m.fx());
+                        let window_index = window.unwrap_or(0);
+                        let mut items = vec![
+                            MenuItem::action("Add cursor here"),
+                            MenuItem::action("Fit all data"),
+                            MenuItem::action("Clear cursors"),
+                            MenuItem::action("Export PNG…"),
+                        ];
+                        let mut actions = vec![
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Add(t_us),
+                            }),
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Fit,
+                            }),
+                            Some(MenuAction::ChartCursor {
+                                window: window_index,
+                                action: ChartCursorAction::Clear,
+                            }),
+                            Some(MenuAction::ChartExportPng { key: panel_key }),
+                        ];
+                        items.push(MenuItem::separator());
+                        actions.push(None);
+                        if self.session.reference.is_some() {
+                            items.push(MenuItem::action("Clear reference"));
+                            actions.push(Some(MenuAction::ChartReference {
+                                window: window_index,
+                                action: ChartReferenceAction::Clear,
+                            }));
+                        } else {
+                            items.push(MenuItem::action("Load reference log…"));
+                            actions.push(Some(MenuAction::ChartReference {
+                                window: window_index,
+                                action: ChartReferenceAction::LoadLog,
+                            }));
+                            items.push(MenuItem::action("Load reference CSV…"));
+                            actions.push(Some(MenuAction::ChartReference {
+                                window: window_index,
+                                action: ChartReferenceAction::LoadCsv,
+                            }));
+                        }
+                        self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+                    }
+                }
+                MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                    let factor = if m.kind == MouseKind::ScrollUp {
+                        0.8
+                    } else {
+                        1.25
                     };
-                    let t_us = (chart.from_us as f64
-                        + rel * chart.to_us.saturating_sub(chart.from_us) as f64)
-                        as u64;
-                    let items = vec![
-                        MenuItem::action("Set cursor B here"),
-                        MenuItem::action("Clear cursors"),
-                    ];
-                    let actions = vec![
-                        Some(MenuAction::ChartCursor {
-                            window: chart.window_id as usize,
-                            action: ChartCursorAction::SetB(t_us),
-                        }),
-                        Some(MenuAction::ChartCursor {
-                            window: chart.window_id as usize,
-                            action: ChartCursorAction::Clear,
-                        }),
-                    ];
-                    self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+                    let window_s = self
+                        .session
+                        .graphics
+                        .get(window.unwrap_or(0))
+                        .map(|cfg| cfg.time_window_s)
+                        .unwrap_or(10.0);
+                    let next_window = (window_s * factor).clamp(
+                        super::chart::MIN_CHART_WINDOW_S,
+                        super::chart::MAX_CHART_WINDOW_S,
+                    );
+                    let old_end = chart.to_us as f64 / 1e6;
+                    let frac = if chart.plot.w <= 1 {
+                        0.5
+                    } else {
+                        ((m.fx() - chart.plot.x as f32)
+                            / chart.plot.w.saturating_sub(1).max(1) as f32)
+                            .clamp(0.0, 1.0)
+                    };
+                    let at = old_end - window_s + f64::from(frac) * window_s;
+                    let next_end = at + (1.0 - f64::from(frac)) * next_window;
+                    if let Some(index) = window {
+                        self.session.graphics[index].time_window_s = next_window;
+                        let window_id = self.session.graphics[index].id;
+                        let bounds = model::chart_data_bounds(&self.session, index);
+                        let view = self.ui.chart_views.entry(window_id).or_default();
+                        if view.end_s.is_some() {
+                            let first_s =
+                                bounds.map(|(first, _)| first as f64 / 1e6).unwrap_or(0.0);
+                            let last_s = bounds
+                                .map(|(_, last)| last as f64 / 1e6)
+                                .unwrap_or(next_end);
+                            let min_end = first_s + next_window;
+                            let max_end = last_s.max(min_end);
+                            view.end_s = Some(next_end.clamp(min_end, max_end));
+                        }
+                    }
                 }
                 _ => {}
             }
-            let _ = ch_key;
+            let _ = chart;
             return;
         }
         // Wheel over custom-scrolling panels.
@@ -4638,7 +4917,11 @@ impl NativeApp {
             }
             Hit::PanelAction { key, action } => {
                 if button == MouseButton::Left {
-                    self.panel_action(key, action);
+                    if matches!(action, PanelAction::GraphicExportPng) {
+                        self.export_chart_png(ctx, key);
+                    } else {
+                        self.panel_action(key, action);
+                    }
                 }
             }
             Hit::Search { key } => {
@@ -4731,6 +5014,267 @@ impl NativeApp {
         }
     }
 
+    fn chart_time_us_at(chart: &ChartArea, fx: f32) -> u64 {
+        let plot_w = chart.plot.w.saturating_sub(1).max(1) as f32;
+        let rel = ((fx - chart.plot.x as f32) / plot_w).clamp(0.0, 1.0);
+        (chart.from_us as f64 + f64::from(rel) * chart.to_us.saturating_sub(chart.from_us) as f64)
+            as u64
+    }
+
+    fn chart_cursor_at(&self, chart: &ChartArea, fx: f32, fy: f32) -> Option<u64> {
+        if fy < chart.plot.y as f32 || fy > chart.plot.bottom() as f32 {
+            return None;
+        }
+        let view = self.ui.chart_views.get(&chart.window_id)?;
+        let plot_w = chart.plot.w.saturating_sub(1).max(1) as f32;
+        let span = chart.to_us.saturating_sub(chart.from_us).max(1) as f64;
+        let mut best: Option<(f32, u64)> = None;
+        for cursor in &view.cursors {
+            if cursor.t_us < chart.from_us || cursor.t_us > chart.to_us {
+                continue;
+            }
+            let rel = (cursor.t_us.saturating_sub(chart.from_us) as f64 / span) as f32;
+            let x = chart.plot.x as f32 + rel * plot_w;
+            let distance = (fx - x).abs();
+            if distance <= 1.25 && best.is_none_or(|(d, _)| distance < d) {
+                best = Some((distance, cursor.id));
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    fn add_chart_cursor(&mut self, window_id: u32, t_us: u64) {
+        let view = self.ui.chart_views.entry(window_id).or_default();
+        if let Some(existing) = view
+            .cursors
+            .iter()
+            .find(|cursor| cursor.t_us.abs_diff(t_us) <= 1_000)
+        {
+            view.active_cursor = Some(existing.id);
+            return;
+        }
+        let id = view.next_cursor.max(1);
+        view.next_cursor = id + 1;
+        view.cursors.push(ChartCursor { id, t_us });
+        view.active_cursor = Some(id);
+    }
+
+    fn fit_chart_window(&mut self, window: usize) {
+        let Some((first, last)) = model::chart_data_bounds(&self.session, window) else {
+            return;
+        };
+        if last <= first {
+            return;
+        }
+        let span = ((last - first) as f64 / 1e6).clamp(
+            super::chart::MIN_CHART_WINDOW_S,
+            super::chart::MAX_CHART_WINDOW_S,
+        );
+        let Some(cfg) = self.session.graphics.get_mut(window) else {
+            return;
+        };
+        cfg.time_window_s = span;
+        let id = cfg.id;
+        let view = self.ui.chart_views.entry(id).or_default();
+        view.end_s = None;
+    }
+
+    fn handle_chart_drag(&mut self, m: MouseEvent) -> bool {
+        let Some(drag) = self.ui.chart_drag.clone() else {
+            return false;
+        };
+        let Some(chart) = self
+            .ui
+            .chart_areas
+            .values()
+            .find(|chart| chart.window_id == drag.window_id)
+            .copied()
+        else {
+            self.ui.chart_drag = None;
+            return false;
+        };
+        let plot_w = chart.plot.w.saturating_sub(1).max(1) as f32;
+        match (drag.mode.clone(), m.kind) {
+            (ChartDragMode::Cursor(id), MouseKind::Drag(MouseButton::Left))
+            | (ChartDragMode::Cursor(id), MouseKind::Up(MouseButton::Left)) => {
+                let t_us = Self::chart_time_us_at(&chart, m.fx());
+                if let Some(view) = self.ui.chart_views.get_mut(&drag.window_id)
+                    && let Some(cursor) = view.cursors.iter_mut().find(|c| c.id == id)
+                {
+                    cursor.t_us = t_us;
+                }
+                if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                    self.ui.chart_drag = None;
+                }
+                true
+            }
+            (
+                ChartDragMode::Pan {
+                    start_fx,
+                    start_end_s,
+                    moved,
+                },
+                MouseKind::Drag(MouseButton::Left),
+            )
+            | (
+                ChartDragMode::Pan {
+                    start_fx,
+                    start_end_s,
+                    moved,
+                },
+                MouseKind::Up(MouseButton::Left),
+            ) => {
+                let dx = m.fx() - start_fx;
+                let moved = moved || dx.abs() >= 0.5;
+                if moved {
+                    let Some(index) = self
+                        .session
+                        .graphics
+                        .iter()
+                        .position(|cfg| cfg.id == drag.window_id)
+                    else {
+                        self.ui.chart_drag = None;
+                        return true;
+                    };
+                    let window_s = self.session.graphics[index].time_window_s.max(0.1);
+                    let delta = -f64::from(dx) / f64::from(plot_w) * window_s;
+                    let bounds = model::chart_data_bounds(&self.session, index);
+                    let first_s = bounds.map(|(first, _)| first as f64 / 1e6).unwrap_or(0.0);
+                    let last_s = bounds
+                        .map(|(_, last)| last as f64 / 1e6)
+                        .unwrap_or(start_end_s);
+                    let min_end = first_s + window_s;
+                    let max_end = last_s.max(min_end);
+                    let next_end = (start_end_s + delta).clamp(min_end, max_end);
+                    let view = self.ui.chart_views.entry(drag.window_id).or_default();
+                    view.end_s = if next_end >= max_end - 1e-9 {
+                        None
+                    } else {
+                        Some(next_end)
+                    };
+                }
+                if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                    self.ui.chart_drag = None;
+                    if !moved {
+                        let t_us = Self::chart_time_us_at(&chart, m.fx());
+                        self.add_chart_cursor(drag.window_id, t_us);
+                    }
+                } else {
+                    self.ui.chart_drag = Some(ChartDrag {
+                        window_id: drag.window_id,
+                        mode: ChartDragMode::Pan {
+                            start_fx,
+                            start_end_s,
+                            moved,
+                        },
+                    });
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
+    fn chart_window_keys(&self, window: usize) -> Vec<crate::observe::SigKey> {
+        self.session
+            .graphics
+            .get(window)
+            .map(|cfg| {
+                cfg.signals
+                    .iter()
+                    .map(|signal| signal.key.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn load_chart_reference_log(&mut self, ctx: &mut Context, window: usize) {
+        let Some(path) = NativeApp::pick_open_path(
+            ctx,
+            "Load reference log",
+            vec![
+                ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                ("ASC (*.asc)", "*.asc"),
+                ("BLF (*.blf)", "*.blf"),
+            ],
+        ) else {
+            return;
+        };
+        let keys = self.chart_window_keys(window);
+        let path_text = path.to_string_lossy().into_owned();
+        match crate::reference::load(&path_text, &keys, &self.session) {
+            Ok(run) => {
+                self.session.status = format!("reference {} loaded", run.name);
+                self.session.reference = Some(run);
+                self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
+            }
+            Err(error) => {
+                self.session.fail(error);
+            }
+        }
+    }
+
+    fn export_chart_png(&mut self, ctx: &mut Context, key: PanelKey) {
+        if self.session.graphics.is_empty()
+            || instance_index(&self.session, PanelKind::Graphic, key.id).is_none()
+        {
+            return;
+        }
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let initial = format!("signals-{stamp}.png");
+        let Some(path) = pick_save_path(ctx, "Export chart PNG", &initial, "png") else {
+            return;
+        };
+        match self.write_chart_png(&path, ctx.width, ctx.height) {
+            Ok(()) => {
+                self.session.status = format!("chart exported: {}", path.display());
+            }
+            Err(error) => {
+                self.session.fail(error);
+            }
+        }
+    }
+
+    fn write_chart_png(
+        &mut self,
+        path: &std::path::Path,
+        width: u16,
+        height: u16,
+    ) -> Result<(), String> {
+        let width = width.max(40);
+        let height = height.max(8);
+        let mut buffer = canvat::Buffer::new(width, height);
+        {
+            let mut view = buffer.view();
+            super::draw::draw_ui(&self.session, &mut self.ui, &mut view);
+        }
+        let p = super::theme::palette();
+        let options = canvat::RenderOptions::default().background(p.bg);
+        canvat::save_buffer_png(&buffer, &options, path)
+            .map_err(|error| format!("chart export failed: {error}"))
+    }
+
+    fn load_chart_reference_csv(&mut self, ctx: &mut Context, window: usize) {
+        let Some(path) = NativeApp::pick_open_path(
+            ctx,
+            "Load reference CSV",
+            vec![("Aligned signal CSV (*.csv)", "*.csv")],
+        ) else {
+            return;
+        };
+        let keys = self.chart_window_keys(window);
+        match read_reference_csv(&path, &keys, &self.session) {
+            Ok(run) => {
+                self.session.status = format!("reference {} loaded", run.name);
+                self.session.reference = Some(run);
+                self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
+            }
+            Err(error) => {
+                self.session.fail(error);
+            }
+        }
+    }
+
     fn open_chart_legend_menu(
         &mut self,
         ctx: &mut Context,
@@ -4745,30 +5289,100 @@ impl NativeApp {
         let Some(signal) = cfg.signals.get(index) else {
             return;
         };
-        let items = vec![
+        let signal_key = signal.key.clone();
+        let mode = signal.y_mode;
+        let visible = signal.visible;
+        let mut items = vec![
             MenuItem::action("Add to Values"),
             MenuItem::action("Add to State"),
+            MenuItem::action(if visible {
+                "Hide lane (read only)"
+            } else {
+                "Show lane"
+            }),
             MenuItem::separator(),
-            MenuItem::action("Remove from graphic").danger(),
+            MenuItem::action("Move up"),
+            MenuItem::action("Move down"),
+            MenuItem::separator(),
         ];
-        let actions = vec![
+        let mut actions = vec![
             Some(MenuAction::ChartSignal {
                 window,
-                key: signal.key.clone(),
+                key: signal_key.clone(),
                 action: ChartSignalAction::AddValues,
             }),
             Some(MenuAction::ChartSignal {
                 window,
-                key: signal.key.clone(),
+                key: signal_key.clone(),
                 action: ChartSignalAction::AddState,
+            }),
+            Some(MenuAction::ChartSignal {
+                window,
+                key: signal_key.clone(),
+                action: ChartSignalAction::ToggleVisible,
             }),
             None,
             Some(MenuAction::ChartSignal {
                 window,
-                key: signal.key.clone(),
-                action: ChartSignalAction::Remove,
+                key: signal_key.clone(),
+                action: ChartSignalAction::MoveUp,
             }),
+            Some(MenuAction::ChartSignal {
+                window,
+                key: signal_key.clone(),
+                action: ChartSignalAction::MoveDown,
+            }),
+            None,
         ];
+        for (y_mode, label) in [
+            (crate::observe::YMode::Auto, "Y: Auto"),
+            (crate::observe::YMode::Lock, "Y: Lock"),
+            (crate::observe::YMode::FitAll, "Y: Fit all"),
+            (crate::observe::YMode::Dbc, "Y: DBC range"),
+        ] {
+            items.push(MenuItem::action(format!(
+                "{}{label}",
+                if mode == y_mode { "● " } else { "  " }
+            )));
+            actions.push(Some(MenuAction::ChartSignal {
+                window,
+                key: signal_key.clone(),
+                action: ChartSignalAction::SetYMode(y_mode),
+            }));
+        }
+        items.push(MenuItem::separator());
+        actions.push(None);
+        if self.session.reference.is_some() {
+            items.push(MenuItem::action("Clear reference"));
+            actions.push(Some(MenuAction::ChartReference {
+                window,
+                action: ChartReferenceAction::Clear,
+            }));
+        } else {
+            items.push(MenuItem::action("Load reference log…"));
+            actions.push(Some(MenuAction::ChartReference {
+                window,
+                action: ChartReferenceAction::LoadLog,
+            }));
+            items.push(MenuItem::action("Load reference CSV…"));
+            actions.push(Some(MenuAction::ChartReference {
+                window,
+                action: ChartReferenceAction::LoadCsv,
+            }));
+        }
+        items.push(MenuItem::action("Export chart PNG…"));
+        actions.push(Some(MenuAction::ChartExportPng {
+            key: PanelKey {
+                kind: PanelKind::Graphic,
+                id: key.id,
+            },
+        }));
+        items.push(MenuItem::action("Remove from graphic").danger());
+        actions.push(Some(MenuAction::ChartSignal {
+            window,
+            key: signal_key,
+            action: ChartSignalAction::Remove,
+        }));
         self.open_menu_at(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
     }
 
@@ -5459,6 +6073,200 @@ impl CanvatApp for NativeApp {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
+
+const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct GraphicStateFile {
+    #[serde(default)]
+    windows: Vec<GraphicWindowState>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GraphicWindowState {
+    id: u32,
+    #[serde(default)]
+    end_s: Option<f64>,
+    #[serde(default)]
+    cursors: Vec<GraphicCursorState>,
+    #[serde(default)]
+    next_cursor: u64,
+    #[serde(default)]
+    active_cursor: Option<u64>,
+    #[serde(default)]
+    y_locks: HashMap<String, NiceAxis>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct GraphicCursorState {
+    id: u64,
+    t_us: u64,
+}
+
+fn load_graphic_state(session: &crate::app::App, ui: &mut Ui) {
+    let Some(state) = session
+        .web_workspace
+        .as_ref()
+        .and_then(|workspace| workspace.get(GRAPHIC_STATE_KEY))
+        .and_then(|value| serde_json::from_value::<GraphicStateFile>(value.clone()).ok())
+    else {
+        return;
+    };
+    for window in state.windows {
+        if !session.graphics.iter().any(|cfg| cfg.id == window.id) {
+            continue;
+        }
+        let mut cursors: Vec<ChartCursor> = window
+            .cursors
+            .into_iter()
+            .map(|cursor| ChartCursor {
+                id: cursor.id.max(1),
+                t_us: cursor.t_us,
+            })
+            .collect();
+        cursors.sort_by_key(|cursor| cursor.id);
+        let next_cursor = window.next_cursor.max(
+            cursors
+                .iter()
+                .map(|cursor| cursor.id + 1)
+                .max()
+                .unwrap_or(1),
+        );
+        let active_cursor = window
+            .active_cursor
+            .filter(|id| cursors.iter().any(|cursor| cursor.id == *id));
+        ui.chart_views.insert(
+            window.id,
+            ChartView {
+                end_s: window.end_s.filter(|value| value.is_finite()),
+                cursors,
+                next_cursor,
+                active_cursor,
+                y_locks: window.y_locks,
+            },
+        );
+    }
+}
+
+fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
+    let windows: Vec<GraphicWindowState> = ui
+        .chart_views
+        .iter()
+        .filter_map(|(id, view)| {
+            let end_s = view.end_s.filter(|value| value.is_finite());
+            if end_s.is_none() && view.cursors.is_empty() && view.y_locks.is_empty() {
+                return None;
+            }
+            Some(GraphicWindowState {
+                id: *id,
+                end_s,
+                cursors: view
+                    .cursors
+                    .iter()
+                    .map(|cursor| GraphicCursorState {
+                        id: cursor.id,
+                        t_us: cursor.t_us,
+                    })
+                    .collect(),
+                next_cursor: view.next_cursor,
+                active_cursor: view.active_cursor,
+                y_locks: view.y_locks.clone(),
+            })
+        })
+        .collect();
+    let mut workspace = session
+        .web_workspace
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(object) = workspace.as_object_mut() else {
+        return;
+    };
+    if windows.is_empty() {
+        object.remove(GRAPHIC_STATE_KEY);
+    } else {
+        let state = GraphicStateFile { windows };
+        if let Ok(value) = serde_json::to_value(state) {
+            object.insert(GRAPHIC_STATE_KEY.to_string(), value);
+        }
+    }
+    session.web_workspace = Some(workspace);
+}
+
+fn read_reference_csv(
+    path: &Path,
+    keys: &[crate::observe::SigKey],
+    app: &crate::app::App,
+) -> Result<crate::reference::ReferenceRun, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("reference CSV read failed: {error}"))?;
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let header = lines
+        .next()
+        .ok_or_else(|| "reference CSV is empty".to_string())?;
+    let columns: Vec<&str> = header.split(',').map(str::trim).collect();
+    let mut selected: Vec<(usize, crate::observe::SigKey, Vec<[f64; 2]>)> = Vec::new();
+    for key in keys {
+        let bus_name = app.sig_bus_label(key);
+        let qualified = format!("{bus_name}:{}", key.name());
+        let index = columns
+            .iter()
+            .position(|column| *column == qualified)
+            .or_else(|| columns.iter().position(|column| *column == key.name()))
+            .or_else(|| columns.iter().position(|column| *column == key.text()));
+        if let Some(index) = index
+            && index > 0
+        {
+            selected.push((index, key.clone(), Vec::new()));
+        }
+    }
+    if selected.is_empty() {
+        return Err("reference CSV has no columns matching the chart signals".to_string());
+    }
+    for line in lines.take(200_000) {
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        let Some(time) = fields
+            .first()
+            .and_then(|field| field.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+        else {
+            continue;
+        };
+        for (index, _, points) in &mut selected {
+            if let Some(value) = fields
+                .get(*index)
+                .and_then(|field| field.parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+            {
+                points.push([time, value]);
+            }
+        }
+    }
+    let signals: Vec<crate::reference::ReferenceSignal> = selected
+        .into_iter()
+        .filter(|(_, _, points)| !points.is_empty())
+        .map(|(_, key, points)| crate::reference::ReferenceSignal {
+            name: key.name().to_string(),
+            bus: app.sig_bus_label(&key),
+            unit: app
+                .snap
+                .subs
+                .iter()
+                .find(|sub| sub.key == key)
+                .map(|sub| sub.unit.clone())
+                .unwrap_or_default(),
+            key: key.text(),
+            points,
+        })
+        .collect();
+    if signals.is_empty() {
+        return Err("reference CSV has no samples for the chart signals".to_string());
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string_lossy().to_string());
+    Ok(crate::reference::ReferenceRun { name, signals })
+}
 
 pub(super) fn pick_save_path(
     ctx: &Context,
@@ -6970,6 +7778,145 @@ mod tests {
                 assert!(area.contains(geometry.slots[slot].x, geometry.slots[slot].y));
             }
         }
+    }
+
+    #[test]
+    fn graphic_panel_actions_add_cursor_fit_and_toggle_live() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native
+            .session
+            .set_node_role(0, "EngineECU", crate::channel::NodeRole::Simulated);
+        native.session.send(crate::bus::BusCommand::SetEntryActive {
+            ch: 0,
+            id: 0x100,
+            on: true,
+        });
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        let window_id = native.session.graphics[0].id;
+        native.panel_action(graphic_key, PanelAction::GraphicAddCursor);
+        assert_eq!(
+            native
+                .ui
+                .chart_views
+                .get(&window_id)
+                .map(|view| view.cursors.len()),
+            Some(1)
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicFit);
+        assert!(native.session.graphics[0].time_window_s >= 1.0);
+        assert!(
+            native
+                .ui
+                .chart_views
+                .get(&window_id)
+                .is_some_and(|view| view.end_s.is_none()),
+            "fit returns to the live edge"
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicToggleLive);
+        assert!(
+            native
+                .ui
+                .chart_views
+                .get(&window_id)
+                .is_some_and(|view| view.end_s.is_some()),
+            "Hold freezes the current edge"
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicToggleLive);
+        assert!(
+            native
+                .ui
+                .chart_views
+                .get(&window_id)
+                .is_some_and(|view| view.end_s.is_none()),
+            "Live follows again"
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicToggleStack);
+        assert!(native.session.graphics[0].stacked);
+    }
+
+    #[test]
+    fn graphic_png_export_writes_an_image() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            first_ref(&native.session, PanelKind::Graphic);
+        let path =
+            std::env::temp_dir().join(format!("roxy_can_chart_export_{}.png", std::process::id()));
+        native
+            .write_chart_png(&path, 120, 34)
+            .expect("chart PNG writes");
+        let bytes = std::fs::read(&path).expect("PNG file");
+        assert!(bytes.len() > 1_000, "PNG has real content: {}", bytes.len());
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn graphic_view_and_cursors_round_trip_through_project_workspace() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            id,
+            ChartView {
+                end_s: Some(4.5),
+                cursors: vec![
+                    ChartCursor {
+                        id: 1,
+                        t_us: 1_000_000,
+                    },
+                    ChartCursor {
+                        id: 2,
+                        t_us: 2_500_000,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: HashMap::new(),
+            },
+        );
+        native.session.web_workspace = None;
+        save_graphic_state(&mut native.session, &native.ui);
+        assert!(
+            native
+                .session
+                .web_workspace
+                .as_ref()
+                .and_then(|workspace| workspace.get(GRAPHIC_STATE_KEY))
+                .is_some()
+        );
+        let mut restored = Ui::new();
+        load_graphic_state(&native.session, &mut restored);
+        let view = restored.chart_views.get(&id).expect("chart state restored");
+        assert_eq!(view.end_s, Some(4.5));
+        assert_eq!(view.cursors.len(), 2);
+        assert_eq!(view.cursors[1].t_us, 2_500_000);
+        assert_eq!(view.active_cursor, Some(2));
+        assert_eq!(view.next_cursor, 3);
     }
 
     #[test]

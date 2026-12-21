@@ -19,6 +19,9 @@ use super::app::{
     Ui, compute_dock, fmt_num, instance_index, message_display_rows, ms_text, panel_queries,
     panel_title,
 };
+use super::chart::{
+    MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
+};
 use super::measurement::{
     FilterTarget, MeasurementFilter, signal_filter_target, window_filter_text,
 };
@@ -499,7 +502,7 @@ fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
 fn panel_has_filter(kind: PanelKind) -> bool {
     matches!(
         kind,
-        PanelKind::Trace | PanelKind::Messages | PanelKind::SomeIp
+        PanelKind::Trace | PanelKind::Messages | PanelKind::SomeIp | PanelKind::Graphic
     )
 }
 
@@ -581,17 +584,28 @@ fn header_button_defs(
                 10 => "10 s",
                 30 => "30 s",
                 60 => "60 s",
-                _ => "Window",
+                _ => "Win",
             };
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
                 "Stacked"
             } else {
                 "Overlay"
             };
+            let held = ui
+                .chart_views
+                .get(&key.id)
+                .is_some_and(|view| view.end_s.is_some());
             vec![
-                ("+ Add", PanelAction::GraphicAdd),
                 (label, PanelAction::GraphicWindowCycle),
                 (stack, PanelAction::GraphicToggleStack),
+                ("+ Add", PanelAction::GraphicAdd),
+                ("+ Cur", PanelAction::GraphicAddCursor),
+                ("Fit", PanelAction::GraphicFit),
+                (
+                    if held { "Live" } else { "Hold" },
+                    PanelAction::GraphicToggleLive,
+                ),
+                ("PNG", PanelAction::GraphicExportPng),
             ]
         }
         PanelKind::Spec => vec![("Clear", PanelAction::SpecClear)],
@@ -754,7 +768,12 @@ fn draw_search_row(
             Style::new().fg(p.dim),
             Style::new().fg(p.bright).bg(p.accent),
         )
-        .placeholder("filter: id:0x100 name:Engine bus:0 -tx")
+        .placeholder(match key.kind {
+            PanelKind::Graphic => "filter: name unit bus path",
+            PanelKind::Messages => "filter: name id bus data",
+            PanelKind::SomeIp => "filter: service method endpoint payload",
+            _ => "filter: id:0x100 name:Engine bus:0 -tx",
+        })
         .background(Style::new().fg(p.text).bg(p.input_bg))
         .show_cursor(active);
     if active {
@@ -873,17 +892,8 @@ fn draw_data_table(
     let layout = table.layout(area);
     let visible_cols = table.visible_columns(&layout);
     let columns = table.columns().to_vec();
+    table.render_rows(view, &layout, &tstyle);
     for row in table.visible_rows() {
-        if let Some(rr) = table.row_rect(&layout, row) {
-            let bg = if table.is_row_selected(row) {
-                p.row_sel
-            } else if row % 2 == 1 {
-                p.table_alt
-            } else {
-                p.table_bg
-            };
-            view.fill_bg(rr, bg);
-        }
         for &col in &visible_cols {
             let Some(cr) = table.cell_rect(&layout, row, col) else {
                 continue;
@@ -1721,193 +1731,94 @@ fn draw_graphic_panel(
         );
         return;
     }
-    let now_s = app.plot_now_s();
-    let window_s = cfg.time_window_s.max(0.1);
-    let from_s = (now_s - window_s).max(0.0);
+    let query = panel_queries(ui, key).trim().to_lowercase();
+    let view_state = ui.chart_views.get(&cfg.id).cloned().unwrap_or_default();
+    let live_bounds = model::chart_data_bounds(app, window);
+    let live_end_s = live_bounds
+        .map(|(_, last)| last as f64 / 1e6)
+        .unwrap_or_else(|| app.plot_now_s());
+    let window_s = cfg
+        .time_window_s
+        .clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S);
+    let held = view_state.end_s.is_some();
+    let end_s = view_state.end_s.unwrap_or(live_end_s);
+    let from_s = (end_s - window_s).max(0.0);
     let from_us = (from_s * 1e6) as u64;
-    let to_us = (now_s * 1e6) as u64;
-    let mut series = model::chart_series(app, window, from_us, to_us, 2000);
+    let to_us = (end_s * 1e6).max(0.0) as u64;
+
+    let status_h = if area.h >= 5 { 1u16 } else { 0 };
+    let body = Rect::new(
+        area.x,
+        area.y.saturating_add(status_h),
+        area.w,
+        area.h.saturating_sub(status_h),
+    );
+    if body.is_empty() || body.w < 8 || body.h < 3 {
+        return;
+    }
+
+    let point_budget = (usize::from(body.w) * 8).clamp(600, 8000);
+    let mut series = model::chart_series(app, window, from_us, to_us, point_budget);
     if let Some(filter_text) = window_filter_text(ui, key) {
         let mfilter = MeasurementFilter::parse(filter_text);
         if !mfilter.is_empty() {
             series.retain(|entry| mfilter.matches(signal_filter_target(app, &entry.key)));
         }
     }
+    if !query.is_empty() {
+        series.retain(|entry| {
+            entry.name.to_lowercase().contains(&query)
+                || entry.bus.to_lowercase().contains(&query)
+                || entry.path.to_lowercase().contains(&query)
+                || entry.unit.to_lowercase().contains(&query)
+        });
+    }
     let visible: Vec<usize> = series
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.visible)
+        .filter(|(_, entry)| entry.visible)
         .map(|(index, _)| index)
         .collect();
-    if visible.is_empty() {
-        draw_empty(
-            view,
-            area,
-            "No visible signals",
-            "Right-click a legend row to add/remove signals or use + Add.",
-            p,
-        );
-        return;
-    }
-    let gutter_w = (area.w / 4).clamp(10, 22).min(area.w.saturating_sub(4));
-    let plot_x = area.x + gutter_w;
-    let plot_w = area.w.saturating_sub(gutter_w);
-    let plot_h = area.h.saturating_sub(1);
-    if plot_w < 4 || plot_h < 2 {
-        return;
-    }
-    let plot = Rect::new(plot_x, area.y, plot_w, plot_h);
-    let axis_row = area.y + plot_h;
-    let (cursor_a, cursor_b) = ui
-        .chart_cursors
-        .get(&cfg.id)
-        .copied()
-        .unwrap_or((None, None));
-
-    view.fill_bg(plot, p.table_bg);
-    let mut ranges: Vec<(f64, f64)> = Vec::new();
-    if cfg.stacked {
-        for &index in &visible {
-            let mut lo = f64::INFINITY;
-            let mut hi = f64::NEG_INFINITY;
-            for &(_, value) in &series[index].points {
-                if value.is_finite() {
-                    lo = lo.min(value);
-                    hi = hi.max(value);
-                }
-            }
-            if !lo.is_finite() || !hi.is_finite() {
-                let fallback = app.declared_range(&series[index].key).unwrap_or((0.0, 1.0));
-                lo = fallback.0;
-                hi = fallback.1;
-            }
-            if hi <= lo {
-                hi = lo + 1.0;
-            }
-            ranges.push((lo, hi));
-        }
-    } else {
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for &index in &visible {
-            for &(_, value) in &series[index].points {
-                if value.is_finite() {
-                    lo = lo.min(value);
-                    hi = hi.max(value);
-                }
-            }
-        }
-        if !lo.is_finite() || !hi.is_finite() {
-            let fallback = app
-                .declared_range(&series[visible[0]].key)
-                .unwrap_or((0.0, 1.0));
-            lo = fallback.0;
-            hi = fallback.1;
-        }
-        if hi <= lo {
-            hi = lo + 1.0;
-        }
-        let pad = (hi - lo) * 0.05;
-        let range = (lo - pad, hi + pad);
-        ranges = vec![range; visible.len()];
-    }
-    let mut cursor_labels: Vec<(u16, u16, &'static str, Color)> = Vec::new();
-    {
-        let mut chart = view.vector(plot);
-        let grid_color = p.chart_grid;
-        for tick in 0..=4u16 {
-            let x = tick as f32 * plot.w as f32 / 4.0;
-            chart.dashed_line(
-                x,
-                0.0,
-                x,
-                plot.h as f32,
-                1.0,
-                1.0,
-                Stroke::new(grid_color, 1.0),
-            );
-            let y = tick as f32 * plot.h as f32 / 4.0;
-            chart.dashed_line(
-                0.0,
-                y,
-                plot.w as f32,
-                y,
-                1.0,
-                1.0,
-                Stroke::new(grid_color, 1.0),
-            );
-        }
-        let span_us = to_us.saturating_sub(from_us).max(1) as f64;
-        if cfg.stacked {
-            let lane_h = plot.h as f32 / visible.len().max(1) as f32;
-            for (lane, &index) in visible.iter().enumerate() {
-                let (lo, hi) = ranges[lane];
-                let color = p.signals[series[index].color % p.signals.len()];
-                let mut pts = Vec::new();
-                for &(t_us, value) in &series[index].points {
-                    if t_us < from_us || t_us > to_us || !value.is_finite() {
-                        continue;
-                    }
-                    let x = ((t_us - from_us) as f32 / span_us as f32) * plot.w as f32;
-                    let y = lane as f32 * lane_h
-                        + (1.0 - ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32)
-                            * (lane_h - 1.0);
-                    pts.push((x, y));
-                }
-                if pts.len() >= 2 {
-                    chart.polyline(&pts, Stroke::new(color, 1.4));
-                } else if let Some(&(x, y)) = pts.first() {
-                    chart.fill_circle(x, y, 0.35, Fill::new(color));
-                }
-                let sep_y = lane as f32 * lane_h;
-                if lane > 0 {
-                    chart.dashed_line(
-                        0.0,
-                        sep_y,
-                        plot.w as f32,
-                        sep_y,
-                        1.0,
-                        1.0,
-                        Stroke::new(p.border_soft, 1.0),
-                    );
-                }
-            }
+    let reads: Vec<usize> = series
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| !entry.visible)
+        .map(|(index, _)| index)
+        .collect();
+    if visible.is_empty() && reads.is_empty() {
+        let (title, hint) = if !query.is_empty() {
+            (
+                "No lanes match the filter",
+                "Clear or adjust the quick search and input filter.",
+            )
         } else {
-            let (lo, hi) = ranges[0];
-            for &index in &visible {
-                let color = p.signals[series[index].color % p.signals.len()];
-                let mut pts = Vec::new();
-                for &(t_us, value) in &series[index].points {
-                    if t_us < from_us || t_us > to_us || !value.is_finite() {
-                        continue;
-                    }
-                    let x = ((t_us - from_us) as f32 / span_us as f32) * plot.w as f32;
-                    let y =
-                        (1.0 - ((value - lo) / (hi - lo)).clamp(0.0, 1.0) as f32) * plot.h as f32;
-                    pts.push((x, y));
-                }
-                if pts.len() >= 2 {
-                    chart.polyline(&pts, Stroke::new(color, 1.4));
-                } else if let Some(&(x, y)) = pts.first() {
-                    chart.fill_circle(x, y, 0.35, Fill::new(color));
-                }
-            }
-        }
-        for (label, time, color) in [("A", cursor_a, p.warn), ("B", cursor_b, p.signals[3])] {
-            if let Some(t) = time
-                && t >= from_us
-                && t <= to_us
-            {
-                let x = ((t - from_us) as f32 / span_us as f32) * plot.w as f32;
-                chart.dashed_line(x, 0.0, x, plot.h as f32, 1.5, 1.5, Stroke::new(color, 1.2));
-                let cx = plot.x + x.floor().min(plot.w.saturating_sub(1) as f32) as u16;
-                cursor_labels.push((cx, plot.y, label, color));
-            }
-        }
+            (
+                "No visible signals",
+                "Right-click a legend row to add/remove signals or use + Add.",
+            )
+        };
+        draw_empty(view, body, title, hint, p);
+        return;
     }
-    for (cx, cy, label, color) in cursor_labels {
-        view.print(cx, cy, label, Style::new().fg(color).bold());
+
+    let stacked = cfg.stacked;
+    let axis_h = if body.h >= 3 { 1u16 } else { 0 };
+    let chart_h = body.h.saturating_sub(axis_h);
+    let right_axis_w = if stacked && body.w >= 48 && chart_h >= 6 {
+        7u16
+    } else {
+        0
+    };
+    let gutter_w = (body.w / 4).clamp(10, 22).min(body.w.saturating_sub(4));
+    let plot_w = body.w.saturating_sub(gutter_w).saturating_sub(right_axis_w);
+    if plot_w < 4 || chart_h < 2 {
+        return;
     }
+    let plot = Rect::new(body.x + gutter_w, body.y, plot_w, chart_h);
+    let axis_row = body.y + chart_h;
+    let plot_len = plot_w.saturating_sub(1).max(1);
+    let plot_h_f = chart_h as f32;
+
     ui.chart_areas.insert(
         key,
         ChartArea {
@@ -1917,41 +1828,469 @@ fn draw_graphic_panel(
             window_id: cfg.id,
         },
     );
-    // Legend in the left gutter.
-    let max_legend = area.h.saturating_sub(1) as usize;
-    for (row, &index) in visible.iter().enumerate().take(max_legend) {
-        let s = &series[index];
-        let color = p.signals[s.color % p.signals.len()];
-        let y = area.y + row as u16;
-        view.fill_bg(Rect::new(area.x, y, gutter_w, 1), p.panel);
-        view.print(area.x, y, "●", Style::new().fg(color));
-        let unit_space = !s.unit.is_empty();
-        let value_text = if let Some(t) = cursor_a.or(cursor_b) {
-            model::chart_cursor_value(app, &s.key, t)
-                .or_else(|| s.latest.map(|(_, v)| v))
-                .map(|v| format!("{}{}", fmt_axis_value(v), if unit_space { " " } else { "" }))
-        } else {
-            s.latest
-                .map(|(_, v)| format!("{}{}", fmt_axis_value(v), if unit_space { " " } else { "" }))
-        }
-        .map(|text| {
-            if unit_space {
-                format!("{text}{}", s.unit)
-            } else {
-                text
+    view.fill_bg(body, p.panel);
+    view.fill_bg(plot, p.table_bg);
+    let axis_color = p.border_soft;
+    let grid_color = p.chart_grid;
+    let cursor_colors = [p.warn, p.accent, p.signals[4], p.signals[5], p.signals[6]];
+    let span_us = to_us.saturating_sub(from_us).max(1) as f64;
+    let map_x = |t_us: u64| -> f32 {
+        ((t_us.saturating_sub(from_us) as f64 / span_us) as f32 * plot_len as f32)
+            .clamp(0.0, plot_len as f32)
+    };
+
+    let data_range = |entry: &model::ChartSeries| -> (f64, f64) {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for &(_, value) in &entry.points {
+            if value.is_finite() {
+                lo = lo.min(value);
+                hi = hi.max(value);
             }
-        })
-        .unwrap_or_else(|| "—".to_string());
+        }
+        if lo.is_finite() && hi.is_finite() {
+            (lo, hi)
+        } else {
+            entry.declared.or(entry.observed).unwrap_or((0.0, 1.0))
+        }
+    };
+    let mode_for = |entry: &model::ChartSeries| {
+        cfg.signals
+            .get(entry.color)
+            .map(|signal| signal.y_mode)
+            .unwrap_or(crate::observe::YMode::Auto)
+    };
+    let max_ticks_for = |lane_h_cells: u16| -> usize {
+        match lane_h_cells {
+            0..=2 => 3,
+            3..=4 => 4,
+            5..=7 => 5,
+            8..=12 => 6,
+            _ => 7,
+        }
+    };
+    let lane_h_cells = if stacked {
+        chart_h / visible.len().max(1) as u16
+    } else {
+        chart_h
+    };
+    let max_ticks = max_ticks_for(lane_h_cells);
+
+    let mut axes: Vec<NiceAxis> = Vec::with_capacity(visible.len());
+    let mut locks_to_store: Vec<(String, NiceAxis)> = Vec::new();
+    if stacked {
+        for &index in &visible {
+            let entry = &series[index];
+            let mode = mode_for(entry);
+            let key_text = entry.key.text();
+            let axis = match mode {
+                crate::observe::YMode::Lock => {
+                    if let Some(axis) = view_state.y_locks.get(&key_text) {
+                        axis.clone()
+                    } else {
+                        let (low, high) = data_range(entry);
+                        let axis = nice_axis(low, high, max_ticks);
+                        locks_to_store.push((key_text, axis.clone()));
+                        axis
+                    }
+                }
+                crate::observe::YMode::FitAll => {
+                    let (low, high) = entry.observed.unwrap_or_else(|| data_range(entry));
+                    nice_axis(low, high, max_ticks)
+                }
+                crate::observe::YMode::Dbc => {
+                    let (low, high) = entry
+                        .declared
+                        .or(entry.observed)
+                        .unwrap_or_else(|| data_range(entry));
+                    nice_axis(low, high, max_ticks)
+                }
+                crate::observe::YMode::Auto => {
+                    let (low, high) = data_range(entry);
+                    nice_axis(low, high, max_ticks)
+                }
+            };
+            axes.push(axis);
+        }
+    } else {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for &index in &visible {
+            let entry = &series[index];
+            let key_text = entry.key.text();
+            let raw = match mode_for(entry) {
+                crate::observe::YMode::Lock => {
+                    if let Some(axis) = view_state.y_locks.get(&key_text) {
+                        (axis.low, axis.high)
+                    } else {
+                        let (low, high) = data_range(entry);
+                        let axis = nice_axis(low, high, max_ticks);
+                        let range = (axis.low, axis.high);
+                        locks_to_store.push((key_text, axis));
+                        range
+                    }
+                }
+                crate::observe::YMode::FitAll => {
+                    entry.observed.unwrap_or_else(|| data_range(entry))
+                }
+                crate::observe::YMode::Dbc => entry
+                    .declared
+                    .or(entry.observed)
+                    .unwrap_or_else(|| data_range(entry)),
+                crate::observe::YMode::Auto => data_range(entry),
+            };
+            if raw.0.is_finite() && raw.1.is_finite() {
+                lo = lo.min(raw.0);
+                hi = hi.max(raw.1);
+            }
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            lo = 0.0;
+            hi = 1.0;
+        }
+        axes.push(nice_axis(lo, hi, max_ticks));
+    }
+    if !locks_to_store.is_empty() {
+        let stored = ui.chart_views.entry(cfg.id).or_default();
+        for (key_text, axis) in locks_to_store {
+            stored.y_locks.insert(key_text, axis);
+        }
+    }
+
+    let y_axis = |lane: usize| -> &NiceAxis { axes.get(lane).unwrap_or(&axes[0]) };
+    let lane_top = |lane: usize| -> f32 {
+        if stacked {
+            lane as f32 * (plot_h_f / visible.len().max(1) as f32)
+        } else {
+            0.0
+        }
+    };
+    let lane_height = |_lane: usize| -> f32 {
+        if stacked {
+            plot_h_f / visible.len().max(1) as f32
+        } else {
+            plot_h_f
+        }
+    };
+    let map_y = |lane: usize, value: f64| -> f32 {
+        let axis = y_axis(lane);
+        let span = (axis.high - axis.low).max(f64::MIN_POSITIVE);
+        let ratio = ((value - axis.low) / span).clamp(0.0, 1.0) as f32;
+        let top = lane_top(lane);
+        let h = lane_height(lane);
+        top + 0.15 + (1.0 - ratio) * (h - 0.3).max(0.1)
+    };
+
+    let mut axis_labels: Vec<(u16, u16, String)> = Vec::new();
+    let mut cursor_titles: Vec<(u16, String, canvat::Color)> = Vec::new();
+    let mut lane_tags: Vec<(u16, u16, String, canvat::Color)> = Vec::new();
+    let active_cursor = view_state
+        .active_cursor
+        .and_then(|id| view_state.cursors.iter().find(|c| c.id == id).copied())
+        .or_else(|| view_state.cursors.last().copied());
+    let reference = app.reference.as_ref();
+
+    {
+        let mut chart = view.vector(plot);
+        // Lane stripe backgrounds.
+        if stacked {
+            for lane in 1..visible.len() {
+                if lane % 2 == 1 {
+                    let top = lane_top(lane);
+                    chart.fill_rect(
+                        0.0,
+                        top,
+                        plot_w as f32,
+                        lane_height(lane),
+                        Fill::new(p.panel_alt).alpha(0.35),
+                    );
+                }
+            }
+        }
+        // Time grid.
+        for tick in 0..=4u16 {
+            let x = tick as f32 * plot_len as f32 / 4.0;
+            chart.dashed_line(x, 0.0, x, plot_h_f, 1.0, 1.0, Stroke::new(grid_color, 1.0));
+        }
+        // Trigger markers behind the curves.
+        for &marker in &app.snap.markers {
+            if marker < from_us || marker > to_us {
+                continue;
+            }
+            let x = map_x(marker);
+            chart.dashed_line(
+                x,
+                0.0,
+                x,
+                plot_h_f,
+                1.5,
+                1.5,
+                Stroke::new(p.warn, 1.0).alpha(0.6),
+            );
+        }
+        // Horizontal value rules and right-hand tick labels.
+        if stacked {
+            for lane in 0..visible.len() {
+                let axis = y_axis(lane);
+                let top = lane_top(lane);
+                let h = lane_height(lane);
+                if lane > 0 {
+                    chart.dashed_line(
+                        0.0,
+                        top,
+                        plot_w as f32,
+                        top,
+                        1.0,
+                        1.0,
+                        Stroke::new(axis_color, 1.0),
+                    );
+                }
+                let mut last_row: Option<u16> = None;
+                for &value in &axis.ticks {
+                    let y = map_y(lane, value);
+                    let zero = axis.low < 0.0 && axis.high > 0.0 && value.abs() < axis.step * 1e-6;
+                    chart.dashed_line(
+                        0.0,
+                        y,
+                        plot_w as f32,
+                        y,
+                        1.0,
+                        1.0,
+                        Stroke::new(if zero { p.border } else { grid_color }, 1.0),
+                    );
+                    if right_axis_w > 1 {
+                        let row = (plot.y + y.floor().clamp(0.0, (h - 1.0).max(0.0)) as u16)
+                            .min(plot.bottom().saturating_sub(1));
+                        if last_row != Some(row) {
+                            last_row = Some(row);
+                            axis_labels.push((
+                                plot.right() + 1,
+                                row,
+                                axis_tick_label(value, axis.step),
+                            ));
+                        }
+                    }
+                }
+            }
+        } else {
+            let axis = &axes[0];
+            let mut last_row: Option<u16> = None;
+            for &value in &axis.ticks {
+                let y = map_y(0, value);
+                let zero = axis.low < 0.0 && axis.high > 0.0 && value.abs() < axis.step * 1e-6;
+                chart.dashed_line(
+                    0.0,
+                    y,
+                    plot_len as f32,
+                    y,
+                    1.0,
+                    1.0,
+                    Stroke::new(if zero { p.border } else { grid_color }, 1.0),
+                );
+                if right_axis_w > 1 {
+                    let row = (plot.y + y.floor().clamp(0.0, (plot_h_f - 1.0).max(0.0)) as u16)
+                        .min(plot.bottom().saturating_sub(1));
+                    if last_row != Some(row) {
+                        last_row = Some(row);
+                        axis_labels.push((
+                            plot.right() + 1,
+                            row,
+                            axis_tick_label(value, axis.step),
+                        ));
+                    }
+                }
+            }
+        }
+        // Curves and reference overlays, lane by lane.
+        for (lane, &index) in visible.iter().enumerate() {
+            let entry = &series[index];
+            let color = p.signals[entry.color % p.signals.len()];
+            let mut pts: Vec<(f32, f32)> = Vec::with_capacity(entry.points.len());
+            for &(t_us, value) in &entry.points {
+                if t_us < from_us || t_us > to_us || !value.is_finite() {
+                    continue;
+                }
+                pts.push((map_x(t_us), map_y(lane, value)));
+            }
+            if pts.len() >= 2 {
+                chart.polyline(&pts, Stroke::new(color, 1.4));
+            } else if let Some(&(x, y)) = pts.first() {
+                chart.fill_circle(x, y, 0.25, Fill::new(color));
+            }
+            if cfg.show_markers && !pts.is_empty() {
+                let density = plot_len as f32 / pts.len() as f32;
+                if density >= 4.0 {
+                    for &(x, y) in &pts {
+                        chart.fill_circle(x, y, 0.12, Fill::new(color));
+                    }
+                }
+            }
+            if let Some(reference) = reference
+                && let Some(reference_signal) = reference
+                    .signals
+                    .iter()
+                    .find(|signal| signal.key == entry.key.text())
+            {
+                let mut previous: Option<(f32, f32)> = None;
+                for &[time_s, value] in &reference_signal.points {
+                    let t_us = (time_s * 1e6).round();
+                    if !value.is_finite() || t_us < from_us as f64 || t_us > to_us as f64 {
+                        previous = None;
+                        continue;
+                    }
+                    let x = map_x(t_us.max(0.0) as u64);
+                    let y = map_y(lane, value);
+                    if let Some((px, py)) = previous {
+                        chart.dashed_line(
+                            px,
+                            py,
+                            x,
+                            y,
+                            0.35,
+                            0.25,
+                            Stroke::new(color, 1.0).alpha(0.55),
+                        );
+                    }
+                    previous = Some((x, y));
+                }
+            }
+        }
+        // Cursor lines.
+        for (index, cursor) in view_state.cursors.iter().enumerate() {
+            if cursor.t_us < from_us || cursor.t_us > to_us {
+                continue;
+            }
+            let x = map_x(cursor.t_us);
+            let color = cursor_colors[index % cursor_colors.len()];
+            let active = view_state.active_cursor == Some(cursor.id);
+            chart.dashed_line(
+                x,
+                0.0,
+                x,
+                plot_h_f,
+                1.2,
+                1.2,
+                Stroke::new(color, if active { 1.6 } else { 1.0 }),
+            );
+            let cell_x = plot.x + (x.round() as u16).min(plot_w.saturating_sub(1));
+            cursor_titles.push((
+                cell_x,
+                format!("{} {:.3}s", cursor_label(index), cursor.t_us as f64 / 1e6),
+                color,
+            ));
+        }
+        // Active-cursor value tags at each lane's intersection.
+        if let Some(cursor) = active_cursor {
+            for (lane, &index) in visible.iter().enumerate() {
+                let entry = &series[index];
+                let Some(value) = model::chart_cursor_value(app, &entry.key, cursor.t_us) else {
+                    continue;
+                };
+                if !value.is_finite() || cursor.t_us < from_us || cursor.t_us > to_us {
+                    continue;
+                }
+                let x = map_x(cursor.t_us);
+                let y = map_y(lane, value);
+                let row = (plot.y
+                    + y.floor().clamp(0.0, (chart_h.saturating_sub(1)) as f32) as u16)
+                    .min(plot.bottom().saturating_sub(1));
+                let cell_x = plot.x + (x.floor().clamp(0.0, plot_len as f32) as u16);
+                let label = format!(
+                    "{} {}",
+                    cursor_label(
+                        view_state
+                            .cursors
+                            .iter()
+                            .position(|c| c.id == cursor.id)
+                            .unwrap_or(0)
+                    ),
+                    fmt_axis_value(value)
+                );
+                let width = text_width(&label) as u16;
+                let tag_x = if cell_x + 1 + width <= plot.right() {
+                    cell_x + 1
+                } else {
+                    cell_x.saturating_sub(width + 1).max(plot.x + 1)
+                };
+                let color = cursor_colors[view_state
+                    .cursors
+                    .iter()
+                    .position(|c| c.id == cursor.id)
+                    .unwrap_or(0)
+                    % cursor_colors.len()];
+                lane_tags.push((tag_x, row, label, color));
+            }
+        }
+    }
+
+    // Value-axis tick labels in the right margin.
+    for (x, y, text) in axis_labels {
+        let clipped = TableState::clip_text(&text, right_axis_w.saturating_sub(1));
+        view.print(x, y, &clipped, st(p.muted));
+    }
+    // Cursor time titles anchored to the top row of the plot.
+    for (x, label, color) in cursor_titles {
+        let width = text_width(&label).min(plot_w) as u16;
+        let tx = x.min(plot.right().saturating_sub(width)).max(plot.x);
+        view.print(
+            tx,
+            plot.y,
+            &label,
+            Style::new().fg(color).bg(p.table_bg).bold(),
+        );
+    }
+    // Active-cursor value tags.
+    for (x, y, label, color) in lane_tags {
+        let avail = plot.right().saturating_sub(x).max(1);
+        let clipped = TableState::clip_text(&label, avail);
+        view.print(x, y, &clipped, Style::new().fg(color).bg(p.table_bg).bold());
+    }
+
+    // Legend in the left gutter: plotted lanes then read-only signals.
+    let max_legend = area.h.saturating_sub(axis_h + status_h) as usize;
+    for (row, &index) in visible
+        .iter()
+        .chain(reads.iter())
+        .enumerate()
+        .take(max_legend)
+    {
+        let entry = &series[index];
+        let lane = entry.visible;
+        let color = p.signals[entry.color % p.signals.len()];
+        let y = body.y + row as u16;
+        view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
+        view.print(
+            body.x,
+            y,
+            if lane { "●" } else { "◇" },
+            Style::new().fg(color),
+        );
+        let value = if let Some(cursor) = active_cursor {
+            model::chart_cursor_value(app, &entry.key, cursor.t_us).or(entry.latest.map(|(_, v)| v))
+        } else {
+            entry.latest.map(|(_, v)| v)
+        };
+        let unit_space = !entry.unit.is_empty();
+        let value_text = value
+            .map(|v| {
+                format!(
+                    "{}{}{}",
+                    fmt_axis_value(v),
+                    if unit_space { " " } else { "" },
+                    if unit_space { entry.unit.as_str() } else { "" }
+                )
+            })
+            .unwrap_or_else(|| "—".to_string());
         let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
         let name_w = gutter_w.saturating_sub(value_w + 4);
         view.print(
-            area.x + 2,
+            body.x + 2,
             y,
-            &TableState::clip_text(&s.name, name_w),
-            st(p.text),
+            &TableState::clip_text(&entry.name, name_w),
+            if lane { st(p.text) } else { st(p.muted) },
         );
         view.print_aligned(
-            area.x + gutter_w.saturating_sub(value_w + 1),
+            body.x + gutter_w.saturating_sub(value_w + 1),
             y,
             value_w,
             &value_text,
@@ -1959,20 +2298,81 @@ fn draw_graphic_panel(
             st(p.muted),
         );
         ui.hits.push((
-            Rect::new(area.x, y, gutter_w, 1),
+            Rect::new(body.x, y, gutter_w, 1),
             Hit::ChartLegend {
                 key,
-                index: s.color.min(series.len().saturating_sub(1)),
+                index: entry.color,
             },
         ));
     }
-    // Time axis labels.
-    if axis_row < area.bottom() {
-        let span_s = window_s;
+
+    // Status strip: cursor times/Δ on the left, LIVE/HOLD + window on the right.
+    if status_h > 0 {
+        let strip = Rect::new(area.x, area.y, area.w, 1);
+        view.fill_bg(strip, p.panel_alt);
+        let summary = if view_state.cursors.is_empty() {
+            " Click plot to place a cursor · drag to pan · wheel to zoom".to_string()
+        } else {
+            let parts: Vec<String> = view_state
+                .cursors
+                .iter()
+                .take(4)
+                .enumerate()
+                .map(|(index, cursor)| {
+                    format!("{} {:.3}s", cursor_label(index), cursor.t_us as f64 / 1e6)
+                })
+                .collect();
+            let mut text = format!(" {}  ", parts.join("  "));
+            if view_state.cursors.len() >= 2 {
+                let a = view_state.cursors[0].t_us;
+                let b = view_state.cursors[1].t_us;
+                let delta = (b as i64 - a as i64) as f64 / 1e6;
+                text.push_str(&format!("Δt {delta:+.3}s"));
+            }
+            text
+        };
+        let mode = if !app.snap.measuring {
+            "STOPPED"
+        } else if app.snap.trace_paused {
+            "PAUSED"
+        } else if held {
+            "HOLD"
+        } else {
+            "LIVE"
+        };
+        let right_text = format!("{mode} · {window_s:.3}s");
+        let right_w = text_width(&right_text).min(area.w.saturating_sub(4)) as u16;
+        if area.w > right_w + 4 {
+            view.print_aligned(
+                area.right().saturating_sub(right_w + 1),
+                area.y,
+                right_w,
+                &right_text,
+                Align::Right,
+                if mode == "LIVE" {
+                    Style::new().fg(p.signals[1]).bg(p.panel_alt).bold()
+                } else {
+                    Style::new().fg(p.warn).bg(p.panel_alt).bold()
+                },
+            );
+        }
+        let left_w = area.w.saturating_sub(right_w + 4);
+        if left_w > 0 {
+            view.print(
+                area.x + 1,
+                area.y,
+                &TableState::clip_text(&summary, left_w),
+                st(p.muted),
+            );
+        }
+    }
+
+    // Absolute measurement-time labels on the shared time axis.
+    if axis_row < body.bottom() && axis_h > 0 {
         for tick in 0..=4u16 {
             let x = plot.x + tick * plot.w / 4;
-            let t = from_s + span_s * tick as f64 / 4.0;
-            let label = format!("{:.2}s", t);
+            let t = from_s + window_s * f64::from(tick) / 4.0;
+            let label = time_axis_label(t, window_s);
             let lw = text_width(&label) as u16;
             let lx = if tick == 0 {
                 plot.x
@@ -1988,6 +2388,24 @@ fn draw_graphic_panel(
     }
 }
 
+fn time_axis_label(seconds: f64, window_s: f64) -> String {
+    let step = window_s.abs() / 4.0;
+    let digits = if step >= 10.0 {
+        0
+    } else if step >= 1.0 {
+        1
+    } else if step >= 0.1 {
+        2
+    } else {
+        3
+    };
+    let value = if seconds.abs() < 0.5 * 10f64.powi(-(digits as i32)) {
+        0.0
+    } else {
+        seconds
+    };
+    format!("{value:.digits$}s")
+}
 fn fmt_axis_value(value: f64) -> String {
     if !value.is_finite() {
         return "—".into();
