@@ -51,12 +51,10 @@ where
     if total <= cap {
         return iter.copied().collect();
     }
-    // A seed that is only a little over the display budget should lose the
-    // oldest few points, not jump to a coarser bucket size.
-    if total <= cap.saturating_add(1_024) {
-        let skip = total.saturating_sub(cap);
-        return iter.skip(skip).copied().collect();
-    }
+    // Always thin across the whole span. Dropping the oldest points when a
+    // series is only slightly over the budget made the left part of the
+    // curve vanish as the live window crossed the threshold; bucket thinning
+    // keeps the span and costs at most one min/max pass.
     let buckets = (cap / 2).max(1);
     let per = total.div_ceil(buckets).max(1);
     let mut out = Vec::with_capacity(cap + 2);

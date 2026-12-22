@@ -827,6 +827,36 @@ fn thinning_a_long_series_keeps_its_span_and_edges() {
 }
 
 #[test]
+fn thinning_a_slightly_over_budget_series_keeps_its_head() {
+    // Regression: a series just over the display budget used to drop its
+    // oldest points. A slower green channel crossing that threshold lost the
+    // left part of its curve while a denser blue channel stayed whole.
+    let mut c = SampleCache::default();
+    let cap = 600usize;
+    let points: Vec<(u64, f64)> = (0..1_400u64).map(|i| (i * 10_000, 5.0)).collect();
+    c.merge(&points, 1);
+    let out = c.thin_points(cap);
+    assert!(out.len() <= cap, "the cap is respected: {}", out.len());
+    assert_eq!(out.first().unwrap().0, 0, "the oldest point is not skipped");
+    assert_eq!(
+        out.last().unwrap().0,
+        points.last().unwrap().0,
+        "the newest point survives"
+    );
+
+    let range: Vec<(u64, f64)> = (0..1_200u64).map(|i| (i * 10_000, 5.0)).collect();
+    let mut c = SampleCache::default();
+    c.merge(&range, 1);
+    let visible = c.range_thin(1_000_000, 11_990_000, cap);
+    assert!(visible.len() <= cap);
+    assert!(
+        visible[0].0 <= 1_000_000 + 10_000 * 3,
+        "the visible range starts at its own left edge, got {}",
+        visible[0].0
+    );
+}
+
+#[test]
 fn a_range_query_reads_only_the_visible_window() {
     let mut app = App::headless();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
