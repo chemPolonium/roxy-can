@@ -56,7 +56,9 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   的 Panel 页。
 - **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**（或回放条的 **Replay setup**）
   用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录，点 Active 只装载并
-  停在起点，再点 ▶ 开始。拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
+  停在起点，再点 ▶ 开始。需要多个文件连续回放时，把录制加入 **Playback queue**：Start 会从第
+  1 项依次回放到末尾，每项作为一个独立回放趟（Trace/统计重新开始）；手动 Stop 会取消后续项。
+  队列为空时仍只回放当前 Active 录制。拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
 
 ## 运行模式与测量状态
 
@@ -120,6 +122,12 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **Recordings**：Active / Recording / Folder / Modified / Size 列表；点选一行把该录制设为
   回放源并停在起点（不自动开始；再从回放条或工具条 ▶ 开始）。`Run generators during replay`
   默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持静音。加载/校验错误留在弹窗底栏。
+- **Playback queue**：录制列表下方的有序回放队列，编号 1..N；`+ Active` 把当前 Active 录制追加
+  到队尾，`+ All` 把当前列表里的录制按显示顺序全部追加（已存在的跳过），`Clear` 清空；每行
+  `↑` / `↓` 调整顺序、`×` 移除。回放期间队列锁定（标题显示 `stop to edit`），当前文件有 `▶`
+  标记、Active 文件有 `●` 标记；回放条同时显示 `Queue 2/5`。队列随工程字段 `replayQueue`
+  保存，非空时 Start 按 1..N 自动依次播放，最后一个完成后停止并提示 queue finished；Stop
+  会取消剩余项。缺失或损坏的队列项会记错误并跳到下一项。
 - **Channel map**：按当前/已保存的来源列出通道编号、帧数与落点；点击目标按钮在
   As-is（按日志编号）/ 各工程总线 / No replay 之间循环。标题显示已路由数量、未回放帧数与
   录制中不存在的保存行。映射改动立即发送核心并随工程保存。
@@ -296,7 +304,8 @@ roxy-can -h                               完整帮助
   当前预设播放；**To** 输入绝对秒数后按 **Go** 或 Enter，非法输入在控件旁提示。
 - **Replay bar**（有回放源或 Replay 模式时显示）：**Replay setup** 打开同一配置窗口（有通道不
   回放时标出数量）、**Speed** 下拉（0.5x / 1x / 2x / 4x / Fast，不再另放 Fast 按钮）、上一/
-  下一触发（只移动图表视图，播放继续）、For / Play / To 控件、录制文件名，以及总时长进度轨。
+  下一触发（只移动图表视图，播放继续）、For / Play / To 控件、录制文件名（队列播放时带
+  `Queue n/N`），以及总时长进度轨。
   进度轨用 `BarStyle` 画填充与触发标记：正在回放时点击播放头前方会播放到该时刻并暂停，点击
   后方只移动图表视图；未回放时点击只移动视图。
 - **Analyze** 手动触发后台分析，完成后给出录制末尾时间、帧数与各协议通道行，并即时填充
@@ -338,7 +347,7 @@ roxy-can -h                               完整帮助
 - 只写当前格式，新增字段带默认值；打开旧工程时旧 Data/Monitor 合并到 Values、旧 Bands 引用
   清空后可重选。
 - 恢复不发送：生成器条目与仿真节点恢复后静默，回放块默认停用（CLI 无头仿真是例外）；但
-  Replay setup 的来源、Channel map 与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
+  Replay setup 的来源、Playback queue、Channel map 与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
   窗口布局、槽位分配、分隔条比例、当前 Panel 页、Panel book 与 Measurement
   filters/disconnect 保存在工程 workspace（`nativeWorkspace` / `nativeMeasurement` 等段）。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。

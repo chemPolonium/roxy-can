@@ -400,6 +400,15 @@ fn draw_replay_bar(
         _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
         _ => "no recording".to_string(),
     };
+    let text = if app.replay_queue_running && !app.replay_queue.is_empty() {
+        format!(
+            "Queue {}/{} · {text}",
+            (app.replay_queue_pos + 1).min(app.replay_queue.len()),
+            app.replay_queue.len()
+        )
+    } else {
+        text
+    };
     let tw = text_width(&text).min(w.saturating_sub(x + 20));
     if tw > 0 {
         view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));

@@ -808,6 +808,76 @@ fn loading_log_does_not_start_replay() {
     std::fs::remove_file(&first).ok();
 }
 
+#[test]
+fn playback_queue_replays_recordings_in_order() {
+    let dir = std::env::temp_dir().join(format!("roxy_queue_replay_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("a.asc");
+    let b = dir.join("b.asc");
+    std::fs::write(
+        &a,
+        "base hex  timestamps absolute\n\
+         0.000000  1  100  Rx  d  2  AA BB\n\
+         0.010000  1  100  Rx  d  2  CC DD\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &b,
+        "base hex  timestamps absolute\n\
+         0.000000  1  101  Rx  d  2  11 22\n\
+         0.010000  1  101  Rx  d  2  33 44\n",
+    )
+    .unwrap();
+    let a_text = a.to_string_lossy().into_owned();
+    let b_text = b.to_string_lossy().into_owned();
+
+    let mut app = App::headless();
+    app.add_replay_file(a_text.clone()).unwrap();
+    app.add_replay_file(b_text.clone()).unwrap();
+    app.add_to_replay_queue(a_text.clone()).unwrap();
+    app.add_to_replay_queue(b_text.clone()).unwrap();
+    assert!(
+        app.add_to_replay_queue(a_text.clone())
+            .unwrap_err()
+            .contains("already"),
+        "duplicates are refused"
+    );
+    app.move_replay_queue(0, 1).unwrap();
+    assert_eq!(app.replay_queue, vec![b_text.clone(), a_text.clone()]);
+    app.move_replay_queue(1, -1).unwrap();
+    assert_eq!(app.replay_queue, vec![a_text.clone(), b_text.clone()]);
+
+    app.set_replay_fast(true);
+    app.replay();
+    app.update();
+    let mut order = vec![app.log_path.clone()];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while (app.measuring || app.replay_queue_running) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.update();
+        if app.log_path != *order.last().unwrap() {
+            order.push(app.log_path.clone());
+        }
+    }
+    assert!(
+        !app.measuring && !app.replay_queue_running,
+        "queue should finish, status {}",
+        app.status
+    );
+    assert_eq!(order, vec![a_text.clone(), b_text.clone()]);
+    assert!(app.status.contains("playback queue finished"), "{}", app.status);
+
+    // Stopping mid-queue cancels auto-advance instead of opening the next file.
+    app.replay();
+    app.update();
+    assert!(app.measuring);
+    app.stop();
+    app.update();
+    assert!(!app.measuring && !app.replay_queue_running);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Replay navigation is forward-only: play-to resumes and pauses at the
 /// target, and a target behind the playhead is refused instead of silently
 /// rewinding.

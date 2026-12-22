@@ -194,6 +194,13 @@ pub struct App {
     /// the project and rescanned on load or Refresh.
     pub replay_folders: Vec<String>,
     pub replay_files: Vec<String>,
+    /// Ordered recordings replayed sequentially by Start when non-empty.
+    pub replay_queue: Vec<String>,
+    /// Runtime cursor while the queued replay is advancing.
+    pub replay_queue_running: bool,
+    pub replay_queue_pos: usize,
+    replay_queue_pending: bool,
+    replay_queue_start_laps: u64,
     /// Last scan of the sources plus the current/recent logs, newest first.
     pub replay_scan: Vec<ReplaySourceFile>,
     /// Path of the currently open .rxproj project; None = untitled workspace.
@@ -439,6 +446,11 @@ impl App {
             recent_log: Vec::new(),
             replay_folders: Vec::new(),
             replay_files: Vec::new(),
+            replay_queue: Vec::new(),
+            replay_queue_running: false,
+            replay_queue_pos: 0,
+            replay_queue_pending: false,
+            replay_queue_start_laps: 0,
             replay_scan: Vec::new(),
             project_path: None,
             recent_projects: Vec::new(),
@@ -894,7 +906,100 @@ impl App {
     }
 
     pub fn stop(&mut self) {
+        self.cancel_replay_queue();
         self.send(crate::bus::BusCommand::Stop);
+    }
+
+    pub fn cancel_replay_queue(&mut self) {
+        self.replay_queue_running = false;
+        self.replay_queue_pending = false;
+    }
+
+    pub fn replay_queue_locked(&self) -> bool {
+        self.replay_queue_running || (self.snap.measuring && matches!(self.snap.mode, Mode::Replay))
+    }
+
+    pub fn add_to_replay_queue(&mut self, path: String) -> Result<(), String> {
+        if self.replay_queue_locked() {
+            return Err("stop the replay before editing the playback queue".to_string());
+        }
+        let path = path.trim().to_string();
+        let p = std::path::Path::new(&path);
+        if !p.is_file() || !is_replay_log(p) {
+            return Err(format!("not an ASC/BLF/PCAP recording: {path}"));
+        }
+        if self
+            .replay_queue
+            .iter()
+            .any(|existing| path_key(existing) == path_key(&path))
+        {
+            return Err("recording is already in the playback queue".to_string());
+        }
+        self.replay_queue.push(path);
+        Ok(())
+    }
+
+    pub fn add_scan_to_replay_queue(&mut self) -> Result<usize, String> {
+        if self.replay_queue_locked() {
+            return Err("stop the replay before editing the playback queue".to_string());
+        }
+        let paths: Vec<String> = self
+            .replay_scan
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        let mut added = 0usize;
+        for path in paths {
+            if self
+                .replay_queue
+                .iter()
+                .any(|existing| path_key(existing) == path_key(&path))
+            {
+                continue;
+            }
+            self.replay_queue.push(path);
+            added += 1;
+        }
+        if added == 0 {
+            Err("all listed recordings are already in the playback queue".to_string())
+        } else {
+            Ok(added)
+        }
+    }
+
+    pub fn remove_from_replay_queue(&mut self, index: usize) -> Result<(), String> {
+        if self.replay_queue_locked() {
+            return Err("stop the replay before editing the playback queue".to_string());
+        }
+        if index >= self.replay_queue.len() {
+            return Err("playback queue item not found".to_string());
+        }
+        self.replay_queue.remove(index);
+        Ok(())
+    }
+
+    pub fn move_replay_queue(&mut self, index: usize, delta: i32) -> Result<(), String> {
+        if self.replay_queue_locked() {
+            return Err("stop the replay before editing the playback queue".to_string());
+        }
+        let Some(target) = index.checked_add_signed(delta as isize) else {
+            return Ok(());
+        };
+        if index >= self.replay_queue.len() || target >= self.replay_queue.len() {
+            return Ok(());
+        }
+        if target != index {
+            self.replay_queue.swap(index, target);
+        }
+        Ok(())
+    }
+
+    pub fn clear_replay_queue(&mut self) -> Result<(), String> {
+        if self.replay_queue_locked() {
+            return Err("stop the replay before editing the playback queue".to_string());
+        }
+        self.replay_queue.clear();
+        Ok(())
     }
 
     pub fn toggle_record(&mut self) {
@@ -949,9 +1054,13 @@ impl App {
     /// Refused while a replay is running: `log_path` and the status bar would
     /// describe the new file while the live source keeps streaming the old one.
     pub fn load_log(&mut self, path: &str) {
+        let _ = self.try_load_log(path);
+    }
+
+    fn try_load_log(&mut self, path: &str) -> bool {
         if self.snap.measuring && matches!(self.snap.mode, Mode::Replay) {
             self.status = "stop the replay before loading another log".to_string();
-            return;
+            return false;
         }
         let p = std::path::Path::new(path);
         match open_stream(p) {
@@ -974,8 +1083,12 @@ impl App {
                 };
                 self.push_recent_log(path.to_string());
                 self.refresh_replay_sources();
+                true
             }
-            Err(e) => self.fail(format!("log load failed [{path}]: {e}")),
+            Err(e) => {
+                self.fail(format!("log load failed [{path}]: {e}"));
+                false
+            }
         }
     }
 
@@ -1090,6 +1203,16 @@ impl App {
     /// frontend's own memory: which path it selected and the wall-clock
     /// anchors.
     pub fn replay(&mut self) {
+        if !self.replay_queue.is_empty() {
+            let start = if self.replay_queue_running {
+                self.replay_queue_pos
+            } else {
+                0
+            };
+            self.start_replay_queue_from(start);
+            return;
+        }
+        self.cancel_replay_queue();
         let path = {
             let p = self.log_path.trim();
             if p.is_empty() {
@@ -1102,6 +1225,10 @@ impl App {
             self.status = "replay: no log selected".to_string();
             return;
         }
+        self.send_start_replay(path);
+    }
+
+    fn send_start_replay(&mut self, path: String) {
         self.t0 = Instant::now();
         self.last_tick_us = 0;
         self.send(crate::bus::BusCommand::StartReplay {
@@ -1110,6 +1237,58 @@ impl App {
             fast: self.replay_fast,
             generators: self.replay_generators,
         });
+    }
+
+    fn start_replay_queue_from(&mut self, start: usize) {
+        let queue = self.replay_queue.clone();
+        if start >= queue.len() {
+            let had_items = self.replay_queue_running;
+            self.replay_queue_running = false;
+            self.replay_queue_pending = false;
+            if had_items {
+                self.status = format!(
+                    "playback queue finished · {} recording(s)",
+                    self.replay_queue.len()
+                );
+            }
+            return;
+        }
+        let mut index = start;
+        while index < queue.len() {
+            let path = queue[index].clone();
+            if self.try_load_log(&path) {
+                self.replay_queue_running = true;
+                self.replay_queue_pos = index;
+                self.replay_queue_pending = true;
+                self.replay_queue_start_laps = self.snap.laps;
+                let path = self.log_path.clone();
+                self.send_start_replay(path);
+                return;
+            }
+            index += 1;
+        }
+        self.replay_queue_running = false;
+        self.replay_queue_pending = false;
+        self.fail("playback queue: no recording could be opened");
+    }
+
+    fn advance_replay_queue(&mut self) {
+        if !self.replay_queue_running {
+            return;
+        }
+        if self.replay_queue_pending {
+            if self.snap.measuring && matches!(self.snap.mode, Mode::Replay) {
+                self.replay_queue_pending = false;
+            } else if self.snap.laps != self.replay_queue_start_laps {
+                self.replay_queue_pending = false;
+                self.start_replay_queue_from(self.replay_queue_pos + 1);
+            }
+            return;
+        }
+        if self.snap.measuring && matches!(self.snap.mode, Mode::Replay) {
+            return;
+        }
+        self.start_replay_queue_from(self.replay_queue_pos + 1);
     }
 
     /// Changes replay speed; takes effect immediately if a replay is
@@ -2123,6 +2302,7 @@ impl App {
         // rendering code cannot tell a hand-cranked bus from the threaded
         // one.
         self.read_snapshot();
+        self.advance_replay_queue();
         if !self.snap.measuring {
             return;
         }

@@ -743,6 +743,9 @@ pub struct ProjectSettings {
     pub replay_folders: Vec<String>,
     #[serde(default)]
     pub replay_files: Vec<String>,
+    /// Ordered recordings replayed sequentially when Start runs in Replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replay_queue: Vec<String>,
     #[serde(default)]
     pub spec: SpecCfg,
     /// Recorder modules (all independent), including their paths,
@@ -996,6 +999,7 @@ impl Default for ProjectSettings {
             recent_log: Vec::new(),
             replay_folders: Vec::new(),
             replay_files: Vec::new(),
+            replay_queue: Vec::new(),
             spec: SpecCfg::default(),
             workspace: None,
             panel_pages: Vec::new(),
@@ -1218,6 +1222,7 @@ impl ProjectSettings {
             recent_log: app.recent_log.clone(),
             replay_folders: app.replay_folders.clone(),
             replay_files: app.replay_files.clone(),
+            replay_queue: app.replay_queue.clone(),
             spec: SpecCfg {
                 tolerance_percent: app.spec_tol_pct,
                 grace_cycles: app.spec_grace,
@@ -1659,6 +1664,7 @@ impl ProjectSettings {
         app.recent_log = self.recent_log;
         app.replay_folders = self.replay_folders;
         app.replay_files = self.replay_files;
+        app.replay_queue = self.replay_queue;
         app.refresh_replay_sources();
         // Restored signal lists need their subscriptions recreated,
         // otherwise they render grey and never receive values.
@@ -2778,5 +2784,21 @@ mod eth_config_tests {
             "the Ethernet flow comes back with the window"
         );
         assert_eq!(restored.trace_windows[0].scope, SigScope::Manual);
+    }
+
+    #[test]
+    fn playback_queue_round_trips_with_the_project() {
+        let mut app = App::headless();
+        app.replay_queue = vec!["first.asc".into(), "second.blf".into()];
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        assert!(json.contains("replayQueue"));
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        assert_eq!(
+            restored.replay_queue,
+            vec!["first.asc".to_string(), "second.blf".to_string()]
+        );
     }
 }

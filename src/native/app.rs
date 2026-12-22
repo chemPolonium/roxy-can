@@ -1413,6 +1413,8 @@ impl NativeApp {
     fn set_run_mode(&mut self, mode: crate::app::Mode) {
         if self.session.snap.measuring {
             self.session.stop();
+        } else {
+            self.session.cancel_replay_queue();
         }
         self.session.send(crate::bus::BusCommand::SetRunMode(mode));
         self.session.status = match mode {
@@ -8727,6 +8729,16 @@ mod tests {
         let file_text = file.to_string_lossy().into_owned();
         native.execute_replay_action(ReplayAction::Pick(file_text.clone()));
         assert_eq!(native.session.log_path, file_text);
+        native.execute_replay_action(ReplayAction::QueueAddActive);
+        assert_eq!(native.session.replay_queue, vec![file_text.clone()]);
+        native.execute_replay_action(ReplayAction::QueueAddAll);
+        assert_eq!(
+            native.session.replay_queue,
+            vec![file_text.clone()],
+            "duplicates are not appended by + All"
+        );
+        native.execute_replay_action(ReplayAction::QueueClear);
+        assert!(native.session.replay_queue.is_empty());
         assert!(
             !native.session.snap.measuring,
             "picking only parks the source"

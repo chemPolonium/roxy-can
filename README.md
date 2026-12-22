@@ -64,8 +64,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 - **Replay setup**（`Setup → Replay setup`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Active / Recording / Folder / Modified /
-  Size，点选只装载并停在起点）、Run generators during replay（测量中禁用，日志已有的 ID 静音）
-  与 Channel map（按录制通道逐行循环 As-is / 工程总线 / No replay，立即生效并随工程保存）。
+  Size，点选只装载并停在起点）、**Playback queue**（`+ Active` / `+ All` / `Clear`，逐项
+  `↑` / `↓` / `×` 排序删除；非空时 Start 按顺序依次回放，每项显示当前播放指针，随工程保存）、
+  Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行循环
+  As-is / 工程总线 / No replay，立即生效并随工程保存）。
 - **Variables**（`Setup → Variables`）：System Variables 增删改、校验、实时值编辑与 BandSet
   绑定；Band sets 增删改与区段编辑；Computed channels 表达式编辑、引用插入、Recompute 与删除。
 - **Triggers**（`Setup → Triggers`）：规则列表、添加条件类型、全部条件/动作/限制编辑、
@@ -115,11 +117,11 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   流，每次测量开始复位初值。
 - **录制与回放**：读写 Vector ASC / BLF（含 FlexRay 与 Ethernet 对象），PCAP/PCAPNG 回放；
   多 Recorder 独立运行；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
-  Analyze、生成器注入与 Channel map；回放条提供 Replay setup、Speed 菜单（含 Fast）、上一/下一
-  触发、Play for 预设与 Play、To + Go 以及带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
+  Analyze、生成器注入、回放队列与 Channel map；回放条提供 Replay setup、Speed 菜单（含 Fast）、
+  上一/下一触发、Play for 预设与 Play、To + Go 以及带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
   图表视图；停止时 Play for / Go 自动开始 Replay）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
-  信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源与通道映射、Panel 页与布局存一个
+  信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源/队列与通道映射、Panel 页与布局存一个
   JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在打开工程或退出前
   询问 Save / Discard / Cancel。Project 菜单保留最近 8 个工程（机器本地
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
@@ -154,7 +156,7 @@ cargo test
    DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
-   **Setup → Replay setup** 添加录制并选 Active，再点 ▶。
+   **Setup → Replay setup** 添加录制并选 Active（或把它们加入 Playback queue 按顺序回放），再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
    在 **Setup → Generator** 里逐条打开发送的报文、调数值与激励。
 4. 要录制时在 **Setup → Measurement setup → Recorders** 给 Recorder 选文件与 Input filter，

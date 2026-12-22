@@ -23,6 +23,12 @@ pub(super) enum ReplayAction {
     Analyze,
     RemoveSource(String, bool),
     Pick(String),
+    QueueAddActive,
+    QueueAddAll,
+    QueueClear,
+    QueueMoveUp(usize),
+    QueueMoveDown(usize),
+    QueueRemove(usize),
     ToggleGenerators(bool),
     MapCycle(LogBusKind, u8),
 }
@@ -56,9 +62,11 @@ pub(super) struct ReplayModal {
     pub error: String,
     pub sources_scroll: ScrollState,
     pub recordings_scroll: ScrollState,
+    pub queue_scroll: ScrollState,
     pub channels_scroll: ScrollState,
     pub sources_rect: Option<Rect>,
     pub recordings_rect: Option<Rect>,
+    pub queue_rect: Option<Rect>,
     pub channels_rect: Option<Rect>,
 }
 
@@ -68,9 +76,11 @@ impl ReplayModal {
             error: String::new(),
             sources_scroll: ScrollState::new(),
             recordings_scroll: ScrollState::new(),
+            queue_scroll: ScrollState::new(),
             channels_scroll: ScrollState::new(),
             sources_rect: None,
             recordings_rect: None,
+            queue_rect: None,
             channels_rect: None,
         }
     }
@@ -279,6 +289,17 @@ impl NativeApp {
         self.session.fail(message);
     }
 
+    fn finish_replay_queue_action(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+            }
+            Err(error) => self.replay_error(error),
+        }
+    }
+
     pub(super) fn apply_replay_folder(&mut self, path: String) {
         match self.session.add_replay_folder(path) {
             Ok(count) => {
@@ -314,6 +335,8 @@ impl NativeApp {
                     state.channels_scroll.handle_mouse(rect, m);
                 } else if let Some(rect) = state.recordings_rect {
                     state.recordings_scroll.handle_mouse(rect, m);
+                } else if let Some(rect) = state.queue_rect {
+                    state.queue_scroll.handle_mouse(rect, m);
                 }
             }
             return;
@@ -428,6 +451,40 @@ impl NativeApp {
                         state.error = self.session.status.clone();
                     }
                 }
+            }
+            ReplayAction::QueueAddActive => {
+                let path = self.session.log_path.clone();
+                let result = self.session.add_to_replay_queue(path);
+                self.finish_replay_queue_action(result.map(|_| ()));
+            }
+            ReplayAction::QueueAddAll => {
+                let result = self.session.add_scan_to_replay_queue();
+                match result {
+                    Ok(count) => {
+                        if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+                            state.error.clear();
+                        }
+                        self.session.status =
+                            format!("added {count} recording(s) to playback queue");
+                    }
+                    Err(error) => self.replay_error(error),
+                }
+            }
+            ReplayAction::QueueClear => {
+                let result = self.session.clear_replay_queue();
+                self.finish_replay_queue_action(result);
+            }
+            ReplayAction::QueueMoveUp(index) => {
+                let result = self.session.move_replay_queue(index, -1);
+                self.finish_replay_queue_action(result);
+            }
+            ReplayAction::QueueMoveDown(index) => {
+                let result = self.session.move_replay_queue(index, 1);
+                self.finish_replay_queue_action(result);
+            }
+            ReplayAction::QueueRemove(index) => {
+                let result = self.session.remove_from_replay_queue(index);
+                self.finish_replay_queue_action(result);
             }
             ReplayAction::ToggleGenerators(on) => {
                 if self.session.snap.measuring {
@@ -642,6 +699,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         };
         state.sources_rect = None;
         state.recordings_rect = None;
+        state.queue_rect = None;
         state.channels_rect = None;
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
         view.print(
@@ -824,11 +882,15 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         }
         y += source_rows + 1;
 
-        // Reserve rows for generators, active summary and channel map.
+        // Reserve rows for recordings, the ordered playback queue,
+        // generators/active summary and the channel map.
         let avail = body.bottom().saturating_sub(y);
-        let map_h = (avail * 2 / 5).clamp(5, 12).min(avail.saturating_sub(5));
+        let queue_rows = if avail >= 24 { 3u16 } else { 2u16 };
+        let queue_h = 1 + queue_rows;
         let below_h = 3u16;
-        let rec_h = avail.saturating_sub(map_h + below_h).max(2);
+        let base = avail.saturating_sub(queue_h + below_h).max(4);
+        let map_h = (base * 2 / 5).clamp(4, 10).min(base.saturating_sub(2));
+        let rec_h = base.saturating_sub(map_h).max(2);
         let rec = Rect::new(body.x, y, body.w, rec_h);
         state.recordings_rect = Some(rec);
         let marker_w = 6u16;
@@ -936,6 +998,154 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         }
         y = rec.bottom();
 
+        // Ordered playback queue.
+        let queue_locked = app.replay_queue_locked();
+        let queue_header = format!(
+            "Playback queue ({}){}",
+            app.replay_queue.len(),
+            if queue_locked {
+                " · stop to edit"
+            } else if app.replay_queue.is_empty() {
+                " · Start plays the queue"
+            } else {
+                " · Start plays 1..N"
+            }
+        );
+        let mut qrx = body.right().saturating_sub(1);
+        for (label, action) in [
+            ("Clear", ReplayAction::QueueClear),
+            ("+ All", ReplayAction::QueueAddAll),
+            ("+ Active", ReplayAction::QueueAddActive),
+        ] {
+            let w = (text_width(label) + 2) as u16;
+            if qrx < w {
+                break;
+            }
+            qrx = qrx.saturating_sub(w);
+            draw_r_button(
+                &mut hits,
+                view,
+                Rect::new(qrx, y, w, 1),
+                label,
+                btn,
+                action,
+                !queue_locked,
+            );
+            qrx = qrx.saturating_sub(1);
+        }
+        let q_header_w = qrx.saturating_sub(body.x + 1);
+        if q_header_w > 0 {
+            view.print(
+                body.x,
+                y,
+                &TableState::clip_text(&queue_header, q_header_w),
+                st(p.muted),
+            );
+        }
+        y += 1;
+        let queue_area = Rect::new(body.x, y, body.w, queue_rows);
+        state.queue_rect = Some(queue_area);
+        state.queue_scroll.set_len(app.replay_queue.len());
+        state.queue_scroll.set_viewport(queue_rows);
+        if app.replay_queue.is_empty() {
+            view.print(
+                queue_area.x,
+                queue_area.y,
+                &TableState::clip_text(
+                    " No queued recordings — pick an Active row and press + Active, or add all listed files.",
+                    queue_area.w.saturating_sub(1),
+                ),
+                st(p.dim),
+            );
+        } else {
+            let visible = state.queue_scroll.visible_range();
+            for (slot, index) in visible.enumerate() {
+                let Some(path) = app.replay_queue.get(index) else {
+                    break;
+                };
+                let ry = queue_area.y + slot as u16;
+                let row_rect = Rect::new(queue_area.x, ry, queue_area.w.saturating_sub(1), 1);
+                let active = same_path(&app.log_path, path);
+                let playing = app.replay_queue_running && app.replay_queue_pos == index;
+                if active || playing {
+                    view.fill_bg(row_rect, p.selection_row);
+                }
+                let style = if playing {
+                    Style::new().fg(p.accent).bold()
+                } else if active {
+                    bold
+                } else {
+                    st(p.text)
+                };
+                view.print(
+                    queue_area.x + 1,
+                    ry,
+                    if playing {
+                        "▶"
+                    } else if active {
+                        "●"
+                    } else {
+                        " "
+                    },
+                    if playing || active {
+                        Style::new().fg(p.accent).bold()
+                    } else {
+                        st(p.dim)
+                    },
+                );
+                let num_text = format!("{:>2}.", index + 1);
+                view.print(queue_area.x + 3, ry, &num_text, st(p.muted));
+                let controls_x = body.right().saturating_sub(13);
+                let name_x = queue_area.x + 7;
+                let name_w = controls_x.saturating_sub(name_x + 1);
+                let name = Path::new(path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.clone());
+                view.print(name_x, ry, &TableState::clip_text(&name, name_w), style);
+                let editable = !queue_locked;
+                draw_r_button(
+                    &mut hits,
+                    view,
+                    Rect::new(controls_x, ry, 3, 1),
+                    "↑",
+                    btn,
+                    ReplayAction::QueueMoveUp(index),
+                    editable && index > 0,
+                );
+                draw_r_button(
+                    &mut hits,
+                    view,
+                    Rect::new(controls_x + 4, ry, 3, 1),
+                    "↓",
+                    btn,
+                    ReplayAction::QueueMoveDown(index),
+                    editable && index + 1 < app.replay_queue.len(),
+                );
+                draw_r_button(
+                    &mut hits,
+                    view,
+                    Rect::new(controls_x + 8, ry, 3, 1),
+                    "×",
+                    btn,
+                    ReplayAction::QueueRemove(index),
+                    editable,
+                );
+                if !queue_locked {
+                    hits.push((row_rect, Hit::Replay(ReplayAction::Pick(path.clone()))));
+                }
+            }
+            if state.queue_scroll.can_scroll() {
+                state.queue_scroll.draw_scrollbar(
+                    view,
+                    Rect::new(queue_area.right() - 1, queue_area.y, 1, queue_area.h),
+                    Style::new().fg(p.border_soft).bg(p.panel),
+                    Style::new().fg(p.dim),
+                );
+            }
+        }
+        y += queue_rows;
+
         // Generators option.
         if y < body.bottom() {
             let gen_label = format!(
@@ -977,12 +1187,26 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 .replay_analysis
                 .as_ref()
                 .filter(|analysis| same_path(&analysis.path, &app.log_path));
+            let queue_note = if app.replay_queue_running && !app.replay_queue.is_empty() {
+                format!(
+                    " · queue {}/{}",
+                    (app.replay_queue_pos + 1).min(app.replay_queue.len()),
+                    app.replay_queue.len()
+                )
+            } else if !app.replay_queue.is_empty() {
+                format!(" · queue {} item(s)", app.replay_queue.len())
+            } else {
+                String::new()
+            };
             let text = if let Some(analysis) = analysis {
-                format!("Active: {log_name} · {}", analysis_line(analysis))
+                format!(
+                    "Active: {log_name} · {}{queue_note}",
+                    analysis_line(analysis)
+                )
             } else if log_name.is_empty() {
                 "No active recording — pick one in the list above.".to_string()
             } else {
-                format!("Active: {log_name} · Start plays it")
+                format!("Active: {log_name} · Start plays it{queue_note}")
             };
             view.print(
                 body.x,
@@ -1126,7 +1350,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 rect.x + 2,
                 rect.bottom().saturating_sub(1),
                 &TableState::clip_text(
-                    "Folders are saved with the project; the Active row swaps the replay source without starting playback.",
+                    "Folders and the playback queue are saved with the project; Start plays the queue in order when it is non-empty.",
                     rect.w.saturating_sub(4),
                 ),
                 st(p.dim),

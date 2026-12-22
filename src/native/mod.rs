@@ -544,6 +544,7 @@ mod tests {
             assert!(out.contains("Replay setup"), "{out}");
             assert!(out.contains("Add file"), "{out}");
             assert!(out.contains("Add folder"), "{out}");
+            assert!(out.contains("Playback queue"), "{out}");
             assert!(out.contains("Analyze"), "{out}");
             assert!(out.contains("Run generators during replay"), "{out}");
             assert!(out.contains("Channel map"), "{out}");
