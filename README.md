@@ -58,7 +58,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 - **Interactive Generator**（`Setup → Generator`）：TUI 式分组列表 + 紧凑条目表格 + 选中项
   Inspector。左侧按 CAN / FlexRay 总线与 Replay blocks 分组；右侧表格列对齐显示 On / ID / Name /
   Cycle / FD / BRS / Src，点击行选中条目（PgUp/PgDn 切换），在下方详情区编辑周期、Hex、
-  FD/BRS、信号激励源（Ramp / Sine / Step / Random / Triangle / Counter）与静态物理值；
+  FD/BRS、信号激励源（Ramp / Sine / Step / Random / Triangle / Counter 通过下拉菜单选择）与静态物理值；
   可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
@@ -91,7 +91,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
   即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
   Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；
-  Edit 下额外出现控件类型循环按钮与 Add。画布上拖动移动、拖右下角缩放（按字符格吸附），
+  Edit 下额外出现 `+ Add ▾` 下拉菜单，选择 Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint
+  即可直接按该类型创建控件。画布上拖动移动、拖右下角缩放（按字符格吸附），
   右侧 inspector 编辑属性并 Duplicate / Delete。控件有
   Button（On click 二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、

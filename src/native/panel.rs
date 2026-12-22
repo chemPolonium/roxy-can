@@ -33,6 +33,10 @@ const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 7] = [
     ("setpoint", "Setpoint", 5, 1, 16, 1),
 ];
 
+pub(super) fn widget_kind_labels() -> Vec<&'static str> {
+    WIDGET_KINDS.iter().map(|entry| entry.1).collect()
+}
+
 fn kind_spec(kind: &str) -> Option<(&'static str, &'static str, u16, u16, u16, u16)> {
     WIDGET_KINDS
         .iter()
@@ -545,11 +549,30 @@ impl NativeApp {
         self.ui.panel_selected = None;
         self.ui.panel_input = None;
         self.ui.panel_drag = None;
+        self.ui.panel_add_select.close();
+        self.ui.panel_add_select.set_selected(None);
+        self.ui.panel_add_popup = None;
         self.ui.maximized_slot = None;
     }
 
     pub(super) fn handle_panel_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
+        if self.ui.panel_edit && self.ui.panel_add_select.is_open() {
+            let before = self.ui.panel_add_select.selected();
+            let _ = self.ui.panel_add_select.handle_key(ev.key);
+            let after = self.ui.panel_add_select.selected();
+            let closed = !self.ui.panel_add_select.is_open();
+            if closed {
+                self.ui.panel_add_select.set_selected(None);
+                if after != before
+                    && let Some(index) = after
+                    && let Some(spec) = WIDGET_KINDS.get(index)
+                {
+                    self.execute_panel_action(PanelShellAction::AddWidgetKind(spec.0.to_string()));
+                }
+            }
+            return;
+        }
         if self.ui.panel_input.is_some() {
             match ev.key {
                 Key::Esc => {
@@ -878,7 +901,54 @@ impl NativeApp {
         }
     }
 
+    fn handle_panel_add_mouse(&mut self, m: MouseEvent) {
+        let Some(layout) = self.ui.panel_add_popup else {
+            return;
+        };
+        if matches!(m.kind, MouseKind::Move) {
+            if layout.rect.contains(m.x, m.y) {
+                let _ = self.ui.panel_add_select.handle_mouse_popup(&layout, m);
+            }
+            return;
+        }
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && layout.rect.contains(m.x, m.y)
+        {
+            let key = if m.kind == MouseKind::ScrollUp {
+                Key::Up
+            } else {
+                Key::Down
+            };
+            let _ = self.ui.panel_add_select.handle_key(key);
+            return;
+        }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+            if layout.rect.contains(m.x, m.y) {
+                let before = self.ui.panel_add_select.selected();
+                let _ = self.ui.panel_add_select.handle_mouse_popup(&layout, m);
+                let after = self.ui.panel_add_select.selected();
+                let chosen = (after != before)
+                    .then_some(after)
+                    .flatten()
+                    .and_then(|index| WIDGET_KINDS.get(index).map(|spec| spec.0.to_string()));
+                if !self.ui.panel_add_select.is_open() {
+                    self.ui.panel_add_select.set_selected(None);
+                }
+                if let Some(kind) = chosen {
+                    self.execute_panel_action(PanelShellAction::AddWidgetKind(kind));
+                }
+            } else {
+                self.ui.panel_add_select.close();
+                self.ui.panel_add_select.set_selected(None);
+            }
+        }
+    }
+
     pub(super) fn handle_panel_mouse(&mut self, m: MouseEvent) {
+        if self.ui.panel_edit && self.ui.panel_add_select.is_open() {
+            self.handle_panel_add_mouse(m);
+            return;
+        }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && let Some(rect) = self.ui.panel_inspector
             && rect.contains(m.x, m.y)
@@ -1018,6 +1088,9 @@ impl NativeApp {
                 self.ui.panel_selected = None;
                 self.ui.panel_input = None;
                 self.ui.panel_drag = None;
+                self.ui.panel_add_select.close();
+                self.ui.panel_add_select.set_selected(None);
+                self.ui.panel_add_popup = None;
             }
             PanelShellAction::PagePrev | PanelShellAction::PageNext => {
                 let len = self.ui.panel_book.pages.len();
@@ -1127,11 +1200,25 @@ impl NativeApp {
                 self.ui.panel_selected = None;
                 save_panel_book(&mut self.session, &self.ui);
             }
-            PanelShellAction::AddKindCycle => {
-                self.ui.panel_add_kind = (self.ui.panel_add_kind + 1) % WIDGET_KINDS.len();
+            PanelShellAction::OpenAddMenu => {
+                self.ui.panel_add_select.set_selected(None);
+                if self.ui.panel_add_select.is_open() {
+                    self.ui.panel_add_select.close();
+                } else {
+                    self.ui.panel_add_select.open();
+                }
             }
-            PanelShellAction::AddWidget => {
-                let kind = WIDGET_KINDS[self.ui.panel_add_kind].0;
+            PanelShellAction::AddWidgetKind(kind) => {
+                self.ui.panel_add_select.close();
+                self.ui.panel_add_select.set_selected(None);
+                let Some(kind) = WIDGET_KINDS
+                    .iter()
+                    .find(|entry| entry.0 == kind)
+                    .map(|entry| entry.0)
+                else {
+                    self.ui.panel_notice = "unknown widget type".into();
+                    return;
+                };
                 let Some(page) = self.ui.panel_book.active_mut() else {
                     return;
                 };
@@ -1761,8 +1848,8 @@ pub(super) enum PanelShellAction {
     PageDuplicate,
     PageDelete,
     RenamePage,
-    AddKindCycle,
-    AddWidget,
+    OpenAddMenu,
+    AddWidgetKind(String),
     SelectWidget(String),
     DeleteWidget,
     DuplicateWidget,
@@ -1962,6 +2049,7 @@ pub(super) fn draw_panel_shell(
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     ui.panel_inspector = None;
+    ui.panel_add_popup = None;
 
     let hits = {
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -2060,10 +2148,32 @@ pub(super) fn draw_panel_shell(
         );
         if ui.panel_edit {
             bx += 1;
-            let kind = WIDGET_KINDS[ui.panel_add_kind].1;
-            let label = format!("{kind} ▾");
-            place(&mut bx, &label, PanelShellAction::AddKindCycle, btn, true);
-            place(&mut bx, "Add", PanelShellAction::AddWidget, accent, true);
+            let label = "+ Add ▾";
+            let w = (text_width(label) + 2) as u16;
+            if bx + w <= area.right() {
+                let rect = Rect::new(bx, page_y, w, 1);
+                draw_p_action_button(
+                    &mut hits,
+                    view,
+                    rect,
+                    label,
+                    accent,
+                    PanelShellAction::OpenAddMenu,
+                    true,
+                );
+                bx += w + 1;
+                if ui.panel_add_select.is_open() {
+                    let bounds = Rect::new(0, 0, view.width(), view.height());
+                    let layout = ui.panel_add_select.popup_layout(
+                        rect,
+                        bounds,
+                        WIDGET_KINDS.len() as u16,
+                        canvat::PopupPlacement::Below,
+                        1,
+                    );
+                    ui.panel_add_popup = Some(layout);
+                }
+            }
         }
         let _ = bx;
 
@@ -2563,6 +2673,13 @@ pub(super) fn draw_panel_shell(
     let _ = accent;
     let _ = bold;
     ui.hits.extend(hits);
+    if ui.panel_add_select.is_open()
+        && let Some(layout) = ui.panel_add_popup
+    {
+        view.cover(layout.rect, Style::new().fg(p.text).bg(p.popup));
+        ui.panel_add_select
+            .render_popup(view, layout.rect, &super::theme::popup_style());
+    }
 }
 
 fn palette_color(p: &Palette, slot: u16) -> canvat::Color {

@@ -770,9 +770,20 @@ mod tests {
         assert!(!out.contains("Standard"), "{out}");
         assert!(out.contains("Empty panel page"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
-        native.execute_panel_action(super::panel::PanelShellAction::AddWidget);
-        native.execute_panel_action(super::panel::PanelShellAction::AddKindCycle);
-        native.execute_panel_action(super::panel::PanelShellAction::AddWidget);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("+ Add"), "{out}");
+        native.execute_panel_action(super::panel::PanelShellAction::OpenAddMenu);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Button"), "{out}");
+        assert!(out.contains("Setpoint"), "{out}");
+        native.execute_panel_action(super::panel::PanelShellAction::AddWidgetKind(
+            "button".into(),
+        ));
+        native.execute_panel_action(super::panel::PanelShellAction::AddWidgetKind(
+            "value".into(),
+        ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("inspector"), "{out}");

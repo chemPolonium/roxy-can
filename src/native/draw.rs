@@ -4969,6 +4969,9 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let selected = if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
         state.selected = state.selected.min(sections.len().saturating_sub(1));
         state.table_rect = None;
+        if let Some(picker) = state.kind_select.as_mut() {
+            picker.anchor = None;
+        }
         state.selected
     } else {
         0
@@ -5327,9 +5330,16 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         );
     }
 
-    let (error, picker_open) = match &ui.modal {
-        Some(Modal::Generator(state)) => (state.error.clone(), state.picker.is_some()),
-        _ => (String::new(), false),
+    let (error, picker_open, kind_open) = match &ui.modal {
+        Some(Modal::Generator(state)) => (
+            state.error.clone(),
+            state.picker.is_some(),
+            state
+                .kind_select
+                .as_ref()
+                .is_some_and(|picker| picker.select.is_open()),
+        ),
+        _ => (String::new(), false, false),
     };
     let hint = match section.as_ref().map(|section| section.kind) {
         Some("can") => {
@@ -5356,6 +5366,8 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     } else {
         let hint = if picker_open {
             "Type to filter · Up/Down select · Enter pick · Esc cancel"
+        } else if kind_open {
+            "Up/Down choose waveform · Enter apply · Esc cancel"
         } else if active_key.is_some() {
             "Enter apply · Esc cancel edit"
         } else {
@@ -5467,6 +5479,26 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         }
     }
 
+    if let Some(Modal::Generator(state)) = ui.modal.as_mut()
+        && let Some(picker) = state.kind_select.as_mut()
+        && picker.select.is_open()
+        && let Some(anchor) = picker.anchor
+    {
+        let bounds = Rect::new(0, 0, view.width(), view.height());
+        let layout = picker.select.popup_layout(
+            anchor,
+            bounds,
+            crate::sim::KINDS.len() as u16,
+            PopupPlacement::Below,
+            1,
+        );
+        picker.popup = Some(layout);
+        view.cover(layout.rect, Style::new().fg(p.text).bg(p.popup));
+        picker
+            .select
+            .render_popup(view, layout.rect, &popup_style());
+    }
+
     ui.hits.extend(pending_hits);
 }
 
@@ -5523,7 +5555,17 @@ fn draw_gen_line_spans(
         let text = TableState::clip_text(&span.text, draw_w);
         view.print(x, row.y, &text, span.style);
         if let Some(hit) = &span.hit {
-            hits.push((Rect::new(x, row.y, draw_w, 1), Hit::Gen(hit.clone())));
+            let hit_rect = Rect::new(x, row.y, draw_w, 1);
+            if let Some(state) = state.as_deref_mut()
+                && let Some(picker) = state.kind_select.as_mut()
+                && let GenAction::OpenSourceKind { ch, id, name } = hit
+                && picker.ch == *ch
+                && picker.id == *id
+                && picker.name == *name
+            {
+                picker.anchor = Some(hit_rect);
+            }
+            hits.push((hit_rect, Hit::Gen(hit.clone())));
         }
         x += width;
         if clipped {
@@ -5707,6 +5749,9 @@ fn build_gen_can_lines(
                     name: src.name.clone(),
                     field,
                 };
+                let kind_open = state.kind_select.as_ref().is_some_and(|picker| {
+                    picker.ch == ch && picker.id == entry.id && picker.name == src.name
+                });
                 lines.push(GenLine {
                     spans: vec![
                         GenSpan::text("  ", st(p.text)),
@@ -5714,8 +5759,8 @@ fn build_gen_can_lines(
                         GenSpan::text("  ", st(p.text)),
                         GenSpan::button(
                             format!("{} ▾", src.kind.label()),
-                            btn,
-                            GenAction::CycleSourceKind {
+                            if kind_open { on_btn } else { btn },
+                            GenAction::OpenSourceKind {
                                 ch,
                                 id: entry.id,
                                 name: src.name.clone(),

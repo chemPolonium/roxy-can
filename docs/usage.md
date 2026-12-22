@@ -103,6 +103,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   `PgUp/PgDn` 在条目间移动，滚轮分别滚动分组、条目表和详情。
 - CAN / FlexRay 条目：表格内直接点击 On / FD / BRS；详情区编辑 Cycle/Every、Hex、Sources
   展开后的激励参数（lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；
+  每个激励源的波形种类（Ramp / Sine / Step / Random / Triangle / Counter）用下拉菜单选择，不再点一次换一种；
   All on / All off、Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
 - Replay blocks：表格显示启停/总线/节点/IDs/帧数/文件名；详情区新增、复制、编辑（名称、总线、
   可选节点过滤、可选 hex id 过滤、ASC/BLF 日志）、启用/停用/移除；新块默认停用，装载失败时
@@ -196,7 +197,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 - 顶栏：`Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；按键按用途分组：Prev / Next / + Page /
   Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
-  控件类型循环按钮与 Add。这里没有名为 Run 的模式，避免与顶栏测量用的 Run 菜单混淆。
+  `+ Add ▾` 下拉菜单：展开后选择 Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint 会直接创建
+  对应控件。这里没有名为 Run 的模式，避免与顶栏测量用的 Run 菜单混淆。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，

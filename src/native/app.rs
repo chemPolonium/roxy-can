@@ -727,26 +727,87 @@ pub(super) enum GenInput {
 pub(super) enum GenAction {
     Select(usize),
     SelectEntry(usize),
-    AllOn { ch: u8, on: bool },
+    AllOn {
+        ch: u8,
+        on: bool,
+    },
     SimulateNodes(u8),
     OpenAddMessage(u8),
-    AddEntry { ch: u8, id: u32 },
-    ToggleEntry { ch: u8, id: u32, on: bool },
-    ToggleFd { ch: u8, id: u32, fd: bool },
-    ToggleBrs { ch: u8, id: u32, brs: bool },
-    RemoveEntry { ch: u8, id: u32 },
-    ToggleSources { ch: u8, id: u32 },
+    AddEntry {
+        ch: u8,
+        id: u32,
+    },
+    ToggleEntry {
+        ch: u8,
+        id: u32,
+        on: bool,
+    },
+    ToggleFd {
+        ch: u8,
+        id: u32,
+        fd: bool,
+    },
+    ToggleBrs {
+        ch: u8,
+        id: u32,
+        brs: bool,
+    },
+    RemoveEntry {
+        ch: u8,
+        id: u32,
+    },
+    ToggleSources {
+        ch: u8,
+        id: u32,
+    },
     StartInput(GenInput),
-    CycleSourceKind { ch: u8, id: u32, name: String },
-    RemoveSource { ch: u8, id: u32, name: String },
-    OpenAddSource { ch: u8, id: u32 },
-    AddSource { ch: u8, id: u32, name: String },
-    FrAllOn { bus: u8, on: bool },
+    OpenSourceKind {
+        ch: u8,
+        id: u32,
+        name: String,
+    },
+    SetSourceKind {
+        ch: u8,
+        id: u32,
+        name: String,
+        kind: crate::sim::SrcKind,
+    },
+    RemoveSource {
+        ch: u8,
+        id: u32,
+        name: String,
+    },
+    OpenAddSource {
+        ch: u8,
+        id: u32,
+    },
+    AddSource {
+        ch: u8,
+        id: u32,
+        name: String,
+    },
+    FrAllOn {
+        bus: u8,
+        on: bool,
+    },
     OpenAddFrSlot(u8),
-    AddFrSlot { bus: u8, slot: u16 },
-    FrToggle { bus: u8, slot: u16, on: bool },
-    FrRemove { bus: u8, slot: u16 },
-    BlockToggle { id: u64, on: bool },
+    AddFrSlot {
+        bus: u8,
+        slot: u16,
+    },
+    FrToggle {
+        bus: u8,
+        slot: u16,
+        on: bool,
+    },
+    FrRemove {
+        bus: u8,
+        slot: u16,
+    },
+    BlockToggle {
+        id: u64,
+        on: bool,
+    },
     BlockDuplicate(u64),
     BlockEdit(u64),
     BlockEditClose,
@@ -785,6 +846,15 @@ pub(super) struct GenBlockEdit {
     pub(super) error: String,
 }
 
+pub(super) struct GenKindSelect {
+    pub(super) ch: u8,
+    pub(super) id: u32,
+    pub(super) name: String,
+    pub(super) select: canvat::SelectState,
+    pub(super) anchor: Option<Rect>,
+    pub(super) popup: Option<canvat::SelectPopupLayout>,
+}
+
 pub(super) struct GenModal {
     pub(super) selected: usize,
     pub(super) entry_selected: usize,
@@ -795,6 +865,7 @@ pub(super) struct GenModal {
     pub(super) sources_open: std::collections::HashSet<(u8, u32)>,
     pub(super) input: Option<(GenInput, TextInputState)>,
     pub(super) picker: Option<GenPicker>,
+    pub(super) kind_select: Option<GenKindSelect>,
     pub(super) edit_block: Option<GenBlockEdit>,
     pub(super) block_name: String,
     pub(super) block_node: String,
@@ -821,6 +892,7 @@ impl GenModal {
             sources_open: std::collections::HashSet::new(),
             input: None,
             picker: None,
+            kind_select: None,
             edit_block: None,
             block_name: String::new(),
             block_node: String::new(),
@@ -922,11 +994,14 @@ pub(super) struct Ui {
     pub(super) panel_drag: Option<PanelDrag>,
     pub(super) panel_canvas: Option<Rect>,
     pub(super) panel_inspector: Option<Rect>,
-    pub(super) panel_add_kind: usize,
+    pub(super) panel_add_select: canvat::SelectState,
+    pub(super) panel_add_popup: Option<canvat::SelectPopupLayout>,
 }
 
 impl Ui {
     fn new() -> Self {
+        let mut panel_add_select = canvat::SelectState::new(super::panel::widget_kind_labels());
+        panel_add_select.set_searchable(false);
         Self {
             layout: LayoutId::MainSide,
             slots: [[PanelRef::singleton(PanelKind::Messages); 4]; 4],
@@ -990,7 +1065,8 @@ impl Ui {
             panel_drag: None,
             panel_canvas: None,
             panel_inspector: None,
-            panel_add_kind: 0,
+            panel_add_select,
+            panel_add_popup: None,
         }
     }
 
@@ -3919,6 +3995,7 @@ impl NativeApp {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                     state.input = None;
                     state.picker = None;
+                    state.kind_select = None;
                     state.edit_block = None;
                 }
                 self.ui.modal = None;
@@ -4001,6 +4078,7 @@ impl NativeApp {
                     if state.selected != index.min(count.saturating_sub(1)) {
                         state.entry_selected = 0;
                         state.entry_scroll = canvat::ScrollState::new();
+                        state.kind_select = None;
                     }
                     state.selected = index.min(count.saturating_sub(1));
                     state.detail_scroll = canvat::ScrollState::new();
@@ -4171,7 +4249,39 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            GenAction::CycleSourceKind { ch, id, name } => {
+            GenAction::OpenSourceKind { ch, id, name } => {
+                let current = self
+                    .session
+                    .snap
+                    .tx
+                    .iter()
+                    .find(|entry| entry.channel == ch && entry.id == id)
+                    .and_then(|entry| entry.srcs.iter().find(|src| src.name == name))
+                    .map(|src| src.kind);
+                let Some(current) = current else {
+                    return;
+                };
+                let labels: Vec<String> = crate::sim::KINDS
+                    .iter()
+                    .map(|kind| kind.label().to_string())
+                    .collect();
+                let mut select = canvat::SelectState::new(labels);
+                select.set_searchable(false);
+                select.set_selected(crate::sim::KINDS.iter().position(|kind| *kind == current));
+                select.open();
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.kind_select = Some(GenKindSelect {
+                        ch,
+                        id,
+                        name,
+                        select,
+                        anchor: None,
+                        popup: None,
+                    });
+                    state.error.clear();
+                }
+            }
+            GenAction::SetSourceKind { ch, id, name, kind } => {
                 let current = self
                     .session
                     .snap
@@ -4183,12 +4293,13 @@ impl NativeApp {
                 let Some(mut src) = current else {
                     return;
                 };
-                let kinds = crate::sim::KINDS;
-                let index = kinds.iter().position(|kind| *kind == src.kind).unwrap_or(0);
-                src.kind = kinds[(index + 1) % kinds.len()];
+                src.kind = kind;
                 self.session
                     .send(crate::bus::BusCommand::SetEntrySource { ch, id, src });
-                self.clear_gen_error();
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.kind_select = None;
+                    state.error.clear();
+                }
             }
             GenAction::RemoveSource { ch, id, name } => {
                 self.session
@@ -4646,6 +4757,7 @@ impl NativeApp {
                 state.entry_selected = 0;
                 state.entry_scroll = canvat::ScrollState::new();
                 state.detail_scroll = canvat::ScrollState::new();
+                state.kind_select = None;
                 state.error.clear();
             }
         }
@@ -4715,6 +4827,25 @@ impl NativeApp {
                 }
                 Some(PaletteOutcome::Ignored | PaletteOutcome::Changed) | None => {}
             }
+            return;
+        }
+        if matches!(
+            &self.ui.modal,
+            Some(Modal::Generator(state)) if state.kind_select.is_some()
+        ) {
+            let before = match &self.ui.modal {
+                Some(Modal::Generator(state)) => state
+                    .kind_select
+                    .as_ref()
+                    .and_then(|picker| picker.select.selected()),
+                _ => None,
+            };
+            if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                && let Some(picker) = state.kind_select.as_mut()
+            {
+                let _ = picker.select.handle_key(ev.key);
+            }
+            self.finish_gen_kind_choice(before);
             return;
         }
         if matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.input.is_some()) {
@@ -6419,6 +6550,13 @@ impl NativeApp {
             }
             return;
         }
+        if matches!(
+            &self.ui.modal,
+            Some(Modal::Generator(state)) if state.kind_select.is_some()
+        ) {
+            self.handle_gen_kind_mouse(m);
+            return;
+        }
         let modal_is_help = matches!(self.ui.modal, Some(Modal::Help));
         if modal_is_help {
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
@@ -6566,6 +6704,93 @@ impl NativeApp {
         };
         if let Some(action) = action {
             self.execute_bus_action(action);
+        }
+    }
+
+    fn finish_gen_kind_choice(&mut self, before: Option<usize>) {
+        let (action, closed) = match &self.ui.modal {
+            Some(Modal::Generator(state)) => match state.kind_select.as_ref() {
+                Some(picker) => {
+                    let after = picker.select.selected();
+                    let action = if after != before {
+                        after.and_then(|index| {
+                            crate::sim::KINDS.get(index).copied().map(|kind| {
+                                GenAction::SetSourceKind {
+                                    ch: picker.ch,
+                                    id: picker.id,
+                                    name: picker.name.clone(),
+                                    kind,
+                                }
+                            })
+                        })
+                    } else {
+                        None
+                    };
+                    (action, !picker.select.is_open())
+                }
+                None => (None, true),
+            },
+            _ => (None, true),
+        };
+        if let Some(action) = action {
+            self.execute_gen_action(action);
+        } else if closed && let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            state.kind_select = None;
+        }
+    }
+
+    fn handle_gen_kind_mouse(&mut self, m: MouseEvent) {
+        let popup = match &self.ui.modal {
+            Some(Modal::Generator(state)) => {
+                state.kind_select.as_ref().and_then(|picker| picker.popup)
+            }
+            _ => None,
+        };
+        let Some(layout) = popup else {
+            return;
+        };
+        if matches!(m.kind, MouseKind::Move) {
+            if layout.rect.contains(m.x, m.y)
+                && let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                && let Some(picker) = state.kind_select.as_mut()
+            {
+                let _ = picker.select.handle_mouse_popup(&layout, m);
+            }
+            return;
+        }
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && layout.rect.contains(m.x, m.y)
+        {
+            let key = if m.kind == MouseKind::ScrollUp {
+                Key::Up
+            } else {
+                Key::Down
+            };
+            if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                && let Some(picker) = state.kind_select.as_mut()
+            {
+                let _ = picker.select.handle_key(key);
+            }
+            return;
+        }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+            if layout.rect.contains(m.x, m.y) {
+                let before = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .kind_select
+                        .as_ref()
+                        .and_then(|picker| picker.select.selected()),
+                    _ => None,
+                };
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
+                    && let Some(picker) = state.kind_select.as_mut()
+                {
+                    let _ = picker.select.handle_mouse_popup(&layout, m);
+                }
+                self.finish_gen_kind_choice(before);
+            } else if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                state.kind_select = None;
+            }
         }
     }
 
@@ -8429,16 +8654,32 @@ mod tests {
             &native.ui.modal,
             Some(Modal::Generator(state)) if state.sources_open.contains(&(ch, id))
         ));
-        native.execute_gen_action(GenAction::CycleSourceKind {
+        native.execute_gen_action(GenAction::OpenSourceKind {
             ch,
             id,
             name: name.clone(),
         });
-        assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Sine);
-        native.execute_gen_action(GenAction::CycleSourceKind {
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Generator(state))
+                if state
+                    .kind_select
+                    .as_ref()
+                    .is_some_and(|picker| picker.select.is_open()
+                        && picker.select.len() == crate::sim::KINDS.len())
+        ));
+        native.execute_gen_action(GenAction::SetSourceKind {
             ch,
             id,
             name: name.clone(),
+            kind: crate::sim::SrcKind::Sine,
+        });
+        assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Sine);
+        native.execute_gen_action(GenAction::SetSourceKind {
+            ch,
+            id,
+            name: name.clone(),
+            kind: crate::sim::SrcKind::Step,
         });
         assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Step);
         native.execute_gen_action(GenAction::StartInput(GenInput::Source {
@@ -8468,10 +8709,11 @@ mod tests {
         set_input(&mut native, "1, 2, 3");
         assert!(native.commit_gen_input());
         assert_eq!(tx_entry(&native).srcs[0].seq, vec![1.0, 2.0, 3.0]);
-        native.execute_gen_action(GenAction::CycleSourceKind {
+        native.execute_gen_action(GenAction::SetSourceKind {
             ch,
             id,
             name: name.clone(),
+            kind: crate::sim::SrcKind::Random,
         });
         assert_eq!(tx_entry(&native).srcs[0].kind, crate::sim::SrcKind::Random);
         native.execute_gen_action(GenAction::StartInput(GenInput::Source {
@@ -9361,6 +9603,48 @@ mod tests {
     }
 
     #[test]
+    fn panel_add_dropdown_places_widget_kind_by_mouse() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::OpenAddMenu);
+        let mut buffer = canvat::Buffer::new(112, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let layout = native
+            .ui
+            .panel_add_popup
+            .expect("the Add dropdown computes a popup layout");
+        let row = layout.list.y + 5;
+        let event = MouseEvent {
+            x: layout.list.x + 1,
+            y: row,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_panel_mouse(event);
+        assert!(!native.ui.panel_add_select.is_open());
+        let page = native.ui.panel_book.active().expect("active page");
+        let widget = page.widgets.last().expect("widget added from dropdown");
+        assert_eq!(
+            crate::native::panel::widget_id(widget),
+            "toggle1",
+            "row 6 of the dropdown creates a Toggle control directly"
+        );
+    }
+
+    #[test]
     fn panel_shell_edits_pages_widgets_and_controls() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
@@ -9368,7 +9652,7 @@ mod tests {
         native.ui.shell_mode = ShellMode::Panel;
         native.execute_panel_action(PanelShellAction::EditToggle);
         assert!(native.ui.panel_edit);
-        native.execute_panel_action(PanelShellAction::AddWidget);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
         let id = native.ui.panel_selected.clone().expect("button selected");
         assert!(id.starts_with("button"));
         let set = |native: &mut NativeApp, key: PanelInput, value: &str| {
@@ -9423,8 +9707,7 @@ mod tests {
         native
             .session
             .send(crate::bus::BusCommand::DefineSysVar(sysvar));
-        native.ui.panel_add_kind = 5;
-        native.execute_panel_action(PanelShellAction::AddWidget);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("toggle".into()));
         let toggle_id = native.ui.panel_selected.clone().expect("toggle selected");
         set(&mut native, PanelInput::Sysvar, "SysVar::Flag");
         native.execute_panel_action(PanelShellAction::EditToggle);
