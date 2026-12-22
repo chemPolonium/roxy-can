@@ -131,6 +131,14 @@ mod tests {
     fn shell_theme_delegates_to_canvat_and_keeps_buttons_distinct() {
         let t = theme();
         assert_eq!(table_style(), t.table);
+        assert!(
+            table_style().vertical_lines,
+            "table vertical rules are on by default"
+        );
+        assert_eq!(
+            table_style().vertical_line,
+            canvat::Line::thin(t.palette.border_soft)
+        );
         assert_eq!(popup_style(), t.popup);
         assert_eq!(palette(), &t.palette);
         assert_ne!(t.palette.button, t.palette.panel);
