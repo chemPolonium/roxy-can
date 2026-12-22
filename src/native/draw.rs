@@ -27,7 +27,7 @@ use super::filter::{
     self, FilterAction, FilterLogic, FilterModal, FilterNode, FilterPath, panel_scope,
 };
 use super::measurement::{
-    FilterTarget, MeasurementFilter, signal_filter_target, window_filter_text,
+    FilterTarget, signal_filter_target, window_filter, window_filter_signature,
 };
 use super::model::{
     self, CatalogSignal, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard,
@@ -1180,8 +1180,8 @@ fn draw_trace_panel(
     p: &Palette,
 ) {
     let query = panel_queries(ui, key);
-    let filter_text = window_filter_text(ui, key).unwrap_or("").to_string();
-    let mfilter = MeasurementFilter::parse(&filter_text);
+    let filter_sig = window_filter_signature(ui, key);
+    let mfilter = window_filter(ui, key).unwrap_or_default();
     let advanced = ui.panel_filters.get(&key);
     let advanced_key = advanced
         .map(|filter| serde_json::to_string(filter).unwrap_or_default())
@@ -1197,7 +1197,7 @@ fn draw_trace_panel(
         rows
     };
     let mut fingerprint = model::trace_fingerprint(app, &query);
-    fingerprint.7 = format!("{}\u{1f}{filter_text}\u{1f}{advanced_key}", fingerprint.7);
+    fingerprint.7 = format!("{}\u{1f}{filter_sig}\u{1f}{advanced_key}", fingerprint.7);
     let mut cache = ui
         .trace_cache
         .remove(&key)
@@ -1318,11 +1318,10 @@ fn draw_messages_panel(
 ) {
     let query = panel_queries(ui, key);
     let mut rows = model::messages(app, &query);
-    if let Some(filter_text) = window_filter_text(ui, key) {
-        let mfilter = MeasurementFilter::parse(filter_text);
-        if !mfilter.is_empty() {
-            rows.retain(|row| mfilter.matches(message_filter_target(row)));
-        }
+    if let Some(mfilter) = window_filter(ui, key)
+        && !mfilter.is_empty()
+    {
+        rows.retain(|row| mfilter.matches(message_filter_target(row)));
     }
     if let Some(filter) = ui.panel_filters.get(&key) {
         rows.retain(|row| filter::matches_message(filter, row));
@@ -1724,19 +1723,18 @@ fn draw_values_panel(
     let window = instance_index(app, PanelKind::Values, key.id).unwrap_or(0);
     let query = panel_queries(ui, key);
     let mut data = model::values_view(app, window, &query);
-    if let Some(filter_text) = window_filter_text(ui, key) {
-        let mfilter = MeasurementFilter::parse(filter_text);
-        if !mfilter.is_empty() {
-            data.rows
-                .retain(|card| mfilter.matches(signal_filter_target(app, &card.key)));
-        }
+    if let Some(mfilter) = window_filter(ui, key)
+        && !mfilter.is_empty()
+    {
+        data.rows
+            .retain(|card| mfilter.matches(signal_filter_target(app, &card.key)));
     }
     let filtered = !query.trim().is_empty()
         || ui
             .panel_filters
             .get(&key)
             .is_some_and(|filter| filter.is_active())
-        || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+        || window_filter(ui, key).is_some_and(|filter| !filter.is_empty());
     if let Some(filter) = ui.panel_filters.get(&key) {
         data.rows
             .retain(|card| filter::matches_value_card(filter, card));
@@ -1936,12 +1934,11 @@ fn draw_state_panel(
     let query = panel_queries(ui, key);
     let needle = query.trim().to_lowercase();
     let mut data = model::state_view(app, window);
-    if let Some(filter_text) = window_filter_text(ui, key) {
-        let mfilter = MeasurementFilter::parse(filter_text);
-        if !mfilter.is_empty() {
-            data.rows
-                .retain(|row| mfilter.matches(signal_filter_target(app, &row.key)));
-        }
+    if let Some(mfilter) = window_filter(ui, key)
+        && !mfilter.is_empty()
+    {
+        data.rows
+            .retain(|row| mfilter.matches(signal_filter_target(app, &row.key)));
     }
     if !needle.is_empty() {
         data.rows.retain(|row| {
@@ -1956,7 +1953,7 @@ fn draw_state_panel(
             .panel_filters
             .get(&key)
             .is_some_and(|filter| filter.is_active())
-        || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+        || window_filter(ui, key).is_some_and(|filter| !filter.is_empty());
     if let Some(filter) = ui.panel_filters.get(&key) {
         data.rows
             .retain(|row| filter::matches_state_row(filter, row));
@@ -2129,11 +2126,10 @@ fn draw_graphic_panel(
 
     let point_budget = (usize::from(body.w) * 8).clamp(600, 8000);
     let mut series = model::chart_series(app, window, from_us, to_us, point_budget);
-    if let Some(filter_text) = window_filter_text(ui, key) {
-        let mfilter = MeasurementFilter::parse(filter_text);
-        if !mfilter.is_empty() {
-            series.retain(|entry| mfilter.matches(signal_filter_target(app, &entry.key)));
-        }
+    if let Some(mfilter) = window_filter(ui, key)
+        && !mfilter.is_empty()
+    {
+        series.retain(|entry| mfilter.matches(signal_filter_target(app, &entry.key)));
     }
     if !query.is_empty() {
         series.retain(|entry| {
@@ -2164,7 +2160,7 @@ fn draw_graphic_panel(
                 .panel_filters
                 .get(&key)
                 .is_some_and(|filter| filter.is_active())
-            || window_filter_text(ui, key).is_some_and(|text| !text.trim().is_empty());
+            || window_filter(ui, key).is_some_and(|filter| !filter.is_empty());
         let (title, hint) = if filtered {
             (
                 "No lanes match the filter",

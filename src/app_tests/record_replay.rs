@@ -123,6 +123,7 @@ fn a_record_filter_can_keep_only_some_flexray_slots() {
         filter: crate::recorder::RecordFilter {
             can: vec![],
             fr: vec![(0, 13)],
+            ..crate::recorder::RecordFilter::default()
         },
         text: String::new(),
     });

@@ -4,10 +4,8 @@
 
 ## 原生界面后续
 
-1. **Measurement Pages 实例管理**：当前 Pages & filters 只管理可见槽位的面板切换、断开与 Filter
-   分配；多实例（Trace/Messages/Graphic/Values/State）的改名、删除与隐藏实例列表尚未在
-   Pages 页提供（目前通过槽位菜单 New / Move 使用）。另外上游 Filter 多级/树级联与 Ethernet
-   recorder 过滤仍属数据路径缺口。
+1. **Ethernet 录制过滤**：Measurement Pages 现已支持多实例面板管理与嵌套 Filter 级联
+   （CAN id/通道与 FR slot）；Ethernet flow 尚未进入 Recorder filter 文本与数据路径。
 2. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑，Spec
    容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。
 3. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、

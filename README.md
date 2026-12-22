@@ -77,11 +77,19 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
-- **Measurement Setup**（`Setup → Measurement setup`）：TUI 标签页 + 紧凑列表/详情。Recorders
-  页管理多个独立录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、Filter 下拉
-  分配）；Pages & filters 页用 `On / Name / Filter text` 表格管理命名 Filter（CAN id / FR slot
-  文本，如 `100, CAN1:3F4x, FR0:13`），下方 `Slot / Panel / Link / Filter` 行用下拉菜单分配或
-  断开当前布局面板。禁用 Filter 会断开已分配的 Recorder 与面板；Input filter 随工程保存。
+- **Measurement Setup**（`Setup → Measurement setup`）：两个标签页。Recorders 页管理多个独立
+  录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、Filter 下拉分配）；
+  Pages & filters 页是树形管理器 + Inspector：左侧分组列出可嵌套的命名 Filter 树、全部面板
+  实例（含隐藏实例、当前布局槽位与断开状态）和 Recorder；右侧编辑选中项。工具条 `+ Filter` /
+  `+ Child` 新建顶层或子 Filter，`+ Trace / + Messages / + Graphic / + Values / + State` 新建
+  额外面板实例（默认隐藏，可在 Inspector 的 Slot 下拉中加入当前布局）。Filter 可拖到另一个
+  Filter 上嵌套，面板或 Recorder 拖到 Filter 上分配输入过滤；右键行有切换启用/连接、改名、删除
+  等动作。Filter Inspector 提供 Name / Text / Parent 下拉 / 启用切换 / `+ Child Filter` /
+  Delete；Panel Inspector 提供实例改名、Filter 下拉、Slot 下拉、Disconnect/Connect 与 Delete
+  （每类至少保留一个实例，删除后槽位自动落到剩余实例）。Filter 文本是 CAN id / 通道 / FR slot
+  列表（如 `100, CAN1:3F4x, FR0:13`）；嵌套链上每一级非空文本按 AND 叠加、单级内按 OR，任一级
+  被禁用都会断开该分支下的面板与 Recorder；删除父 Filter 会把子 Filter 提升到父级并迁移直接
+  分配。所有 Filter、嵌套关系、分配与断开状态随工程保存（旧扁平工程自动按顶层/启用兼容加载）。
 - **Replay setup**（`Setup → Replay setup`）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**

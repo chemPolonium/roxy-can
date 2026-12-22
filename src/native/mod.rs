@@ -714,14 +714,30 @@ mod tests {
         native.execute_measure_action(super::measurement::MeasureAction::FilterAdd);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("New Filter"), "{out}");
+        assert!(out.contains("+ Filter"), "{out}");
         assert!(out.contains("Pages & filters"), "{out}");
         assert!(out.contains("Filter 1"), "{out}");
-        assert!(out.contains("Disconnect"), "{out}");
-        native.execute_measure_action(super::measurement::MeasureAction::SlotDisconnect(0));
+        assert!(out.contains("Disable"), "{out}");
+        assert!(out.contains("Filters (1)"), "{out}");
+        assert!(out.contains("Panels ("), "{out}");
+        assert!(out.contains("Recorders ("), "{out}");
+        native.execute_measure_action(super::measurement::MeasureAction::FilterAddChild);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Filter 2"), "{out}");
+        assert!(out.contains("Filter 1 / Filter 2"), "{out}");
+        let pref = native.ui.slots[native.ui.layout.index()][0];
+        let key = super::app::PanelKey {
+            kind: pref.kind,
+            id: pref.id,
+        };
+        native.execute_measure_action(super::measurement::MeasureAction::PanelToggleDisconnect(
+            key,
+        ));
         let buffer = render(&mut native, 112, 32);
         let out = text(&buffer, 112, 32);
-        assert!(out.contains("Connect"), "{out}");
+        assert!(out.contains("Reconnect"), "{out}");
+        assert!(out.contains("Disconnected"), "{out}");
     }
 
     #[test]

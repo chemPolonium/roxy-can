@@ -26,6 +26,14 @@ pub struct RecordFilter {
     /// `(channel, id, extended)`; `channel = None` means any CAN channel.
     pub can: Vec<(Option<u8>, u32, bool)>,
     pub fr: Vec<(u8, u16)>,
+    /// An intersection of two non-empty CAN whitelists can be unsatisfiable;
+    /// an empty `can` list alone means "any CAN", so the empty set needs its
+    /// own flag. Absent (false) for filters that never intersected.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_can: bool,
+    /// Same as [`Self::deny_can`] for the FlexRay half.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_fr: bool,
 }
 
 impl RecordFilter {
@@ -36,10 +44,14 @@ impl RecordFilter {
         Self {
             can: ids.into_iter().map(|(id, ext)| (None, id, ext)).collect(),
             fr: Vec::new(),
+            ..Self::default()
         }
     }
 
     pub fn admits_can(&self, channel: u8, id: u32, extended: bool) -> bool {
+        if self.deny_can {
+            return false;
+        }
         // A filter that names only FlexRay slots says nothing about CAN frames:
         // it is a whitelist of what to record, not a switch that mutes the
         // other bus -- ticking "FR0:13" must not silently lose the CAN trace.
@@ -50,7 +62,70 @@ impl RecordFilter {
     }
 
     pub fn admits_fr(&self, bus: u8, slot: u16) -> bool {
+        if self.deny_fr {
+            return false;
+        }
         self.fr.is_empty() || self.fr.contains(&(bus, slot))
+    }
+
+    /// Narrows this whitelist by another one: a frame is admitted only when
+    /// both filters admit it. An empty half on either side is the identity for
+    /// that protocol; intersecting two disjoint non-empty halves yields the
+    /// empty set (deny flag), not the identity.
+    pub fn intersect(&self, other: &Self) -> Self {
+        let (can, deny_can) = if self.deny_can || other.deny_can {
+            (Vec::new(), true)
+        } else {
+            match (self.can.is_empty(), other.can.is_empty()) {
+                (true, true) => (Vec::new(), false),
+                (true, false) => (other.can.clone(), false),
+                (false, true) => (self.can.clone(), false),
+                (false, false) => {
+                    let mut out = Vec::new();
+                    for &(ca, ida, exta) in &self.can {
+                        for &(cb, idb, extb) in &other.can {
+                            if ida != idb || exta != extb {
+                                continue;
+                            }
+                            let channel = match (ca, cb) {
+                                (Some(a), Some(b)) if a != b => continue,
+                                (Some(a), _) => Some(a),
+                                (_, Some(b)) => Some(b),
+                                (None, None) => None,
+                            };
+                            let entry = (channel, ida, exta);
+                            if !out.contains(&entry) {
+                                out.push(entry);
+                            }
+                        }
+                    }
+                    let deny = out.is_empty();
+                    (out, deny)
+                }
+            }
+        };
+        let (fr, deny_fr) = if self.deny_fr || other.deny_fr {
+            (Vec::new(), true)
+        } else if self.fr.is_empty() {
+            (other.fr.clone(), false)
+        } else if other.fr.is_empty() {
+            (self.fr.clone(), false)
+        } else {
+            let common: Vec<(u8, u16)> = self
+                .fr
+                .iter()
+                .copied()
+                .filter(|entry| other.fr.contains(entry))
+                .collect();
+            let deny = common.is_empty();
+            (common, deny)
+        };
+        Self {
+            can,
+            fr,
+            deny_can,
+            deny_fr,
+        }
     }
 }
 
@@ -425,5 +500,38 @@ mod tests {
         let data = std::fs::read(&rec.last_eth_record).unwrap();
         assert!(data.len() > 24, "PCAP header + one record");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn record_filter_intersection_keeps_only_frames_both_halves_admit() {
+        let id_only = RecordFilter {
+            can: vec![(None, 0x100, false), (None, 0x200, false)],
+            fr: vec![],
+            ..RecordFilter::default()
+        };
+        let bus_only = RecordFilter {
+            can: vec![(Some(0), 0x100, false)],
+            fr: vec![(0, 13)],
+            ..RecordFilter::default()
+        };
+        let both = id_only.intersect(&bus_only);
+        assert_eq!(both.can, vec![(Some(0), 0x100, false)]);
+        assert_eq!(both.fr, vec![(0, 13)]);
+        assert!(both.admits_can(0, 0x100, false));
+        assert!(!both.admits_can(1, 0x100, false));
+        assert!(!both.admits_can(0, 0x200, false));
+        assert!(both.admits_fr(0, 13));
+        assert!(!both.admits_fr(0, 14));
+
+        let ids_100 = RecordFilter::can(vec![(0x100, false)]);
+        let ids_200 = RecordFilter::can(vec![(0x200, false)]);
+        let disjoint = ids_100.intersect(&ids_200);
+        assert!(disjoint.deny_can);
+        assert!(!disjoint.admits_can(0, 0x100, false));
+        assert!(!disjoint.admits_can(0, 0x200, false));
+        assert!(disjoint.admits_fr(0, 13), "an empty FR side records all FR");
+        let still_denied = disjoint.intersect(&ids_100);
+        assert!(still_denied.deny_can);
+        assert!(!still_denied.admits_can(0, 0x100, false));
     }
 }

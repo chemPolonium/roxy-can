@@ -1789,6 +1789,7 @@ mod tests {
                     filter: crate::recorder::RecordFilter {
                         can: vec![(Some(1), 0x200, false)],
                         fr: Vec::new(),
+                        ..crate::recorder::RecordFilter::default()
                     },
                     filter_text: "CAN2:200".to_string(),
                 },

@@ -222,6 +222,7 @@ fn recorder_modules_restore_from_the_project_shape() {
                 filter: crate::recorder::RecordFilter {
                     can: vec![(Some(1), 0x200, false)],
                     fr: Vec::new(),
+                    ..crate::recorder::RecordFilter::default()
                 },
                 filter_text: "CAN2:200".to_string(),
             },
@@ -255,6 +256,7 @@ fn extra_recorders_write_parallel_filtered_files() {
         filter: crate::recorder::RecordFilter {
             can: vec![(Some(0), 0x100, false)],
             fr: Vec::new(),
+            ..crate::recorder::RecordFilter::default()
         },
         text: "100".to_string(),
     });
@@ -270,6 +272,7 @@ fn extra_recorders_write_parallel_filtered_files() {
         filter: crate::recorder::RecordFilter {
             can: vec![(Some(1), 0x200, false)],
             fr: Vec::new(),
+            ..crate::recorder::RecordFilter::default()
         },
         text: "200".to_string(),
     });

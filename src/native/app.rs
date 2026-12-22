@@ -1981,7 +1981,7 @@ impl NativeApp {
         self.open_menu_at_size(ctx.width, ctx.height, anchor, items, actions);
     }
 
-    fn open_menu_at_size(
+    pub(super) fn open_menu_at_size(
         &mut self,
         width: u16,
         height: u16,
@@ -6415,9 +6415,8 @@ impl NativeApp {
             .get(&key)
             .map(|text| text.trim().to_lowercase())
             .unwrap_or_default();
-        let mfilter = super::measurement::window_filter_text(&self.ui, key)
-            .map(super::measurement::MeasurementFilter::parse)
-            .filter(|filter| !filter.is_empty());
+        let mfilter =
+            super::measurement::window_filter(&self.ui, key).filter(|filter| !filter.is_empty());
         let advanced = self.ui.panel_filters.get(&key);
         cfg.signals
             .iter()
@@ -7308,11 +7307,10 @@ impl NativeApp {
 
     fn messages_rows_for(&self, key: PanelKey, query: &str) -> Vec<model::MessageRow> {
         let mut rows = model::messages(&self.session, query);
-        if let Some(filter_text) = super::measurement::window_filter_text(&self.ui, key) {
-            let mfilter = super::measurement::MeasurementFilter::parse(filter_text);
-            if !mfilter.is_empty() {
-                rows.retain(|row| mfilter.matches(super::draw::message_filter_target(row)));
-            }
+        if let Some(mfilter) = super::measurement::window_filter(&self.ui, key)
+            && !mfilter.is_empty()
+        {
+            rows.retain(|row| mfilter.matches(super::draw::message_filter_target(row)));
         }
         if let Some(filter) = self.ui.panel_filters.get(&key) {
             rows.retain(|row| super::filter::matches_message(filter, row));
@@ -7321,17 +7319,15 @@ impl NativeApp {
     }
 
     fn trace_rows_for(&mut self, key: PanelKey, query: &str) -> &[TraceRow] {
-        let filter_text = super::measurement::window_filter_text(&self.ui, key)
-            .unwrap_or("")
-            .to_string();
-        let mfilter = super::measurement::MeasurementFilter::parse(&filter_text);
+        let filter_sig = super::measurement::window_filter_signature(&self.ui, key);
+        let mfilter = super::measurement::window_filter(&self.ui, key).unwrap_or_default();
         let advanced = self.ui.panel_filters.get(&key).cloned();
         let advanced_key = advanced
             .as_ref()
             .map(|filter| serde_json::to_string(filter).unwrap_or_default())
             .unwrap_or_default();
         let mut fingerprint = model::trace_fingerprint(&self.session, query);
-        fingerprint.7 = format!("{}\u{1f}{filter_text}\u{1f}{advanced_key}", fingerprint.7);
+        fingerprint.7 = format!("{}\u{1f}{filter_sig}\u{1f}{advanced_key}", fingerprint.7);
         let needs = self
             .ui
             .trace_cache
@@ -8166,7 +8162,7 @@ fn reset_slots(ui: &mut Ui, app: &crate::app::App, layout: LayoutId) {
     ui.layout = layout;
 }
 
-fn create_window(app: &mut crate::app::App, kind: PanelKind) -> u32 {
+pub(super) fn create_window(app: &mut crate::app::App, kind: PanelKind) -> u32 {
     match kind {
         PanelKind::Trace => {
             app.new_trace_window();
@@ -9811,7 +9807,7 @@ mod tests {
             &native.ui,
             MeasureTab::Recorders,
         ))));
-        use crate::native::measurement::MeasureInput as MI;
+        use crate::native::measurement::{MeasureInput as MI, PageItem};
         let set = |native: &mut NativeApp, key: MI, value: &str| {
             native.execute_measure_action(MeasureAction::StartInput(key));
             if let Some(Modal::Measurement(state)) = native.ui.modal.as_mut() {
@@ -9864,10 +9860,6 @@ mod tests {
             Some(Modal::Measurement(state)) if !state.filters[0].enabled
         ));
         native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
-        native.execute_measure_action(MeasureAction::SlotFilterMenu(0));
-        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
-        native.ui.close_menu();
-        native.execute_measure_action(MeasureAction::SlotSetFilter(0, filter_id.clone()));
         let slot_key = {
             let pref = native.ui.slots[native.ui.layout.index()][0];
             PanelKey {
@@ -9875,16 +9867,120 @@ mod tests {
                 id: pref.id,
             }
         };
+        native.execute_measure_action(MeasureAction::PanelFilterMenu(slot_key));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        native.ui.close_menu();
+        native.execute_measure_action(MeasureAction::PanelSetFilter(slot_key, filter_id.clone()));
         assert_eq!(
             native.ui.window_filters.get(&slot_key).map(String::as_str),
             Some(filter_id.as_str())
         );
-        native.execute_measure_action(MeasureAction::SlotDisconnect(0));
+        native.execute_measure_action(MeasureAction::PanelToggleDisconnect(slot_key));
         assert!(native.ui.window_disconnected.contains(&slot_key));
-        native.execute_measure_action(MeasureAction::SlotDisconnect(0));
+        native.execute_measure_action(MeasureAction::PanelToggleDisconnect(slot_key));
         assert!(!native.ui.window_disconnected.contains(&slot_key));
+
+        // Nested filters: a child inherits its ancestors (AND across levels),
+        // cannot be nested under its own descendant, and disabling an ancestor
+        // disconnects panels and recorders assigned to the branch.
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Filter(
+            filter_id.clone(),
+        )));
+        native.execute_measure_action(MeasureAction::FilterAddChild);
+        let child_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => {
+                assert_eq!(state.filters.len(), 2);
+                assert_eq!(state.filters[1].parent.as_deref(), Some(filter_id.as_str()));
+                state.filters[1].id.clone()
+            }
+            _ => unreachable!(),
+        };
+        set(&mut native, MI::FilterName(child_id.clone()), "Child");
+        set(&mut native, MI::FilterText(child_id.clone()), "CAN1:100");
+        native.execute_measure_action(MeasureAction::PanelSetFilter(slot_key, child_id.clone()));
+        native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, child_id.clone()));
+        let effective = crate::native::measurement::window_filter(&native.ui, slot_key)
+            .expect("effective filter");
+        assert!(
+            effective.matches(Some(crate::native::measurement::FilterTarget::Can {
+                ch: 0,
+                id: 0x100,
+                ext: false,
+            }))
+        );
+        assert!(
+            !effective.matches(Some(crate::native::measurement::FilterTarget::Can {
+                ch: 0,
+                id: 0x200,
+                ext: false,
+            }))
+        );
+        let recorder = native
+            .session
+            .snap
+            .recorders
+            .iter()
+            .find(|recorder| recorder.id == first_id)
+            .expect("recorder");
+        assert!(recorder.filter.admits_can(0, 0x100, false));
+        assert!(!recorder.filter.admits_can(0, 0x200, false));
+        assert_eq!(recorder.filter_text, "100 & CAN1:100");
+
+        native.execute_measure_action(MeasureAction::FilterSetParent(
+            filter_id.clone(),
+            Some(child_id.clone()),
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state)) if state.error.contains("own branch")
+        ));
+        assert_eq!(
+            native.ui.modal.as_ref().map(|modal| match modal {
+                Modal::Measurement(state) => state
+                    .filters
+                    .iter()
+                    .find(|filter| filter.id == filter_id)
+                    .and_then(|filter| filter.parent.clone()),
+                _ => None,
+            }),
+            Some(None)
+        );
+
+        native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state))
+                if !state.filters.iter().find(|filter| filter.id == filter_id).unwrap().enabled
+        ));
+        assert!(
+            crate::native::measurement::window_is_disconnected(&native.ui, slot_key),
+            "disabled ancestor disconnects the child-panel branch"
+        );
+        assert!(
+            !native
+                .session
+                .snap
+                .recorders
+                .iter()
+                .find(|recorder| recorder.id == first_id)
+                .unwrap()
+                .enabled,
+            "disabled ancestor disconnects the child-recorder branch"
+        );
+        native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
+        assert!(
+            native
+                .session
+                .snap
+                .recorders
+                .iter()
+                .find(|recorder| recorder.id == first_id)
+                .unwrap()
+                .enabled
+        );
+
         native.execute_measure_action(MeasureAction::RecorderFilterMenu(first_id));
-        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 3));
         native.ui.close_menu();
         native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, String::new()));
         let workspace = native
@@ -9897,11 +9993,215 @@ mod tests {
                 .get(crate::native::measurement::FILTER_FORMAT_KEY)
                 .is_some()
         );
-        native.execute_measure_action(MeasureAction::FilterDelete(filter_id));
+
+        // Deleting a parent promotes its children and moves direct assignments
+        // up to the parent level instead of dropping them silently.
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Filter(
+            child_id.clone(),
+        )));
+        native.execute_measure_action(MeasureAction::FilterSetParent(child_id.clone(), None));
+        native.execute_measure_action(MeasureAction::FilterSetParent(
+            child_id.clone(),
+            Some(filter_id.clone()),
+        ));
+        native.execute_measure_action(MeasureAction::FilterDelete(filter_id.clone()));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state))
+                if state.filters.len() == 1
+                    && state.filters[0].id == child_id
+                    && state.filters[0].parent.is_none()
+        ));
+        assert_eq!(
+            native.ui.window_filters.get(&slot_key).map(String::as_str),
+            Some(child_id.as_str())
+        );
+        native.execute_measure_action(MeasureAction::FilterDelete(child_id));
         assert!(matches!(
             &native.ui.modal,
             Some(Modal::Measurement(state)) if state.filters.is_empty()
         ));
+        assert!(!native.ui.window_filters.contains_key(&slot_key));
+    }
+
+    #[test]
+    fn measurement_pages_manage_instances_and_round_trip_nested_filters() {
+        use crate::native::measurement::{MeasureInput as MI, PageItem};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        reset_slots(&mut native.ui, &native.session, LayoutId::MainSide);
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+            MeasureTab::Pages,
+        ))));
+        let set = |native: &mut NativeApp, key: MI, value: &str| {
+            native.execute_measure_action(MeasureAction::StartInput(key));
+            if let Some(Modal::Measurement(state)) = native.ui.modal.as_mut() {
+                state.input.as_mut().expect("input").1.set_text(value);
+            }
+            assert!(native.commit_measure_input());
+        };
+
+        native.execute_measure_action(MeasureAction::FilterAdd);
+        let root_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters[0].id.clone(),
+            _ => unreachable!(),
+        };
+        set(&mut native, MI::FilterName(root_id.clone()), "Root");
+        set(&mut native, MI::FilterText(root_id.clone()), "100");
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Filter(root_id.clone())));
+        native.execute_measure_action(MeasureAction::FilterAddChild);
+        let child_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters[1].id.clone(),
+            _ => unreachable!(),
+        };
+        set(&mut native, MI::FilterName(child_id.clone()), "Child");
+        set(&mut native, MI::FilterText(child_id.clone()), "CAN1:100");
+
+        let original_trace_id = panel_instances(&native.session, PanelKind::Trace)[0].0;
+        let original_key = PanelKey {
+            kind: PanelKind::Trace,
+            id: original_trace_id,
+        };
+        native.execute_measure_action(MeasureAction::PanelDelete(original_key));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state)) if state.error.contains("keep at least one Trace panel")
+        ));
+        assert_eq!(panel_instances(&native.session, PanelKind::Trace).len(), 1);
+
+        native.execute_measure_action(MeasureAction::PanelAdd(PanelKind::Trace));
+        let instances = panel_instances(&native.session, PanelKind::Trace);
+        assert_eq!(instances.len(), 2);
+        let new_id = instances
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| *id != original_trace_id)
+            .expect("new trace id");
+        let new_key = PanelKey {
+            kind: PanelKind::Trace,
+            id: new_id,
+        };
+        assert!(
+            native.session.is_dirty(),
+            "adding a window changes the project settings"
+        );
+        assert!(
+            !native.ui.slots[native.ui.layout.index()]
+                .iter()
+                .take(native.ui.layout.slot_count())
+                .any(|pref| pref.kind == PanelKind::Trace && pref.id == new_id),
+            "new instances start hidden in the current layout"
+        );
+        set(&mut native, MI::PanelName(new_key), "Bus overview");
+        let title = panel_title(
+            &native.session,
+            PanelRef {
+                kind: PanelKind::Trace,
+                id: new_id,
+            },
+        );
+        assert_eq!(title, "Bus overview");
+        native.execute_measure_action(MeasureAction::PanelSetSlot(new_key, 0));
+        assert_eq!(
+            native.ui.slots[native.ui.layout.index()][0],
+            PanelRef {
+                kind: PanelKind::Trace,
+                id: new_id
+            }
+        );
+        native.execute_measure_action(MeasureAction::PanelSlotMenu(new_key));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 3));
+        native.ui.close_menu();
+
+        let recorder_id = native.session.snap.recorders[0].id;
+        native.execute_measure_action(MeasureAction::PageDrop(
+            PageItem::Filter(child_id.clone()),
+            PageItem::Panel(new_key),
+        ));
+        native.execute_measure_action(MeasureAction::PageDrop(
+            PageItem::Filter(child_id.clone()),
+            PageItem::Recorder(recorder_id),
+        ));
+        assert_eq!(
+            native.ui.window_filters.get(&new_key).map(String::as_str),
+            Some(child_id.as_str())
+        );
+        let recorder = native
+            .session
+            .snap
+            .recorders
+            .iter()
+            .find(|recorder| recorder.id == recorder_id)
+            .expect("recorder");
+        assert!(recorder.filter.admits_can(0, 0x100, false));
+        assert!(!recorder.filter.admits_can(1, 0x100, false));
+        assert_eq!(recorder.filter_text, "100 & CAN1:100");
+
+        native.execute_measure_action(MeasureAction::PanelDelete(original_key));
+        assert_eq!(panel_instances(&native.session, PanelKind::Trace).len(), 1);
+        assert!(
+            panel_instances(&native.session, PanelKind::Trace)
+                .iter()
+                .all(|(id, _)| *id == new_id)
+        );
+        for layout in LayoutId::ALL {
+            for pref in native.ui.slots[layout.index()]
+                .iter()
+                .take(layout.slot_count())
+            {
+                assert!(
+                    !(pref.kind == PanelKind::Trace && pref.id == original_trace_id),
+                    "removed instance leaves no dangling slot reference"
+                );
+            }
+        }
+
+        // Saved filters keep the nesting relationship, and loading an older
+        // flat project defaults parent=None/enabled=true.
+        crate::native::measurement::save_measurement_state(&mut native.session, &native.ui);
+        let mut loaded = Ui::new();
+        crate::native::measurement::load_measurement_state(&native.session, &mut loaded);
+        assert_eq!(loaded.filters.len(), 2);
+        assert_eq!(loaded.filters[1].parent.as_deref(), Some(root_id.as_str()));
+        assert!(loaded.filters.iter().all(|filter| filter.enabled));
+        assert_eq!(
+            loaded.window_filters.get(&new_key).map(String::as_str),
+            Some(child_id.as_str())
+        );
+        assert_eq!(
+            loaded
+                .recorder_filters
+                .get(&recorder_id)
+                .map(String::as_str),
+            Some(child_id.as_str())
+        );
+
+        native.session.project_workspace = Some(serde_json::json!({
+            "nativeMeasurement": {
+                "filters": [{"id": "flat", "name": "Flat", "text": "100"}],
+                "windowFilters": {"Trace:9": "flat"}
+            }
+        }));
+        let mut legacy = Ui::new();
+        crate::native::measurement::load_measurement_state(&native.session, &mut legacy);
+        assert_eq!(legacy.filters.len(), 1);
+        assert!(
+            legacy.filters[0].enabled,
+            "missing enabled defaults to true"
+        );
+        assert_eq!(legacy.filters[0].parent, None);
+        assert_eq!(
+            legacy
+                .window_filters
+                .get(&PanelKey {
+                    kind: PanelKind::Trace,
+                    id: 9,
+                })
+                .map(String::as_str),
+            Some("flat")
+        );
     }
 
     #[test]

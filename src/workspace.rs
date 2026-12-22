@@ -109,7 +109,145 @@ pub struct StatsWin {
 use crate::app::App;
 use crate::observe::{GfxSignal, GraphicsWindow, ValueRow, ValuesWindow};
 
+/// Multi-instance observer windows the Measurement Setup Pages manager can
+/// rename, delete or list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ObserverWindowKind {
+    Trace,
+    Messages,
+    Graphic,
+    Values,
+    State,
+}
+
+impl ObserverWindowKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ObserverWindowKind::Trace => "Trace",
+            ObserverWindowKind::Messages => "Messages",
+            ObserverWindowKind::Graphic => "Graphic",
+            ObserverWindowKind::Values => "Values",
+            ObserverWindowKind::State => "State",
+        }
+    }
+}
+
 impl App {
+    /// Renames one multi-instance observer window; blank names are refused so
+    /// a panel cannot turn into an unlabelled row in the Pages tree.
+    pub fn rename_observer_window(
+        &mut self,
+        kind: ObserverWindowKind,
+        id: u32,
+        name: &str,
+    ) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let slot = match kind {
+            ObserverWindowKind::Trace => self
+                .trace_windows
+                .iter_mut()
+                .find(|window| window.id == id)
+                .map(|window| &mut window.name),
+            ObserverWindowKind::Messages => self
+                .msg_windows
+                .iter_mut()
+                .find(|window| window.id == id)
+                .map(|window| &mut window.name),
+            ObserverWindowKind::Graphic => self
+                .graphics
+                .iter_mut()
+                .find(|window| window.id == id)
+                .map(|window| &mut window.name),
+            ObserverWindowKind::Values => self
+                .values_windows
+                .iter_mut()
+                .find(|window| window.id == id)
+                .map(|window| &mut window.name),
+            ObserverWindowKind::State => self
+                .state_trackers
+                .iter_mut()
+                .find(|window| window.id == id)
+                .map(|window| &mut window.name),
+        };
+        let Some(target) = slot else {
+            return false;
+        };
+        *target = trimmed.to_string();
+        true
+    }
+
+    /// Deletes one multi-instance observer window. Every kind keeps at least
+    /// one instance so the slot menus and layout defaults never point at a
+    /// missing observer; subscriptions only used by the deleted window are
+    /// pruned through the normal command path.
+    pub fn remove_observer_window(
+        &mut self,
+        kind: ObserverWindowKind,
+        id: u32,
+    ) -> Result<(), String> {
+        let label = kind.label();
+        let keep_one = || format!("keep at least one {label} panel");
+        match kind {
+            ObserverWindowKind::Trace => {
+                let Some(pos) = self.trace_windows.iter().position(|w| w.id == id) else {
+                    return Err(format!("{label} panel not found"));
+                };
+                if self.trace_windows.len() <= 1 {
+                    return Err(keep_one());
+                }
+                self.trace_windows.remove(pos);
+            }
+            ObserverWindowKind::Messages => {
+                let Some(pos) = self.msg_windows.iter().position(|w| w.id == id) else {
+                    return Err(format!("{label} panel not found"));
+                };
+                if self.msg_windows.len() <= 1 {
+                    return Err(keep_one());
+                }
+                self.msg_windows.remove(pos);
+            }
+            ObserverWindowKind::Graphic => {
+                let Some(pos) = self.graphics.iter().position(|w| w.id == id) else {
+                    return Err(format!("{label} panel not found"));
+                };
+                if self.graphics.len() <= 1 {
+                    return Err(keep_one());
+                }
+                let removed = self.graphics.remove(pos);
+                for key in removed.signals.into_iter().map(|signal| signal.key) {
+                    self.prune_signal(&key);
+                }
+            }
+            ObserverWindowKind::Values => {
+                let Some(pos) = self.values_windows.iter().position(|w| w.id == id) else {
+                    return Err(format!("{label} panel not found"));
+                };
+                if self.values_windows.len() <= 1 {
+                    return Err(keep_one());
+                }
+                let removed = self.values_windows.remove(pos);
+                for key in removed.rows.into_iter().map(|row| row.key) {
+                    self.prune_signal(&key);
+                }
+            }
+            ObserverWindowKind::State => {
+                let Some(pos) = self.state_trackers.iter().position(|w| w.id == id) else {
+                    return Err(format!("{label} panel not found"));
+                };
+                if self.state_trackers.len() <= 1 {
+                    return Err(keep_one());
+                }
+                let removed = self.state_trackers.remove(pos);
+                for key in removed.signals.into_iter().map(|signal| signal.key) {
+                    self.prune_signal(&key);
+                }
+            }
+        }
+        Ok(())
+    }
     /// Adds or removes a signal in a Graphics/Values/State window's list
     /// (used by the Signal Selection popup).
     pub fn set_win_signal(&mut self, target: PopupTarget, key: crate::observe::SigKey, on: bool) {
@@ -396,5 +534,40 @@ impl App {
                 .max()
                 .unwrap_or(0),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observer_windows_rename_and_remove_keep_one_per_kind() {
+        let mut app = App::headless();
+        let trace = app.trace_windows[0].id;
+        assert!(app.rename_observer_window(ObserverWindowKind::Trace, trace, "  Bus overview  "));
+        assert_eq!(app.trace_windows[0].name, "Bus overview");
+        assert!(!app.rename_observer_window(ObserverWindowKind::Trace, trace, "   "));
+
+        let err = app
+            .remove_observer_window(ObserverWindowKind::Trace, trace)
+            .expect_err("last Trace stays");
+        assert!(err.contains("keep at least one Trace panel"), "{err}");
+
+        app.new_trace_window();
+        let second = app.trace_windows[1].id;
+        app.remove_observer_window(ObserverWindowKind::Trace, second)
+            .expect("extra Trace can be removed");
+        assert_eq!(app.trace_windows.len(), 1);
+        assert_eq!(app.trace_windows[0].id, trace);
+
+        let before = app.graphics.len();
+        let gfx = app.graphics[0].id;
+        app.new_graphics_window();
+        assert_eq!(app.graphics.len(), before + 1);
+        app.remove_observer_window(ObserverWindowKind::Graphic, gfx)
+            .expect("one Graphic remains");
+        assert_eq!(app.graphics.len(), before);
+        assert!(app.graphics.iter().all(|window| window.id != gfx));
     }
 }

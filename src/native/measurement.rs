@@ -2,14 +2,15 @@
 //! named filters/input filters.
 
 use canvat::{
-    Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style, TableState,
-    TextInputOptions, TextInputState, View, text_width,
+    Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style,
+    TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelRef, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
+use crate::workspace::ObserverWindowKind;
 
 pub(super) const FILTER_FORMAT_KEY: &str = "nativeMeasurement";
 
@@ -72,12 +73,169 @@ fn parse_record_filter(text: &str) -> crate::recorder::RecordFilter {
     filter
 }
 
+pub(super) fn record_filter_for_chain(
+    filters: &[NativeFilter],
+    id: &str,
+) -> crate::recorder::RecordFilter {
+    let mut out = crate::recorder::RecordFilter::default();
+    for filter in filter_chain(filters, id) {
+        out = out.intersect(&parse_record_filter(&filter.text));
+    }
+    out
+}
+
+fn filter_enabled_default() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Default)]
 pub(super) struct NativeFilter {
     pub id: String,
     pub name: String,
     pub text: String,
+    #[serde(default = "filter_enabled_default")]
     pub enabled: bool,
+    /// Parent filter id for a nested filter; `None` is a root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+/// One selectable row of the Pages manager: a filter branch, a panel instance
+/// or a recorder module.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PageItem {
+    Filter(String),
+    Panel(PanelKey),
+    Recorder(u32),
+}
+
+/// Walks a filter's ancestors from the root down to the filter itself.
+pub(super) fn filter_chain<'a>(filters: &'a [NativeFilter], id: &str) -> Vec<&'a NativeFilter> {
+    let mut chain = Vec::new();
+    let mut current = Some(id.to_string());
+    let mut guard = 0usize;
+    while let Some(want) = current {
+        let Some(filter) = filters.iter().find(|filter| filter.id == want) else {
+            break;
+        };
+        chain.push(filter);
+        guard += 1;
+        if guard > filters.len() {
+            break;
+        }
+        current = filter.parent.clone();
+    }
+    chain.reverse();
+    chain
+}
+
+pub(super) fn filter_exists(filters: &[NativeFilter], id: &str) -> bool {
+    filters.iter().any(|filter| filter.id == id)
+}
+
+/// Whether `candidate` is `filter_id` itself or one of its descendants.
+pub(super) fn filter_in_branch(filters: &[NativeFilter], filter_id: &str, candidate: &str) -> bool {
+    if filter_id == candidate {
+        return true;
+    }
+    if !filter_exists(filters, candidate) {
+        return false;
+    }
+    filter_chain(filters, candidate)
+        .iter()
+        .any(|filter| filter.id == filter_id)
+}
+
+/// Drops missing parents and breaks cycles in a loaded filter list.
+pub(super) fn sanitize_filters(filters: &mut [NativeFilter]) {
+    let len = filters.len();
+    for index in 0..len {
+        let id = filters[index].id.clone();
+        if filters[index].parent.as_deref() == Some(id.as_str()) {
+            filters[index].parent = None;
+            continue;
+        }
+        let mut current = filters[index].parent.clone();
+        let mut seen = std::collections::HashSet::from([id]);
+        while let Some(parent) = current {
+            if !seen.insert(parent.clone()) {
+                filters[index].parent = None;
+                break;
+            }
+            match filters.iter().find(|filter| filter.id == parent) {
+                Some(found) => current = found.parent.clone(),
+                None => {
+                    filters[index].parent = None;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Filters in display order (depth-first through the nested tree), paired
+/// with their depth.
+pub(super) fn filter_tree_order(filters: &[NativeFilter]) -> Vec<(String, usize)> {
+    fn visit(
+        filters: &[NativeFilter],
+        parent: Option<&str>,
+        depth: usize,
+        visited: &mut std::collections::HashSet<String>,
+        out: &mut Vec<(String, usize)>,
+    ) {
+        for filter in filters {
+            if filter.parent.as_deref() != parent || !visited.insert(filter.id.clone()) {
+                continue;
+            }
+            out.push((filter.id.clone(), depth));
+            visit(filters, Some(&filter.id), depth + 1, visited, out);
+        }
+    }
+    let mut out = Vec::with_capacity(filters.len());
+    let mut visited = std::collections::HashSet::new();
+    visit(filters, None, 0, &mut visited, &mut out);
+    // Sanitized lists always have roots; keep orphaned entries visible too.
+    for filter in filters {
+        if visited.insert(filter.id.clone()) {
+            out.push((filter.id.clone(), 0));
+        }
+    }
+    out
+}
+
+pub(super) fn filter_path_name(filters: &[NativeFilter], id: &str) -> String {
+    let chain = filter_chain(filters, id);
+    if chain.is_empty() {
+        return id.to_string();
+    }
+    chain
+        .iter()
+        .map(|filter| {
+            if filter.name.trim().is_empty() {
+                filter.id.as_str()
+            } else {
+                filter.name.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// Joins the non-empty filter texts along a branch, for display and for the
+/// recorder module's source-text field.
+pub(super) fn filter_branch_text(filters: &[NativeFilter], id: &str) -> String {
+    filter_chain(filters, id)
+        .iter()
+        .map(|filter| filter.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" & ")
+}
+
+pub(super) fn filter_branch_enabled(filters: &[NativeFilter], id: &str) -> bool {
+    filter_chain(filters, id)
+        .iter()
+        .all(|filter| filter.enabled)
 }
 
 /// One parsed token of a measurement input filter: `CAN1:100x`, `FR0:13` or
@@ -104,7 +262,9 @@ pub(super) enum FilterTarget {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct MeasurementFilter {
-    tokens: Vec<FilterToken>,
+    /// One OR-list per non-empty filter in an ancestor chain; separate levels
+    /// combine with AND.
+    groups: Vec<Vec<FilterToken>>,
 }
 
 fn parse_filter_id(text: &str) -> Option<(u32, bool)> {
@@ -159,53 +319,101 @@ pub(super) fn parse_measurement_filter(text: &str) -> Vec<FilterToken> {
 }
 
 impl MeasurementFilter {
+    #[cfg(test)]
     pub(super) fn parse(text: &str) -> Self {
+        let tokens = parse_measurement_filter(text);
         Self {
-            tokens: parse_measurement_filter(text),
+            groups: if tokens.is_empty() {
+                Vec::new()
+            } else {
+                vec![tokens]
+            },
+        }
+    }
+
+    pub(super) fn from_chain<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            groups: texts
+                .into_iter()
+                .map(parse_measurement_filter)
+                .filter(|tokens| !tokens.is_empty())
+                .collect(),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.tokens.is_empty()
+        self.groups.is_empty()
     }
 
     pub(super) fn matches(&self, target: Option<FilterTarget>) -> bool {
-        if self.tokens.is_empty() {
+        if self.groups.is_empty() {
             return true;
         }
         let Some(target) = target else {
             return false;
         };
-        self.tokens.iter().any(|token| match (*token, target) {
-            (
-                FilterToken::Can { channel, id, ext },
-                FilterTarget::Can {
-                    ch,
-                    id: target_id,
-                    ext: target_ext,
-                },
-            ) => {
-                id == target_id && ext == target_ext && channel.is_none_or(|channel| channel == ch)
-            }
-            (FilterToken::Fr { bus, slot }, FilterTarget::Fr { bus: b, slot: s }) => {
-                bus == b && slot == s
-            }
-            _ => false,
+        self.groups.iter().all(|tokens| {
+            tokens.iter().any(|token| match (*token, target) {
+                (
+                    FilterToken::Can { channel, id, ext },
+                    FilterTarget::Can {
+                        ch,
+                        id: target_id,
+                        ext: target_ext,
+                    },
+                ) => {
+                    id == target_id
+                        && ext == target_ext
+                        && channel.is_none_or(|channel| channel == ch)
+                }
+                (FilterToken::Fr { bus, slot }, FilterTarget::Fr { bus: b, slot: s }) => {
+                    bus == b && slot == s
+                }
+                _ => false,
+            })
         })
     }
 }
 
-/// The input filter text assigned to a visible panel, if any.
-pub(super) fn window_filter_text(ui: &Ui, key: PanelKey) -> Option<&str> {
+/// The effective input filter of a panel: every non-empty filter on its
+/// assigned branch applies, combined with AND.
+pub(super) fn window_filter(ui: &Ui, key: PanelKey) -> Option<MeasurementFilter> {
     let id = ui.window_filters.get(&key)?;
-    ui.filters
-        .iter()
-        .find(|filter| &filter.id == id)
-        .map(|filter| filter.text.as_str())
+    if !filter_exists(&ui.filters, id) {
+        return None;
+    }
+    let chain = filter_chain(&ui.filters, id);
+    Some(MeasurementFilter::from_chain(
+        chain.iter().map(|filter| filter.text.as_str()),
+    ))
 }
 
-/// A panel is disconnected when explicitly switched off or when its assigned
-/// filter module is disabled.
+/// Stable signature of the input-filter branch behind a panel, for caches.
+pub(super) fn window_filter_signature(ui: &Ui, key: PanelKey) -> String {
+    let Some(id) = ui.window_filters.get(&key) else {
+        return String::new();
+    };
+    let chain = filter_chain(&ui.filters, id);
+    if chain.is_empty() {
+        return format!("missing:{id}");
+    }
+    chain
+        .iter()
+        .map(|filter| {
+            format!(
+                "{}:{}:{}:{}",
+                filter.id,
+                filter.enabled as u8,
+                filter.text.trim(),
+                filter.name.trim()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
+}
+
+/// A panel is disconnected when explicitly switched off or when any filter on
+/// its assigned branch is disabled.
 pub(super) fn window_is_disconnected(ui: &Ui, key: PanelKey) -> bool {
     if ui.window_disconnected.contains(&key) {
         return true;
@@ -213,10 +421,7 @@ pub(super) fn window_is_disconnected(ui: &Ui, key: PanelKey) -> bool {
     let Some(id) = ui.window_filters.get(&key) else {
         return false;
     };
-    ui.filters
-        .iter()
-        .find(|filter| &filter.id == id)
-        .is_some_and(|filter| !filter.enabled)
+    !filter_branch_enabled(&ui.filters, id)
 }
 
 /// Maps a signal key onto the CAN/FR target space understood by input
@@ -252,6 +457,7 @@ pub(super) enum MeasureInput {
     RecorderFilter(u32),
     FilterName(String),
     FilterText(String),
+    PanelName(PanelKey),
 }
 
 #[derive(Clone, Debug)]
@@ -267,37 +473,55 @@ pub(super) enum MeasureAction {
     RecorderDelete(u32),
     RecorderFilterMenu(u32),
     RecorderSetFilter(u32, String),
-    SlotPrev(usize),
-    SlotNext(usize),
-    SlotDisconnect(usize),
-    SlotFilterMenu(usize),
-    SlotSetFilter(usize, String),
+    RecorderOpen(u32),
+    PageSelect(PageItem),
+    PageDrop(PageItem, PageItem),
     FilterAdd,
+    FilterAddChild,
     FilterToggle(String),
     FilterDelete(String),
+    FilterSetParent(String, Option<String>),
+    FilterParentMenu(String),
+    PanelAdd(PanelKind),
+    PanelFilterMenu(PanelKey),
+    PanelSetFilter(PanelKey, String),
+    PanelToggleDisconnect(PanelKey),
+    PanelSlotMenu(PanelKey),
+    PanelSetSlot(PanelKey, usize),
+    PanelDelete(PanelKey),
 }
 
 pub(super) struct MeasurementModal {
     pub tab: MeasureTab,
     pub selected_recorder: Option<u32>,
-    pub selected_filter: Option<String>,
+    pub selected_page: Option<PageItem>,
     pub input: Option<(MeasureInput, TextInputState)>,
     pub error: String,
     pub list_scroll: ScrollState,
     pub filters: Vec<NativeFilter>,
+    pub drag_source: Option<PageItem>,
+    pub drag_start: Option<(u16, u16)>,
+    pub drag_active: bool,
 }
 
 impl MeasurementModal {
     pub(super) fn new(ui: &Ui, tab: MeasureTab) -> Self {
         let selected_recorder = ui.recorder_filters.keys().copied().min().or(None);
+        let selected_page = ui
+            .filters
+            .first()
+            .map(|filter| PageItem::Filter(filter.id.clone()));
         Self {
             tab,
             selected_recorder,
-            selected_filter: ui.filters.first().map(|filter| filter.id.clone()),
+            selected_page,
             input: None,
             error: String::new(),
             list_scroll: ScrollState::new(),
             filters: ui.filters.clone(),
+            drag_source: None,
+            drag_start: None,
+            drag_active: false,
         }
     }
 }
@@ -311,8 +535,9 @@ pub(super) fn load_measurement_state(session: &Session, ui: &mut Ui) {
         return;
     };
     if let Some(filters) = state.get("filters")
-        && let Ok(filters) = serde_json::from_value::<Vec<NativeFilter>>(filters.clone())
+        && let Ok(mut filters) = serde_json::from_value::<Vec<NativeFilter>>(filters.clone())
     {
+        sanitize_filters(&mut filters);
         ui.filters = filters;
     }
     if let Some(recorders) = state.get("recorderFilters").and_then(|v| v.as_object()) {
@@ -394,11 +619,164 @@ pub(super) fn parse_panel_key(text: &str) -> Option<PanelKey> {
     Some(PanelKey { kind, id })
 }
 
-fn default_modal_tab(tab: MeasureTab) -> MeasureTab {
-    tab
+fn observer_kind(kind: PanelKind) -> Option<ObserverWindowKind> {
+    match kind {
+        PanelKind::Trace => Some(ObserverWindowKind::Trace),
+        PanelKind::Messages => Some(ObserverWindowKind::Messages),
+        PanelKind::Graphic => Some(ObserverWindowKind::Graphic),
+        PanelKind::Values => Some(ObserverWindowKind::Values),
+        PanelKind::State => Some(ObserverWindowKind::State),
+        _ => None,
+    }
+}
+
+fn panel_exists(app: &Session, key: PanelKey) -> bool {
+    super::app::panel_instances(app, key.kind)
+        .iter()
+        .any(|(id, _)| *id == key.id)
+}
+
+fn slot_replacement(
+    app: &Session,
+    layout: super::app::LayoutId,
+    slots: &[PanelRef; 4],
+    slot: usize,
+    removed: PanelKey,
+) -> PanelRef {
+    let used: Vec<PanelRef> = (0..layout.slot_count())
+        .filter(|&index| index != slot)
+        .map(|index| slots[index])
+        .collect();
+    for kind in std::iter::once(removed.kind).chain(PanelKind::ALL) {
+        for (id, _) in super::app::panel_instances(app, kind) {
+            if kind == removed.kind && id == removed.id {
+                continue;
+            }
+            let pref = PanelRef { kind, id };
+            if !used.contains(&pref) {
+                return pref;
+            }
+        }
+    }
+    super::app::first_ref(app, removed.kind)
+}
+
+fn unique_filter_identity(filters: &[NativeFilter]) -> (String, usize) {
+    let mut number = filters.len() + 1;
+    loop {
+        let id = format!("filter{number}");
+        if !filters.iter().any(|filter| filter.id == id) {
+            return (id, number);
+        }
+        number += 1;
+    }
+}
+
+fn filter_assignment_name(filters: &[NativeFilter], id: &str) -> String {
+    if filter_exists(filters, id) {
+        filter_path_name(filters, id)
+    } else {
+        format!("{id} (missing)")
+    }
+}
+
+fn filter_choice_options(
+    filters: &[NativeFilter],
+    current: &str,
+    action: impl Fn(String) -> MeasureAction,
+) -> Vec<(String, bool, MenuAction)> {
+    let mut options = vec![(
+        "none".to_string(),
+        current.is_empty(),
+        MenuAction::MeasureCmd(action(String::new())),
+    )];
+    for (id, _) in filter_tree_order(filters) {
+        let active = id == current;
+        let name = filter_path_name(filters, &id);
+        let label = if filter_branch_enabled(filters, &id) {
+            name
+        } else {
+            format!("{name} (off)")
+        };
+        options.push((label, active, MenuAction::MeasureCmd(action(id))));
+    }
+    options
 }
 
 impl NativeApp {
+    fn modal_filters(&self) -> Vec<NativeFilter> {
+        match &self.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters.clone(),
+            _ => self.ui.filters.clone(),
+        }
+    }
+
+    /// Pushes the effective filter of one assigned branch into a recorder.
+    /// Every non-empty filter on the branch applies (AND), and disabling any
+    /// ancestor drives the assigned recorder off just like the panel link.
+    fn sync_recorder_assignment(
+        &mut self,
+        recorder: u32,
+        filter_id: Option<&str>,
+        update_enabled: bool,
+    ) {
+        let filters = self.modal_filters();
+        let Some(filter_id) = filter_id.filter(|id| filter_exists(&filters, id)) else {
+            self.ui.recorder_filters.remove(&recorder);
+            if recorder == 1 {
+                self.session.record_filter_text.clear();
+            }
+            self.session.send(BusCommand::SetRecorderFilter {
+                id: recorder,
+                filter: crate::recorder::RecordFilter::default(),
+                text: String::new(),
+            });
+            return;
+        };
+        let text = filter_branch_text(&filters, filter_id);
+        let filter = record_filter_for_chain(&filters, filter_id);
+        if recorder == 1 {
+            self.session.record_filter_text = text.clone();
+        }
+        self.session.send(BusCommand::SetRecorderFilter {
+            id: recorder,
+            filter,
+            text,
+        });
+        if update_enabled {
+            self.session.send(BusCommand::SetRecorderEnabled {
+                id: recorder,
+                enabled: filter_branch_enabled(&filters, filter_id),
+            });
+        }
+    }
+
+    /// Refreshes every recorder assigned to `branch_id` or one of its
+    /// descendants after the branch text, nesting or enable state changed.
+    fn sync_recorder_branch(&mut self, branch_id: &str, update_enabled: bool) {
+        let filters = self.modal_filters();
+        let assignments: Vec<(u32, String)> = self
+            .ui
+            .recorder_filters
+            .iter()
+            .map(|(recorder, filter)| (*recorder, filter.clone()))
+            .collect();
+        for (recorder, filter_id) in assignments {
+            if !filter_in_branch(&filters, branch_id, &filter_id)
+                || !filter_exists(&filters, &filter_id)
+            {
+                continue;
+            }
+            self.sync_recorder_assignment(recorder, Some(&filter_id), update_enabled);
+        }
+    }
+
+    fn set_measure_error(&mut self, message: impl Into<String>) {
+        if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+            state.error = message.into();
+        }
+    }
+
     pub(super) fn handle_measurement_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
         let editing =
@@ -485,6 +863,13 @@ impl NativeApp {
                     .map(|filter| filter.text.clone()),
                 _ => None,
             },
+            MeasureInput::PanelName(key) => Some(super::app::panel_title(
+                &self.session,
+                PanelRef {
+                    kind: key.kind,
+                    id: key.id,
+                },
+            )),
         };
         let Some(value) = value else {
             return;
@@ -509,9 +894,7 @@ impl NativeApp {
             MeasureInput::RecorderName(id) => {
                 let trimmed = text.trim().to_string();
                 if trimmed.is_empty() {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "recorder name must not be empty".into();
-                    }
+                    self.set_measure_error("recorder name must not be empty");
                     return false;
                 }
                 self.session
@@ -544,25 +927,23 @@ impl NativeApp {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
                     && let Some(filter) = state.filters.iter_mut().find(|filter| filter.id == id)
                 {
-                    filter.text = trimmed.clone();
+                    filter.text = trimmed;
                 }
-                let assigned: Vec<u32> = self
-                    .ui
-                    .recorder_filters
-                    .iter()
-                    .filter(|(_, filter_id)| **filter_id == id)
-                    .map(|(recorder, _)| *recorder)
-                    .collect();
-                let parsed = parse_record_filter(&trimmed);
-                for recorder in assigned {
-                    if recorder == 1 {
-                        self.session.record_filter_text = trimmed.clone();
-                    }
-                    self.session.send(BusCommand::SetRecorderFilter {
-                        id: recorder,
-                        filter: parsed.clone(),
-                        text: trimmed.clone(),
-                    });
+                self.sync_recorder_branch(&id, false);
+            }
+            MeasureInput::PanelName(key) => {
+                let trimmed = text.trim().to_string();
+                if trimmed.is_empty() {
+                    self.set_measure_error("panel name must not be empty");
+                    return false;
+                }
+                let Some(kind) = observer_kind(key.kind) else {
+                    self.set_measure_error("this panel has a fixed name");
+                    return false;
+                };
+                if !self.session.rename_observer_window(kind, key.id, &trimmed) {
+                    self.set_measure_error("panel not found");
+                    return false;
                 }
             }
         }
@@ -604,7 +985,7 @@ impl NativeApp {
         match action {
             MeasureAction::Tab(tab) => {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.tab = default_modal_tab(tab);
+                    state.tab = tab;
                     state.input = None;
                     state.error.clear();
                     if state.selected_recorder.is_none() {
@@ -615,6 +996,7 @@ impl NativeApp {
             MeasureAction::RecorderSelect(id) => {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
                     state.selected_recorder = Some(id);
+                    state.selected_page = Some(PageItem::Recorder(id));
                     state.error.clear();
                 }
             }
@@ -625,6 +1007,9 @@ impl NativeApp {
                 let newest = self.session.snap.recorders.iter().map(|r| r.id).max();
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
                     state.selected_recorder = newest;
+                    if let Some(id) = newest {
+                        state.selected_page = Some(PageItem::Recorder(id));
+                    }
                     state.error.clear();
                 }
             }
@@ -637,256 +1022,660 @@ impl NativeApp {
             }
             MeasureAction::RecorderDelete(id) => {
                 if self.session.snap.recorders.len() <= 1 {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "keep at least one recorder".into();
-                    }
+                    self.set_measure_error("keep at least one recorder");
                     return;
                 }
                 self.session.send(BusCommand::RemoveRecorder { id });
+                self.ui.recorder_filters.remove(&id);
+                let next = self
+                    .session
+                    .snap
+                    .recorders
+                    .iter()
+                    .find(|recorder| recorder.id != id)
+                    .map(|recorder| recorder.id);
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.selected_recorder = self
-                        .session
-                        .snap
-                        .recorders
-                        .iter()
-                        .find(|recorder| recorder.id != id)
-                        .map(|recorder| recorder.id);
+                    state.selected_recorder = next;
+                    if matches!(state.selected_page, Some(PageItem::Recorder(selected)) if selected == id)
+                    {
+                        state.selected_page = next.map(PageItem::Recorder);
+                    }
                 }
+                self.persist_measurement();
             }
             MeasureAction::RecorderFilterMenu(id) => {
-                let filters = match &self.ui.modal {
-                    Some(Modal::Measurement(state)) => state.filters.clone(),
-                    _ => return,
-                };
+                let filters = self.modal_filters();
                 let current = self
                     .ui
                     .recorder_filters
                     .get(&id)
                     .cloned()
                     .unwrap_or_default();
+                let options = filter_choice_options(&filters, &current, |next| {
+                    MeasureAction::RecorderSetFilter(id, next)
+                });
+                self.open_dropdown(options);
+            }
+            MeasureAction::RecorderSetFilter(id, next) => {
+                let filters = self.modal_filters();
+                if next.is_empty() {
+                    self.ui.recorder_filters.remove(&id);
+                    self.sync_recorder_assignment(id, None, false);
+                } else if filter_exists(&filters, &next) {
+                    self.ui.recorder_filters.insert(id, next.clone());
+                    self.sync_recorder_assignment(id, Some(&next), true);
+                } else {
+                    self.set_measure_error("filter not found");
+                    return;
+                }
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.selected_recorder = Some(id);
+                    state.selected_page = Some(PageItem::Recorder(id));
+                    state.error.clear();
+                }
+                self.persist_measurement();
+            }
+            MeasureAction::RecorderOpen(id) => {
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.tab = MeasureTab::Recorders;
+                    state.selected_recorder = Some(id);
+                    state.selected_page = Some(PageItem::Recorder(id));
+                    state.input = None;
+                    state.error.clear();
+                }
+            }
+            MeasureAction::PageSelect(item) => {
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.selected_page = Some(item.clone());
+                    if let PageItem::Recorder(id) = item {
+                        state.selected_recorder = Some(id);
+                    }
+                    state.error.clear();
+                }
+            }
+            MeasureAction::PageDrop(source, target) => match (source, target) {
+                (PageItem::Filter(from), PageItem::Filter(to)) if from != to => {
+                    self.execute_measure_action(MeasureAction::FilterSetParent(from, Some(to)));
+                }
+                (PageItem::Filter(filter), PageItem::Panel(key))
+                | (PageItem::Panel(key), PageItem::Filter(filter)) => {
+                    self.execute_measure_action(MeasureAction::PanelSetFilter(key, filter));
+                }
+                (PageItem::Filter(filter), PageItem::Recorder(id))
+                | (PageItem::Recorder(id), PageItem::Filter(filter)) => {
+                    self.execute_measure_action(MeasureAction::RecorderSetFilter(id, filter));
+                }
+                _ => {}
+            },
+            MeasureAction::FilterAdd => {
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    let (id, number) = unique_filter_identity(&state.filters);
+                    state.filters.push(NativeFilter {
+                        id: id.clone(),
+                        name: format!("Filter {number}"),
+                        text: String::new(),
+                        enabled: true,
+                        parent: None,
+                    });
+                    state.selected_page = Some(PageItem::Filter(id));
+                    state.error.clear();
+                }
+                self.persist_measurement();
+            }
+            MeasureAction::FilterAddChild => {
+                let parent = match &self.ui.modal {
+                    Some(Modal::Measurement(state)) => match &state.selected_page {
+                        Some(PageItem::Filter(id)) if filter_exists(&state.filters, id) => {
+                            Some(id.clone())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(parent) = parent else {
+                    self.set_measure_error("select a filter before adding a child");
+                    return;
+                };
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    let (id, number) = unique_filter_identity(&state.filters);
+                    state.filters.push(NativeFilter {
+                        id: id.clone(),
+                        name: format!("Filter {number}"),
+                        text: String::new(),
+                        enabled: true,
+                        parent: Some(parent),
+                    });
+                    state.selected_page = Some(PageItem::Filter(id));
+                    state.error.clear();
+                }
+                self.persist_measurement();
+            }
+            MeasureAction::FilterToggle(id) => {
+                let mut found = false;
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                    && let Some(filter) = state.filters.iter_mut().find(|filter| filter.id == id)
+                {
+                    filter.enabled = !filter.enabled;
+                    state.error.clear();
+                    found = true;
+                }
+                if found {
+                    self.sync_recorder_branch(&id, true);
+                }
+                self.persist_measurement();
+            }
+            MeasureAction::FilterSetParent(id, parent) => {
+                let filters = self.modal_filters();
+                if !filter_exists(&filters, &id) {
+                    self.set_measure_error("filter not found");
+                    return;
+                }
+                if let Some(parent) = &parent {
+                    if !filter_exists(&filters, parent) {
+                        self.set_measure_error("parent filter not found");
+                        return;
+                    }
+                    if filter_in_branch(&filters, &id, parent) {
+                        self.set_measure_error("cannot nest a filter inside its own branch");
+                        return;
+                    }
+                }
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                    && let Some(filter) = state.filters.iter_mut().find(|filter| filter.id == id)
+                {
+                    filter.parent = parent;
+                    state.error.clear();
+                }
+                self.sync_recorder_branch(&id, true);
+                self.persist_measurement();
+            }
+            MeasureAction::FilterParentMenu(id) => {
+                let filters = self.modal_filters();
+                let current_parent = filters
+                    .iter()
+                    .find(|filter| filter.id == id)
+                    .and_then(|filter| filter.parent.clone());
                 let mut options = vec![(
-                    "none".to_string(),
-                    current.is_empty(),
-                    MenuAction::MeasureCmd(MeasureAction::RecorderSetFilter(id, String::new())),
+                    "none (top level)".to_string(),
+                    current_parent.is_none(),
+                    MenuAction::MeasureCmd(MeasureAction::FilterSetParent(id.clone(), None)),
                 )];
-                for filter in filters {
-                    let active = filter.id == current;
-                    let filter_id = filter.id.clone();
+                for (candidate, _) in filter_tree_order(&filters) {
+                    if filter_in_branch(&filters, &id, &candidate) {
+                        continue;
+                    }
+                    let name = filter_path_name(&filters, &candidate);
+                    let label = if filter_branch_enabled(&filters, &candidate) {
+                        name
+                    } else {
+                        format!("{name} (off)")
+                    };
+                    let active = current_parent.as_deref() == Some(candidate.as_str());
                     options.push((
-                        filter.name,
+                        label,
                         active,
-                        MenuAction::MeasureCmd(MeasureAction::RecorderSetFilter(id, filter_id)),
+                        MenuAction::MeasureCmd(MeasureAction::FilterSetParent(
+                            id.clone(),
+                            Some(candidate),
+                        )),
                     ));
                 }
                 self.open_dropdown(options);
             }
-            MeasureAction::RecorderSetFilter(id, next) => {
-                let filters = match &self.ui.modal {
-                    Some(Modal::Measurement(state)) => state.filters.clone(),
-                    _ => return,
-                };
-                let selected = filters.iter().find(|filter| filter.id == next);
-                if next.is_empty() {
-                    self.ui.recorder_filters.remove(&id);
-                } else {
-                    self.ui.recorder_filters.insert(id, next);
-                }
-                let text = selected
-                    .map(|filter| filter.text.clone())
-                    .unwrap_or_default();
-                if id == 1 {
-                    self.session.record_filter_text = text.clone();
-                }
-                self.session.send(BusCommand::SetRecorderFilter {
-                    id,
-                    filter: parse_record_filter(&text),
-                    text,
-                });
-                if let Some(filter) = selected {
-                    self.session.send(BusCommand::SetRecorderEnabled {
-                        id,
-                        enabled: filter.enabled,
-                    });
-                }
-                self.persist_measurement();
-            }
-            MeasureAction::SlotPrev(slot) | MeasureAction::SlotNext(slot) => {
-                let layout = self.ui.layout;
-                if slot >= layout.slot_count() {
+            MeasureAction::FilterDelete(id) => {
+                let old_filters = self.modal_filters();
+                let Some(target) = old_filters.iter().find(|filter| filter.id == id).cloned()
+                else {
                     return;
+                };
+                let parent = target.parent.clone();
+                let affected_recorders: Vec<u32> = self
+                    .ui
+                    .recorder_filters
+                    .iter()
+                    .filter(|(_, filter_id)| filter_in_branch(&old_filters, &id, filter_id))
+                    .map(|(recorder, _)| *recorder)
+                    .collect();
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.filters.retain(|filter| filter.id != id);
+                    for filter in &mut state.filters {
+                        if filter.parent.as_deref() == Some(id.as_str()) {
+                            filter.parent = parent.clone();
+                        }
+                    }
+                    if matches!(&state.selected_page, Some(PageItem::Filter(selected)) if selected == &id)
+                    {
+                        state.selected_page = parent
+                            .clone()
+                            .filter(|parent| filter_exists(&state.filters, parent))
+                            .map(PageItem::Filter)
+                            .or_else(|| {
+                                state
+                                    .filters
+                                    .first()
+                                    .map(|filter| PageItem::Filter(filter.id.clone()))
+                            });
+                    }
+                    state.error.clear();
                 }
-                let mut choices: Vec<super::app::PanelRef> = Vec::new();
-                for kind in super::app::PanelKind::ALL {
-                    let instances = super::app::panel_instances(&self.session, kind);
-                    for (id, _) in instances {
-                        choices.push(super::app::PanelRef { kind, id });
+                let old_windows = std::mem::take(&mut self.ui.window_filters);
+                for (key, filter_id) in old_windows {
+                    if filter_id == id {
+                        if let Some(parent) = &parent {
+                            self.ui.window_filters.insert(key, parent.clone());
+                        }
+                    } else {
+                        self.ui.window_filters.insert(key, filter_id);
                     }
                 }
-                if choices.is_empty() {
-                    return;
+                let old_recorders = std::mem::take(&mut self.ui.recorder_filters);
+                for (recorder, filter_id) in old_recorders {
+                    if filter_id == id {
+                        if let Some(parent) = &parent {
+                            self.ui.recorder_filters.insert(recorder, parent.clone());
+                        }
+                    } else {
+                        self.ui.recorder_filters.insert(recorder, filter_id);
+                    }
                 }
-                let current = self.ui.slots[layout.index()][slot];
-                let index = choices
-                    .iter()
-                    .position(|choice| *choice == current)
-                    .unwrap_or(0);
-                let next = if matches!(action, MeasureAction::SlotPrev(_)) {
-                    (index + choices.len() - 1) % choices.len()
-                } else {
-                    (index + 1) % choices.len()
-                };
-                self.ui.slots[layout.index()][slot] = choices[next];
-            }
-            MeasureAction::SlotDisconnect(slot) => {
-                let layout = self.ui.layout;
-                if slot >= layout.slot_count() {
-                    return;
-                }
-                let pref = self.ui.slots[layout.index()][slot];
-                let key = PanelKey {
-                    kind: pref.kind,
-                    id: pref.id,
-                };
-                if !self.ui.window_disconnected.remove(&key) {
-                    self.ui.window_disconnected.insert(key);
+                for recorder in affected_recorders {
+                    let next = self.ui.recorder_filters.get(&recorder).cloned();
+                    match next {
+                        Some(filter_id) => {
+                            self.sync_recorder_assignment(recorder, Some(&filter_id), true)
+                        }
+                        None => self.sync_recorder_assignment(recorder, None, false),
+                    }
                 }
                 self.persist_measurement();
             }
-            MeasureAction::SlotFilterMenu(slot) => {
-                let layout = self.ui.layout;
-                if slot >= layout.slot_count() {
+            MeasureAction::PanelAdd(kind) => {
+                if !kind.is_multi() {
                     return;
                 }
-                let pref = self.ui.slots[layout.index()][slot];
-                let key = PanelKey {
-                    kind: pref.kind,
-                    id: pref.id,
-                };
-                let filters = match &self.ui.modal {
-                    Some(Modal::Measurement(state)) => state.filters.clone(),
-                    _ => return,
-                };
+                let id = super::app::create_window(&mut self.session, kind);
+                let key = PanelKey { kind, id };
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.selected_page = Some(PageItem::Panel(key));
+                    state.error.clear();
+                }
+                self.persist_measurement();
+            }
+            MeasureAction::PanelFilterMenu(key) => {
+                let filters = self.modal_filters();
                 let current = self
                     .ui
                     .window_filters
                     .get(&key)
                     .cloned()
                     .unwrap_or_default();
-                let mut options = vec![(
-                    "none".to_string(),
-                    current.is_empty(),
-                    MenuAction::MeasureCmd(MeasureAction::SlotSetFilter(slot, String::new())),
-                )];
-                for filter in filters {
-                    let active = filter.id == current;
-                    let filter_id = filter.id.clone();
-                    options.push((
-                        filter.name,
-                        active,
-                        MenuAction::MeasureCmd(MeasureAction::SlotSetFilter(slot, filter_id)),
-                    ));
-                }
+                let options = filter_choice_options(&filters, &current, |next| {
+                    MeasureAction::PanelSetFilter(key, next)
+                });
                 self.open_dropdown(options);
             }
-            MeasureAction::SlotSetFilter(slot, next) => {
-                let layout = self.ui.layout;
-                if slot >= layout.slot_count() {
-                    return;
-                }
-                let pref = self.ui.slots[layout.index()][slot];
-                let key = PanelKey {
-                    kind: pref.kind,
-                    id: pref.id,
-                };
+            MeasureAction::PanelSetFilter(key, next) => {
+                let filters = self.modal_filters();
                 if next.is_empty() {
                     self.ui.window_filters.remove(&key);
-                } else {
+                } else if filter_exists(&filters, &next) {
                     self.ui.window_filters.insert(key, next);
+                } else {
+                    self.set_measure_error("filter not found");
+                    return;
                 }
-                self.persist_measurement();
-            }
-            MeasureAction::FilterAdd => {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    let mut number = state.filters.len() + 1;
-                    while state
-                        .filters
-                        .iter()
-                        .any(|filter| filter.id == format!("filter{number}"))
-                    {
-                        number += 1;
-                    }
-                    let id = format!("filter{number}");
-                    state.filters.push(NativeFilter {
-                        id: id.clone(),
-                        name: format!("Filter {number}"),
-                        text: String::new(),
-                        enabled: true,
-                    });
-                    state.selected_filter = Some(id);
+                    state.selected_page = Some(PageItem::Panel(key));
                     state.error.clear();
                 }
                 self.persist_measurement();
             }
-            MeasureAction::FilterToggle(id) => {
-                let mut enabled = None;
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
-                    && let Some(filter) = state.filters.iter_mut().find(|filter| filter.id == id)
-                {
-                    filter.enabled = !filter.enabled;
-                    enabled = Some(filter.enabled);
+            MeasureAction::PanelToggleDisconnect(key) => {
+                if !self.ui.window_disconnected.remove(&key) {
+                    self.ui.window_disconnected.insert(key);
                 }
-                if let Some(enabled) = enabled {
-                    let assigned: Vec<u32> = self
-                        .ui
-                        .recorder_filters
-                        .iter()
-                        .filter(|(_, filter_id)| **filter_id == id)
-                        .map(|(recorder, _)| *recorder)
-                        .collect();
-                    for recorder in assigned {
-                        self.session.send(BusCommand::SetRecorderEnabled {
-                            id: recorder,
-                            enabled,
-                        });
-                    }
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.selected_page = Some(PageItem::Panel(key));
+                    state.error.clear();
                 }
                 self.persist_measurement();
             }
-            MeasureAction::FilterDelete(id) => {
+            MeasureAction::PanelSlotMenu(key) => {
+                let layout = self.ui.layout;
+                let slots = self.ui.slots[layout.index()];
+                let current = slots
+                    .iter()
+                    .take(layout.slot_count())
+                    .position(|pref| pref.kind == key.kind && pref.id == key.id);
+                let mut options = Vec::new();
+                for (slot, label) in layout.slot_labels().iter().enumerate() {
+                    options.push((
+                        format!("{} ({label})", label),
+                        current == Some(slot),
+                        MenuAction::MeasureCmd(MeasureAction::PanelSetSlot(key, slot)),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            MeasureAction::PanelSetSlot(key, slot) => {
+                let layout = self.ui.layout;
+                if slot >= layout.slot_count() {
+                    return;
+                }
+                if !panel_exists(&self.session, key) {
+                    self.set_measure_error("panel not found");
+                    return;
+                }
+                let pref = PanelRef {
+                    kind: key.kind,
+                    id: key.id,
+                };
+                let slots = &mut self.ui.slots[layout.index()];
+                if let Some(other) = slots
+                    .iter()
+                    .take(layout.slot_count())
+                    .position(|existing| existing.kind == pref.kind && existing.id == pref.id)
+                {
+                    if other != slot {
+                        slots.swap(slot, other);
+                    }
+                } else {
+                    slots[slot] = pref;
+                }
+                self.ui.maximized_slot = None;
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.filters.retain(|filter| filter.id != id);
-                    if state.selected_filter.as_deref() == Some(id.as_str()) {
-                        state.selected_filter = state.filters.first().map(|f| f.id.clone());
+                    state.selected_page = Some(PageItem::Panel(key));
+                    state.error.clear();
+                }
+            }
+            MeasureAction::PanelDelete(key) => {
+                let Some(kind) = observer_kind(key.kind) else {
+                    return;
+                };
+                let instances = super::app::panel_instances(&self.session, key.kind);
+                if !instances.iter().any(|(id, _)| *id == key.id) {
+                    self.set_measure_error("panel not found");
+                    return;
+                }
+                if instances.len() <= 1 {
+                    self.set_measure_error(format!("keep at least one {} panel", key.kind.label()));
+                    return;
+                }
+                if let Err(error) = self.session.remove_observer_window(kind, key.id) {
+                    self.set_measure_error(error);
+                    return;
+                }
+                self.ui.tables.remove(&key);
+                self.ui.table_areas.remove(&key);
+                self.ui.scrolls.remove(&key);
+                self.ui.auto_follow.remove(&key);
+                self.ui.queries.remove(&key);
+                self.ui.trace_cache.remove(&key);
+                self.ui.panel_filters.remove(&key);
+                self.ui.chart_areas.remove(&key);
+                if self
+                    .ui
+                    .chart_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.window_id == key.id)
+                {
+                    self.ui.chart_drag = None;
+                }
+                if self.ui.focused_table == Some(key) {
+                    self.ui.focused_table = None;
+                }
+                if self.ui.active_table == Some(key) {
+                    self.ui.active_table = None;
+                }
+                self.ui.window_filters.remove(&key);
+                self.ui.window_disconnected.remove(&key);
+                if key.kind == PanelKind::Graphic {
+                    self.ui.chart_views.remove(&key.id);
+                }
+                if self
+                    .ui
+                    .active_input
+                    .as_ref()
+                    .is_some_and(|(active, _)| *active == key)
+                {
+                    self.ui.active_input = None;
+                }
+                for layout in super::app::LayoutId::ALL {
+                    let slots = self.ui.slots[layout.index()];
+                    let mut replacements = Vec::new();
+                    for slot in 0..layout.slot_count() {
+                        if slots[slot].kind == key.kind && slots[slot].id == key.id {
+                            replacements.push((
+                                slot,
+                                slot_replacement(&self.session, layout, &slots, slot, key),
+                            ));
+                        }
+                    }
+                    for (slot, pref) in replacements {
+                        self.ui.slots[layout.index()][slot] = pref;
                     }
                 }
-                self.ui.recorder_filters.retain(|_, filter| filter != &id);
-                self.ui.window_filters.retain(|_, filter| filter != &id);
+                self.ui.maximized_slot = None;
+                let next = super::app::panel_instances(&self.session, key.kind)
+                    .first()
+                    .map(|(id, _)| {
+                        PageItem::Panel(PanelKey {
+                            kind: key.kind,
+                            id: *id,
+                        })
+                    });
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    if matches!(&state.selected_page, Some(PageItem::Panel(selected)) if *selected == key)
+                    {
+                        state.selected_page = next;
+                    }
+                    state.error.clear();
+                }
                 self.persist_measurement();
             }
             MeasureAction::Close | MeasureAction::StartInput(_) | MeasureAction::CancelInput => {}
         }
     }
 
+    fn open_page_context_menu(&mut self, item: PageItem) {
+        let mut items: Vec<MenuItem> = Vec::new();
+        let mut actions: Vec<Option<MenuAction>> = Vec::new();
+        let mut push = |item: MenuItem, action: Option<MenuAction>| {
+            items.push(item);
+            actions.push(action);
+        };
+        match item {
+            PageItem::Filter(id) => {
+                let filters = self.modal_filters();
+                let filter = filters.iter().find(|filter| filter.id == id).cloned();
+                let Some(filter) = filter else {
+                    return;
+                };
+                push(
+                    MenuItem::action(if filter.enabled {
+                        "Disable filter"
+                    } else {
+                        "Enable filter"
+                    }),
+                    Some(MenuAction::MeasureCmd(MeasureAction::FilterToggle(
+                        id.clone(),
+                    ))),
+                );
+                push(
+                    MenuItem::action("New child filter"),
+                    Some(MenuAction::MeasureCmd(MeasureAction::FilterAddChild)),
+                );
+                if filter.parent.is_some() {
+                    push(
+                        MenuItem::action("Move to top level"),
+                        Some(MenuAction::MeasureCmd(MeasureAction::FilterSetParent(
+                            id.clone(),
+                            None,
+                        ))),
+                    );
+                }
+                push(
+                    MenuItem::action("Rename"),
+                    Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
+                        MeasureInput::FilterName(id.clone()),
+                    ))),
+                );
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Delete filter"),
+                    Some(MenuAction::MeasureCmd(MeasureAction::FilterDelete(id))),
+                );
+            }
+            PageItem::Panel(key) => {
+                let disconnected = self.ui.window_disconnected.contains(&key);
+                push(
+                    MenuItem::action(if disconnected {
+                        "Reconnect"
+                    } else {
+                        "Disconnect"
+                    }),
+                    Some(MenuAction::MeasureCmd(
+                        MeasureAction::PanelToggleDisconnect(key),
+                    )),
+                );
+                if key.kind.is_multi() {
+                    push(
+                        MenuItem::action("Rename"),
+                        Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
+                            MeasureInput::PanelName(key),
+                        ))),
+                    );
+                    push(
+                        MenuItem::action("Delete instance"),
+                        Some(MenuAction::MeasureCmd(MeasureAction::PanelDelete(key))),
+                    );
+                }
+            }
+            PageItem::Recorder(id) => {
+                let recorder = self
+                    .session
+                    .snap
+                    .recorders
+                    .iter()
+                    .find(|recorder| recorder.id == id);
+                let Some(recorder) = recorder else {
+                    return;
+                };
+                push(
+                    MenuItem::action(if recorder.enabled {
+                        "Disconnect"
+                    } else {
+                        "Connect"
+                    }),
+                    Some(MenuAction::MeasureCmd(MeasureAction::RecorderEnable(
+                        id,
+                        !recorder.enabled,
+                    ))),
+                );
+                push(
+                    MenuItem::action("Open in Recorders tab"),
+                    Some(MenuAction::MeasureCmd(MeasureAction::RecorderOpen(id))),
+                );
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let anchor = self
+            .ui
+            .last_hit_rect
+            .unwrap_or_else(|| Rect::new(1, 1, 1, 1));
+        let width = self.ui.view_width;
+        let height = self.ui.view_height;
+        self.open_menu_at_size(width, height, anchor, items, actions);
+    }
+
     pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(list) = self.ui.modal_list
                 && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                && list.contains(m.x, m.y)
             {
                 state.list_scroll.handle_mouse(list, m);
             }
             return;
         }
-        if let MouseKind::Down(button) = m.kind
-            && button == MouseButton::Left
-        {
-            let hit = self.take_modal_hit(m);
-            match hit {
-                Some(Hit::Measure(action)) => self.execute_measure_action(action),
-                None => {
-                    let _ = self.commit_measure_input();
+        match m.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                let hit = self.take_modal_hit(m);
+                match hit {
+                    Some(Hit::Measure(MeasureAction::PageSelect(item))) => {
+                        if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                            state.drag_source = Some(item.clone());
+                            state.drag_start = Some((m.x, m.y));
+                            state.drag_active = false;
+                        }
+                        self.execute_measure_action(MeasureAction::PageSelect(item));
+                    }
+                    Some(Hit::Measure(action)) => self.execute_measure_action(action),
+                    None => {
+                        let _ = self.commit_measure_input();
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+            MouseKind::Down(MouseButton::Right) => {
+                let hit = self.take_modal_hit(m);
+                if let Some(Hit::Measure(MeasureAction::PageSelect(item))) = hit {
+                    self.execute_measure_action(MeasureAction::PageSelect(item.clone()));
+                    self.open_page_context_menu(item);
+                }
+            }
+            MouseKind::Drag(MouseButton::Left) => {
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+                    && state.drag_source.is_some()
+                    && let Some((sx, sy)) = state.drag_start
+                    && (m.x != sx || m.y != sy)
+                {
+                    state.drag_active = true;
+                }
+            }
+            MouseKind::Up(MouseButton::Left) => {
+                let source = match self.ui.modal.as_mut() {
+                    Some(Modal::Measurement(state)) => {
+                        let source = if state.drag_active {
+                            state.drag_source.take()
+                        } else {
+                            None
+                        };
+                        state.drag_source = None;
+                        state.drag_start = None;
+                        state.drag_active = false;
+                        source
+                    }
+                    _ => None,
+                };
+                if let Some(source) = source {
+                    let target = self
+                        .ui
+                        .hits
+                        .iter()
+                        .skip(self.ui.overlay_hit_start)
+                        .rev()
+                        .find_map(|(rect, hit)| match hit {
+                            Hit::Measure(MeasureAction::PageSelect(item))
+                                if rect.contains(m.x, m.y) =>
+                            {
+                                Some(item.clone())
+                            }
+                            Hit::Measure(MeasureAction::FilterToggle(id))
+                                if rect.contains(m.x, m.y) =>
+                            {
+                                Some(PageItem::Filter(id.clone()))
+                            }
+                            _ => None,
+                        });
+                    if let Some(target) = target {
+                        self.execute_measure_action(MeasureAction::PageDrop(source, target));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -904,7 +1693,37 @@ fn draw_m_button(
         return;
     }
     super::theme::render_button(view, rect, label, style, enabled);
-    hits.push((rect, Hit::Measure(action)));
+    if enabled {
+        hits.push((rect, Hit::Measure(action)));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_m_auto_button(
+    hits: &mut Vec<(Rect, Hit)>,
+    view: &mut View<'_>,
+    x: &mut u16,
+    right: u16,
+    y: u16,
+    label: &str,
+    style: Style,
+    action: MeasureAction,
+    enabled: bool,
+) {
+    let w = text_width(label) as u16 + 2;
+    if *x + w > right {
+        return;
+    }
+    draw_m_button(
+        hits,
+        view,
+        Rect::new(*x, y, w, 1),
+        label,
+        style,
+        action,
+        enabled,
+    );
+    *x += w + 1;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1064,6 +1883,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     state,
                     layout,
                     &layout_slots,
+                    &recorder_filter_map,
                     &window_filters,
                     &window_disconnected,
                     view,
@@ -1072,6 +1892,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     ticks,
                     &mut hits,
                     &mut list_rect_out,
+                    &mut detail_rect_out,
                 );
             }
         }
@@ -1086,20 +1907,17 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 error_style,
             );
         } else {
+            let hint = if state.tab == MeasureTab::Recorders {
+                "Each recorder has its own filter and file; Start/Stop and Connect/Disconnect apply only to it."
+            } else if state.drag_active {
+                "Drop on a filter row to assign or nest; drop a filter on a panel or recorder to assign it."
+            } else {
+                "Drag filters onto filters to nest; drag panels or recorders onto filters to assign. Saved with the project."
+            };
             view.print(
                 rect.x + 2,
                 rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    match state.tab {
-                        MeasureTab::Recorders => {
-                            "Each recorder has its own filter and file; Start/Stop and Connect/Disconnect apply only to it."
-                        }
-                        MeasureTab::Pages => {
-                            "Input filters and Disconnect apply to the visible panel instances; saved with the project."
-                        }
-                    },
-                    rect.w.saturating_sub(4),
-                ),
+                &TableState::clip_text(hint, rect.w.saturating_sub(4)),
                 st(p.dim),
             );
         }
@@ -1304,15 +2122,17 @@ fn draw_recorders_tab(
     view.print(detail.x, y, "Input filter", st(p.muted));
     let assigned = recorder_filter_map
         .get(&recorder.id)
-        .and_then(|id| state.filters.iter().find(|filter| &filter.id == id))
-        .map(|filter| filter.name.clone())
+        .map(|id| filter_assignment_name(&state.filters, id))
         .unwrap_or_else(|| "none".to_string());
-    let filter_label = format!("Filter: {assigned} ▾");
-    let fw = (text_width(&filter_label) + 2) as u16;
+    let filter_label = format!(
+        "Filter: {} ▾",
+        TableState::clip_text(&assigned, detail.w.saturating_sub(22))
+    );
+    let fw = (text_width(&filter_label) + 1).min(detail.w.saturating_sub(14));
     draw_m_button(
         hits,
         view,
-        Rect::new(detail.x + 13, y, fw.min(detail.w.saturating_sub(14)), 1),
+        Rect::new(detail.x + 13, y, fw, 1),
         &filter_label,
         btn,
         MeasureAction::RecorderFilterMenu(recorder.id),
@@ -1391,12 +2211,49 @@ fn draw_recorders_tab(
     );
 }
 
+enum PageRow {
+    Section(String),
+    Filter {
+        id: String,
+        depth: usize,
+        has_children: bool,
+        enabled: bool,
+        name: String,
+        text: String,
+    },
+    Panel {
+        key: PanelKey,
+        title: String,
+        slot: Option<&'static str>,
+        filter: Option<String>,
+        disconnected: bool,
+    },
+    Recorder {
+        id: u32,
+        name: String,
+        filter: Option<String>,
+        enabled: bool,
+    },
+}
+
+impl PageRow {
+    fn item(&self) -> Option<PageItem> {
+        match self {
+            PageRow::Section(_) => None,
+            PageRow::Filter { id, .. } => Some(PageItem::Filter(id.clone())),
+            PageRow::Panel { key, .. } => Some(PageItem::Panel(*key)),
+            PageRow::Recorder { id, .. } => Some(PageItem::Recorder(*id)),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_pages_tab(
     app: &Session,
     state: &mut MeasurementModal,
     layout: super::app::LayoutId,
     layout_slots: &[PanelRef; 4],
+    recorder_filter_map: &std::collections::HashMap<u32, String>,
     window_filters: &std::collections::HashMap<PanelKey, String>,
     window_disconnected: &std::collections::HashSet<PanelKey>,
     view: &mut View<'_>,
@@ -1405,204 +2262,906 @@ fn draw_pages_tab(
     ticks: u64,
     hits: &mut Vec<(Rect, Hit)>,
     list_rect_out: &mut Option<Rect>,
+    detail_rect_out: &mut Option<Rect>,
 ) {
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let accent = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
-    let mut y = body.y;
-    draw_m_button(
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let selected_filter = match &state.selected_page {
+        Some(PageItem::Filter(id)) if filter_exists(&state.filters, id) => Some(id.clone()),
+        _ => None,
+    };
+    let mut x = body.x;
+    draw_m_auto_button(
         hits,
         view,
-        Rect::new(body.x, y, 12, 1),
-        "+ New Filter",
+        &mut x,
+        body.right(),
+        body.y,
+        "+ Filter",
         primary,
         MeasureAction::FilterAdd,
         true,
     );
-    view.print(
-        body.x + 14,
-        y,
-        "CAN id / FR slot filters, e.g. 100, CAN1:3F4x, FR0:13",
-        st(p.muted),
+    draw_m_auto_button(
+        hits,
+        view,
+        &mut x,
+        body.right(),
+        body.y,
+        "+ Child",
+        btn,
+        MeasureAction::FilterAddChild,
+        selected_filter.is_some(),
     );
-    y += 1;
-    let filter_h = state.filters.len().clamp(1, 4) as u16;
-    view.print(body.x, y, "On Name             Filter text", st(p.muted));
-    y += 1;
-    if state.filters.is_empty() {
-        view.print(body.x, y, "(no named filters)", st(p.dim));
-    } else {
-        let filters = state.filters.clone();
-        for (index, filter) in filters.iter().take(4).enumerate() {
-            let ry = y + index as u16;
-            let selected = state.selected_filter.as_deref() == Some(filter.id.as_str());
-            if selected {
-                view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.selection_row);
+    if x + 2 < body.right() {
+        view.print(
+            x + 1,
+            body.y,
+            &TableState::clip_text(
+                "Select a row; drag rows onto a filter to assign or nest",
+                body.right().saturating_sub(x + 2),
+            ),
+            st(p.muted),
+        );
+    }
+    if body.y + 1 < body.bottom() {
+        let mut x = body.x;
+        if x + 11 <= body.right() {
+            view.print(x, body.y + 1, "New panel:", st(p.muted));
+            x += 11;
+        }
+        for kind in [
+            PanelKind::Trace,
+            PanelKind::Messages,
+            PanelKind::Graphic,
+            PanelKind::Values,
+            PanelKind::State,
+        ] {
+            let label = format!("+ {}", kind.label());
+            draw_m_auto_button(
+                hits,
+                view,
+                &mut x,
+                body.right(),
+                body.y + 1,
+                &label,
+                btn,
+                MeasureAction::PanelAdd(kind),
+                true,
+            );
+        }
+    }
+    if body.h > 5 {
+        view.hline(
+            body.x,
+            body.y + 2,
+            body.w.saturating_sub(1),
+            Line::thin(p.border_soft),
+        );
+    }
+    let pane_y = body.y.saturating_add(3);
+    let pane_h = body.bottom().saturating_sub(pane_y);
+    if pane_h == 0 || body.w < 24 {
+        return;
+    }
+    let list_w = ((body.w as u32 * 46 / 100) as u16).clamp(24, 56);
+    let list = Rect::new(body.x, pane_y, list_w, pane_h);
+    let divider_x = list.right();
+    let detail = Rect::new(
+        divider_x + 2,
+        pane_y,
+        body.right().saturating_sub(divider_x + 2),
+        pane_h,
+    );
+    *list_rect_out = Some(list);
+    *detail_rect_out = Some(detail);
+    view.fill_bg(list, p.table_row);
+    view.vline(divider_x, pane_y, pane_h, Line::thin(p.border_soft));
+
+    let mut rows: Vec<PageRow> = Vec::new();
+    rows.push(PageRow::Section(format!(
+        "Filters ({})",
+        state.filters.len()
+    )));
+    let tree = filter_tree_order(&state.filters);
+    for (id, depth) in &tree {
+        let Some(filter) = state.filters.iter().find(|filter| &filter.id == id) else {
+            continue;
+        };
+        let has_children = state
+            .filters
+            .iter()
+            .any(|candidate| candidate.parent.as_deref() == Some(id.as_str()));
+        rows.push(PageRow::Filter {
+            id: id.clone(),
+            depth: *depth,
+            has_children,
+            enabled: filter.enabled,
+            name: filter.name.clone(),
+            text: filter.text.clone(),
+        });
+    }
+    rows.push(PageRow::Section(format!(
+        "Panels ({})",
+        PanelKind::ALL
+            .iter()
+            .map(|kind| super::app::panel_instances(app, *kind).len())
+            .sum::<usize>()
+    )));
+    for kind in PanelKind::ALL {
+        for (id, title) in super::app::panel_instances(app, kind) {
+            let key = PanelKey { kind, id };
+            let slot = layout_slots
+                .iter()
+                .take(layout.slot_count())
+                .position(|pref| pref.kind == kind && pref.id == id)
+                .map(|slot| layout.slot_labels()[slot]);
+            let filter = window_filters
+                .get(&key)
+                .map(|filter_id| filter_assignment_name(&state.filters, filter_id));
+            let branch_off = window_filters
+                .get(&key)
+                .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
+            rows.push(PageRow::Panel {
+                key,
+                title,
+                slot,
+                filter,
+                disconnected: window_disconnected.contains(&key) || branch_off,
+            });
+        }
+    }
+    rows.push(PageRow::Section(format!(
+        "Recorders ({})",
+        app.snap.recorders.len()
+    )));
+    for recorder in &app.snap.recorders {
+        let filter = recorder_filter_map
+            .get(&recorder.id)
+            .map(|filter_id| filter_assignment_name(&state.filters, filter_id));
+        rows.push(PageRow::Recorder {
+            id: recorder.id,
+            name: recorder.name.clone(),
+            filter,
+            enabled: recorder.enabled,
+        });
+    }
+
+    let selection_valid = match &state.selected_page {
+        Some(PageItem::Filter(id)) => filter_exists(&state.filters, id),
+        Some(PageItem::Panel(key)) => panel_exists(app, *key),
+        Some(PageItem::Recorder(id)) => {
+            app.snap.recorders.iter().any(|recorder| recorder.id == *id)
+        }
+        None => false,
+    };
+    if !selection_valid {
+        state.selected_page = rows.iter().find_map(PageRow::item);
+    }
+    let selected_index = state.selected_page.as_ref().and_then(|item| {
+        rows.iter()
+            .position(|row| row.item().as_ref() == Some(item))
+    });
+
+    state.list_scroll.set_len(rows.len());
+    state.list_scroll.set_viewport(list.h);
+    if let Some(index) = selected_index {
+        state.list_scroll.ensure_visible(index);
+    }
+    let offset = state.list_scroll.offset();
+    let visible = state.list_scroll.visible_range();
+    let can_scroll = state.list_scroll.can_scroll();
+    let content_w = list.w.saturating_sub(if can_scroll { 2 } else { 1 });
+    for (index, row) in rows
+        .iter()
+        .enumerate()
+        .skip(visible.start)
+        .take(visible.len())
+    {
+        let y = list.y + (index - offset) as u16;
+        if y >= list.bottom() {
+            break;
+        }
+        let row_rect = Rect::new(list.x, y, content_w, 1);
+        match row {
+            PageRow::Section(title) => {
+                view.fill_bg(Rect::new(list.x, y, list.w, 1), p.panel_alt);
+                view.print(
+                    list.x + 1,
+                    y,
+                    &TableState::clip_text(title, list.w.saturating_sub(2)),
+                    Style::new().fg(p.muted).bold(),
+                );
             }
-            view.print(
-                body.x,
-                ry,
-                if filter.enabled { "[x]" } else { "[ ]" },
-                if filter.enabled {
-                    Style::new().fg(p.accent).bold()
+            PageRow::Filter {
+                id,
+                depth,
+                has_children,
+                enabled,
+                name,
+                text,
+            } => {
+                let selected = matches!(&state.selected_page, Some(PageItem::Filter(selected)) if selected == id);
+                if selected {
+                    view.fill_bg(row_rect, p.selection_row);
+                }
+                hits.push((
+                    row_rect,
+                    Hit::Measure(MeasureAction::PageSelect(PageItem::Filter(id.clone()))),
+                ));
+                let indent = (1 + depth * 2) as u16;
+                let x0 = list.x.saturating_add(indent).min(list.x + content_w);
+                if *has_children && x0 + 1 < list.x + content_w {
+                    view.print(x0, y, "▾", st(p.muted));
+                }
+                let check_x = x0 + 2;
+                if check_x + 3 < list.x + content_w {
+                    view.print(
+                        check_x,
+                        y,
+                        if *enabled { "[x]" } else { "[ ]" },
+                        if *enabled {
+                            Style::new().fg(p.accent).bold()
+                        } else {
+                            st(p.dim)
+                        },
+                    );
+                    hits.push((
+                        Rect::new(check_x, y, 3, 1),
+                        Hit::Measure(MeasureAction::FilterToggle(id.clone())),
+                    ));
+                    let name_x = check_x + 4;
+                    let avail = (list.x + content_w).saturating_sub(name_x);
+                    let label = if text.trim().is_empty() {
+                        format!("{name}  (all)")
+                    } else {
+                        format!("{name}  {text}")
+                    };
+                    view.print(
+                        name_x,
+                        y,
+                        &TableState::clip_text(&label, avail),
+                        if selected { bold } else { st(p.text) },
+                    );
+                }
+            }
+            PageRow::Panel {
+                key,
+                title,
+                slot,
+                filter,
+                disconnected,
+            } => {
+                let selected = matches!(&state.selected_page, Some(PageItem::Panel(selected)) if *selected == *key);
+                if selected {
+                    view.fill_bg(row_rect, p.selection_row);
+                }
+                hits.push((
+                    row_rect,
+                    Hit::Measure(MeasureAction::PageSelect(PageItem::Panel(*key))),
+                ));
+                let right_label = if *disconnected {
+                    "off".to_string()
+                } else {
+                    slot.unwrap_or("hidden").to_string()
+                };
+                let right_style = if *disconnected {
+                    Style::new().fg(p.warning).bold()
+                } else if slot.is_some() {
+                    st(p.muted)
                 } else {
                     st(p.dim)
-                },
+                };
+                let right_w = text_width(&right_label) as u16;
+                let right_x = list.x + content_w.saturating_sub(right_w);
+                let label = match filter {
+                    Some(filter) => format!("{title} · {filter}"),
+                    None => title.clone(),
+                };
+                let avail = right_x.saturating_sub(list.x + 2);
+                view.print(
+                    list.x + 1,
+                    y,
+                    &TableState::clip_text(&label, avail),
+                    if selected { bold } else { st(p.text) },
+                );
+                if right_x > list.x {
+                    view.print(right_x, y, &right_label, right_style);
+                }
+            }
+            PageRow::Recorder {
+                id,
+                name,
+                filter,
+                enabled,
+            } => {
+                let selected = matches!(&state.selected_page, Some(PageItem::Recorder(selected)) if *selected == *id);
+                if selected {
+                    view.fill_bg(row_rect, p.selection_row);
+                }
+                hits.push((
+                    row_rect,
+                    Hit::Measure(MeasureAction::PageSelect(PageItem::Recorder(*id))),
+                ));
+                let right_label = if *enabled { "on" } else { "off" };
+                let right_style = if *enabled {
+                    st(p.muted)
+                } else {
+                    Style::new().fg(p.warning).bold()
+                };
+                let right_w = text_width(right_label) as u16;
+                let right_x = list.x + content_w.saturating_sub(right_w);
+                let label = match filter {
+                    Some(filter) => format!("{name} · {filter}"),
+                    None => name.clone(),
+                };
+                let avail = right_x.saturating_sub(list.x + 2);
+                view.print(
+                    list.x + 1,
+                    y,
+                    &TableState::clip_text(&label, avail),
+                    if selected { bold } else { st(p.text) },
+                );
+                if right_x > list.x {
+                    view.print(right_x, y, right_label, right_style);
+                }
+            }
+        }
+    }
+    if can_scroll {
+        state.list_scroll.draw_scrollbar(
+            view,
+            Rect::new(list.right().saturating_sub(1), list.y, 1, list.h),
+            Style::new().fg(p.border_soft).bg(p.table_row),
+            Style::new().fg(p.dim),
+        );
+    }
+    draw_pages_inspector(
+        app,
+        state,
+        layout,
+        layout_slots,
+        recorder_filter_map,
+        window_filters,
+        window_disconnected,
+        view,
+        detail,
+        p,
+        ticks,
+        hits,
+        btn,
+        primary,
+        danger,
+        bold,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_pages_inspector(
+    app: &Session,
+    state: &mut MeasurementModal,
+    layout: super::app::LayoutId,
+    layout_slots: &[PanelRef; 4],
+    recorder_filter_map: &std::collections::HashMap<u32, String>,
+    window_filters: &std::collections::HashMap<PanelKey, String>,
+    window_disconnected: &std::collections::HashSet<PanelKey>,
+    view: &mut View<'_>,
+    detail: Rect,
+    p: &Palette,
+    ticks: u64,
+    hits: &mut Vec<(Rect, Hit)>,
+    btn: Style,
+    primary: Style,
+    danger: Style,
+    bold: Style,
+) {
+    let muted = st(p.muted);
+    let dim = st(p.dim);
+    let warning = Style::new().fg(p.warning).bold();
+    let mut y = detail.y;
+    let bottom = detail.bottom().saturating_sub(1);
+    match state.selected_page.clone() {
+        Some(PageItem::Filter(id)) => {
+            let Some(filter) = state.filters.iter().find(|filter| filter.id == id).cloned() else {
+                view.print(detail.x, y, "Filter not found.", dim);
+                return;
+            };
+            let path = filter_path_name(&state.filters, &id);
+            let parent_label = filter
+                .parent
+                .as_deref()
+                .map(|parent| filter_assignment_name(&state.filters, parent))
+                .unwrap_or_else(|| "none (top level)".to_string());
+            let effective = filter_branch_text(&state.filters, &id);
+            let chain_active = filter_branch_enabled(&state.filters, &id);
+            let children = state
+                .filters
+                .iter()
+                .filter(|candidate| candidate.parent.as_deref() == Some(id.as_str()))
+                .count();
+            let assigned_panels = window_filters
+                .values()
+                .filter(|filter_id| filter_in_branch(&state.filters, &id, filter_id))
+                .count();
+            let assigned_recorders = recorder_filter_map
+                .values()
+                .filter(|filter_id| filter_in_branch(&state.filters, &id, filter_id))
+                .count();
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&format!(" Filter · {path}"), detail.w),
+                bold,
             );
-            hits.push((
-                Rect::new(body.x, ry, 3, 1),
-                Hit::Measure(MeasureAction::FilterToggle(filter.id.clone())),
-            ));
-            let name_rect = Rect::new(body.x + 4, ry, 16, 1);
+            if y + 1 < bottom {
+                view.hline(
+                    detail.x,
+                    y + 1,
+                    detail.w.saturating_sub(1),
+                    Line::thin(p.border_soft),
+                );
+            }
+            y += 2;
+            view.print(detail.x, y, "Name", muted);
+            let name_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
             draw_m_field(
                 view,
                 name_rect,
                 state,
-                MeasureInput::FilterName(filter.id.clone()),
-                &filter.name,
+                MeasureInput::FilterName(id.clone()),
+                if filter.name.is_empty() {
+                    "(unnamed)"
+                } else {
+                    filter.name.as_str()
+                },
                 filter.name.is_empty(),
                 p,
                 ticks,
                 hits,
             );
-            let text_rect = Rect::new(body.x + 21, ry, body.w.saturating_sub(26), 1);
+            y += 1;
+            view.print(detail.x, y, "Text", muted);
+            let text_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
             draw_m_field(
                 view,
                 text_rect,
                 state,
-                MeasureInput::FilterText(filter.id.clone()),
+                MeasureInput::FilterText(id.clone()),
                 if filter.text.is_empty() {
                     "(match everything)"
                 } else {
-                    &filter.text
+                    filter.text.as_str()
                 },
                 filter.text.is_empty(),
                 p,
                 ticks,
                 hits,
             );
-            let del = Rect::new(body.right().saturating_sub(2), ry, 1, 1);
-            view.print(del.x, del.y, "×", Style::new().fg(p.error).bold());
-            hits.push((
-                del,
-                Hit::Measure(MeasureAction::FilterDelete(filter.id.clone())),
-            ));
-        }
-    }
-    y += filter_h.max(1).min(state.filters.len().max(1) as u16) + 1;
-
-    view.print(
-        body.x,
-        y,
-        &format!("{} · slots", layout.label()),
-        st(p.muted),
-    );
-    y += 1;
-    view.print(
-        body.x,
-        y,
-        "Slot Panel                Link      Filter",
-        st(p.muted),
-    );
-    y += 1;
-    let slot_count = layout.slot_count();
-    let slots_rect = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
-    *list_rect_out = Some(slots_rect);
-    for (slot, pref) in layout_slots.iter().take(slot_count).enumerate() {
-        let ry = y + slot as u16;
-        if ry >= body.bottom() {
-            break;
-        }
-        let pref = *pref;
-        let title = super::app::panel_title(app, pref);
-        view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.panel_alt);
-        view.print(
-            body.x,
-            ry,
-            &format!(
-                " {:<4} {}",
-                layout.slot_labels()[slot],
-                TableState::clip_text(&title, 20)
-            ),
-            bold,
-        );
-        let key = PanelKey {
-            kind: pref.kind,
-            id: pref.id,
-        };
-        let assigned = window_filters
-            .get(&key)
-            .and_then(|id| state.filters.iter().find(|filter| &filter.id == id));
-        let disconnected =
-            window_disconnected.contains(&key) || assigned.is_some_and(|filter| !filter.enabled);
-        let filter_name = assigned
-            .map(|filter| {
-                if filter.enabled {
-                    filter.name.clone()
-                } else {
-                    format!("{} (off)", filter.name)
-                }
-            })
-            .unwrap_or_else(|| "none".to_string());
-        let link_x = body.x + 27;
-        view.print(
-            link_x,
-            ry,
-            if disconnected { "disconn" } else { "connect" },
-            if disconnected {
-                Style::new().fg(p.warning).bold()
-            } else {
-                st(p.muted)
-            },
-        );
-        let filter_x = body.x + 37;
-        let filter_w = 20u16.min(body.w.saturating_sub(37 + 28));
-        if filter_w >= 4 {
-            let label = format!("{} ▾", TableState::clip_text(&filter_name, filter_w - 2));
-            view.print(
-                filter_x,
-                ry,
-                &label,
-                if filter_name == "none" {
-                    st(p.muted)
-                } else {
-                    Style::new().fg(p.accent).bold()
-                },
-            );
-            hits.push((
-                Rect::new(filter_x, ry, filter_w, 1),
-                Hit::Measure(MeasureAction::SlotFilterMenu(slot)),
-            ));
-        }
-        let mut bx = body.right().saturating_sub(26);
-        for (label, action, style) in [
-            ("Prev", MeasureAction::SlotPrev(slot), btn),
-            ("Next", MeasureAction::SlotNext(slot), btn),
-            (
-                if disconnected {
-                    "Connect"
-                } else {
-                    "Disconnect"
-                },
-                MeasureAction::SlotDisconnect(slot),
-                if disconnected { primary } else { accent },
-            ),
-        ] {
-            let w = (text_width(label) + 2) as u16;
-            if bx + w > body.right() {
-                break;
-            }
+            y += 1;
+            view.print(detail.x, y, "Parent", muted);
+            let max_parent = detail.w.saturating_sub(10);
+            let parent_short = TableState::clip_text(&parent_label, max_parent.saturating_sub(2));
+            let parent_display = format!("{parent_short} ▾");
+            let pw = (text_width(&parent_display) as u16 + 1).min(max_parent);
             draw_m_button(
                 hits,
                 view,
-                Rect::new(bx, ry, w, 1),
-                label,
-                style,
-                action,
+                Rect::new(detail.x + 8, y, pw, 1),
+                &parent_display,
+                btn,
+                MeasureAction::FilterParentMenu(id.clone()),
                 true,
             );
-            bx += w + 1;
+            y += 1;
+            let toggle_label = if filter.enabled { "Disable" } else { "Enable" };
+            let toggle_style = if filter.enabled { btn } else { primary };
+            draw_m_button(
+                hits,
+                view,
+                Rect::new(detail.x, y, 9, 1),
+                toggle_label,
+                toggle_style,
+                MeasureAction::FilterToggle(id.clone()),
+                true,
+            );
+            view.print(
+                detail.x + 10,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        "{} child filter{} · chain {}",
+                        children,
+                        if children == 1 { "" } else { "s" },
+                        if chain_active { "active" } else { "off" }
+                    ),
+                    detail.w.saturating_sub(10),
+                ),
+                if chain_active { muted } else { warning },
+            );
+            y += 1;
+            let effective_text = if effective.is_empty() {
+                "(match everything)".to_string()
+            } else {
+                effective
+            };
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+                muted,
+            );
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        " Used by: {} panel{}, {} recorder{}",
+                        assigned_panels,
+                        if assigned_panels == 1 { "" } else { "s" },
+                        assigned_recorders,
+                        if assigned_recorders == 1 { "" } else { "s" }
+                    ),
+                    detail.w,
+                ),
+                muted,
+            );
+            y += 1;
+            if y < bottom {
+                draw_m_button(
+                    hits,
+                    view,
+                    Rect::new(detail.x, y, 14, 1),
+                    "+ Child Filter",
+                    primary,
+                    MeasureAction::FilterAddChild,
+                    true,
+                );
+                draw_m_button(
+                    hits,
+                    view,
+                    Rect::new(detail.x + 15, y, 8, 1),
+                    "Delete",
+                    danger,
+                    MeasureAction::FilterDelete(id),
+                    true,
+                );
+                y += 1;
+            }
+            if y < bottom {
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(
+                        "Drag onto another filter to nest; drop on a panel/recorder to assign.",
+                        detail.w,
+                    ),
+                    dim,
+                );
+            }
+        }
+        Some(PageItem::Panel(key)) => {
+            let pref = PanelRef {
+                kind: key.kind,
+                id: key.id,
+            };
+            let title = super::app::panel_title(app, pref);
+            let slot = layout_slots
+                .iter()
+                .take(layout.slot_count())
+                .position(|candidate| candidate.kind == key.kind && candidate.id == key.id)
+                .map(|slot| layout.slot_labels()[slot]);
+            let filter_id = window_filters.get(&key).cloned();
+            let assigned = filter_id
+                .as_deref()
+                .map(|id| filter_assignment_name(&state.filters, id))
+                .unwrap_or_else(|| "none".to_string());
+            let effective = filter_id
+                .as_deref()
+                .map(|id| filter_branch_text(&state.filters, id))
+                .unwrap_or_default();
+            let branch_off = filter_id
+                .as_deref()
+                .is_some_and(|id| !filter_branch_enabled(&state.filters, id));
+            let disconnected = window_disconnected.contains(&key) || branch_off;
+            let instances = super::app::panel_instances(app, key.kind).len();
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(" Panel · {} — {title}", key.kind.label()),
+                    detail.w,
+                ),
+                bold,
+            );
+            if y + 1 < bottom {
+                view.hline(
+                    detail.x,
+                    y + 1,
+                    detail.w.saturating_sub(1),
+                    Line::thin(p.border_soft),
+                );
+            }
+            y += 2;
+            let visibility = match slot {
+                Some(slot) => format!("Shown in current layout: {slot} ({})", layout.label()),
+                None => format!("Hidden in current layout ({})", layout.label()),
+            };
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&format!(" Instance: {title}"), detail.w),
+                st(p.text),
+            );
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&format!(" Visibility: {visibility}"), detail.w),
+                if slot.is_some() { muted } else { dim },
+            );
+            y += 1;
+            if key.kind.is_multi() {
+                view.print(detail.x, y, "Name", muted);
+                let name_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+                draw_m_field(
+                    view,
+                    name_rect,
+                    state,
+                    MeasureInput::PanelName(key),
+                    &title,
+                    title.is_empty(),
+                    p,
+                    ticks,
+                    hits,
+                );
+                y += 1;
+            } else {
+                view.print(detail.x, y, " Fixed singleton panel", dim);
+                y += 1;
+            }
+            view.print(detail.x, y, "Filter", muted);
+            let max_filter = detail.w.saturating_sub(10);
+            let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
+            let filter_label = format!("{assigned_short} ▾");
+            let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
+            draw_m_button(
+                hits,
+                view,
+                Rect::new(detail.x + 8, y, fw, 1),
+                &filter_label,
+                btn,
+                MeasureAction::PanelFilterMenu(key),
+                true,
+            );
+            y += 1;
+            let link_style = if disconnected { warning } else { muted };
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        " Link: {}",
+                        if disconnected {
+                            "Disconnected"
+                        } else {
+                            "Connected"
+                        }
+                    ),
+                    detail.w,
+                ),
+                link_style,
+            );
+            y += 1;
+            if filter_id.is_some() {
+                let effective_text = if effective.is_empty() {
+                    "(match everything)".to_string()
+                } else {
+                    effective
+                };
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+                    if branch_off { warning } else { muted },
+                );
+                y += 1;
+            }
+            view.print(detail.x, y, "Slot", muted);
+            let slot_label = match slot {
+                Some(slot) => format!("{slot} ▾"),
+                None => "hidden ▾".to_string(),
+            };
+            let sw = (text_width(&slot_label) as u16 + 1).min(detail.w.saturating_sub(8));
+            draw_m_button(
+                hits,
+                view,
+                Rect::new(detail.x + 8, y, sw, 1),
+                &slot_label,
+                btn,
+                MeasureAction::PanelSlotMenu(key),
+                true,
+            );
+            y += 1;
+            if y < bottom {
+                let connect_label = if disconnected {
+                    "Reconnect"
+                } else {
+                    "Disconnect"
+                };
+                draw_m_button(
+                    hits,
+                    view,
+                    Rect::new(detail.x, y, 11, 1),
+                    connect_label,
+                    if disconnected { primary } else { btn },
+                    MeasureAction::PanelToggleDisconnect(key),
+                    true,
+                );
+                if key.kind.is_multi() {
+                    draw_m_button(
+                        hits,
+                        view,
+                        Rect::new(detail.x + 12, y, 8, 1),
+                        "Delete",
+                        danger,
+                        MeasureAction::PanelDelete(key),
+                        instances > 1,
+                    );
+                }
+                y += 1;
+            }
+            if y < bottom {
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(
+                        "Drag this row onto a filter to assign it. Hidden instances stay saved.",
+                        detail.w,
+                    ),
+                    dim,
+                );
+            }
+        }
+        Some(PageItem::Recorder(id)) => {
+            let Some(recorder) = app
+                .snap
+                .recorders
+                .iter()
+                .find(|recorder| recorder.id == id)
+                .cloned()
+            else {
+                view.print(detail.x, y, "Recorder not found.", dim);
+                return;
+            };
+            let filter_id = recorder_filter_map.get(&id).cloned();
+            let assigned = filter_id
+                .as_deref()
+                .map(|filter_id| filter_assignment_name(&state.filters, filter_id))
+                .unwrap_or_else(|| "none".to_string());
+            let effective = filter_id
+                .as_deref()
+                .map(|filter_id| filter_branch_text(&state.filters, filter_id))
+                .unwrap_or_default();
+            let branch_off = filter_id
+                .as_deref()
+                .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&format!(" Recorder · {}", recorder.name), detail.w),
+                bold,
+            );
+            if y + 1 < bottom {
+                view.hline(
+                    detail.x,
+                    y + 1,
+                    detail.w.saturating_sub(1),
+                    Line::thin(p.border_soft),
+                );
+            }
+            y += 2;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        " State: {} · File: {}",
+                        if !recorder.enabled {
+                            "Disconnected"
+                        } else if recorder.recording {
+                            "Recording"
+                        } else {
+                            "Connected"
+                        },
+                        if recorder.record_path.is_empty() {
+                            "(default file name)"
+                        } else {
+                            recorder.record_path.as_str()
+                        }
+                    ),
+                    detail.w,
+                ),
+                if recorder.enabled { muted } else { warning },
+            );
+            y += 1;
+            view.print(detail.x, y, "Filter", muted);
+            let max_filter = detail.w.saturating_sub(10);
+            let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
+            let filter_label = format!("{assigned_short} ▾");
+            let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
+            draw_m_button(
+                hits,
+                view,
+                Rect::new(detail.x + 8, y, fw, 1),
+                &filter_label,
+                btn,
+                MeasureAction::RecorderFilterMenu(id),
+                true,
+            );
+            y += 1;
+            if filter_id.is_some() {
+                let effective_text = if effective.is_empty() {
+                    "(match everything)".to_string()
+                } else {
+                    effective
+                };
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+                    if branch_off { warning } else { muted },
+                );
+                y += 1;
+            }
+            if y < bottom {
+                let connect_label = if recorder.enabled {
+                    "Disconnect"
+                } else {
+                    "Connect"
+                };
+                draw_m_button(
+                    hits,
+                    view,
+                    Rect::new(detail.x, y, 11, 1),
+                    connect_label,
+                    if recorder.enabled { btn } else { primary },
+                    MeasureAction::RecorderEnable(id, !recorder.enabled),
+                    true,
+                );
+                draw_m_button(
+                    hits,
+                    view,
+                    Rect::new(detail.x + 12, y, 19, 1),
+                    "Open in Recorders",
+                    btn,
+                    MeasureAction::RecorderOpen(id),
+                    true,
+                );
+                y += 1;
+            }
+            if y < bottom {
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text("Drag this row onto a filter to assign it.", detail.w),
+                    dim,
+                );
+            }
+        }
+        None => {
+            view.print(detail.x, y, " Select a filter, panel or recorder.", muted);
+            y += 2;
+            view.print(detail.x, y, " Drag filters onto filters to nest.", dim);
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                " Drag panels or recorders onto filters to assign.",
+                dim,
+            );
         }
     }
 }
@@ -1615,8 +3174,8 @@ mod tests {
     fn measurement_filters_parse_ids_channels_slots_and_match_targets() {
         let filter = MeasurementFilter::parse("100, CAN1:3F4x; FR0:13 xyz");
         assert_eq!(
-            filter.tokens,
-            vec![
+            filter.groups,
+            vec![vec![
                 FilterToken::Can {
                     channel: None,
                     id: 0x100,
@@ -1628,7 +3187,7 @@ mod tests {
                     ext: true,
                 },
                 FilterToken::Fr { bus: 0, slot: 13 },
-            ]
+            ]]
         );
         assert!(filter.matches(Some(FilterTarget::Can {
             ch: 1,
@@ -1655,5 +3214,94 @@ mod tests {
         assert!(!filter.matches(None));
         assert!(MeasurementFilter::parse("  ").matches(None));
         assert!(MeasurementFilter::parse("0").is_empty());
+    }
+
+    #[test]
+    fn nested_filter_chains_and_sanitize_handle_cycles_and_order() {
+        let mut filters = vec![
+            NativeFilter {
+                id: "f1".into(),
+                name: "Root".into(),
+                text: "100".into(),
+                enabled: true,
+                parent: None,
+            },
+            NativeFilter {
+                id: "f2".into(),
+                name: "Child".into(),
+                text: "200".into(),
+                enabled: true,
+                parent: Some("f1".into()),
+            },
+            NativeFilter {
+                id: "f3".into(),
+                name: "Grandchild".into(),
+                text: "FR0:13".into(),
+                enabled: false,
+                parent: Some("f2".into()),
+            },
+            NativeFilter {
+                id: "f4".into(),
+                name: "Orphan".into(),
+                text: String::new(),
+                enabled: true,
+                parent: Some("missing".into()),
+            },
+        ];
+        assert_eq!(
+            filter_chain(&filters, "f3")
+                .iter()
+                .map(|filter| filter.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["f1", "f2", "f3"]
+        );
+        assert_eq!(
+            filter_tree_order(&filters),
+            vec![
+                ("f1".to_string(), 0),
+                ("f2".to_string(), 1),
+                ("f3".to_string(), 2),
+                ("f4".to_string(), 0),
+            ]
+        );
+        assert_eq!(filter_branch_text(&filters, "f3"), "100 & 200 & FR0:13");
+        assert!(filter_branch_enabled(&filters, "f2"));
+        assert!(!filter_branch_enabled(&filters, "f3"));
+        assert!(filter_in_branch(&filters, "f1", "f3"));
+        assert!(!filter_in_branch(&filters, "f3", "f1"));
+
+        let chain = MeasurementFilter::from_chain(["100, 101", "CAN1:100"]);
+        assert!(chain.matches(Some(FilterTarget::Can {
+            ch: 0,
+            id: 0x100,
+            ext: false,
+        })));
+        assert!(!chain.matches(Some(FilterTarget::Can {
+            ch: 1,
+            id: 0x100,
+            ext: false,
+        })));
+        assert!(!chain.matches(Some(FilterTarget::Can {
+            ch: 0,
+            id: 0x101,
+            ext: false,
+        })));
+
+        let root_filter = record_filter_for_chain(&filters, "f1");
+        assert!(root_filter.admits_can(0, 0x100, false));
+        assert!(!root_filter.admits_can(0, 0x200, false));
+        let disjoint = record_filter_for_chain(&filters, "f2");
+        assert!(disjoint.deny_can, "100 AND 200 admits no CAN id");
+        assert!(!disjoint.admits_can(0, 0x100, false));
+        assert!(!disjoint.admits_can(0, 0x200, false));
+
+        // Break a cycle and a missing parent; both become top-level roots.
+        filters[0].parent = Some("f3".into());
+        filters[3].parent = Some("missing".into());
+        sanitize_filters(&mut filters);
+        assert_eq!(filters[0].parent, None);
+        assert_eq!(filters[1].parent.as_deref(), Some("f1"));
+        assert_eq!(filters[2].parent.as_deref(), Some("f2"));
+        assert_eq!(filters[3].parent, None);
     }
 }
