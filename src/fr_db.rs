@@ -635,6 +635,11 @@ impl FrDb {
         self.frame_values(frame_ix, payload)
             .filter_map(|(child_ix, raw, phys)| {
                 let sig = self.child_signal_at(frame_ix, child_ix)?;
+                let (min, max) = if sig.min == 0.0 && sig.max == 0.0 {
+                    (None, None)
+                } else {
+                    (Some(sig.min), Some(sig.max))
+                };
                 Some(crate::dbc::DecodedSignal {
                     name: sig.name.clone(),
                     phys,
@@ -642,6 +647,9 @@ impl FrDb {
                     unit: sig.unit.clone(),
                     type_tag: String::new(),
                     label: Self::label_of(sig, phys),
+                    min,
+                    max,
+                    decimals: crate::dbc::signal_decimals("", sig.factor, sig.offset),
                 })
             })
             .collect()

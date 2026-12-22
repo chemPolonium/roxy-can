@@ -477,6 +477,17 @@ fn format_value(value: Option<f64>, digits: u16) -> String {
     }
 }
 
+fn format_display_value(value: Option<f64>, digits: u16, range: Option<(f64, f64)>) -> String {
+    crate::dbc::format_fixed_number(value, digits.clamp(0, 3) as u8, range)
+}
+
+#[derive(Clone, Debug, Default)]
+struct ResolvedSource {
+    value: Option<f64>,
+    unit: String,
+    range: Option<(f64, f64)>,
+}
+
 fn parse_sysvar_ref(text: &str) -> Option<(&str, &str)> {
     let trimmed = text.trim();
     let (namespace, name) = trimmed.split_once("::")?;
@@ -486,47 +497,57 @@ fn parse_sysvar_ref(text: &str) -> Option<(&str, &str)> {
     Some((namespace, name))
 }
 
-fn resolve_source(app: &Session, source: &str) -> (Option<f64>, String) {
+fn resolve_source(app: &Session, source: &str) -> ResolvedSource {
     let trimmed = source.trim();
     if trimmed.is_empty() {
-        return (None, String::new());
+        return ResolvedSource::default();
     }
     if let Some(rest) = trimmed.strip_prefix("sysvar:") {
         let Some((namespace, name)) = parse_sysvar_ref(rest) else {
-            return (None, String::new());
+            return ResolvedSource::default();
         };
         return app
             .snap
             .sysvars
             .iter()
             .find(|view| view.def.namespace == namespace && view.def.name == name)
-            .map(|view| (Some(view.value), view.def.unit.clone()))
-            .unwrap_or((None, String::new()));
+            .map(|view| ResolvedSource {
+                value: Some(view.value),
+                unit: view.def.unit.clone(),
+                range: view
+                    .def
+                    .min
+                    .zip(view.def.max)
+                    .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo),
+            })
+            .unwrap_or_default();
     }
     if let Some(name) = trimmed.strip_prefix("derived:") {
         let Some(def) = app.derived_defs.iter().find(|def| def.name == name) else {
-            return (None, String::new());
+            return ResolvedSource::default();
         };
         let key = crate::observe::SigKey::derived(&def.id, &def.name);
         let sub = app.snap.subs.iter().find(|sub| sub.key == key);
-        return (
-            sub.map(|sub| sub.latest),
-            sub.map(|sub| sub.unit.clone())
+        return ResolvedSource {
+            value: sub.map(|sub| sub.latest),
+            unit: sub
+                .map(|sub| sub.unit.clone())
                 .unwrap_or_else(|| def.unit.clone()),
-        );
+            range: None,
+        };
     }
     let key = app
         .resolve_key_text(trimmed)
         .or_else(|| crate::observe::SigKey::from_text(trimmed));
     let Some(key) = key else {
-        return (None, String::new());
+        return ResolvedSource::default();
     };
-    app.snap
-        .subs
-        .iter()
-        .find(|sub| sub.key == key)
-        .map(|sub| (Some(sub.latest), sub.unit.clone()))
-        .unwrap_or((None, String::new()))
+    let sub = app.snap.subs.iter().find(|sub| sub.key == key);
+    ResolvedSource {
+        value: sub.map(|sub| sub.latest),
+        unit: sub.map(|sub| sub.unit.clone()).unwrap_or_default(),
+        range: app.declared_range(&key),
+    }
 }
 
 /// Widget geometry is stored in character cells and rendered 1:1 relative to
@@ -1651,7 +1672,7 @@ impl NativeApp {
             }
             "setpoint" => {
                 let current = if widget_str(&widget, "target") == "signal" {
-                    resolve_source(&self.session, widget_str(&widget, "source")).0
+                    resolve_source(&self.session, widget_str(&widget, "source")).value
                 } else {
                     parse_sysvar_ref(widget_str(&widget, "sysvar"))
                         .and_then(|(namespace, name)| {
@@ -2324,14 +2345,18 @@ pub(super) fn draw_panel_shell(
                     );
                 }
                 "value" => {
-                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let source = resolve_source(app, widget_str(widget, "source"));
                     let digits = widget_u16(widget, "digits", 1);
                     let label_line = if label.is_empty() {
                         String::new()
                     } else {
                         label.to_string()
                     };
-                    let value_text = format!("{} {}", format_value(value, digits), unit);
+                    let value_text = format!(
+                        "{} {}",
+                        format_display_value(source.value, digits, source.range),
+                        source.unit
+                    );
                     if rect.h >= 2 {
                         view.print(
                             rect.x + 1,
@@ -2362,7 +2387,7 @@ pub(super) fn draw_panel_shell(
                     }
                 }
                 "lamp" => {
-                    let (value, _) = resolve_source(app, widget_str(widget, "source"));
+                    let value = resolve_source(app, widget_str(widget, "source")).value;
                     let threshold = widget_f64(widget, "threshold", 0.0);
                     let lit = value.is_some_and(|value| value >= threshold);
                     let color = palette_color(p, widget_u16(widget, "color", 1));
@@ -2394,19 +2419,24 @@ pub(super) fn draw_panel_shell(
                     );
                 }
                 "bar" => {
-                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let source = resolve_source(app, widget_str(widget, "source"));
                     let min = widget_f64(widget, "min", 0.0);
                     let max = widget_f64(widget, "max", 100.0);
                     let digits = widget_u16(widget, "digits", 1);
-                    let ratio = value
+                    let ratio = source
+                        .value
                         .filter(|_| max > min)
                         .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
                         .unwrap_or(0.0);
                     let head = format!(
                         "{}  {} {}",
                         if label.is_empty() { "Bar" } else { label },
-                        format_value(value, digits),
-                        unit
+                        format_display_value(
+                            source.value,
+                            digits,
+                            (max > min).then_some((min, max))
+                        ),
+                        source.unit
                     );
                     let track_w = rect.w.saturating_sub(2);
                     if rect.h >= 2 {
@@ -2434,9 +2464,19 @@ pub(super) fn draw_panel_shell(
                     }
                 }
                 "gauge" => {
-                    let (value, unit) = resolve_source(app, widget_str(widget, "source"));
+                    let source = resolve_source(app, widget_str(widget, "source"));
                     let digits = widget_u16(widget, "digits", 1);
-                    let value_text = format!("{} {}", format_value(value, digits), unit);
+                    let min = widget_f64(widget, "min", 0.0);
+                    let max = widget_f64(widget, "max", 100.0);
+                    let value_text = format!(
+                        "{} {}",
+                        format_display_value(
+                            source.value,
+                            digits,
+                            (max > min).then_some((min, max))
+                        ),
+                        source.unit
+                    );
                     if rect.h >= 2 {
                         let head = if label.is_empty() {
                             "Gauge".to_string()
@@ -2463,9 +2503,8 @@ pub(super) fn draw_panel_shell(
                             })
                             .bold(),
                     );
-                    let min = widget_f64(widget, "min", 0.0);
-                    let max = widget_f64(widget, "max", 100.0);
-                    let ratio = value
+                    let ratio = source
+                        .value
                         .filter(|_| max > min)
                         .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
                         .unwrap_or(0.0);
@@ -2526,7 +2565,7 @@ pub(super) fn draw_panel_shell(
                 "setpoint" => {
                     let is_signal = widget_str(widget, "target") == "signal";
                     let value = if is_signal {
-                        resolve_source(app, widget_str(widget, "source")).0
+                        resolve_source(app, widget_str(widget, "source")).value
                     } else {
                         parse_sysvar_ref(widget_str(widget, "sysvar"))
                             .and_then(|(namespace, name)| {

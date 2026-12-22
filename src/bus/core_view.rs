@@ -140,7 +140,7 @@ impl BusCore {
                 decoded
                     .into_iter()
                     .map(|signal| ExpandedSignal {
-                        value: crate::dbc::fmt_decoded(&signal.type_tag, signal.phys),
+                        value: signal.fixed_value(),
                         name: signal.name,
                         raw: signal.raw,
                         unit: signal.unit,
@@ -180,7 +180,7 @@ impl BusCore {
                 decoded
                     .into_iter()
                     .map(|signal| ExpandedSignal {
-                        value: crate::dbc::fmt_decoded(&signal.type_tag, signal.phys),
+                        value: signal.fixed_value(),
                         name: signal.name,
                         raw: signal.raw,
                         unit: signal.unit,
@@ -211,7 +211,7 @@ impl BusCore {
                 decoded
                     .into_iter()
                     .map(|signal| ExpandedSignal {
-                        value: crate::dbc::fmt_decoded(&signal.type_tag, signal.phys),
+                        value: signal.fixed_value(),
                         name: signal.name,
                         raw: signal.raw,
                         unit: signal.unit,

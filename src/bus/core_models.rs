@@ -394,8 +394,11 @@ impl BusCore {
             phys: physical,
             raw: value.raw as i64,
             unit: signal.unit.clone(),
-            type_tag,
+            type_tag: type_tag.clone(),
             label,
+            min: signal.min,
+            max: signal.max,
+            decimals: crate::dbc::signal_decimals(&type_tag, signal.factor, signal.offset),
         })
     }
 

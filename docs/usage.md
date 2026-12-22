@@ -222,7 +222,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
-  SOME/IP service hex）与 Data hex。
+  SOME/IP service hex）与 Data hex。Value / Bar / Gauge 的实时数值按 Min/Max 与 Digits
+  固定宽度显示，单位列保持不动（Value 无显式 Min/Max 时使用信号声明量程；无可用量程时仅保留精度）。
 - **Operate 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
   （可带 Argument），send 发一条对应协议报文（Invalid 配置或数据 hex 非法时在底栏提示）；
   Toggle 翻转 SysVar 0/1；Setpoint 在底栏显示文本输入（Enter apply · Esc cancel），按目标写
@@ -243,7 +244,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   单元格边界规则层、不占字符格也不改变列宽；滚轮一格滚动 3 行（Shift+滚轮 3 列），主面板自绘列表、
   弹窗列表、Panel inspector 与信号选择器同样按 3 行滚动；行选择与复制（`Ctrl+C`）按当前表；
   Trace 页眉只有 Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
-  收起全部已解码信号行；展开的信号子行跨整行显示 `信号 = 值 单位  raw  label`，不按列宽截断。
+  收起全部已解码信号行；展开的信号子行跨整行显示 `信号 = 值 单位  raw  label`，不按列宽截断；
+  数值按信号声明的 min/max 与 factor 精度固定宽度右对齐，后面的单位列不会随数字位数变化而左右跳动。
   整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。

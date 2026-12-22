@@ -1220,7 +1220,7 @@ fn expanded_messages_are_decoded_in_the_core_snapshot() {
         .expect("expanded row decoded");
     assert!(
         rows.iter()
-            .any(|row| row.name == "EngineSpeed" && row.value == "4000"),
+            .any(|row| row.name == "EngineSpeed" && row.value == "4000.00"),
         "{rows:?}"
     );
 }

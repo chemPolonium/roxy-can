@@ -670,6 +670,11 @@ impl SymbolTable {
                 } else {
                     decode::to_physical(raw, s.size, s.signed, 1.0, 0.0) as i64
                 };
+                let (min, max) = if s.min == 0.0 && s.max == 0.0 {
+                    (None, None)
+                } else {
+                    (Some(s.min), Some(s.max))
+                };
                 DecodedSignal {
                     name: s.name.clone(),
                     phys,
@@ -677,6 +682,9 @@ impl SymbolTable {
                     unit: s.unit.clone(),
                     type_tag: s.type_tag.clone(),
                     label,
+                    min,
+                    max,
+                    decimals: signal_decimals(&s.type_tag, s.factor, s.offset),
                 }
             })
             .collect()
@@ -712,6 +720,69 @@ pub struct DecodedSignal {
     pub unit: String,
     pub type_tag: String,
     pub label: Option<String>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub decimals: u8,
+}
+
+fn decimal_places(value: f64) -> u8 {
+    let value = value.abs();
+    if !value.is_finite() || value == 0.0 || value.fract() == 0.0 {
+        return 0;
+    }
+    for digits in 1..=6u8 {
+        let scale = 10f64.powi(i32::from(digits));
+        let scaled = value * scale;
+        if (scaled - scaled.round()).abs() <= 1e-9 * scaled.abs().max(1.0) {
+            return digits;
+        }
+    }
+    6
+}
+
+/// Decimal precision implied by a signal's factor/offset (and 3 decimals for
+/// unquantized float signals). Used to keep numeric readouts a fixed width.
+pub fn signal_decimals(type_tag: &str, factor: f64, offset: f64) -> u8 {
+    let mut digits = decimal_places(factor).max(decimal_places(offset));
+    if digits == 0 && matches!(type_tag, "f32" | "f64") {
+        digits = 3;
+    }
+    digits.min(6)
+}
+
+/// Fixed-width numeric text for a signal reading. The width comes from the
+/// declared min/max formatted with `decimals`; the unit after it therefore
+/// stays in the same column while the value changes.
+pub fn format_fixed_number(value: Option<f64>, decimals: u8, range: Option<(f64, f64)>) -> String {
+    let decimals = usize::from(decimals.min(6));
+    let width = range
+        .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo)
+        .map(|(lo, hi)| {
+            format!("{lo:.decimals$}")
+                .chars()
+                .count()
+                .max(format!("{hi:.decimals$}").chars().count())
+        })
+        .unwrap_or(0);
+    let text = match value {
+        Some(value) if value.is_finite() => format!("{value:.decimals$}"),
+        _ => "—".to_string(),
+    };
+    if text.chars().count() < width {
+        format!("{text:>width$}")
+    } else {
+        text
+    }
+}
+
+impl DecodedSignal {
+    pub fn fixed_value(&self) -> String {
+        let range = self
+            .min
+            .zip(self.max)
+            .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && hi > lo);
+        format_fixed_number(Some(self.phys), self.decimals, range)
+    }
 }
 
 /// A decoded value as its own type reads best: an f32 prints as f32 so the
@@ -1507,6 +1578,25 @@ BO_ 441 Tags: 8 ECU
             "the f32 reading, not binary noise"
         );
         assert_eq!(fmt_decoded("f64", 12.5), "12.5");
+    }
+
+    #[test]
+    fn fixed_width_values_keep_the_unit_column_stable() {
+        assert_eq!(signal_decimals("u16", 0.25, 0.0), 2);
+        assert_eq!(signal_decimals("f32", 1.0, 0.0), 3);
+        assert_eq!(
+            format_fixed_number(Some(0.0), 1, Some((0.0, 250.0))),
+            "  0.0"
+        );
+        assert_eq!(
+            format_fixed_number(Some(123.4), 1, Some((0.0, 250.0))),
+            "123.4"
+        );
+        assert_eq!(
+            format_fixed_number(Some(-5.0), 1, Some((-40.0, 85.0))),
+            " -5.0"
+        );
+        assert_eq!(format_fixed_number(None, 1, Some((0.0, 250.0))), "    —");
     }
 
     #[test]
