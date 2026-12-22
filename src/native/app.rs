@@ -4762,6 +4762,12 @@ impl NativeApp {
             Key::F(1) => self.ui.modal = Some(Modal::Help),
             Key::F(5) => self.start_or_stop(),
             Key::Esc => {
+                if let Some(key) = self.ui.active_table.take()
+                    && let Some(table) = self.ui.tables.get_mut(&key)
+                {
+                    table.cancel_drag();
+                }
+                ctx.reset_cursor();
                 self.ui.focused_table = None;
                 self.ui.close_menu();
             }
@@ -5015,6 +5021,9 @@ impl NativeApp {
     }
 
     fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        if matches!(m.kind, MouseKind::Move) {
+            ctx.reset_cursor();
+        }
         if self.handle_menu_bar_mouse(ctx.width, ctx.height, m) {
             return;
         }
@@ -5088,11 +5097,14 @@ impl NativeApp {
                 self.ui.active_table = None;
                 return;
             };
-            let event = self
-                .ui
-                .tables
-                .get_mut(&key)
-                .and_then(|table| table.handle_mouse(area, m));
+            let event = if let Some(table) = self.ui.tables.get_mut(&key) {
+                let event = table.handle_mouse(area, m);
+                let layout = table.layout(area);
+                table.apply_pointer_shape(ctx, &layout, m.x, m.y);
+                event
+            } else {
+                None
+            };
             if matches!(m.kind, MouseKind::Up(_)) {
                 self.ui.active_table = None;
             }
@@ -5113,11 +5125,14 @@ impl NativeApp {
                 self.ui.focused_table = Some(key);
                 self.ui.active_table = Some(key);
             }
-            let event = self
-                .ui
-                .tables
-                .get_mut(&key)
-                .and_then(|table| table.handle_mouse(area, m));
+            let event = if let Some(table) = self.ui.tables.get_mut(&key) {
+                let event = table.handle_mouse(area, m);
+                let layout = table.layout(area);
+                table.apply_pointer_shape(ctx, &layout, m.x, m.y);
+                event
+            } else {
+                None
+            };
             if let Some(event) = event {
                 self.handle_table_event(ctx, key, event);
             }
@@ -6693,6 +6708,13 @@ impl CanvatApp for NativeApp {
                 }
             }
             Event::Blur => {
+                if let Some(key) = self.ui.active_table.take()
+                    && let Some(table) = self.ui.tables.get_mut(&key)
+                {
+                    table.cancel_drag();
+                }
+                self.ui.active_split = None;
+                ctx.reset_cursor();
                 self.ui.close_menu();
             }
             Event::CloseRequested => {

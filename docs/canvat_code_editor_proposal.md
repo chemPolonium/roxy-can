@@ -4,7 +4,7 @@
 
 - 评估基线：`canvat` `v0.6.0`（`98fc104`）
 - 目标项目：`roxy-can`（原 Web/CodeMirror 6 编辑器已随 Web 宿主一起移除；当前实现为 `src/native/scripts.rs` + `src/native/scripts_language.rs`）
-- 状态（2026-12-22）：`canvat` `v0.7.0` 实现了通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断），`v0.8.0` 增补表格交替行、离屏 PNG 渲染与像素文字层，`v0.9.0` 增补统一像素矢量条 `BarStyle` / `BarSegment` 并让全部滚动条委托它，`v0.10.0` 增补 `ThemePalette` / `Theme` 统一色板，`v0.10.1` 完善菜单选中整行高亮与 `MenuItem::section` 分组标题，`v0.10.2` 补齐 `CommandPaletteState` 滚轮滚动与公开 `refilter`，`v0.10.3` 统一列表/表格滚轮步长并补全 `ListState` 鼠标控制，`v0.10.4` 新增 `SelectFolderDialog` 文件夹选择器，`v0.10.5` 增加默认开启的边界规则层表格竖线；roxy-can 侧的 Scripts 窗口、`.rxcan` 适配器、Values/Panel 进度条、回放进度轨/分析进度、矢量滚动条、菜单栏、分隔条、确认弹窗、选择器、列表滚动、文件夹选择、按钮与全部界面主题均已接入。
+- 状态（2026-12-22）：`canvat` `v0.7.0` 实现了通用编辑器核心（`CodeEditorState` / `CodeLanguage` / `SimpleLanguage` / `CodeEditorStyle` / 补全与签名弹层 / 搜索替换 / 断点与诊断），`v0.8.0` 增补表格交替行、离屏 PNG 渲染与像素文字层，`v0.9.0` 增补统一像素矢量条 `BarStyle` / `BarSegment` 并让全部滚动条委托它，`v0.10.0` 增补 `ThemePalette` / `Theme` 统一色板，`v0.10.1` 完善菜单选中整行高亮与 `MenuItem::section` 分组标题，`v0.10.2` 补齐 `CommandPaletteState` 滚轮滚动与公开 `refilter`，`v0.10.3` 统一列表/表格滚轮步长并补全 `ListState` 鼠标控制，`v0.10.4` 新增 `SelectFolderDialog` 文件夹选择器，`v0.10.5` 增加默认开启的边界规则层表格竖线，`v0.10.6` 增加表格列宽调整指针形状与光标复位 API；roxy-can 侧的 Scripts 窗口、`.rxcan` 适配器、Values/Panel 进度条、回放进度轨/分析进度、矢量滚动条、菜单栏、分隔条、确认弹窗、选择器、列表滚动、文件夹选择、按钮与全部界面主题均已接入。
 - 目的：确定 canvat 需要补齐哪些编辑器原语，以及 roxy-can 侧应保留哪些业务/语言逻辑
 
 ## 结论摘要
