@@ -831,6 +831,18 @@ impl App {
                     message.channel, message.id, message.extended
                 ));
             }
+            for message in &self.snap.fr_aggs {
+                let occupant = match &message.occupant {
+                    crate::aggregate::FrOccupant::Frame(index) => format!("f{index}"),
+                    crate::aggregate::FrOccupant::Logged(name) => format!("l:{name}"),
+                    crate::aggregate::FrOccupant::Unknown => "u".to_string(),
+                };
+                self.expanded_messages
+                    .insert(format!("fr:{}:{}:{}", message.bus, message.slot, occupant));
+            }
+            for message in &self.snap.eth_aggs {
+                self.expanded_messages.insert(message.key.message_key());
+            }
         }
         self.send(crate::bus::BusCommand::SetExpandedMessages(
             self.expanded_messages.iter().cloned().collect(),

@@ -20,8 +20,8 @@ use canvat::{OpenFileDialog, SaveFileDialog, SelectFolderDialog};
 
 use super::chart::{ChartCursor, NiceAxis};
 use super::filter::{
-    FilterAction, FilterGroup, FilterModal, SavedFilter, normalize_filter, normalize_library,
-    panel_scope,
+    FilterAction, FilterGroup, FilterLogic, FilterModal, FilterOp, SavedFilter, normalize_filter,
+    normalize_library, ops_for, panel_scope,
 };
 use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
@@ -306,6 +306,7 @@ pub(super) enum MenuAction {
     Quit,
     Start,
     Stop,
+    PauseTrace(bool),
     SetRunMode(crate::app::Mode),
     ReplaySpeed(f64, bool),
     ReplayPlayFor(u64),
@@ -378,6 +379,26 @@ pub(super) enum MenuAction {
     ChartExportPng {
         key: PanelKey,
     },
+    Panel {
+        key: PanelKey,
+        action: PanelAction,
+    },
+    BusBitrate {
+        ch: u8,
+        kbps: u32,
+    },
+    BusFdRate {
+        ch: u8,
+        kbps: u32,
+    },
+    MeasureCmd(MeasureAction),
+    VariablesCmd(VariablesAction),
+    ScriptsCmd(ScriptsAction),
+    ReplayCmd(ReplayAction),
+    TriggersCmd(TriggersAction),
+    GenCmd(GenAction),
+    PanelShellCmd(PanelShellAction),
+    FilterCmd(FilterAction),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,20 +445,26 @@ pub(super) enum ChartCursorAction {
     Fit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum PanelAction {
+    TogglePause,
     ClearTrace,
+    ExpandMessages,
     CollapseMessages,
     ClearMessages,
     ValuesAdd,
-    ValuesColumns,
+    ValuesColumnsMenu,
+    ValuesSetColumns(u8),
     ValuesClear,
     StateAdd,
-    StateWindowCycle,
+    StateWindowMenu,
+    StateSetWindow(f64),
     StateClear,
     GraphicAdd,
-    GraphicWindowCycle,
-    GraphicToggleStack,
+    GraphicWindowMenu,
+    GraphicSetWindow(f64),
+    GraphicStackMenu,
+    GraphicSetStack(bool),
     GraphicAddCursor,
     GraphicFit,
     GraphicToggleLive,
@@ -648,8 +675,16 @@ pub(super) enum BusHit {
     AddEth,
     Select(usize),
     RenameStart,
-    CycleBitrate,
-    CycleFdRate,
+    BitrateMenu,
+    FdRateMenu,
+    SetBitrate {
+        ch: u8,
+        kbps: u32,
+    },
+    SetFdRate {
+        ch: u8,
+        kbps: u32,
+    },
     ToggleNode(String),
     AddDescription,
     RemoveDescription {
@@ -813,9 +848,11 @@ pub(super) enum GenAction {
     BlockEditClose,
     BlockEditSave(u64),
     BlockRemove(u64),
-    BlockEditCycleBus(u64),
+    BlockEditBusMenu(u64),
+    BlockEditSetBus(u64, u8),
     BlockEditPickLog(u64),
-    BlockDraftCycleBus,
+    BlockDraftBusMenu,
+    BlockDraftSetBus(u8),
     BlockDraftPickLog,
     PickerPick(usize),
     PickerCancel,
@@ -962,6 +999,9 @@ pub(super) struct Ui {
     pub(super) menu_bar: MenuBarState,
     pub(super) menu_bar_rect: Rect,
     pub(super) menu: Option<PopupMenu>,
+    pub(super) view_width: u16,
+    pub(super) view_height: u16,
+    pub(super) last_hit_rect: Option<Rect>,
     pub(super) picker: Option<Picker>,
     pub(super) modal: Option<Modal>,
     pub(super) overlay_hit_start: usize,
@@ -1033,6 +1073,9 @@ impl Ui {
             menu_bar: MenuBarState::new(MENU_TITLES),
             menu_bar_rect: Rect::new(0, 0, 0, 0),
             menu: None,
+            view_width: DEFAULT_W,
+            view_height: DEFAULT_H,
+            last_hit_rect: None,
             picker: None,
             modal: None,
             overlay_hit_start: 0,
@@ -1098,6 +1141,7 @@ impl Ui {
         self.menu_bar.close();
         self.menu_bar_rect = Rect::new(0, 0, 0, 0);
         self.menu = None;
+        self.last_hit_rect = None;
         self.picker = None;
         self.modal = None;
         self.overlay_hit_start = 0;
@@ -1731,6 +1775,7 @@ impl NativeApp {
             }
             1 => {
                 let measuring = self.session.snap.measuring;
+                let paused = self.session.snap.trace_paused;
                 push(
                     MenuItem::action(if measuring { "Stop" } else { "Start" }).hint("F5"),
                     Some(if measuring {
@@ -1738,6 +1783,15 @@ impl NativeApp {
                     } else {
                         MenuAction::Start
                     }),
+                );
+                push(
+                    MenuItem::action(if paused {
+                        "Resume trace"
+                    } else {
+                        "Pause trace"
+                    })
+                    .hint("F9"),
+                    Some(MenuAction::PauseTrace(!paused)),
                 );
                 push(
                     MenuItem::action(if self.session.snap.recording {
@@ -1924,14 +1978,25 @@ impl NativeApp {
         items: Vec<MenuItem>,
         actions: Vec<Option<MenuAction>>,
     ) {
+        self.open_menu_at_size(ctx.width, ctx.height, anchor, items, actions);
+    }
+
+    fn open_menu_at_size(
+        &mut self,
+        width: u16,
+        height: u16,
+        anchor: Rect,
+        items: Vec<MenuItem>,
+        actions: Vec<Option<MenuAction>>,
+    ) {
         let mut menu = MenuState::new(items);
         menu.open();
-        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        let bounds = Rect::new(0, 0, width, height);
         let rect = menu.layout(
             anchor,
             bounds,
-            ctx.width.saturating_sub(2),
-            ctx.height.saturating_sub(2),
+            width.saturating_sub(2),
+            height.saturating_sub(2),
             canvat::PopupPlacement::Below,
             0,
         );
@@ -1941,6 +2006,41 @@ impl NativeApp {
             actions,
             rect,
         });
+    }
+
+    /// Opens a dropdown menu under the last clicked hit region. Used by modal
+    /// and inspector selectors that previously cycled values on each click.
+    pub(super) fn open_dropdown(&mut self, options: Vec<(String, bool, MenuAction)>) {
+        let mut items = Vec::with_capacity(options.len());
+        let mut actions = Vec::with_capacity(options.len());
+        for (label, selected, action) in options {
+            items.push(MenuItem::action(format!(
+                "{}{label}",
+                if selected { "● " } else { "  " }
+            )));
+            actions.push(Some(action));
+        }
+        let anchor = self.ui.last_hit_rect.unwrap_or(Rect::new(1, 1, 1, 1));
+        let width = self.ui.view_width;
+        let height = self.ui.view_height;
+        self.open_menu_at_size(width, height, anchor, items, actions);
+    }
+
+    /// Returns the hit under the pointer inside the active modal and remembers
+    /// its rect so selector menus can anchor under the clicked control.
+    pub(super) fn take_modal_hit(&mut self, m: MouseEvent) -> Option<Hit> {
+        let found = self
+            .ui
+            .hits
+            .iter()
+            .skip(self.ui.overlay_hit_start)
+            .rev()
+            .find(|(rect, _)| rect.contains(m.x, m.y))
+            .map(|(rect, hit)| (*rect, hit.clone()));
+        if let Some((rect, _)) = found {
+            self.ui.last_hit_rect = Some(rect);
+        }
+        found.map(|(_, hit)| hit)
     }
 
     fn execute_menu_action(&mut self, ctx: &mut Context, action: MenuAction) {
@@ -1987,6 +2087,11 @@ impl NativeApp {
                 if self.session.snap.measuring {
                     self.start_or_stop();
                 }
+            }
+            MenuAction::PauseTrace(on) => {
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
             }
             MenuAction::SetRunMode(mode) => self.set_run_mode(mode),
             MenuAction::ReplaySpeed(speed, fast) => {
@@ -2058,6 +2163,21 @@ impl NativeApp {
                 self.session.clear_messages();
             }
             MenuAction::Help => self.ui.modal = Some(Modal::Help),
+            MenuAction::Panel { key, action } => self.panel_action(key, action),
+            MenuAction::BusBitrate { ch, kbps } => {
+                self.execute_bus_action(BusHit::SetBitrate { ch, kbps });
+            }
+            MenuAction::BusFdRate { ch, kbps } => {
+                self.execute_bus_action(BusHit::SetFdRate { ch, kbps });
+            }
+            MenuAction::MeasureCmd(action) => self.execute_measure_action(action),
+            MenuAction::VariablesCmd(action) => self.execute_variables_action(action),
+            MenuAction::ScriptsCmd(action) => self.execute_scripts_action(action),
+            MenuAction::ReplayCmd(action) => self.execute_replay_action(action),
+            MenuAction::TriggersCmd(action) => self.execute_triggers_action(action),
+            MenuAction::GenCmd(action) => self.execute_gen_action(action),
+            MenuAction::PanelShellCmd(action) => self.execute_panel_action(action),
+            MenuAction::FilterCmd(action) => self.execute_filter_action(action),
             MenuAction::SlotSet {
                 layout,
                 slot,
@@ -2492,9 +2612,18 @@ impl NativeApp {
     fn panel_action(&mut self, key: PanelKey, action: PanelAction) {
         let window_idx = instance_index(&self.session, key.kind, key.id);
         match action {
+            PanelAction::TogglePause => {
+                let on = !self.session.snap.trace_paused;
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
+            }
             PanelAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
                 self.ui.trace_cache.remove(&key);
+            }
+            PanelAction::ExpandMessages => {
+                self.session.set_all_messages_expanded(true);
             }
             PanelAction::CollapseMessages => {
                 self.session.clear_message_expanded();
@@ -2507,11 +2636,33 @@ impl NativeApp {
                     self.open_picker(PickTarget::Values(idx));
                 }
             }
-            PanelAction::ValuesColumns => {
+            PanelAction::ValuesColumnsMenu => {
+                let cols = window_idx
+                    .and_then(|idx| self.session.values_windows.get(idx))
+                    .map(|window| window.columns)
+                    .unwrap_or(1);
+                self.open_dropdown(vec![
+                    (
+                        "1 column".to_string(),
+                        cols < 2,
+                        MenuAction::Panel {
+                            key,
+                            action: PanelAction::ValuesSetColumns(1),
+                        },
+                    ),
+                    (
+                        "2 columns".to_string(),
+                        cols >= 2,
+                        MenuAction::Panel {
+                            key,
+                            action: PanelAction::ValuesSetColumns(2),
+                        },
+                    ),
+                ]);
+            }
+            PanelAction::ValuesSetColumns(columns) => {
                 if let Some(idx) = window_idx {
-                    let columns = self.session.values_windows[idx].columns;
-                    self.session
-                        .set_values_columns(idx, if columns >= 2 { 1 } else { 2 });
+                    self.session.set_values_columns(idx, columns);
                 }
             }
             PanelAction::ValuesClear => {
@@ -2532,16 +2683,37 @@ impl NativeApp {
                     self.open_picker(PickTarget::State(idx));
                 }
             }
-            PanelAction::StateWindowCycle => {
+            PanelAction::StateWindowMenu => {
+                let current = window_idx
+                    .and_then(|idx| self.session.state_trackers.get(idx))
+                    .map(|cfg| cfg.time_window_s)
+                    .unwrap_or(20.0);
+                let options: [(f64, &str); 5] = [
+                    (5.0, "5 s"),
+                    (20.0, "20 s"),
+                    (60.0, "1 min"),
+                    (300.0, "5 min"),
+                    (1800.0, "30 min"),
+                ];
+                self.open_dropdown(
+                    options
+                        .into_iter()
+                        .map(|(seconds, label)| {
+                            (
+                                label.to_string(),
+                                (current - seconds).abs() < 0.5,
+                                MenuAction::Panel {
+                                    key,
+                                    action: PanelAction::StateSetWindow(seconds),
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            PanelAction::StateSetWindow(seconds) => {
                 if let Some(idx) = window_idx {
-                    let cfg = &mut self.session.state_trackers[idx];
-                    cfg.time_window_s = match cfg.time_window_s as i64 {
-                        5 => 20.0,
-                        20 => 60.0,
-                        60 => 300.0,
-                        300 => 1800.0,
-                        _ => 5.0,
-                    };
+                    self.session.state_trackers[idx].time_window_s = seconds;
                 }
             }
             PanelAction::StateClear => {
@@ -2562,24 +2734,60 @@ impl NativeApp {
                     self.open_picker(PickTarget::Graphic(idx));
                 }
             }
-            PanelAction::GraphicWindowCycle => {
+            PanelAction::GraphicWindowMenu => {
+                let current = window_idx
+                    .and_then(|idx| self.session.graphics.get(idx))
+                    .map(|cfg| cfg.time_window_s)
+                    .unwrap_or(10.0);
+                let options: [(f64, &str); 4] =
+                    [(5.0, "5 s"), (10.0, "10 s"), (30.0, "30 s"), (60.0, "60 s")];
+                self.open_dropdown(
+                    options
+                        .into_iter()
+                        .map(|(seconds, label)| {
+                            (
+                                label.to_string(),
+                                (current - seconds).abs() < 0.5,
+                                MenuAction::Panel {
+                                    key,
+                                    action: PanelAction::GraphicSetWindow(seconds),
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            PanelAction::GraphicSetWindow(seconds) => {
                 if let Some(idx) = window_idx {
-                    let cfg = &mut self.session.graphics[idx];
-                    cfg.time_window_s = if cfg.time_window_s < 10.0 {
-                        10.0
-                    } else if cfg.time_window_s < 30.0 {
-                        30.0
-                    } else if cfg.time_window_s < 60.0 {
-                        60.0
-                    } else {
-                        5.0
-                    };
+                    self.session.graphics[idx].time_window_s = seconds;
                 }
             }
-            PanelAction::GraphicToggleStack => {
+            PanelAction::GraphicStackMenu => {
+                let stacked = window_idx
+                    .and_then(|idx| self.session.graphics.get(idx))
+                    .is_some_and(|cfg| cfg.stacked);
+                self.open_dropdown(vec![
+                    (
+                        "Overlay".to_string(),
+                        !stacked,
+                        MenuAction::Panel {
+                            key,
+                            action: PanelAction::GraphicSetStack(false),
+                        },
+                    ),
+                    (
+                        "Stacked".to_string(),
+                        stacked,
+                        MenuAction::Panel {
+                            key,
+                            action: PanelAction::GraphicSetStack(true),
+                        },
+                    ),
+                ]);
+            }
+            PanelAction::GraphicSetStack(stacked) => {
                 if let Some(idx) = window_idx {
-                    let cfg = &mut self.session.graphics[idx];
-                    cfg.stacked = !cfg.stacked;
+                    self.session.graphics[idx].stacked = stacked;
                 }
             }
             PanelAction::GraphicAddCursor => {
@@ -2691,9 +2899,83 @@ impl NativeApp {
             FilterAction::AddGroup(path) => modal.add_group(&path),
             FilterAction::Remove(path) => modal.remove(&path),
             FilterAction::ToggleNegate(path) => modal.toggle_negate(&path),
-            FilterAction::CycleLogic(path) => modal.cycle_logic(&path),
-            FilterAction::CycleField(path) => modal.cycle_field(&path),
-            FilterAction::CycleOp(path) => modal.cycle_op(&path),
+            FilterAction::LogicMenu(path) => {
+                let current = match &path[..] {
+                    [] => modal.draft.op,
+                    group => match super::filter::node_at(&modal.draft, group) {
+                        Some(crate::native::filter::FilterNode::Group { op, .. }) => *op,
+                        _ => FilterLogic::And,
+                    },
+                };
+                self.open_dropdown(
+                    [FilterLogic::And, FilterLogic::Or]
+                        .into_iter()
+                        .map(|logic| {
+                            (
+                                logic.label().to_string(),
+                                logic == current,
+                                MenuAction::FilterCmd(FilterAction::SetLogic(path.clone(), logic)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            FilterAction::SetLogic(path, logic) => modal.set_logic(&path, logic),
+            FilterAction::FieldMenu(path) => {
+                let current = match super::filter::node_at(&modal.draft, &path) {
+                    Some(crate::native::filter::FilterNode::Rule { field, .. }) => field.clone(),
+                    _ => modal
+                        .scope
+                        .fields()
+                        .first()
+                        .map(|spec| spec.key.to_string())
+                        .unwrap_or_default(),
+                };
+                self.open_dropdown(
+                    modal
+                        .scope
+                        .fields()
+                        .iter()
+                        .map(|spec| {
+                            (
+                                spec.label.to_string(),
+                                spec.key == current,
+                                MenuAction::FilterCmd(FilterAction::SetField(
+                                    path.clone(),
+                                    spec.key.to_string(),
+                                )),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            FilterAction::SetField(path, key) => modal.set_field(&path, &key),
+            FilterAction::OpMenu(path) => {
+                let fields = modal.scope.fields();
+                let (current, numeric) = match super::filter::node_at(&modal.draft, &path) {
+                    Some(crate::native::filter::FilterNode::Rule { field, op, .. }) => {
+                        let numeric = fields
+                            .iter()
+                            .find(|spec| spec.key == *field)
+                            .is_some_and(|spec| spec.numeric);
+                        (*op, numeric)
+                    }
+                    _ => (FilterOp::Contains, false),
+                };
+                self.open_dropdown(
+                    ops_for(numeric)
+                        .iter()
+                        .map(|op| {
+                            (
+                                op.label().to_string(),
+                                *op == current,
+                                MenuAction::FilterCmd(FilterAction::SetOp(path.clone(), *op)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            FilterAction::SetOp(path, op) => modal.set_op(&path, op),
             FilterAction::EditValue(path) => modal.start_value_input(&path),
             FilterAction::FocusSaveName => {
                 modal.value_input = None;
@@ -3087,41 +3369,79 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            BusHit::CycleBitrate => {
+            BusHit::BitrateMenu => {
                 let Some(bus) = self.selected_bus_view() else {
                     return;
                 };
                 let Some(can) = bus.can else {
                     return;
                 };
-                let next = next_rate(&[10, 50, 100, 125, 250, 500, 800, 1000], can.bitrate_kbps);
+                let choices = [10u32, 50, 100, 125, 250, 500, 800, 1000];
+                self.open_dropdown(
+                    choices
+                        .into_iter()
+                        .map(|rate| {
+                            (
+                                format!("{rate} kbit/s"),
+                                rate == can.bitrate_kbps,
+                                MenuAction::BusBitrate {
+                                    ch: bus.index,
+                                    kbps: rate,
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            BusHit::FdRateMenu => {
+                let Some(bus) = self.selected_bus_view() else {
+                    return;
+                };
+                let Some(can) = bus.can else {
+                    return;
+                };
+                let choices = [0u32, 1000, 2000, 4000, 5000, 8000];
+                self.open_dropdown(
+                    choices
+                        .into_iter()
+                        .map(|rate| {
+                            (
+                                if rate == 0 {
+                                    "off (0 kbit/s)".to_string()
+                                } else {
+                                    format!("{rate} kbit/s")
+                                },
+                                rate == can.fd_data_kbps,
+                                MenuAction::BusFdRate {
+                                    ch: bus.index,
+                                    kbps: rate,
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            BusHit::SetBitrate { ch, kbps } => {
                 self.session.send(crate::bus::BusCommand::SetChannelConfig {
-                    ch: bus.index,
+                    ch,
                     name: None,
                     dbc_path: None,
-                    bitrate_kbps: Some(next),
+                    bitrate_kbps: Some(kbps),
                     fd_data_kbps: None,
                     node_roles: None,
                 });
-                self.session.status = format!("{} bitrate {next} kbit/s", bus.name);
+                self.session.status = format!("CAN{} bitrate {kbps} kbit/s", ch + 1);
             }
-            BusHit::CycleFdRate => {
-                let Some(bus) = self.selected_bus_view() else {
-                    return;
-                };
-                let Some(can) = bus.can else {
-                    return;
-                };
-                let next = next_rate(&[0, 1000, 2000, 4000, 5000, 8000], can.fd_data_kbps);
+            BusHit::SetFdRate { ch, kbps } => {
                 self.session.send(crate::bus::BusCommand::SetChannelConfig {
-                    ch: bus.index,
+                    ch,
                     name: None,
                     dbc_path: None,
                     bitrate_kbps: None,
-                    fd_data_kbps: Some(next),
+                    fd_data_kbps: Some(kbps),
                     node_roles: None,
                 });
-                self.session.status = format!("{} FD data phase {next} kbit/s", bus.name);
+                self.session.status = format!("CAN{} FD data phase {kbps} kbit/s", ch + 1);
             }
             BusHit::ToggleNode(node) => {
                 let Some(bus) = self.selected_bus_view() else {
@@ -4641,17 +4961,42 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            GenAction::BlockEditCycleBus(id) => {
+            GenAction::BlockEditBusMenu(id) => {
                 let buses = model::can_bus_choices(&self.session);
                 if buses.is_empty() {
                     self.gen_error("Add a CAN bus in Setup → Buses first");
                     return;
                 }
+                let current = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state
+                        .edit_block
+                        .as_ref()
+                        .filter(|edit| edit.id == id)
+                        .map(|edit| edit.bus),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                self.open_dropdown(
+                    buses
+                        .into_iter()
+                        .map(|(bus, name)| {
+                            (
+                                name,
+                                bus == current,
+                                MenuAction::GenCmd(GenAction::BlockEditSetBus(id, bus)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            GenAction::BlockEditSetBus(id, bus) => {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
                     && let Some(edit) = state.edit_block.as_mut()
                     && edit.id == id
                 {
-                    edit.bus = next_bus_index(&buses, edit.bus);
+                    edit.bus = bus;
                     edit.error.clear();
                     state.error.clear();
                 }
@@ -4679,14 +5024,32 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            GenAction::BlockDraftCycleBus => {
+            GenAction::BlockDraftBusMenu => {
                 let buses = model::can_bus_choices(&self.session);
                 if buses.is_empty() {
                     self.gen_error("Add a CAN bus in Setup → Buses first");
                     return;
                 }
+                let current = match &self.ui.modal {
+                    Some(Modal::Generator(state)) => state.block_bus,
+                    _ => return,
+                };
+                self.open_dropdown(
+                    buses
+                        .into_iter()
+                        .map(|(bus, name)| {
+                            (
+                                name,
+                                bus == current,
+                                MenuAction::GenCmd(GenAction::BlockDraftSetBus(bus)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            GenAction::BlockDraftSetBus(bus) => {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
-                    state.block_bus = next_bus_index(&buses, state.block_bus);
+                    state.block_bus = bus;
                     state.error.clear();
                 }
             }
@@ -5016,6 +5379,12 @@ impl NativeApp {
         match ev.key {
             Key::F(1) => self.ui.modal = Some(Modal::Help),
             Key::F(5) => self.start_or_stop(),
+            Key::F(9) => {
+                let on = !self.session.snap.trace_paused;
+                self.session
+                    .send(crate::bus::BusCommand::SetTracePaused(on));
+                self.ui.rate_window.clear();
+            }
             Key::Esc => {
                 if let Some(key) = self.ui.active_table.take()
                     && let Some(table) = self.ui.tables.get_mut(&key)
@@ -5593,14 +5962,15 @@ impl NativeApp {
             return;
         }
         if let MouseKind::Down(button) = m.kind {
-            let hit = self
+            let found = self
                 .ui
                 .hits
                 .iter()
                 .rev()
                 .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
-            if let Some(hit) = hit {
+                .map(|(rect, hit)| (*rect, hit.clone()));
+            if let Some((rect, hit)) = found {
+                self.ui.last_hit_rect = Some(rect);
                 self.activate_hit(ctx, hit, m, button);
             }
         }
@@ -6644,14 +7014,7 @@ impl NativeApp {
                 &self.ui.modal,
                 Some(Modal::Buses(state)) if state.confirm_remove.is_some()
             );
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             if confirming {
                 if button == MouseButton::Left {
                     match hit {
@@ -6817,14 +7180,7 @@ impl NativeApp {
         );
         if confirming {
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
-                let hit = self
-                    .ui
-                    .hits
-                    .iter()
-                    .skip(self.ui.overlay_hit_start)
-                    .rev()
-                    .find(|(rect, _)| rect.contains(m.x, m.y))
-                    .map(|(_, hit)| hit.clone());
+                let hit = self.take_modal_hit(m);
                 match hit {
                     Some(Hit::Bus(BusHit::ConfirmRemove)) => {
                         self.execute_bus_action(BusHit::ConfirmRemove);
@@ -6940,14 +7296,7 @@ impl NativeApp {
             return;
         }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             if let Some(Hit::Bus(action)) = hit {
                 self.execute_bus_action(action);
             }
@@ -7959,19 +8308,6 @@ fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
     entries
 }
 
-fn next_rate(options: &[u32], current: u32) -> u32 {
-    let mut values = options.to_vec();
-    if !values.contains(&current) {
-        values.push(current);
-        values.sort_unstable();
-    }
-    let index = values
-        .iter()
-        .position(|value| *value == current)
-        .unwrap_or(0);
-    values[(index + 1) % values.len()]
-}
-
 fn short_name(path: &str) -> String {
     std::path::Path::new(path)
         .file_name()
@@ -8306,29 +8642,145 @@ mod tests {
     }
 
     #[test]
-    fn panel_actions_cycle_columns_windows_and_stack() {
+    fn trace_pause_toggles_from_panel_header_and_run_menu() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        let values = native.ui.slots[LayoutId::MainSide.index()][0];
-        let _ = values;
+        assert!(!native.session.snap.trace_paused);
+        let trace_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Trace),
+        );
+        native.panel_action(trace_key, PanelAction::TogglePause);
+        assert!(native.session.snap.trace_paused);
+        let (run, _) = native.build_top_menu(1);
+        let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
+        assert!(
+            labels.iter().any(|label| label.contains("Resume trace")),
+            "{labels:?}"
+        );
+        native.panel_action(trace_key, PanelAction::TogglePause);
+        assert!(!native.session.snap.trace_paused);
+        let (run, _) = native.build_top_menu(1);
+        let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
+        assert!(
+            labels.iter().any(|label| label.contains("Pause trace")),
+            "{labels:?}"
+        );
+    }
+
+    #[test]
+    fn expand_all_messages_covers_can_flexray_and_ethernet_rows() {
+        use crate::aggregate::{EthAgg, EthFlowKey, FrFrameAgg, FrOccupant, MessageAgg};
+        use crate::can::frame::{Direction, FrameFlags};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let eth_key = EthFlowKey {
+            bus: 1,
+            vlan: Some(7),
+            dst: [1, 2, 3, 4, 5, 6],
+            src: [6, 5, 4, 3, 2, 1],
+            ethertype: 0x0800,
+            len: 46,
+        };
+        let expected_eth = eth_key.message_key();
+        native.session.snap = std::sync::Arc::new(crate::bus::Snapshot {
+            aggs: vec![MessageAgg {
+                id: 0x100,
+                extended: false,
+                channel: 0,
+                dir: Direction::Rx,
+                count: 1,
+                rx: 1,
+                tx: 0,
+                last_t_us: 1,
+                cycle_us: 0.0,
+                min_us: f64::MAX,
+                max_us: 0.0,
+                jitter_us: 0.0,
+                len: 0,
+                data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                flags: FrameFlags::NONE,
+            }],
+            fr_aggs: vec![FrFrameAgg {
+                bus: 0,
+                slot: 3,
+                occupant: FrOccupant::Frame(2),
+                name: None,
+                ab: 0,
+                count: 1,
+                last_t_us: 1,
+                cycle_us: 0.0,
+                min_us: 0.0,
+                max_us: 0.0,
+                jitter_us: 0.0,
+                payload: Vec::new(),
+            }],
+            eth_aggs: vec![EthAgg {
+                key: eth_key,
+                count: 1,
+                last_t_us: 1,
+                cycle_us: 0.0,
+                min_us: 0.0,
+                max_us: 0.0,
+                jitter_us: 0.0,
+                payload: std::sync::Arc::from(Vec::<u8>::new()),
+            }],
+            ..Default::default()
+        });
+        native.session.set_all_messages_expanded(true);
+        for key in ["can:0:256:false", "fr:0:3:f2", expected_eth.as_str()] {
+            assert!(
+                native.session.expanded_messages.contains(key),
+                "expand all should include {key}: {:?}",
+                native.session.expanded_messages
+            );
+        }
+        native.session.set_all_messages_expanded(false);
+        assert!(native.session.expanded_messages.is_empty());
+    }
+
+    #[test]
+    fn panel_actions_select_columns_windows_and_stack() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
         let values_key = panel_key(
             &native.session,
             first_ref(&native.session, PanelKind::Values),
         );
-        native.panel_action(values_key, PanelAction::ValuesColumns);
+        native.panel_action(values_key, PanelAction::ValuesColumnsMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2),
+            "columns selector opens a dropdown"
+        );
+        native.ui.close_menu();
+        native.panel_action(values_key, PanelAction::ValuesSetColumns(2));
         assert_eq!(native.session.values_windows[0].columns, 2);
         let state_key = panel_key(
             &native.session,
             first_ref(&native.session, PanelKind::State),
         );
-        native.panel_action(state_key, PanelAction::StateWindowCycle);
+        native.panel_action(state_key, PanelAction::StateWindowMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 5),
+            "state window opens a dropdown"
+        );
+        native.ui.close_menu();
+        native.panel_action(state_key, PanelAction::StateSetWindow(60.0));
         assert_eq!(native.session.state_trackers[0].time_window_s, 60.0);
         let graphic_key = panel_key(
             &native.session,
             first_ref(&native.session, PanelKind::Graphic),
         );
-        native.panel_action(graphic_key, PanelAction::GraphicToggleStack);
+        native.panel_action(graphic_key, PanelAction::GraphicStackMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2),
+            "stack mode opens a dropdown"
+        );
+        native.ui.close_menu();
+        native.panel_action(graphic_key, PanelAction::GraphicSetStack(true));
         assert!(native.session.graphics[0].stacked);
     }
 
@@ -8341,10 +8793,22 @@ mod tests {
         let buses = model::bus_views(&native.session);
         assert_eq!(buses.len(), 2);
         native.execute_bus_action(BusHit::Select(0));
-        native.execute_bus_action(BusHit::CycleBitrate);
-        assert_eq!(native.session.snap.channels[0].bitrate_kbps, 800);
-        native.execute_bus_action(BusHit::CycleFdRate);
-        assert_eq!(native.session.snap.channels[0].fd_data_kbps, 4000);
+        native.execute_bus_action(BusHit::BitrateMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 8),
+            "bitrate opens a dropdown of standard rates"
+        );
+        native.ui.close_menu();
+        native.execute_bus_action(BusHit::SetBitrate { ch: 0, kbps: 125 });
+        assert_eq!(native.session.snap.channels[0].bitrate_kbps, 125);
+        native.execute_bus_action(BusHit::FdRateMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 6),
+            "FD data rate opens a dropdown"
+        );
+        native.ui.close_menu();
+        native.execute_bus_action(BusHit::SetFdRate { ch: 0, kbps: 2000 });
+        assert_eq!(native.session.snap.channels[0].fd_data_kbps, 2000);
 
         native.execute_bus_action(BusHit::RenameStart);
         if let Some(Modal::Buses(state)) = native.ui.modal.as_mut() {
@@ -8887,17 +9351,27 @@ mod tests {
             &native.ui.modal,
             Some(Modal::Generator(state)) if state.edit_block.is_none()
         ));
-        let before_bus = match &native.ui.modal {
-            Some(Modal::Generator(state)) => state.block_bus,
-            _ => 0,
-        };
-        if model::can_bus_choices(&native.session).len() > 1 {
-            native.execute_gen_action(GenAction::BlockDraftCycleBus);
-            let after_bus = match &native.ui.modal {
-                Some(Modal::Generator(state)) => state.block_bus,
-                _ => 0,
-            };
-            assert_ne!(before_bus, after_bus);
+        native.execute_gen_action(GenAction::BlockDraftBusMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == model::can_bus_choices(&native.session).len()),
+            "replay block bus opens a dropdown"
+        );
+        native.ui.close_menu();
+        let other_bus = model::can_bus_choices(&native.session)
+            .into_iter()
+            .map(|(bus, _)| bus)
+            .find(|bus| {
+                *bus != match &native.ui.modal {
+                    Some(Modal::Generator(state)) => state.block_bus,
+                    _ => 0,
+                }
+            });
+        if let Some(other_bus) = other_bus {
+            native.execute_gen_action(GenAction::BlockDraftSetBus(other_bus));
+            assert!(matches!(
+                &native.ui.modal,
+                Some(Modal::Generator(state)) if state.block_bus == other_bus
+            ));
         }
         native.execute_gen_action(GenAction::BlockRemove(block_id));
         assert!(
@@ -9174,8 +9648,14 @@ mod tests {
         native.execute_variables_action(VariablesAction::BandNew);
         set(&mut native, VI::BandName, "Zones");
         native.execute_variables_action(VariablesAction::BandAddRow);
-        native.execute_variables_action(VariablesAction::BandToggleInclusive(0));
-        native.execute_variables_action(VariablesAction::BandCycleColor(0));
+        native.execute_variables_action(VariablesAction::BandOpMenu(0));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        native.ui.close_menu();
+        native.execute_variables_action(VariablesAction::BandSetInclusive(0, true));
+        native.execute_variables_action(VariablesAction::BandColorMenu(0));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 9));
+        native.ui.close_menu();
+        native.execute_variables_action(VariablesAction::BandSetColor(0, Some(0)));
         native.execute_variables_action(VariablesAction::BandApply);
         assert_eq!(native.session.band_sets.len(), 1);
         assert_eq!(native.session.band_sets[0].name, "Zones");
@@ -9303,7 +9783,13 @@ mod tests {
         native.execute_triggers_action(TriggersAction::RearmAll);
         native.execute_triggers_action(TriggersAction::Remove(0));
         assert_eq!(native.session.snap.triggers.len(), 1);
-        native.execute_triggers_action(TriggersAction::AddKindCycle);
+        native.execute_triggers_action(TriggersAction::AddKindMenu);
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 13),
+            "trigger kind opens a dropdown"
+        );
+        native.ui.close_menu();
+        native.execute_triggers_action(TriggersAction::SetAddKind(0));
         native.execute_triggers_action(TriggersAction::AddRule);
         if let Some(Modal::Triggers(state)) = native.ui.modal.as_mut()
             && let Some(draft) = state.draft.as_mut()
@@ -9382,7 +9868,10 @@ mod tests {
             Some(Modal::Measurement(state)) if !state.filters[0].enabled
         ));
         native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
-        native.execute_measure_action(MeasureAction::SlotCycleFilter(0));
+        native.execute_measure_action(MeasureAction::SlotFilterMenu(0));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        native.ui.close_menu();
+        native.execute_measure_action(MeasureAction::SlotSetFilter(0, filter_id.clone()));
         let slot_key = {
             let pref = native.ui.slots[native.ui.layout.index()][0];
             PanelKey {
@@ -9398,7 +9887,10 @@ mod tests {
         assert!(native.ui.window_disconnected.contains(&slot_key));
         native.execute_measure_action(MeasureAction::SlotDisconnect(0));
         assert!(!native.ui.window_disconnected.contains(&slot_key));
-        native.execute_measure_action(MeasureAction::RecorderCycleFilter(first_id));
+        native.execute_measure_action(MeasureAction::RecorderFilterMenu(first_id));
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        native.ui.close_menu();
+        native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, String::new()));
         let workspace = native
             .session
             .web_workspace
@@ -9485,9 +9977,16 @@ mod tests {
         };
         assert_eq!(analysis.frames, 1);
         assert_eq!(analysis.can, vec![(0, 1)]);
-        native.execute_replay_action(ReplayAction::MapCycle(
+        native.execute_replay_action(ReplayAction::MapMenu(crate::replay_map::LogBusKind::Can, 0));
+        assert!(
+            matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 4),
+            "channel map opens a dropdown with Same, buses and No replay"
+        );
+        native.ui.close_menu();
+        native.execute_replay_action(ReplayAction::SetMap(
             crate::replay_map::LogBusKind::Can,
             0,
+            crate::native::replay::ReplayMapChoice::Bus(1),
         ));
         assert_eq!(
             native
@@ -9498,7 +9997,7 @@ mod tests {
             vec![(
                 0,
                 Some(crate::model::ClusterId(
-                    native.session.snap.cluster_ids.can[0]
+                    native.session.snap.cluster_ids.can[1]
                 ))
             )]
         );
@@ -9706,7 +10205,10 @@ mod tests {
             assert!(native.commit_panel_input());
         };
         set(&mut native, PanelInput::Label, "Go");
-        native.execute_panel_action(PanelShellAction::CycleButtonAction);
+        native.execute_panel_action(PanelShellAction::ButtonActionMenu);
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 3));
+        native.ui.close_menu();
+        native.execute_panel_action(PanelShellAction::SetButtonAction("script".into()));
         set(&mut native, PanelInput::Script, "Beacon");
         set(&mut native, PanelInput::Argument, "7");
         let page = native.ui.panel_book.active().cloned().unwrap();
@@ -9807,14 +10309,17 @@ mod tests {
         let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(run_labels.iter().any(|label| label.contains("Start")));
         assert!(
+            run_labels.iter().any(|label| label.contains("Pause trace")),
+            "{run_labels:?}"
+        );
+        assert!(
             run_labels
                 .iter()
                 .any(|label| label.contains("Start recording"))
         );
         assert!(
             run_labels.iter().all(|label| {
-                !label.contains("Pause trace")
-                    && !label.contains("Choose recording")
+                !label.contains("Choose recording")
                     && !label.contains("Simulation")
                     && !label.contains("Replay")
                     && !label.contains("Speed")
@@ -9822,7 +10327,11 @@ mod tests {
             "{run_labels:?}"
         );
         assert!(run_actions.iter().all(Option::is_some));
-        assert_eq!(run.len(), 2, "Run menu is only Start/Stop and recording");
+        assert_eq!(
+            run.len(),
+            3,
+            "Run menu is Start/Stop, Pause/Resume trace and recording"
+        );
 
         let (setup, _) = native.build_top_menu(3);
         for heading in ["Bus & replay", "Measurement", "Automation"] {
@@ -10277,7 +10786,7 @@ mod tests {
                 .is_some_and(|view| view.end_s.is_none()),
             "Live follows again"
         );
-        native.panel_action(graphic_key, PanelAction::GraphicToggleStack);
+        native.panel_action(graphic_key, PanelAction::GraphicSetStack(true));
         assert!(native.session.graphics[0].stacked);
     }
 

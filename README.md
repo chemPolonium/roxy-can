@@ -27,18 +27,19 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 ## 功能
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单与 Start / Record / Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
+Help 菜单与 Start/Stop、Pause/Resume trace、Record、Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
-`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F1` 帮助、
+`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复 Trace、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。所有弹出窗口都可用键盘 Esc 或右上/底部的
-**Esc** 按钮关闭。
+**Esc** 按钮关闭。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play for 都是各自范围独立的下拉菜单。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-  Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace / Messages / Graphic / Values /
+  Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace 页眉 Pause/Resume / Clear；Messages 页眉
+  Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标点击/拖拽、平移/滚轮缩放/Fit/Live/Hold、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
@@ -50,8 +51,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界显示水平调整光标）。Values 的 Range/Bands 进度条、
   Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.8 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
-- **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率/确认全部支持鼠标点击与滚轮；
-  选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、
+- **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
+  选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase、CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、
   切换 CAN 节点模拟、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port、Detach、
   `FRAME-LENGTH` 开关、Bus mode Local only / Real bus、刷新硬件；硬件探测结果收进下拉菜单而非
   平铺列表；移除总线前确认，错误内联显示。
@@ -63,10 +64,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
 - **Measurement Setup**（`Setup → Measurement setup`）：TUI 标签页 + 紧凑列表/详情。Recorders
-  页管理多个独立录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名
-  Filter）；Pages & filters 页用 `On / Name / Filter text` 表格管理命名 Filter（CAN id / FR slot
-  文本，如 `100, CAN1:3F4x, FR0:13`），下方 `Slot / Panel / Link / Filter` 行分配或断开当前布局
-  面板。禁用 Filter 会断开已分配的 Recorder 与面板；Input filter 随工程保存。
+  页管理多个独立录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、Filter 下拉
+  分配）；Pages & filters 页用 `On / Name / Filter text` 表格管理命名 Filter（CAN id / FR slot
+  文本，如 `100, CAN1:3F4x, FR0:13`），下方 `Slot / Panel / Link / Filter` 行用下拉菜单分配或
+  断开当前布局面板。禁用 Filter 会断开已分配的 Recorder 与面板；Input filter 随工程保存。
 - **Replay setup**（`Setup → Replay setup`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**
@@ -74,14 +75,14 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   用于 Analyze/Channel map 预览，双击直接加入 Playback queue，不直接决定播放）、**Playback queue**
   （`+ File` / `+ All` / `Clear`，逐项 `↑` / `↓` / `×` 排序删除；Start 只播放这个有序队列，
   队列为空时拒绝启动并提示添加录制，每项显示当前播放指针，随工程保存）、
-  Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行循环
+  Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行用下拉菜单选择
   As-is / 工程总线 / No replay，立即生效并随工程保存）。
 - **Variables**（`Setup → Variables`）：TUI 标签页 + 表格 + 紧凑多行 Inspector；System Variables
-  增删改、校验、实时值编辑与 BandSet 绑定；Band sets 带表头的区段编辑；Computed channels
-  表达式编辑、引用插入、Recompute 与删除。
-- **Triggers**（`Setup → Triggers`）：独立工具栏 + 对齐规则表格 + Inspector 表单；添加条件类型、
-  全部条件/动作/限制编辑、复制、删除、启用/停用、单条与全局 Re-arm、录制 limits（冷却/最大次数/
-  pre/post），以及 `.rxtriggers` JSON 导出/导入与校验。
+  增删改、校验、实时值编辑与 BandSet 下拉绑定；Band sets 带表头的区段编辑（边界与颜色下拉菜单）；
+  Computed channels 表达式编辑、引用插入、Recompute 与删除。
+- **Triggers**（`Setup → Triggers`）：独立工具栏 + 对齐规则表格 + Inspector 表单；条件类型下拉
+  添加、全部条件/动作/限制编辑（条件、动作、Recorder、Transport 下拉选择）、复制、删除、启用/停用、
+  单条与全局 Re-arm、录制 limits（冷却/最大次数/pre/post），以及 `.rxtriggers` JSON 导出/导入与校验。
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
@@ -94,10 +95,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   Edit 下额外出现 `+ Add ▾` 下拉菜单，选择 Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint
   即可直接按该类型创建控件。画布上拖动移动、拖右下角缩放（按字符格吸附），
   右侧 inspector 编辑属性并 Duplicate / Delete。控件有
-  Button（On click 二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
+  Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、
   Bar / Gauge（min/max 填充）、Lamp（源值达到阈值点亮，颜色槽位可编辑）、Toggle（写 SysVar
-  0/1）与 Setpoint（写 SysVar 或信号并携带参数触发同名脚本动作）。页面以
+  0/1）与 Setpoint（写 SysVar 或 Signal 下拉选择，并携带参数触发同名脚本动作）。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、
   控件类型与最小尺寸、越界、未知动作以及重叠，导入失败不改动现有页面。
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX

@@ -73,6 +73,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let h = view.height();
     let p = *palette();
     view.fill_bg(view.rect(), p.background);
+    ui.view_width = w;
+    ui.view_height = h;
     ui.hits.clear();
     ui.table_areas.clear();
     ui.chart_areas.clear();
@@ -100,15 +102,15 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     if ui.shell_mode == super::panel::ShellMode::Panel {
         super::panel::draw_panel_shell(app, ui, view, Rect::new(0, 1, w, h.saturating_sub(2)), &p);
         draw_status_bar(app, ui, view, h.saturating_sub(1), w, &p);
-        if let Some(menu) = ui.menu.as_mut() {
-            view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
-            menu.menu.render(view, menu.rect, &popup_style());
-        }
         if ui.picker.is_some() {
             draw_picker(app, ui, view, &p);
         }
         if ui.modal.is_some() {
             draw_modal(app, ui, view, &p);
+        }
+        if let Some(menu) = ui.menu.as_mut() {
+            view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
+            menu.menu.render(view, menu.rect, &popup_style());
         }
         return;
     }
@@ -156,16 +158,16 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     draw_status_bar(app, ui, view, status_y, w, &p);
 
     // Overlays last, topmost interaction first.
-    if let Some(menu) = ui.menu.as_mut() {
-        view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
-        menu.menu.render(view, menu.rect, &popup_style());
-        let _ = &menu.actions;
-    }
     if ui.picker.is_some() {
         draw_picker(app, ui, view, &p);
     }
     if ui.modal.is_some() {
         draw_modal(app, ui, view, &p);
+    }
+    if let Some(menu) = ui.menu.as_mut() {
+        view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
+        menu.menu.render(view, menu.rect, &popup_style());
+        let _ = &menu.actions;
     }
 }
 
@@ -231,9 +233,11 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
     let rect = Rect::new(0, y, w, 1);
     view.fill_bg(rect, p.panel_alt);
     let measuring = app.snap.measuring;
+    let paused = app.snap.trace_paused;
     let mut x = 1u16;
     let normal = Style::new().fg(p.text).bg(p.button);
     let accent = Style::new().fg(p.background).bg(p.accent).bold();
+    let warning = Style::new().fg(p.warning).bg(p.button).bold();
     let danger = Style::new().fg(p.background).bg(p.error).bold();
 
     let put = |ui: &mut Ui,
@@ -259,6 +263,18 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
             Hit::Toolbar(MenuAction::Start)
         });
     }
+    put(
+        ui,
+        view,
+        &mut x,
+        if paused {
+            "▶ Resume trace"
+        } else {
+            "⏸ Pause trace"
+        },
+        if paused { warning } else { normal },
+        &|_| Hit::Toolbar(MenuAction::PauseTrace(!paused)),
+    );
     let record_label = if app.snap.recording {
         "● REC"
     } else {
@@ -663,12 +679,24 @@ fn header_button_defs(
     ui: &Ui,
     key: PanelKey,
     maximized: bool,
-) -> Vec<(&'static str, PanelAction)> {
+) -> Vec<(String, PanelAction)> {
+    let text = |label: &str| label.to_string();
     match kind {
-        PanelKind::Trace => vec![("Clear", PanelAction::ClearTrace)],
+        PanelKind::Trace => vec![
+            (
+                if app.snap.trace_paused {
+                    text("Resume")
+                } else {
+                    text("Pause")
+                },
+                PanelAction::TogglePause,
+            ),
+            (text("Clear"), PanelAction::ClearTrace),
+        ],
         PanelKind::Messages => vec![
-            ("Collapse", PanelAction::CollapseMessages),
-            ("Clear", PanelAction::ClearMessages),
+            (text("Expand"), PanelAction::ExpandMessages),
+            (text("Collapse"), PanelAction::CollapseMessages),
+            (text("Clear"), PanelAction::ClearMessages),
         ],
         PanelKind::Values => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
@@ -678,12 +706,12 @@ fn header_button_defs(
                 .map(|window| window.columns)
                 .unwrap_or(1);
             vec![
-                ("+ Add", PanelAction::ValuesAdd),
+                (text("+ Add"), PanelAction::ValuesAdd),
                 (
-                    if cols >= 2 { "2 col" } else { "1 col" },
-                    PanelAction::ValuesColumns,
+                    format!("{} col ▾", if cols >= 2 { 2 } else { 1 }),
+                    PanelAction::ValuesColumnsMenu,
                 ),
-                ("Clear", PanelAction::ValuesClear),
+                (text("Clear"), PanelAction::ValuesClear),
             ]
         }
         PanelKind::State => {
@@ -693,17 +721,7 @@ fn header_button_defs(
                 .get(window)
                 .map(|window| window.time_window_s)
                 .unwrap_or(20.0);
-            let label = if seconds >= 60.0 {
-                "Window 1 min"
-            } else {
-                "Window 20 s"
-            };
-            // The cycle button shows the actual window via a small dynamic
-            // label drawn separately; this fixed label keeps the layout code
-            // simple and matches the four common presets.
-            let _ = label;
-            let _ = ui;
-            let text: &'static str = match seconds as i64 {
+            let label = match seconds as i64 {
                 5 => "5 s",
                 20 => "20 s",
                 60 => "1 min",
@@ -711,17 +729,18 @@ fn header_button_defs(
                 1800 => "30 min",
                 _ => "Window",
             };
+            let _ = ui;
             vec![
-                ("+ Add", PanelAction::StateAdd),
-                (text, PanelAction::StateWindowCycle),
-                ("Clear", PanelAction::StateClear),
+                (text("+ Add"), PanelAction::StateAdd),
+                (format!("{label} ▾"), PanelAction::StateWindowMenu),
+                (text("Clear"), PanelAction::StateClear),
             ]
         }
         PanelKind::Graphic => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
             let cfg = app.graphics.get(window);
             let seconds = cfg.map(|cfg| cfg.time_window_s).unwrap_or(10.0);
-            let label: &'static str = match seconds as i64 {
+            let label = match seconds as i64 {
                 5 => "5 s",
                 10 => "10 s",
                 30 => "30 s",
@@ -738,23 +757,23 @@ fn header_button_defs(
                 .get(&key.id)
                 .is_some_and(|view| view.end_s.is_some());
             vec![
-                (label, PanelAction::GraphicWindowCycle),
-                (stack, PanelAction::GraphicToggleStack),
-                ("+ Add", PanelAction::GraphicAdd),
-                ("+ Cur", PanelAction::GraphicAddCursor),
-                ("Fit", PanelAction::GraphicFit),
+                (format!("{label} ▾"), PanelAction::GraphicWindowMenu),
+                (format!("{stack} ▾"), PanelAction::GraphicStackMenu),
+                (text("PNG"), PanelAction::GraphicExportPng),
+                (text("+ Cur"), PanelAction::GraphicAddCursor),
+                (text("Fit"), PanelAction::GraphicFit),
                 (
-                    if held { "Live" } else { "Hold" },
+                    text(if held { "Live" } else { "Hold" }),
                     PanelAction::GraphicToggleLive,
                 ),
-                ("PNG", PanelAction::GraphicExportPng),
+                (text("+ Add"), PanelAction::GraphicAdd),
                 (
-                    if maximized { "Restore" } else { "Max" },
+                    text(if maximized { "Restore" } else { "Max" }),
                     PanelAction::GraphicToggleMax,
                 ),
             ]
         }
-        PanelKind::Spec => vec![("Clear", PanelAction::SpecClear)],
+        PanelKind::Spec => vec![(text("Clear"), PanelAction::SpecClear)],
         _ => Vec::new(),
     }
 }
@@ -792,7 +811,7 @@ fn draw_panel(
     let mut occupied =
         slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
     // Reserve space for buttons right-to-left.
-    let mut buttons: Vec<(Rect, &'static str, PanelAction)> = Vec::new();
+    let mut buttons: Vec<(Rect, String, PanelAction)> = Vec::new();
     let mut right = slot_rect.right().saturating_sub(1);
     for (label, action) in defs.iter().rev() {
         let width = (text_width(label) + 1) as u16;
@@ -803,7 +822,11 @@ fn draw_panel(
         if start < occupied.saturating_add(2) {
             break;
         }
-        buttons.push((Rect::new(start, slot_rect.y, width, 1), *label, *action));
+        buttons.push((
+            Rect::new(start, slot_rect.y, width, 1),
+            label.clone(),
+            *action,
+        ));
         right = start.saturating_sub(1);
     }
     buttons.reverse();
@@ -827,7 +850,7 @@ fn draw_panel(
             ui,
             view,
             rect,
-            label,
+            &label,
             Style::new().fg(p.text).bg(p.button),
             Some(Hit::PanelAction { key, action }),
         );
@@ -3476,17 +3499,17 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "",
         "Standard workspace panels",
         "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
-        "  Messages    per-ID counts, cycle, payload; double-click expands decoded signals",
+        "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
         "  Rate        frame rate and per-bus rate/load, last 12 s",
         "  Graphic     live signal curves, A/B cursors (click = A), legend right-click menu",
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
-        "  State       state bands over a trailing window; Window cycles 5 s .. 30 min",
+        "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",
         "  Setup menu: Generator (entries, sources, replay blocks) and Buses",
         "",
         "Shortcuts",
         "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",
-        "  F5 Start/Stop          Tab Next table",
+        "  F5 Start/Stop          F9 Pause/Resume trace      Tab Next table",
         "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",
@@ -3898,16 +3921,16 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     format!("  Bitrate        {} kbit/s", can.bitrate_kbps),
                     st(p.text),
                 )
-                .action(BusHit::CycleBitrate)
-                .tail("[cycle]", BusHit::CycleBitrate),
+                .action(BusHit::BitrateMenu)
+                .tail("[▾]", BusHit::BitrateMenu),
             );
             lines.push(
                 BusDetailLine::plain(
                     format!("  FD data phase  {} kbit/s", can.fd_data_kbps),
                     st(p.text),
                 )
-                .action(BusHit::CycleFdRate)
-                .tail("[cycle]", BusHit::CycleFdRate),
+                .action(BusHit::FdRateMenu)
+                .tail("[▾]", BusHit::FdRateMenu),
             );
         } else if let Some(fr) = &bus.flexray {
             push_header(&mut lines, " FlexRay".to_string());
@@ -6137,9 +6160,9 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                     ),
                     GenSpan::text("  Bus ", st(p.muted)),
                     GenSpan::button(
-                        bus_label(edit.bus),
+                        format!("{} ▾", bus_label(edit.bus)),
                         btn,
-                        GenAction::BlockEditCycleBus(edit.id),
+                        GenAction::BlockEditBusMenu(edit.id),
                     ),
                 ],
             });
@@ -6219,9 +6242,9 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
             ),
             GenSpan::text("  Bus ", st(p.muted)),
             GenSpan::button(
-                bus_label(state.block_bus),
+                format!("{} ▾", bus_label(state.block_bus)),
                 btn,
-                GenAction::BlockDraftCycleBus,
+                GenAction::BlockDraftBusMenu,
             ),
         ],
     });
@@ -6516,15 +6539,15 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                     _ => false,
                 },
             };
-            let logic_label = logic.label();
-            let logic_w = (text_width(logic_label) + 2) as u16;
+            let logic_label = format!("{} ▾", logic.label());
+            let logic_w = (text_width(&logic_label) + 2) as u16;
             draw_button(
                 ui,
                 view,
                 Rect::new(x, y, logic_w, 1),
-                logic_label,
+                &logic_label,
                 Style::new().fg(p.accent).bg(p.button).bold(),
-                Some(Hit::Filter(FilterAction::CycleLogic(row.path.clone()))),
+                Some(Hit::Filter(FilterAction::LogicMenu(row.path.clone()))),
             );
             x += logic_w + 1;
             let not_w = 5u16;
@@ -6586,24 +6609,32 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             let mut x = x0;
             let field_w = 14u16.min(right_w.saturating_sub(x.saturating_sub(right_x) + 12));
             let field_w = field_w.max(4);
+            let field_label = format!(
+                "{} ▾",
+                TableState::clip_text(spec.label, field_w.saturating_sub(2))
+            );
             draw_button(
                 ui,
                 view,
                 Rect::new(x, y, field_w, 1),
-                spec.label,
+                &field_label,
                 Style::new().fg(p.text).bg(p.button),
-                Some(Hit::Filter(FilterAction::CycleField(row.path.clone()))),
+                Some(Hit::Filter(FilterAction::FieldMenu(row.path.clone()))),
             );
             x += field_w + 1;
             let op_w = 14u16;
             if x + op_w + 4 <= right_x + right_w {
+                let op_label = format!(
+                    "{} ▾",
+                    TableState::clip_text(op.label(), op_w.saturating_sub(2))
+                );
                 draw_button(
                     ui,
                     view,
                     Rect::new(x, y, op_w, 1),
-                    op.label(),
+                    &op_label,
                     Style::new().fg(p.text).bg(p.button),
-                    Some(Hit::Filter(FilterAction::CycleOp(row.path.clone()))),
+                    Some(Hit::Filter(FilterAction::OpMenu(row.path.clone()))),
                 );
             }
             x += op_w + 1;

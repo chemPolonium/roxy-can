@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelRef, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -265,11 +265,13 @@ pub(super) enum MeasureAction {
     RecorderToggle(u32),
     RecorderEnable(u32, bool),
     RecorderDelete(u32),
-    RecorderCycleFilter(u32),
+    RecorderFilterMenu(u32),
+    RecorderSetFilter(u32, String),
     SlotPrev(usize),
     SlotNext(usize),
     SlotDisconnect(usize),
-    SlotCycleFilter(usize),
+    SlotFilterMenu(usize),
+    SlotSetFilter(usize, String),
     FilterAdd,
     FilterToggle(String),
     FilterDelete(String),
@@ -651,24 +653,38 @@ impl NativeApp {
                         .map(|recorder| recorder.id);
                 }
             }
-            MeasureAction::RecorderCycleFilter(id) => {
+            MeasureAction::RecorderFilterMenu(id) => {
                 let filters = match &self.ui.modal {
                     Some(Modal::Measurement(state)) => state.filters.clone(),
                     _ => return,
                 };
-                let mut choices: Vec<String> = vec![String::new()];
-                choices.extend(filters.iter().map(|filter| filter.id.clone()));
                 let current = self
                     .ui
                     .recorder_filters
                     .get(&id)
                     .cloned()
                     .unwrap_or_default();
-                let index = choices
-                    .iter()
-                    .position(|choice| *choice == current)
-                    .unwrap_or(0);
-                let next = choices[(index + 1) % choices.len()].clone();
+                let mut options = vec![(
+                    "none".to_string(),
+                    current.is_empty(),
+                    MenuAction::MeasureCmd(MeasureAction::RecorderSetFilter(id, String::new())),
+                )];
+                for filter in filters {
+                    let active = filter.id == current;
+                    let filter_id = filter.id.clone();
+                    options.push((
+                        filter.name,
+                        active,
+                        MenuAction::MeasureCmd(MeasureAction::RecorderSetFilter(id, filter_id)),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            MeasureAction::RecorderSetFilter(id, next) => {
+                let filters = match &self.ui.modal {
+                    Some(Modal::Measurement(state)) => state.filters.clone(),
+                    _ => return,
+                };
                 let selected = filters.iter().find(|filter| filter.id == next);
                 if next.is_empty() {
                     self.ui.recorder_filters.remove(&id);
@@ -736,7 +752,7 @@ impl NativeApp {
                 }
                 self.persist_measurement();
             }
-            MeasureAction::SlotCycleFilter(slot) => {
+            MeasureAction::SlotFilterMenu(slot) => {
                 let layout = self.ui.layout;
                 if slot >= layout.slot_count() {
                     return;
@@ -746,12 +762,8 @@ impl NativeApp {
                     kind: pref.kind,
                     id: pref.id,
                 };
-                let choices: Vec<String> = match &self.ui.modal {
-                    Some(Modal::Measurement(state)) => {
-                        let mut choices = vec![String::new()];
-                        choices.extend(state.filters.iter().map(|filter| filter.id.clone()));
-                        choices
-                    }
+                let filters = match &self.ui.modal {
+                    Some(Modal::Measurement(state)) => state.filters.clone(),
                     _ => return,
                 };
                 let current = self
@@ -760,11 +772,32 @@ impl NativeApp {
                     .get(&key)
                     .cloned()
                     .unwrap_or_default();
-                let index = choices
-                    .iter()
-                    .position(|choice| *choice == current)
-                    .unwrap_or(0);
-                let next = choices[(index + 1) % choices.len()].clone();
+                let mut options = vec![(
+                    "none".to_string(),
+                    current.is_empty(),
+                    MenuAction::MeasureCmd(MeasureAction::SlotSetFilter(slot, String::new())),
+                )];
+                for filter in filters {
+                    let active = filter.id == current;
+                    let filter_id = filter.id.clone();
+                    options.push((
+                        filter.name,
+                        active,
+                        MenuAction::MeasureCmd(MeasureAction::SlotSetFilter(slot, filter_id)),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            MeasureAction::SlotSetFilter(slot, next) => {
+                let layout = self.ui.layout;
+                if slot >= layout.slot_count() {
+                    return;
+                }
+                let pref = self.ui.slots[layout.index()][slot];
+                let key = PanelKey {
+                    kind: pref.kind,
+                    id: pref.id,
+                };
                 if next.is_empty() {
                     self.ui.window_filters.remove(&key);
                 } else {
@@ -846,14 +879,7 @@ impl NativeApp {
         if let MouseKind::Down(button) = m.kind
             && button == MouseButton::Left
         {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             match hit {
                 Some(Hit::Measure(action)) => self.execute_measure_action(action),
                 None => {
@@ -1285,7 +1311,7 @@ fn draw_recorders_tab(
         Rect::new(detail.x + 13, y, fw.min(detail.w.saturating_sub(14)), 1),
         &filter_label,
         btn,
-        MeasureAction::RecorderCycleFilter(recorder.id),
+        MeasureAction::RecorderFilterMenu(recorder.id),
         true,
     );
     y += 1;
@@ -1542,7 +1568,7 @@ fn draw_pages_tab(
             );
             hits.push((
                 Rect::new(filter_x, ry, filter_w, 1),
-                Hit::Measure(MeasureAction::SlotCycleFilter(slot)),
+                Hit::Measure(MeasureAction::SlotFilterMenu(slot)),
             ));
         }
         let mut bx = body.right().saturating_sub(26);

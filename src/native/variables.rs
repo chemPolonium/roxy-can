@@ -5,7 +5,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::model;
 use super::theme::{Palette, st};
 use crate::app::App as Session;
@@ -50,7 +50,8 @@ pub(super) enum VariablesAction {
     SysApply,
     SysCancel,
     SysDelete(String, String),
-    SysCycleBandSet,
+    SysBandSetMenu,
+    SysSetBandSet(String),
     BandNew,
     BandEdit(String),
     BandApply,
@@ -60,8 +61,10 @@ pub(super) enum VariablesAction {
     BandCancelDelete,
     BandAddRow,
     BandRemoveRow(usize),
-    BandToggleInclusive(usize),
-    BandCycleColor(usize),
+    BandOpMenu(usize),
+    BandSetInclusive(usize, bool),
+    BandColorMenu(usize),
+    BandSetColor(usize, Option<u8>),
     DerivedEdit(String),
     DerivedClear,
     DerivedSave,
@@ -712,18 +715,38 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            VariablesAction::SysCycleBandSet => {
-                let sets = self.session.band_sets.clone();
+            VariablesAction::SysBandSetMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Variables(state)) => state
+                        .sys_draft
+                        .as_ref()
+                        .map(|draft| draft.band_set_id.clone()),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                let mut options = vec![(
+                    "none".to_string(),
+                    current.is_empty(),
+                    MenuAction::VariablesCmd(VariablesAction::SysSetBandSet(String::new())),
+                )];
+                for set in self.session.band_sets.clone() {
+                    let active = set.id == current;
+                    let id = set.id.clone();
+                    options.push((
+                        set.name,
+                        active,
+                        MenuAction::VariablesCmd(VariablesAction::SysSetBandSet(id)),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            VariablesAction::SysSetBandSet(id) => {
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.sys_draft.as_mut()
                 {
-                    let mut ids: Vec<String> = vec![String::new()];
-                    ids.extend(sets.into_iter().map(|set| set.id));
-                    let index = ids
-                        .iter()
-                        .position(|id| *id == draft.band_set_id)
-                        .unwrap_or(0);
-                    draft.band_set_id = ids[(index + 1) % ids.len()].clone();
+                    draft.band_set_id = id;
                 }
             }
             VariablesAction::BandNew => {
@@ -902,24 +925,71 @@ impl NativeApp {
                     }
                 }
             }
-            VariablesAction::BandToggleInclusive(index) => {
+            VariablesAction::BandOpMenu(index) => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Variables(state)) => state
+                        .band_draft
+                        .as_ref()
+                        .and_then(|draft| draft.bands.get(index))
+                        .map(|band| band.inclusive),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                self.open_dropdown(vec![
+                    (
+                        "<".to_string(),
+                        !current,
+                        MenuAction::VariablesCmd(VariablesAction::BandSetInclusive(index, false)),
+                    ),
+                    (
+                        "≤".to_string(),
+                        current,
+                        MenuAction::VariablesCmd(VariablesAction::BandSetInclusive(index, true)),
+                    ),
+                ]);
+            }
+            VariablesAction::BandSetInclusive(index, inclusive) => {
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.band_draft.as_mut()
                     && let Some(band) = draft.bands.get_mut(index)
                 {
-                    band.inclusive = !band.inclusive;
+                    band.inclusive = inclusive;
                 }
             }
-            VariablesAction::BandCycleColor(index) => {
+            VariablesAction::BandColorMenu(index) => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Variables(state)) => state
+                        .band_draft
+                        .as_ref()
+                        .and_then(|draft| draft.bands.get(index))
+                        .map(|band| band.color),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                let mut options = vec![(
+                    "none".to_string(),
+                    current.is_none(),
+                    MenuAction::VariablesCmd(VariablesAction::BandSetColor(index, None)),
+                )];
+                for color in 0u8..8 {
+                    options.push((
+                        format!("c{color}"),
+                        current == Some(color),
+                        MenuAction::VariablesCmd(VariablesAction::BandSetColor(index, Some(color))),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            VariablesAction::BandSetColor(index, color) => {
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.band_draft.as_mut()
                     && let Some(band) = draft.bands.get_mut(index)
                 {
-                    band.color = match band.color {
-                        None => Some(0),
-                        Some(c) if c < 7 => Some(c + 1),
-                        Some(_) => None,
-                    };
+                    band.color = color;
                 }
             }
             VariablesAction::DerivedEdit(id) => {
@@ -1089,14 +1159,7 @@ impl NativeApp {
         if let MouseKind::Down(button) = m.kind
             && button == MouseButton::Left
         {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             let confirm = matches!(
                 &self.ui.modal,
                 Some(Modal::Variables(state)) if state.confirm_delete_band.is_some()
@@ -1428,7 +1491,7 @@ fn draw_values_tab(
                 .map(|set| set.name.clone())
                 .unwrap_or_else(|| draft.band_set_id.clone())
         };
-        let band_x = body.x + 22;
+        let band_x = body.x + 27;
         view.print(band_x, y + 2, "Band set", st(p.muted));
         draw_var_button(
             hits,
@@ -1436,7 +1499,7 @@ fn draw_values_tab(
             Rect::new(band_x + 9, y + 2, (text_width(&band_label) + 4).min(18), 1),
             &format!("{band_label} ▾"),
             btn,
-            VariablesAction::SysCycleBandSet,
+            VariablesAction::SysBandSetMenu,
         );
         let comment_x = band_x + 9 + (text_width(&band_label) + 4).min(18) + 2;
         if comment_x + 10 < body.right().saturating_sub(18) {
@@ -1680,21 +1743,21 @@ fn draw_bands_tab(
                 hits,
                 view,
                 Rect::new(body.x + 16, ry, 3, 1),
-                if band.inclusive { "≤" } else { "<" },
+                &format!("{} ▾", if band.inclusive { "≤" } else { "<" }),
                 btn,
-                VariablesAction::BandToggleInclusive(index),
+                VariablesAction::BandOpMenu(index),
             );
             let color = band
                 .color
-                .map(|c| format!("c{c}"))
-                .unwrap_or_else(|| "none".into());
+                .map(|c| format!("c{c} ▾"))
+                .unwrap_or_else(|| "none ▾".into());
             draw_var_button(
                 hits,
                 view,
-                Rect::new(body.x + 20, ry, 5, 1),
+                Rect::new(body.x + 20, ry, 6, 1),
                 &color,
                 btn,
-                VariablesAction::BandCycleColor(index),
+                VariablesAction::BandColorMenu(index),
             );
             let text_rect = Rect::new(body.x + 27, ry, body.w.saturating_sub(36), 1);
             draw_var_field(

@@ -5,7 +5,7 @@
 脚本语法见 `docs/script_language.md`。
 
 原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
-主题、`F5` 启动/停止、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
+主题、`F5` 启动/停止、`F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉里选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
@@ -22,16 +22,16 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，从全部面板实例中选择，或 **New … window**
   新建 Trace / Messages / Graphic / Values / State 实例，也可 **Move / swap** 到另一槽位。
   Trace / Messages / Graphic / Values / State 多实例；其余为单例。每种布局各自记录槽位分配。
-- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
-  Collapse / Clear，Values 的 + Add / 1 col|2 col / Clear，State 的 + Add / 时间窗 / Clear，
-  Graphic 的 时间窗 / Overlay|Stacked / + Add / + Cur / Fit / Hold|Live / PNG / Max|Restore，
-  Spec 的 Clear）。
+- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Pause|Resume / Clear，Messages 的
+  Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
+  时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
+  PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
 - **高级 Filter 树**：Trace / Messages / Graphic / Values / State / Messages stats 的搜索行
   右侧有 **Filter** 按钮（有激活条件时显示数量并高亮），打开弹窗编辑共享的 AND / OR / NOT
-  条件树：可添加规则或嵌套组（最多 3 层）、切换字段与操作符（文本字段支持 contains /
+  条件树：可添加规则或嵌套组（最多 3 层）、通过下拉菜单选择字段、操作符与 AND/OR（文本字段支持 contains /
   does not contain / equals / is not，数值字段支持 equals / is not / ≥ / ≤ / > / <）、
   点值直接输入、删除节点；空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
   保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
@@ -72,19 +72,20 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
   是否上线，二者独立。
-- **测量控制**：工具条 Start/Stop（F5）、Record、Mode；开始前将系统变量复位为初值。
+- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume trace（F9）、Record、Mode；开始前将
+  系统变量复位为初值。暂停可从工具条、Run 菜单、Trace 页眉或 F9 触发，冻结总线时钟、Trace 与
+  回放播放头，恢复后跳过暂停时段；回放的 Play for / To 完成时仍按核心语义自动暂停。
   状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
-  Sim time / Record / Bus mode。不提供手动暂停 Trace 的控制；回放的 Play for / To 完成时仍会
-  按核心语义停住播放头。
+  Sim time / Record / Bus mode。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 的 Recorders 页。回放模式不录制。
 
 ## Buses 窗口
 
-- 左侧总线列表，右侧选中总线详情；列表行、工具栏、详情动作、节点开关、费率循环、删除确认都支持
+- 左侧总线列表，右侧选中总线详情；列表行、工具栏、详情动作、节点开关、费率下拉、删除确认都支持
   鼠标点击，列表与详情支持滚轮滚动；`+ CAN` / `+ FR` / `+ ETH` 添加总线，删除总线前确认并自动
   重映射观测器/过滤器/生成器引用。
-- CAN：费率切换，DBC/ARXML 绑定/移除（ARXML 多 cluster 选择），节点 Simulated/Offline 开关，
+- CAN：Bitrate / FD data phase 用下拉菜单选择，DBC/ARXML 绑定/移除（ARXML 多 cluster 选择），节点 Simulated/Offline 开关，
   硬件通道通过 **Adapter** 下拉菜单选择或 Detach，Bus mode 选择。
 - FlexRay：FIBEX/ARXML 描述绑定/移除，端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
 - Ethernet：ARXML/FIBEX 矩阵绑定，live port 通过 **Port** 下拉菜单选择或 Detach，`FRAME-LENGTH`
@@ -106,7 +107,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   展开后的激励参数（lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；
   每个激励源的波形种类（Ramp / Sine / Step / Random / Triangle / Counter）用下拉菜单选择，不再点一次换一种；
   All on / All off、Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
-- Replay blocks：表格显示启停/总线/节点/IDs/帧数/文件名；详情区新增、复制、编辑（名称、总线、
+- Replay blocks：表格显示启停/总线/节点/IDs/帧数/文件名；详情区新增、复制、编辑（名称、总线下拉、
   可选节点过滤、可选 hex id 过滤、ASC/BLF 日志）、启用/停用/移除；新块默认停用，装载失败时
   停用并就地显示原因。只在 Simulation 生效。
 - 输入校验失败留在字段旁/弹窗内，不能静默截断载荷。
@@ -117,11 +118,11 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 - **Recorders**：左侧 `Recorders` 列表显示名称与状态，右侧紧凑 Inspector；`+ New Recorder`、
   选中的模块可改名、改文件路径、编辑自身 Input filter、连接/断开（Enable/Disable）、Start/Stop、
-  删除（至少保留一个）、循环分配命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
+  删除（至少保留一个）、用下拉菜单分配或清除命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
   的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。
 - **Pages & filters**：`+ New Filter` 新建命名 Filter；表格按 `On / Name / Filter text` 列出，
   可改名称与 CAN id / FR slot 文本、切换启用、删除。下方 `slots` 表格一行显示一个槽位：
-  `Slot / Panel / Link / Filter`，Filter 单元格点击循环选择命名 Filter（含已禁用的 Filter，禁用时
+  `Slot / Panel / Link / Filter`，Filter 单元格点击打开下拉菜单选择命名 Filter（含已禁用的 Filter，禁用时
   显示 `(off)`），右侧 Prev / Next 切换面板实例，Disconnect/Connect 切换显式断开。Input filter
   与断开状态保存在工程 `workspace` 的 `nativeMeasurement` 段。
 
@@ -147,8 +148,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   自动依次播放，最后一个完成后停止并提示 queue finished；Stop 会取消剩余项。队列为空时
   Start 不播放任何文件，并提示先在 Replay setup 添加录制。缺失或损坏的队列项会记错误并跳到
   下一项。
-- **Channel map**：按当前/已保存的来源列出通道编号、帧数与落点；点击目标按钮在
-  As-is（按日志编号）/ 各工程总线 / No replay 之间循环。标题显示已路由数量、未回放帧数与
+- **Channel map**：按当前/已保存的来源列出通道编号、帧数与落点；点击目标按钮打开下拉菜单选择
+  As-is（按日志编号）/ 各工程总线 / No replay。标题显示已路由数量、未回放帧数与
   录制中不存在的保存行。映射改动立即发送核心并随工程保存。
 
 ## Variables
@@ -156,9 +157,10 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 `Setup → Variables` 三个 TUI 标签页（紧凑表格 + Inspector 编辑区）：
 
 - **System variables**：新增、删除、编辑 namespace/name/init/min/max/unit/comment 与 BandSet
-  绑定；Inspector 把字段分成多行紧凑排列，不再横向溢出；校验重名、名称与范围，错误留在输入处；
-  列表显示实时值，可直接编辑运行时值，右侧 `edit / ×` 为文本操作。
-- **Band sets**：新建/删除 BandSet，编辑区段上限、是否包含边界（`<` / `≤`）、文字与颜色槽位；
+  绑定（Band set 下拉菜单选择）；Inspector 把字段分成多行紧凑排列，不再横向溢出；校验重名、
+  名称与范围，错误留在输入处；列表显示实时值，可直接编辑运行时值，右侧 `edit / ×` 为文本操作。
+- **Band sets**：新建/删除 BandSet，编辑区段上限、是否包含边界（`<` / `≤`）、文字与颜色槽位，
+  三者都用下拉菜单选择；
   区段编辑带 `# / Upper / Op / Color / Text` 表头；删除被引用的 BandSet 前确认并清理引用。
 - **Computed channels**：新建/编辑派生表达式、名称、单位与 Bands；可从当前目录插入信号引用；
   Save 应用定义，Recompute 从已加载源历史重建，Remove 删除。参数引用 `[Bus:Frame:Signal]` 或
@@ -168,9 +170,10 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 `Setup → Triggers`：
 
-- 规则表格 + Inspector 编辑器；标题行下方独立工具栏放条件类型 / **Add** / Re-arm all / Export /
+- 规则表格 + Inspector 编辑器；标题行下方独立工具栏放条件类型下拉菜单 / **Add** / Re-arm all / Export /
   Import；表格列对齐显示 On / 编号 / Condition → Action / fired / last / 文本操作（rearm / copy /
-  edit / ×），选中编辑行高亮，表单与 limits 行使用紧凑输入框和文本控件。支持的条件涵盖 CAN 信号越阈、
+  edit / ×），选中编辑行高亮，表单与 limits 行使用紧凑输入框和文本控件；表单里的条件、动作、
+  Recorder（选中/全部）与 SOME/IP Transport 都用下拉菜单选择。支持的条件涵盖 CAN 信号越阈、
   ID 出现、错误帧、周期超时、FlexRay 帧/信号/槽超时、系统变量越阈、派生信号、CAN 载荷字节、
   E2E 与 SOME/IP；动作涵盖录制启停、发送 CAN/FR/ETH/SOME/IP 消息、写系统变量、脚本动作、
   插入标记与清空 Trace。
@@ -183,7 +186,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 `Setup → Scripts`：
 
-- 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点），可 Rename；Enabled 是独立运行时
+- 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点，总线与绑定节点用下拉菜单选择），可 Rename；Enabled 是独立运行时
   开关；Remove 前确认。
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或
@@ -215,9 +218,9 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   Value 18×2 / Bar 20×2 / Gauge 16×3 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
 - 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits；Lamp 加 Source /
   Threshold / Color；Bar / Gauge 加 Source / Min / Max / Digits；Toggle 加 Sysvar（`ns::name`）；
-  Setpoint 加 Target（SysVar 或 Signal 循环）、Sysvar、Source、Digits、Step、Action；
-  Button 加 Action（none / script / send 循环），script 显示 Script / Argument，send 显示
-  Protocol（CAN / FR / ETH / SOME/IP 循环）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
+  Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
+  Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
+  Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
   SOME/IP service hex）与 Data hex。
 - **Operate 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
   （可带 Argument），send 发一条对应协议报文（Invalid 配置或数据 hex 非法时在底栏提示）；
@@ -238,7 +241,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   取消/失焦后恢复默认箭头）；表格默认只在表头显示列/边缘竖线，数据行内部不画竖线，竖线画在
   单元格边界规则层、不占字符格也不改变列宽；滚轮一格滚动 3 行（Shift+滚轮 3 列），主面板自绘列表、
   弹窗列表、Panel inspector 与信号选择器同样按 3 行滚动；行选择与复制（`Ctrl+C`）按当前表；
-  页眉 Pause / Clear。
+  Trace 页眉 Pause/Resume / Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
+  收起全部已解码信号行。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
 - SOME/IP 表显示时间、ETH 路、方向、service/method、类型、端点、字段摘要与 SD 信息，支持
@@ -360,7 +364,7 @@ roxy-can -h                               完整帮助
 ## State Tracker / 派生信号 / 系统变量
 
 - **State Tracker**：值不变的历史区段成带，含枚举标签、二进制方波、会话稳定配色与自定义
-  Bands（`<` / `≤` 上限区段）；默认取 `VAL_` 标签，颜色槽位来自调色板；时间窗页眉循环预设。
+  Bands（`<` / `≤` 上限区段，编辑器用下拉菜单选择边界与颜色槽位）；默认取 `VAL_` 标签，颜色槽位来自调色板；时间窗页眉用下拉菜单选择预设。
 - **派生信号**：详见 README；表达式源以 pinned key 保存，缺失时按当前订阅/总线名回退；缺失
   样本与非有限结果丢点，不填 0；Recompute 从已加载源历史重建，不支持离线扫描未回放文件。
 - **系统变量**：`sys_get("ns::name")` / `sys_set(...)` 脚本读写，发布为可观测流；写入夹在

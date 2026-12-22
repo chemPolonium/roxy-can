@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
@@ -82,7 +82,8 @@ pub(super) enum TriggerInput {
 
 #[derive(Clone, Debug)]
 pub(super) enum TriggersAction {
-    AddKindCycle,
+    AddKindMenu,
+    SetAddKind(usize),
     AddRule,
     Edit(usize),
     Copy(usize),
@@ -94,10 +95,14 @@ pub(super) enum TriggersAction {
     CancelDraft,
     StartInput(TriggerInput),
     CancelInput,
-    CycleKind,
-    CycleAction,
-    CycleRecorder,
-    CycleTransport,
+    KindMenu,
+    SetKind(usize),
+    ActionMenu,
+    SetAction(usize),
+    RecorderMenu,
+    SetRecorder(String),
+    TransportMenu,
+    SetTransport(String),
     ToggleExt,
     ToggleRising,
     ApplyLimits,
@@ -1370,9 +1375,30 @@ impl NativeApp {
             return;
         }
         match action {
-            TriggersAction::AddKindCycle => {
-                if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
-                    state.add_kind = (state.add_kind + 1) % KINDS.len();
+            TriggersAction::AddKindMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Triggers(state)) => state.add_kind,
+                    _ => return,
+                };
+                self.open_dropdown(
+                    KINDS
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (_, label))| {
+                            (
+                                (*label).to_string(),
+                                index == current,
+                                MenuAction::TriggersCmd(TriggersAction::SetAddKind(index)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            TriggersAction::SetAddKind(index) => {
+                if index < KINDS.len()
+                    && let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
+                {
+                    state.add_kind = index;
                     state.error.clear();
                 }
             }
@@ -1495,59 +1521,144 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            TriggersAction::CycleKind => {
-                if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
+            TriggersAction::KindMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Triggers(state)) => state.draft.as_ref().map(|draft| {
+                        KINDS
+                            .iter()
+                            .position(|(code, _)| *code == draft.kind)
+                            .unwrap_or(0)
+                    }),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                self.open_dropdown(
+                    KINDS
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (_, label))| {
+                            (
+                                (*label).to_string(),
+                                index == current,
+                                MenuAction::TriggersCmd(TriggersAction::SetKind(index)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            TriggersAction::SetKind(index) => {
+                if let Some((code, _)) = KINDS.get(index)
+                    && let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.draft.as_mut()
                 {
-                    let current = KINDS
-                        .iter()
-                        .position(|(code, _)| *code == draft.kind)
-                        .unwrap_or(0);
-                    draft.kind = KINDS[(current + 1) % KINDS.len()].0;
+                    draft.kind = code;
                     state.form_scroll = ScrollState::new();
                 }
             }
-            TriggersAction::CycleAction => {
-                if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
+            TriggersAction::ActionMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Triggers(state)) => state.draft.as_ref().map(|draft| {
+                        ACTIONS
+                            .iter()
+                            .position(|(code, _)| *code == draft.action)
+                            .unwrap_or(0)
+                    }),
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                self.open_dropdown(
+                    ACTIONS
+                        .iter()
+                        .enumerate()
+                        .map(|(index, (_, label))| {
+                            (
+                                (*label).to_string(),
+                                index == current,
+                                MenuAction::TriggersCmd(TriggersAction::SetAction(index)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            TriggersAction::SetAction(index) => {
+                if let Some((code, _)) = ACTIONS.get(index)
+                    && let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.draft.as_mut()
                 {
-                    let current = ACTIONS
-                        .iter()
-                        .position(|(code, _)| *code == draft.action)
-                        .unwrap_or(0);
-                    draft.action = ACTIONS[(current + 1) % ACTIONS.len()].0;
+                    draft.action = code;
                     state.form_scroll = ScrollState::new();
                 }
             }
-            TriggersAction::CycleRecorder => {
-                let recorders: Vec<u32> = self
-                    .session
-                    .snap
-                    .recorders
-                    .iter()
-                    .map(|recorder| recorder.id)
-                    .collect();
+            TriggersAction::RecorderMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Triggers(state)) => {
+                        state.draft.as_ref().map(|draft| draft.recorder.clone())
+                    }
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                let mut choices: Vec<(String, String)> =
+                    vec![("0".to_string(), "all recorders".to_string())];
+                for recorder in &self.session.snap.recorders {
+                    choices.push((recorder.id.to_string(), format!("recorder {}", recorder.id)));
+                }
+                self.open_dropdown(
+                    choices
+                        .into_iter()
+                        .map(|(value, label)| {
+                            let active = value == current;
+                            (
+                                label,
+                                active,
+                                MenuAction::TriggersCmd(TriggersAction::SetRecorder(value)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            TriggersAction::SetRecorder(value) => {
                 if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.draft.as_mut()
                 {
-                    let mut ids = vec![0u32];
-                    ids.extend(recorders);
-                    let current = ids
-                        .iter()
-                        .position(|id| id.to_string() == draft.recorder)
-                        .unwrap_or(0);
-                    draft.recorder = ids[(current + 1) % ids.len()].to_string();
+                    draft.recorder = value;
                 }
             }
-            TriggersAction::CycleTransport => {
+            TriggersAction::TransportMenu => {
+                let current = match &self.ui.modal {
+                    Some(Modal::Triggers(state)) => {
+                        state.draft.as_ref().map(|draft| draft.transport)
+                    }
+                    _ => None,
+                };
+                let Some(current) = current else {
+                    return;
+                };
+                self.open_dropdown(
+                    [("udp", "UDP"), ("tcp", "TCP")]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            (
+                                label.to_string(),
+                                value == current,
+                                MenuAction::TriggersCmd(TriggersAction::SetTransport(
+                                    value.to_string(),
+                                )),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            TriggersAction::SetTransport(value) => {
                 if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut()
                     && let Some(draft) = state.draft.as_mut()
                 {
-                    draft.transport = if draft.transport == "udp" {
-                        "tcp"
-                    } else {
-                        "udp"
-                    };
+                    draft.transport = if value == "tcp" { "tcp" } else { "udp" };
                     state.form_scroll = ScrollState::new();
                 }
             }
@@ -1683,14 +1794,7 @@ impl NativeApp {
         if let MouseKind::Down(button) = m.kind
             && button == MouseButton::Left
         {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             match hit {
                 Some(Hit::Triggers(action)) => self.execute_triggers_action(action),
                 None => {
@@ -1705,23 +1809,20 @@ impl NativeApp {
 enum Control {
     Text(TriggerInput),
     Toggle(bool, TriggersAction),
-    Cycle(String, TriggersAction),
+    Select(String, TriggersAction),
 }
 
 fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
     let mut rows: Vec<(&'static str, Control)> = vec![
         (
             "Condition",
-            Control::Cycle(
-                kind_label(draft.kind).to_string(),
-                TriggersAction::CycleKind,
-            ),
+            Control::Select(kind_label(draft.kind).to_string(), TriggersAction::KindMenu),
         ),
         (
             "Action",
-            Control::Cycle(
+            Control::Select(
                 action_label(draft.action).to_string(),
-                TriggersAction::CycleAction,
+                TriggersAction::ActionMenu,
             ),
         ),
     ];
@@ -1801,13 +1902,13 @@ fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
             let recorders: String = draft.recorder.clone();
             rows.push((
                 "Recorder",
-                Control::Cycle(
+                Control::Select(
                     if recorders == "0" {
                         "all recorders".to_string()
                     } else {
                         format!("recorder {recorders}")
                     },
-                    TriggersAction::CycleRecorder,
+                    TriggersAction::RecorderMenu,
                 ),
             ));
         }
@@ -1833,7 +1934,10 @@ fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
             rows.push(("Type (hex)", Control::Text(TriggerInput::SomeIpType)));
             rows.push((
                 "Transport",
-                Control::Cycle(draft.transport.to_string(), TriggersAction::CycleTransport),
+                Control::Select(
+                    draft.transport.to_uppercase(),
+                    TriggersAction::TransportMenu,
+                ),
             ));
             if draft.transport == "tcp" {
                 rows.push(("TCP host", Control::Text(TriggerInput::SomeIpHost)));
@@ -1965,7 +2069,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 Rect::new(hx, toolbar_y, kind_w, 1),
                 &kind_label_text,
                 btn,
-                TriggersAction::AddKindCycle,
+                TriggersAction::AddKindMenu,
             );
             hx += kind_w + 1;
             draw_trig_button(
@@ -2264,7 +2368,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                             Hit::Triggers(action.clone()),
                         ));
                     }
-                    Control::Cycle(value, action) => {
+                    Control::Select(value, action) => {
                         let label = format!("{value} ▾");
                         let w = (text_width(&label) + 2).min(control_rect.w);
                         view.fill_bg(Rect::new(control_rect.x, ry, w, 1), p.input);

@@ -8,7 +8,7 @@ use canvat::{
     ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, NativeApp, Ui};
+use super::app::{Hit, MenuAction, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -1045,14 +1045,7 @@ impl NativeApp {
                     return;
                 }
             }
-            let hits = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hits = self.take_modal_hit(m);
             match hits {
                 Some(Hit::Panel(action)) => self.execute_panel_action(action),
                 _ => {
@@ -1363,36 +1356,95 @@ impl NativeApp {
                 self.ui.panel_selected = Some(id);
                 save_panel_book(&mut self.session, &self.ui);
             }
-            PanelShellAction::CycleButtonAction => {
+            PanelShellAction::ButtonActionMenu => {
+                let current = match self.selected_widget_mut() {
+                    Some(widget) => widget_str(widget, "action").to_string(),
+                    None => return,
+                };
+                self.open_dropdown(
+                    [
+                        ("none", "None"),
+                        ("script", "Script action"),
+                        ("send", "Send message"),
+                    ]
+                    .into_iter()
+                    .map(|(value, label)| {
+                        (
+                            label.to_string(),
+                            value == current,
+                            MenuAction::PanelShellCmd(PanelShellAction::SetButtonAction(
+                                value.to_string(),
+                            )),
+                        )
+                    })
+                    .collect(),
+                );
+            }
+            PanelShellAction::SetButtonAction(action) => {
                 if let Some(widget) = self.selected_widget_mut() {
-                    let next = match widget_str(widget, "action") {
-                        "none" => "script",
-                        "script" => "send",
-                        _ => "none",
-                    };
-                    widget.insert("action".into(), serde_json::json!(next));
+                    widget.insert("action".into(), serde_json::json!(action));
                 }
                 save_panel_book(&mut self.session, &self.ui);
             }
-            PanelShellAction::CycleSetpointTarget => {
+            PanelShellAction::SetpointTargetMenu => {
+                let current = match self.selected_widget_mut() {
+                    Some(widget) => {
+                        if widget_str(widget, "target") == "signal" {
+                            "signal".to_string()
+                        } else {
+                            "sysvar".to_string()
+                        }
+                    }
+                    None => return,
+                };
+                self.open_dropdown(
+                    [("sysvar", "SysVar"), ("signal", "Signal")]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            (
+                                label.to_string(),
+                                value == current,
+                                MenuAction::PanelShellCmd(PanelShellAction::SetSetpointTarget(
+                                    value.to_string(),
+                                )),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            PanelShellAction::SetSetpointTarget(target) => {
                 if let Some(widget) = self.selected_widget_mut() {
-                    let next = if widget_str(widget, "target") == "signal" {
-                        "sysvar"
-                    } else {
-                        "signal"
-                    };
-                    widget.insert("target".into(), serde_json::json!(next));
+                    widget.insert("target".into(), serde_json::json!(target));
                 }
                 save_panel_book(&mut self.session, &self.ui);
             }
-            PanelShellAction::CycleFrameProtocol => {
+            PanelShellAction::FrameProtocolMenu => {
+                let current = match self.selected_widget_mut() {
+                    Some(widget) => frame_value(widget, "protocol", "can"),
+                    None => return,
+                };
+                self.open_dropdown(
+                    [
+                        ("can", "CAN"),
+                        ("fr", "FlexRay"),
+                        ("eth", "Ethernet"),
+                        ("someip", "SOME/IP"),
+                    ]
+                    .into_iter()
+                    .map(|(value, label)| {
+                        (
+                            label.to_string(),
+                            value == current,
+                            MenuAction::PanelShellCmd(PanelShellAction::SetFrameProtocol(
+                                value.to_string(),
+                            )),
+                        )
+                    })
+                    .collect(),
+                );
+            }
+            PanelShellAction::SetFrameProtocol(next) => {
                 if let Some(widget) = self.selected_widget_mut() {
-                    let next = match frame_value(widget, "protocol", "can").as_str() {
-                        "can" => "fr",
-                        "fr" => "eth",
-                        "eth" => "someip",
-                        _ => "can",
-                    };
                     let mut frame = serde_json::Map::new();
                     frame.insert("protocol".into(), serde_json::json!(next));
                     frame.insert("bus".into(), serde_json::json!(0));
@@ -1400,7 +1452,7 @@ impl NativeApp {
                         "data".into(),
                         serde_json::json!(if next == "someip" { "00000000" } else { "" }),
                     );
-                    match next {
+                    match next.as_str() {
                         "can" => {
                             frame.insert("id".into(), serde_json::json!(0x100));
                             frame.insert("extended".into(), serde_json::json!(false));
@@ -1853,9 +1905,12 @@ pub(super) enum PanelShellAction {
     SelectWidget(String),
     DeleteWidget,
     DuplicateWidget,
-    CycleButtonAction,
-    CycleSetpointTarget,
-    CycleFrameProtocol,
+    ButtonActionMenu,
+    SetButtonAction(String),
+    SetpointTargetMenu,
+    SetSetpointTarget(String),
+    FrameProtocolMenu,
+    SetFrameProtocol(String),
     Export,
     Import,
     WidgetPress(String),
@@ -1899,13 +1954,13 @@ fn inspector_fields(
         "setpoint" => {
             rows.push((
                 "Target".into(),
-                InspectorControl::Cycle(
+                InspectorControl::Select(
                     if widget_str(widget, "target") == "signal" {
                         "signal".into()
                     } else {
                         "sysvar".into()
                     },
-                    PanelShellAction::CycleSetpointTarget,
+                    PanelShellAction::SetpointTargetMenu,
                 ),
             ));
             rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
@@ -1920,9 +1975,9 @@ fn inspector_fields(
         "button" => {
             rows.push((
                 "Action".into(),
-                InspectorControl::Cycle(
+                InspectorControl::Select(
                     widget_str(widget, "action").to_string(),
-                    PanelShellAction::CycleButtonAction,
+                    PanelShellAction::ButtonActionMenu,
                 ),
             ));
             if widget_str(widget, "action") == "script" {
@@ -1935,9 +1990,9 @@ fn inspector_fields(
             if widget_str(widget, "action") == "send" {
                 rows.push((
                     "Protocol".into(),
-                    InspectorControl::Cycle(
+                    InspectorControl::Select(
                         frame_value(widget, "protocol", "can"),
-                        PanelShellAction::CycleFrameProtocol,
+                        PanelShellAction::FrameProtocolMenu,
                     ),
                 ));
                 rows.push(("Bus".into(), InspectorControl::Text(PanelInput::FrameBus)));
@@ -1972,7 +2027,7 @@ fn inspector_fields(
 
 enum InspectorControl {
     Text(PanelInput),
-    Cycle(String, PanelShellAction),
+    Select(String, PanelShellAction),
 }
 
 fn draw_p_action_button(
@@ -2578,7 +2633,7 @@ pub(super) fn draw_panel_shell(
                                 &mut hits,
                             );
                         }
-                        InspectorControl::Cycle(value, action) => {
+                        InspectorControl::Select(value, action) => {
                             let label = format!("{value} ▾");
                             let w = (text_width(&label) + 2).min(control_rect.w);
                             draw_p_action_button(

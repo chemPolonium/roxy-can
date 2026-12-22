@@ -111,7 +111,8 @@ mod tests {
             assert!(out.contains("Messages"), "{out}");
             assert!(out.contains("Rate"), "{out}");
             assert!(out.contains("Messages stats"), "{out}");
-            assert!(!out.contains("Pause trace"), "{out}");
+            assert!(out.contains("Pause trace"), "{out}");
+            assert!(out.contains("Expand"), "{out}");
             assert!(
                 !out.contains("Layout:"),
                 "toolbar must not duplicate the Layout menu: {out}"
@@ -442,6 +443,80 @@ mod tests {
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Remove"), "{out}");
         assert!(out.contains("Cancel"), "{out}");
+    }
+
+    #[test]
+    fn selector_dropdowns_render_above_modal_forms() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Triggers(Box::new(
+            super::triggers::TriggersModal::new(&native.session),
+        )));
+        native.execute_triggers_action(super::triggers::TriggersAction::AddRule);
+        render(&mut native, 112, 40);
+        let kind_hit = native
+            .ui
+            .hits
+            .iter()
+            .find(|(_, hit)| {
+                matches!(
+                    hit,
+                    super::app::Hit::Triggers(super::triggers::TriggersAction::KindMenu)
+                )
+            })
+            .map(|(rect, _)| *rect)
+            .expect("condition selector hit");
+        let click = canvat::MouseEvent {
+            x: kind_hit.x + 1,
+            y: kind_hit.y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: canvat::MouseKind::Down(canvat::MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_triggers_mouse(click);
+        assert_eq!(native.ui.last_hit_rect, Some(kind_hit));
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.rect.y >= kind_hit.y),
+            "dropdown anchors below the clicked selector"
+        );
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Payload match"), "{out}");
+        assert!(out.contains("Ethernet flow"), "{out}");
+        native.ui.close_menu();
+        native.execute_triggers_action(super::triggers::TriggersAction::SetKind(0));
+
+        native.ui.modal = Some(super::app::Modal::Measurement(Box::new(
+            super::measurement::MeasurementModal::new(
+                &native.ui,
+                super::measurement::MeasureTab::Recorders,
+            ),
+        )));
+        let first_id = native
+            .session
+            .snap
+            .recorders
+            .first()
+            .map(|recorder| recorder.id)
+            .expect("default recorder");
+        native.execute_measure_action(super::measurement::MeasureAction::RecorderFilterMenu(
+            first_id,
+        ));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("none"), "{out}");
+        assert!(out.contains("Filter 1") || out.contains("none"), "{out}");
     }
 
     #[test]

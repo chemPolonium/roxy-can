@@ -77,7 +77,7 @@ const NUMBER_OPS: [FilterOp; 6] = [
     FilterOp::Lt,
 ];
 
-fn ops_for(numeric: bool) -> &'static [FilterOp] {
+pub(super) fn ops_for(numeric: bool) -> &'static [FilterOp] {
     if numeric { &NUMBER_OPS } else { &TEXT_OPS }
 }
 
@@ -736,9 +736,12 @@ pub(super) enum FilterAction {
     AddGroup(FilterPath),
     Remove(FilterPath),
     ToggleNegate(FilterPath),
-    CycleLogic(FilterPath),
-    CycleField(FilterPath),
-    CycleOp(FilterPath),
+    LogicMenu(FilterPath),
+    SetLogic(FilterPath, FilterLogic),
+    FieldMenu(FilterPath),
+    SetField(FilterPath, String),
+    OpMenu(FilterPath),
+    SetOp(FilterPath, FilterOp),
     EditValue(FilterPath),
     FocusSaveName,
     Save,
@@ -885,52 +888,47 @@ impl FilterModal {
         }
     }
 
-    pub(super) fn cycle_logic(&mut self, group: &[usize]) {
+    pub(super) fn set_logic(&mut self, group: &[usize], logic: FilterLogic) {
         if let Some((op, _, _)) = group_parts_mut(&mut self.draft, group) {
-            *op = match *op {
-                FilterLogic::And => FilterLogic::Or,
-                FilterLogic::Or => FilterLogic::And,
-            };
+            *op = logic;
         }
     }
 
-    pub(super) fn cycle_field(&mut self, path: &[usize]) {
+    pub(super) fn set_field(&mut self, path: &[usize], key: &str) {
         let fields = self.scope.fields();
+        let Some(spec) = fields.iter().find(|spec| spec.key == key) else {
+            return;
+        };
         let Some(node) = node_mut(&mut self.draft, path) else {
             return;
         };
         let FilterNode::Rule { field, op, .. } = node else {
             return;
         };
-        let current = fields
-            .iter()
-            .position(|spec| spec.key == *field)
-            .unwrap_or(0);
-        let spec = &fields[(current + 1) % fields.len()];
         *field = spec.key.to_string();
         if !op_allowed(*op, spec.numeric) {
             *op = ops_for(spec.numeric)[0];
         }
     }
 
-    pub(super) fn cycle_op(&mut self, path: &[usize]) {
+    pub(super) fn set_op(&mut self, path: &[usize], op: FilterOp) {
         let fields = self.scope.fields();
         let Some(node) = node_mut(&mut self.draft, path) else {
             return;
         };
-        let FilterNode::Rule { field, op, .. } = node else {
+        let FilterNode::Rule {
+            field, op: current, ..
+        } = node
+        else {
             return;
         };
         let numeric = fields
             .iter()
             .find(|spec| spec.key == *field)
             .is_some_and(|spec| spec.numeric);
-        let ops = ops_for(numeric);
-        let current = ops
-            .iter()
-            .position(|candidate| candidate == op)
-            .unwrap_or(0);
-        *op = ops[(current + 1) % ops.len()];
+        if op_allowed(op, numeric) {
+            *current = op;
+        }
     }
 
     pub(super) fn start_value_input(&mut self, path: &[usize]) {
@@ -1153,10 +1151,10 @@ mod tests {
         modal.add_rule(&[1]);
         modal.add_group(&[1]);
         assert_eq!(modal.draft.children.len(), 2);
-        modal.cycle_logic(&[1]);
+        modal.set_logic(&[1], FilterLogic::Or);
         modal.toggle_negate(&[1]);
-        modal.cycle_field(&[1, 0]);
-        modal.cycle_op(&[1, 0]);
+        modal.set_field(&[1, 0], "path");
+        modal.set_op(&[1, 0], FilterOp::Equals);
         modal.start_value_input(&[1, 0]);
         modal
             .value_input

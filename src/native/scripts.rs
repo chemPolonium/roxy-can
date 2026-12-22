@@ -8,7 +8,7 @@ use canvat::{
     TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::scripts_language::RxcanLanguage;
 use super::theme::{self, Palette, UiTheme, st};
 use crate::app::App as Session;
@@ -30,8 +30,10 @@ pub(super) enum ScriptsAction {
     Select(u64),
     ToggleNew,
     AddNew,
-    CycleNewBus,
-    CycleNewBind,
+    NewBusMenu,
+    SetNewBus(u8),
+    NewBindMenu,
+    SetNewBind(usize),
     ToggleEnabled { id: u64, on: bool },
     StartInput(ScriptsInput),
     Check,
@@ -570,24 +572,68 @@ impl NativeApp {
                     }
                 }
             }
-            ScriptsAction::CycleNewBus => {
+            ScriptsAction::NewBusMenu => {
                 let buses = super::model::can_bus_choices(&self.session);
                 if buses.is_empty() {
                     self.scripts_error("Add a CAN bus in Setup → Buses first");
                     return;
                 }
+                let current = match &self.ui.modal {
+                    Some(Modal::Scripts(state)) => state.new_channel,
+                    _ => return,
+                };
+                self.open_dropdown(
+                    buses
+                        .into_iter()
+                        .map(|(bus, name)| {
+                            (
+                                name,
+                                bus == current,
+                                MenuAction::ScriptsCmd(ScriptsAction::SetNewBus(bus)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            ScriptsAction::SetNewBus(bus) => {
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
-                    state.new_channel = super::app::next_bus_index(&buses, state.new_channel);
+                    state.new_channel = bus;
                     state.new_bind = 0;
                     state.error.clear();
                 }
             }
-            ScriptsAction::CycleNewBind => {
+            ScriptsAction::NewBindMenu => {
+                let choices = self.scripts_bind_choices();
+                if choices.len() <= 1 {
+                    return;
+                }
+                let current = match &self.ui.modal {
+                    Some(Modal::Scripts(state)) => state.new_bind,
+                    _ => return,
+                };
+                self.open_dropdown(
+                    choices
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, choice)| {
+                            let label = choice
+                                .map(|(_, name)| name)
+                                .unwrap_or_else(|| "unbound".to_string());
+                            (
+                                label,
+                                index == current,
+                                MenuAction::ScriptsCmd(ScriptsAction::SetNewBind(index)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            ScriptsAction::SetNewBind(index) => {
                 let count = self.scripts_bind_choices().len();
-                if count > 1
+                if index < count
                     && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
                 {
-                    state.new_bind = (state.new_bind + 1) % count;
+                    state.new_bind = index;
                     state.error.clear();
                 }
             }
@@ -1018,14 +1064,7 @@ impl NativeApp {
             if let MouseKind::Down(button) = m.kind
                 && button == MouseButton::Left
             {
-                let hit = self
-                    .ui
-                    .hits
-                    .iter()
-                    .skip(self.ui.overlay_hit_start)
-                    .rev()
-                    .find(|(rect, _)| rect.contains(m.x, m.y))
-                    .map(|(_, hit)| hit.clone());
+                let hit = self.take_modal_hit(m);
                 match hit {
                     Some(Hit::Scripts(ScriptsAction::RemoveConfirm(_))) if confirm => {
                         self.execute_scripts_action(ScriptsAction::RemoveConfirm(
@@ -1077,14 +1116,7 @@ impl NativeApp {
             }
         }
         if let MouseKind::Down(button) = m.kind {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             if button == MouseButton::Left {
                 match hit {
                     Some(Hit::Scripts(action)) => self.execute_scripts_action(action),
@@ -1295,15 +1327,15 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 .get(state.new_channel as usize)
                 .map(|channel| channel.name.clone())
                 .unwrap_or_else(|| format!("CAN{}", state.new_channel + 1));
-            let bus_text = format!(" Bus [{bus_label}] ");
+            let bus_text = format!(" Bus [{bus_label}] ▾ ");
             let bus_w = text_width(&bus_text) as u16;
             draw_script_button(
                 &mut hits,
                 view,
                 Rect::new(x, row.y, bus_w, 1),
-                &format!("Bus [{bus_label}]"),
+                &format!("Bus [{bus_label}] ▾"),
                 btn,
-                ScriptsAction::CycleNewBus,
+                ScriptsAction::NewBusMenu,
                 true,
             );
             x += bus_w + 1;
@@ -1324,16 +1356,16 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 .flatten()
                 .map(|(_, name)| name)
                 .unwrap_or_else(|| "unbound".to_string());
-            let bind_text = format!(" Bind to [{bind_label}] ");
+            let bind_text = format!(" Bind to [{bind_label}] ▾ ");
             let bind_w = text_width(&bind_text) as u16;
             if x + bind_w + 7 <= row.right() {
                 draw_script_button(
                     &mut hits,
                     view,
                     Rect::new(x, row.y, bind_w, 1),
-                    &format!("Bind to [{bind_label}]"),
+                    &format!("Bind to [{bind_label}] ▾"),
                     btn,
-                    ScriptsAction::CycleNewBind,
+                    ScriptsAction::NewBindMenu,
                     true,
                 );
                 x += bind_w + 1;

@@ -8,7 +8,7 @@ use canvat::{
     ScrollState, Style, TableState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
@@ -30,7 +30,15 @@ pub(super) enum ReplayAction {
     QueueMoveDown(usize),
     QueueRemove(usize),
     ToggleGenerators(bool),
-    MapCycle(LogBusKind, u8),
+    MapMenu(LogBusKind, u8),
+    SetMap(LogBusKind, u8, ReplayMapChoice),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ReplayMapChoice {
+    Same,
+    Bus(u8),
+    Drop,
 }
 
 #[derive(Clone, Debug)]
@@ -350,14 +358,7 @@ impl NativeApp {
             return;
         }
         if let MouseKind::Down(button) = m.kind {
-            let hit = self
-                .ui
-                .hits
-                .iter()
-                .skip(self.ui.overlay_hit_start)
-                .rev()
-                .find(|(rect, _)| rect.contains(m.x, m.y))
-                .map(|(_, hit)| hit.clone());
+            let hit = self.take_modal_hit(m);
             if button == MouseButton::Left
                 && let Some(Hit::Replay(action)) = hit
             {
@@ -533,41 +534,57 @@ impl NativeApp {
                     state.error.clear();
                 }
             }
-            ReplayAction::MapCycle(kind, raw) => {
+            ReplayAction::MapMenu(kind, raw) => {
                 let rows = replay_rows(&self.session);
                 if !rows.iter().any(|row| row.kind == kind && row.raw == raw) {
                     return;
                 }
                 let choices = bus_choices(&self.session, kind);
-                let mut map = self.session.snap.replay_map.clone();
+                let map = &self.session.snap.replay_map;
                 let current = map.target(kind, raw);
-                enum Choice {
-                    Same,
-                    Bus(u8),
-                    Drop,
-                }
-                let mut list: Vec<Choice> = vec![Choice::Same];
-                list.extend(choices.iter().map(|(bus, _)| Choice::Bus(*bus)));
-                list.push(Choice::Drop);
-                let position = list
-                    .iter()
-                    .position(|choice| match (choice, current) {
-                        (Choice::Same, ReplayTarget::Same) => true,
-                        (Choice::Drop, ReplayTarget::Drop) => true,
-                        (Choice::Bus(bus), ReplayTarget::Cluster(cluster)) => {
-                            cluster_of(&self.session, kind, *bus) == Some(cluster.0)
+                let mut options = vec![(
+                    "As-is".to_string(),
+                    current == ReplayTarget::Same,
+                    MenuAction::ReplayCmd(ReplayAction::SetMap(kind, raw, ReplayMapChoice::Same)),
+                )];
+                for (bus, name) in choices {
+                    let active = match current {
+                        ReplayTarget::Cluster(cluster) => {
+                            cluster_of(&self.session, kind, bus) == Some(cluster.0)
                         }
                         _ => false,
-                    })
-                    .unwrap_or(0);
-                match &list[(position + 1) % list.len()] {
-                    Choice::Same => map.forget(kind, raw),
-                    Choice::Drop => map.set(kind, raw, None),
-                    Choice::Bus(bus) => {
-                        let Some(cluster) = cluster_of(&self.session, kind, *bus) else {
+                    };
+                    options.push((
+                        name,
+                        active,
+                        MenuAction::ReplayCmd(ReplayAction::SetMap(
+                            kind,
+                            raw,
+                            ReplayMapChoice::Bus(bus),
+                        )),
+                    ));
+                }
+                options.push((
+                    "No replay".to_string(),
+                    current == ReplayTarget::Drop,
+                    MenuAction::ReplayCmd(ReplayAction::SetMap(kind, raw, ReplayMapChoice::Drop)),
+                ));
+                self.open_dropdown(options);
+            }
+            ReplayAction::SetMap(kind, raw, choice) => {
+                let rows = replay_rows(&self.session);
+                if !rows.iter().any(|row| row.kind == kind && row.raw == raw) {
+                    return;
+                }
+                let mut map = self.session.snap.replay_map.clone();
+                match choice {
+                    ReplayMapChoice::Same => map.forget(kind, raw),
+                    ReplayMapChoice::Drop => map.set(kind, raw, None),
+                    ReplayMapChoice::Bus(bus) => {
+                        let Some(cluster) = cluster_of(&self.session, kind, bus) else {
                             self.replay_error(format!(
                                 "{} has no cluster for channel mapping",
-                                bus_display(&self.session, kind, *bus)
+                                bus_display(&self.session, kind, bus)
                             ));
                             return;
                         };
@@ -1368,7 +1385,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                     ),
                     &label,
                     if row.configured { accent } else { btn },
-                    ReplayAction::MapCycle(row.kind, row.raw),
+                    ReplayAction::MapMenu(row.kind, row.raw),
                     true,
                 );
             }
