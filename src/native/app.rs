@@ -1790,12 +1790,7 @@ impl NativeApp {
                     }),
                 );
                 push(
-                    MenuItem::action(if paused {
-                        "Resume simulation"
-                    } else {
-                        "Pause simulation"
-                    })
-                    .hint("F9"),
+                    MenuItem::action(if paused { "Resume" } else { "Pause" }).hint("F9"),
                     Some(MenuAction::SetPaused(!paused)),
                 );
                 push(
@@ -8648,9 +8643,7 @@ mod tests {
         let (run, _) = native.build_top_menu(1);
         let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(
-            labels
-                .iter()
-                .any(|label| label.contains("Resume simulation")),
+            labels.iter().any(|label| label.contains("Resume")),
             "{labels:?}"
         );
         native.set_simulation_paused(false);
@@ -8658,9 +8651,7 @@ mod tests {
         let (run, _) = native.build_top_menu(1);
         let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(
-            labels
-                .iter()
-                .any(|label| label.contains("Pause simulation")),
+            labels.iter().any(|label| label.contains("Pause")),
             "{labels:?}"
         );
     }
@@ -10305,9 +10296,7 @@ mod tests {
         let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(run_labels.iter().any(|label| label.contains("Start")));
         assert!(
-            run_labels
-                .iter()
-                .any(|label| label.contains("Pause simulation")),
+            run_labels.iter().any(|label| label.contains("Pause")),
             "{run_labels:?}"
         );
         assert!(
@@ -10327,7 +10316,7 @@ mod tests {
         assert_eq!(
             run.len(),
             3,
-            "Run menu is Start/Stop, Pause/Resume simulation and recording"
+            "Run menu is Start/Stop, Pause/Resume and recording"
         );
 
         let (setup, _) = native.build_top_menu(3);

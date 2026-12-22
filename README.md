@@ -27,7 +27,7 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 ## 功能
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单与 Start/Stop、Pause/Resume simulation、Record、Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
+Help 菜单与 Start/Stop、Pause/Resume、Record、Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。所有弹出窗口都可用键盘 Esc 或右上/底部的
@@ -40,7 +40,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace 页眉只有 Clear；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行。暂停是整场仿真暂停（工具条
-  Pause/Resume simulation、Run 菜单或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
+  Pause/Resume、Run 菜单或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标点击/拖拽、平移/滚轮缩放/Fit/Live/Hold、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV

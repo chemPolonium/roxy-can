@@ -267,11 +267,7 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
         ui,
         view,
         &mut x,
-        if paused {
-            "▶ Resume simulation"
-        } else {
-            "⏸ Pause simulation"
-        },
+        if paused { "▶ Resume" } else { "⏸ Pause" },
         if paused { warning } else { normal },
         &|_| Hit::Toolbar(MenuAction::SetPaused(!paused)),
     );
@@ -3499,7 +3495,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "",
         "Shortcuts",
         "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",
-        "  F5 Start/Stop          F9 Pause/Resume simulation  Tab Next table",
+        "  F5 Start/Stop          F9 Pause/Resume         Tab Next table",
         "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",

@@ -72,7 +72,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
   是否上线，二者独立。
-- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume simulation（F9）、Record、Mode；开始前将
+- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume（F9）、Record、Mode；开始前将
   系统变量复位为初值。暂停可从工具条、Run 菜单或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
   仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，
   硬件接收也不轮询；恢复后从原时刻继续并跳过暂停墙钟区间。回放的 Play for / To 完成时仍按核心语义
