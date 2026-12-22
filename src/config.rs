@@ -1086,7 +1086,7 @@ impl ProjectSettings {
                     name: g.name.clone(),
                     opened: g.opened,
                     signals: sig_cfgs(app, &g.signals),
-                    time_window_s: g.time_window_s,
+                    time_window_s: crate::native::chart::nearest_chart_window(g.time_window_s),
                     stacked: g.stacked,
                     show_cursor: g.show_cursor,
                     zoom_enabled: g.zoom_enabled,
@@ -1351,10 +1351,7 @@ impl ProjectSettings {
                 id: g.id,
                 name: g.name,
                 signals: sig_keys(&maps, &g.signals),
-                time_window_s: g.time_window_s.clamp(
-                    crate::native::chart::MIN_CHART_WINDOW_S,
-                    crate::native::chart::MAX_CHART_WINDOW_S,
-                ),
+                time_window_s: crate::native::chart::nearest_chart_window(g.time_window_s),
                 stacked: g.stacked,
                 opened: g.opened,
                 #[cfg(test)]

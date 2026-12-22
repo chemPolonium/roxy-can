@@ -699,7 +699,10 @@ impl NativeApp {
     fn view_replay_time_us(&mut self, t_us: u64) {
         let target_s = t_us as f64 / 1e6;
         for cfg in &self.session.graphics {
-            let window_s = cfg.time_window_s.max(0.1);
+            let window_s = super::chart::nearest_chart_window(cfg.time_window_s).clamp(
+                super::chart::MIN_CHART_WINDOW_S,
+                super::chart::MAX_CHART_WINDOW_S,
+            );
             let view = self.ui.chart_views.entry(cfg.id).or_default();
             view.end_s = Some(target_s + window_s / 2.0);
         }

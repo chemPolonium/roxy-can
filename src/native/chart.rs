@@ -6,6 +6,83 @@
 pub(crate) const MAX_CHART_WINDOW_S: f64 = 30.0 * 24.0 * 3600.0;
 pub(crate) const MIN_CHART_WINDOW_S: f64 = 0.1;
 
+/// Predefined, round Graphic time ranges. Every range change (dropdown,
+/// wheel zoom, Fit and project restore) snaps to one of these values so the
+/// axis never lands on arbitrary numbers such as 9 s.
+pub(crate) const CHART_WINDOW_PRESETS: &[(f64, &str)] = &[
+    (0.1, "100 ms"),
+    (0.2, "200 ms"),
+    (0.5, "500 ms"),
+    (1.0, "1 s"),
+    (2.0, "2 s"),
+    (5.0, "5 s"),
+    (10.0, "10 s"),
+    (20.0, "20 s"),
+    (30.0, "30 s"),
+    (60.0, "1 min"),
+    (120.0, "2 min"),
+    (300.0, "5 min"),
+    (600.0, "10 min"),
+    (900.0, "15 min"),
+    (1800.0, "30 min"),
+    (3600.0, "1 h"),
+    (7200.0, "2 h"),
+    (21600.0, "6 h"),
+    (43200.0, "12 h"),
+    (86400.0, "1 day"),
+    (604800.0, "7 days"),
+    (2592000.0, "30 days"),
+];
+
+pub(crate) fn nearest_chart_window(seconds: f64) -> f64 {
+    let seconds = if seconds.is_finite() { seconds } else { 10.0 };
+    CHART_WINDOW_PRESETS
+        .iter()
+        .map(|(value, _)| *value)
+        .min_by(|a, b| (a - seconds).abs().total_cmp(&(b - seconds).abs()))
+        .unwrap_or(10.0)
+}
+
+pub(crate) fn chart_window_label(seconds: f64) -> &'static str {
+    let snapped = nearest_chart_window(seconds);
+    CHART_WINDOW_PRESETS
+        .iter()
+        .find(|(value, _)| (*value - snapped).abs() < 1e-9)
+        .map(|(_, label)| *label)
+        .unwrap_or("10 s")
+}
+
+pub(crate) fn step_chart_window(seconds: f64, zoom_in: bool) -> f64 {
+    let current = nearest_chart_window(seconds);
+    let index = CHART_WINDOW_PRESETS
+        .iter()
+        .position(|(value, _)| (*value - current).abs() < 1e-9)
+        .unwrap_or(0);
+    if zoom_in {
+        CHART_WINDOW_PRESETS
+            .get(index.saturating_sub(1))
+            .map(|(value, _)| *value)
+            .unwrap_or(CHART_WINDOW_PRESETS[0].0)
+    } else {
+        CHART_WINDOW_PRESETS
+            .get(index + 1)
+            .map(|(value, _)| *value)
+            .unwrap_or(MAX_CHART_WINDOW_S)
+    }
+}
+
+/// Smallest preset that covers `span`, for Fit-to-data.
+pub(crate) fn fit_chart_window_span(span: f64) -> f64 {
+    if !span.is_finite() {
+        return 10.0;
+    }
+    CHART_WINDOW_PRESETS
+        .iter()
+        .map(|(value, _)| *value)
+        .find(|value| *value + 1e-9 >= span)
+        .unwrap_or(MAX_CHART_WINDOW_S)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChartCursor {
     pub id: u64,
@@ -369,6 +446,33 @@ mod tests {
         assert!(stats.std > 0.0);
         assert!(range_stats([], 0, 10).is_none());
         assert!(range_stats([(10, 1.0)], 20, 30).is_none());
+    }
+
+    #[test]
+    fn graphic_window_presets_snap_zoom_and_fit() {
+        assert_eq!(nearest_chart_window(9.0), 10.0);
+        assert_eq!(nearest_chart_window(0.15), 0.1);
+        assert_eq!(nearest_chart_window(f64::NAN), 10.0);
+        assert_eq!(chart_window_label(60.0), "1 min");
+        assert_eq!(chart_window_label(1800.0), "30 min");
+        assert_eq!(chart_window_label(2592000.0), "30 days");
+        assert_eq!(step_chart_window(10.0, true), 5.0);
+        assert_eq!(step_chart_window(10.0, false), 20.0);
+        assert_eq!(
+            step_chart_window(MIN_CHART_WINDOW_S, true),
+            MIN_CHART_WINDOW_S
+        );
+        assert_eq!(
+            step_chart_window(MAX_CHART_WINDOW_S, false),
+            MAX_CHART_WINDOW_S
+        );
+        assert_eq!(fit_chart_window_span(9.0), 10.0);
+        assert_eq!(fit_chart_window_span(0.11), 0.2);
+        assert_eq!(fit_chart_window_span(61.0), 120.0);
+        assert_eq!(
+            fit_chart_window_span(MAX_CHART_WINDOW_S * 10.0),
+            MAX_CHART_WINDOW_S
+        );
     }
 
     #[test]

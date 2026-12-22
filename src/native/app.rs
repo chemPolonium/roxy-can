@@ -2278,7 +2278,7 @@ impl NativeApp {
                             .session
                             .graphics
                             .get(window)
-                            .map(|cfg| cfg.time_window_s)
+                            .map(|cfg| super::chart::nearest_chart_window(cfg.time_window_s))
                             .unwrap_or(10.0);
                         let view = self.ui.chart_views.entry(window_id).or_default();
                         view.end_s = Some(cursor.t_us as f64 / 1e6 + window_s / 2.0);
@@ -2731,18 +2731,17 @@ impl NativeApp {
                     .and_then(|idx| self.session.graphics.get(idx))
                     .map(|cfg| cfg.time_window_s)
                     .unwrap_or(10.0);
-                let options: [(f64, &str); 4] =
-                    [(5.0, "5 s"), (10.0, "10 s"), (30.0, "30 s"), (60.0, "60 s")];
+                let current = super::chart::nearest_chart_window(current);
                 self.open_dropdown(
-                    options
-                        .into_iter()
+                    super::chart::CHART_WINDOW_PRESETS
+                        .iter()
                         .map(|(seconds, label)| {
                             (
-                                label.to_string(),
-                                (current - seconds).abs() < 0.5,
+                                (*label).to_string(),
+                                (current - *seconds).abs() < 1e-9,
                                 MenuAction::Panel {
                                     key,
-                                    action: PanelAction::GraphicSetWindow(seconds),
+                                    action: PanelAction::GraphicSetWindow(*seconds),
                                 },
                             )
                         })
@@ -2751,7 +2750,8 @@ impl NativeApp {
             }
             PanelAction::GraphicSetWindow(seconds) => {
                 if let Some(idx) = window_idx {
-                    self.session.graphics[idx].time_window_s = seconds;
+                    self.session.graphics[idx].time_window_s =
+                        super::chart::nearest_chart_window(seconds);
                 }
             }
             PanelAction::GraphicStackMenu => {
@@ -2785,7 +2785,9 @@ impl NativeApp {
             PanelAction::GraphicAddCursor => {
                 if let Some(idx) = window_idx {
                     let id = self.session.graphics[idx].id;
-                    let window_s = self.session.graphics[idx].time_window_s;
+                    let window_s = super::chart::nearest_chart_window(
+                        self.session.graphics[idx].time_window_s,
+                    );
                     let end_s = self
                         .ui
                         .chart_views
@@ -5881,21 +5883,15 @@ impl NativeApp {
                     }
                 }
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
-                    let factor = if m.kind == MouseKind::ScrollUp {
-                        0.8
-                    } else {
-                        1.25
-                    };
                     let window_s = self
                         .session
                         .graphics
                         .get(window.unwrap_or(0))
                         .map(|cfg| cfg.time_window_s)
                         .unwrap_or(10.0);
-                    let next_window = (window_s * factor).clamp(
-                        super::chart::MIN_CHART_WINDOW_S,
-                        super::chart::MAX_CHART_WINDOW_S,
-                    );
+                    let window_s = super::chart::nearest_chart_window(window_s);
+                    let next_window =
+                        super::chart::step_chart_window(window_s, m.kind == MouseKind::ScrollUp);
                     let old_end = chart.to_us as f64 / 1e6;
                     let frac = if chart.plot.w <= 1 {
                         0.5
@@ -6161,10 +6157,7 @@ impl NativeApp {
         if last <= first {
             return;
         }
-        let span = ((last - first) as f64 / 1e6).clamp(
-            super::chart::MIN_CHART_WINDOW_S,
-            super::chart::MAX_CHART_WINDOW_S,
-        );
+        let span = super::chart::fit_chart_window_span((last - first) as f64 / 1e6);
         let Some(cfg) = self.session.graphics.get_mut(window) else {
             return;
         };
@@ -8761,6 +8754,17 @@ mod tests {
             &native.session,
             first_ref(&native.session, PanelKind::Graphic),
         );
+        native.panel_action(graphic_key, PanelAction::GraphicWindowMenu);
+        assert!(
+            matches!(
+                &native.ui.menu,
+                Some(menu) if menu.actions.len() == crate::native::chart::CHART_WINDOW_PRESETS.len()
+            ),
+            "graphic window opens a dropdown of round presets"
+        );
+        native.ui.close_menu();
+        native.panel_action(graphic_key, PanelAction::GraphicSetWindow(9.0));
+        assert_eq!(native.session.graphics[0].time_window_s, 10.0);
         native.panel_action(graphic_key, PanelAction::GraphicStackMenu);
         assert!(
             matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2),

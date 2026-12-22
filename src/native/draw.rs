@@ -726,13 +726,7 @@ fn header_button_defs(
             let window = instance_index(app, kind, key.id).unwrap_or(0);
             let cfg = app.graphics.get(window);
             let seconds = cfg.map(|cfg| cfg.time_window_s).unwrap_or(10.0);
-            let label = match seconds as i64 {
-                5 => "5 s",
-                10 => "10 s",
-                30 => "30 s",
-                60 => "60 s",
-                _ => "Win",
-            };
+            let label = super::chart::chart_window_label(seconds);
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
                 "Stacked"
             } else {
@@ -2059,8 +2053,7 @@ fn draw_graphic_panel(
     let live_end_s = live_bounds
         .map(|(_, last)| last as f64 / 1e6)
         .unwrap_or_else(|| app.plot_now_s());
-    let window_s = cfg
-        .time_window_s
+    let window_s = super::chart::nearest_chart_window(cfg.time_window_s)
         .clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S);
     let held = view_state.end_s.is_some();
     let end_s = view_state.end_s.unwrap_or(live_end_s);

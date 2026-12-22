@@ -264,9 +264,11 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 ### Graphic / Values / State
 
 - **Graphic**：信号通过 `+ Add` 选择；页眉切换时间窗、Overlay/Stacked、`+ Cur`（中间加游标）、
-  `Fit`（缩放到全部数据跨度）与 `Live/Hold`。状态条显示当前 `LIVE / HOLD / PAUSED / STOPPED`、
-  时间窗与游标时刻/`Δt`。左键点击绘图区新增游标 A/B/C…，拖动实线游标移动，拖动空白处平移
-  时间窗（到最右端自动回 LIVE），滚轮缩放（0.1 s–30 天），双击绘图区回 LIVE；右键游标可
+  `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。状态条显示当前 `LIVE / HOLD / PAUSED / STOPPED`、
+  时间窗与游标时刻/`Δt`。时间窗是一组预设整数档位（100 ms、200 ms、500 ms、1/2/5/10/20/30 s、
+  1/2/5/10/15/30 min、1/2/6/12 h、1/7/30 days），下拉选择、滚轮缩放、Fit 与工程恢复都会吸附到这些档位，
+  不会停在 9 s 这类临时数值。左键点击绘图区新增游标 A/B/C…，拖动实线游标移动，拖动空白处平移
+  时间窗（到最右端自动回 LIVE），滚轮按档位逐级缩放，双击绘图区回 LIVE；右键游标可
   Center / Remove / Clear，右键空白可 Add cursor / Fit / 清除游标 / 载入或清除 Reference
   （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加；载入后可 **Reference offset…** 编辑参考偏移，
   参考时间 + offset 与实时时间对齐，状态条显示 `REF ±x.xxx s`）。每个信号在自动坐标轴上带阈值触发 marker
