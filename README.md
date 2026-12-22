@@ -32,6 +32,7 @@ Help 菜单与 Start/Stop、Pause/Resume、Record、Mode 工具条；Focus / Spl
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。所有弹出窗口都可用键盘 Esc 或右上/底部的
 **Esc** 按钮关闭。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项。
+原生窗口按 10 Hz 刷新周期文字读数（键鼠操作仍即时响应），避免高速变化的数字闪烁到难以辨认。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的

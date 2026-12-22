@@ -13,7 +13,7 @@ roxy-can 的结构、关键决策与不变式。用法见 `docs/usage.md`，脚�
 ## 总体分层：核心 + 命令/快照边界
 
 ```
-原生 canvat UI（主线程，50 ms tick 驱动，立即模式绘制）
+原生 canvat UI（主线程，100 ms / 10 Hz tick 驱动，立即模式绘制）
    │  写：BusCommand → 命令入口（单入口）
    │  读：Snapshot ← Arc 信箱（try_lock，拿不到沿用上一帧，永不阻塞）
    ▼
@@ -23,7 +23,7 @@ BusCore（原生宿主线程内手摇；也可由 bus-core 线程驱动）
 ```
 
 - **归属划分**：核心拥有全部总线状态与执行；原生 UI 拥有面板布局、弹窗与草稿态（数字/源码/路径的未提交草稿）、文字节流、状态行文案。边界记录在 `BusCommand`（事件）与一组原子旋钮（步长/容差/宽限等连续量，UI 每帧写、核心每轮读）。
-- **双驱动**：原生 canvat 宿主和 CLI 当前都用 `App::blank`/`App::headless` 手摇驱动（命令同步执行、时钟手动推进；原生宿主在 50 ms tick 上调 `App::update()` 推进一步并读取快照）。`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对界面的隐式直读在线程驱动下当场 panic——界面层对总线的每一条读写都必须"读经快照、写经命令"。
+- **双驱动**：原生 canvat 宿主和 CLI 当前都用 `App::blank`/`App::headless` 手摇驱动（命令同步执行、时钟手动推进；原生宿主在 100 ms（10 Hz）tick 上调 `App::update()` 推进一步并读取快照；键鼠输入仍即时响应并重绘）。`App::new` 的线程驱动保留给冒烟测试和后续宿主。两条路径共用 `BusCommand` / `Snapshot` 边界；核心对界面的隐式直读在线程驱动下当场 panic——界面层对总线的每一条读写都必须"读经快照、写经命令"。
 - **纪律**：每步结束代码可编译、测试全部通过、程序可用、可发版；重构期间冻结新功能。
 - **代码分工**：`src/bus.rs` 只放共享类型、常量与 `BusCore` 字段；`src/bus/kernel.rs` 放内核时间轴（`Pacemaker`、协议无关的 `BusFrame` / `FrameQueue`、统一下一次截止时间与事件投递）；`src/bus/core_command.rs` / `core_publish.rs` / `core_eth.rs` / `core_view.rs` / `core_channels.rs` / `core_models.rs` / `core_replay.rs` / `core_send.rs` / `core_run.rs` / `core_triggers.rs` / `core_someip.rs` 各放一组 `impl BusCore`，跨文件方法用 `pub(super)`，测试在 `src/bus/tests.rs`。`src/node.rs` 只留 `ScriptNode` 类型与静态检查，方法按生命周期/信号刷新/分发/出站分到 `src/node/core_*.rs`，测试在 `src/node/tests.rs`。UI 全部在 `src/native/`（见下文），`src/sample_project.rs` 生成内置样例工程。
 
@@ -32,7 +32,7 @@ BusCore（原生宿主线程内手摇；也可由 bus-core 线程驱动）
 信号值全是时间的解析纯函数（任意时刻直接求值，无需积分），固定网格只有代价没有收益。内核用同一套模型覆盖仿真与回放：`Pacemaker` 负责墙钟与总线时钟的映射和暂停冻结（仿真按未暂停墙钟 1:1 推进；回放由日志时间轴和阀门决定 permission）；所有帧事件（CAN / FlexRay / 以太网，来源包括日志、硬件、发生器、回放块、Panel / 触发器 / 脚本发送及其反应）统一进入按 `(t_us, 入队顺序)` 排序的 `FrameQueue`，步内按时间戳顺序走同一条接收路径；脚本节点发送共用每步一个的反应预算（跨三种协议）。脚本定时器、超时触发器、规格 Missing 看门狗和 SOME/IP 请求超时都按总线时间排进同一套下一次截止时间，回放被挡住或静默时不会自行前进。
 
 - **统一唤醒**：`BusCore::next_deadline` 汇总所有生产者（日志下一事件、CAN/FlexRay 发生器、回放块、脚本定时器、静默看门狗、待处理队列、回放停止目标）；空闲、停止或暂停时返回 `None`，宿主直接阻塞在命令队列上，不做固定 5 ms 轮询。真实硬件适配器仍按 1 ms 轮询接收队列（避免高速 FD 填满驱动队列）。
-- **宿主**：原生宿主在 50 ms tick 中推进 `App::update()`（每步按 `next_deadline` 处理事件）并渲染快照；暂停/停止时仍可响应键鼠命令；Fast 回放按批推进。线程驱动的 `App::new` 睡到 `next_deadline`，没有截止时间时阻塞等命令（仅保留 2 s DBC 自动重载检查与 Analyze 扫描轮询）。CLI 也睡到下一事件、停止目标或 `--duration` 截止时间。
+- **宿主**：原生宿主在 100 ms（10 Hz）tick 中推进 `App::update()`（每步按 `next_deadline` 处理事件）并渲染快照，避免文字读数刷新过快；暂停/停止时仍可响应键鼠命令；Fast 回放按批推进。线程驱动的 `App::new` 睡到 `next_deadline`，没有截止时间时阻塞等命令（仅保留 2 s DBC 自动重载检查与 Analyze 扫描轮询）。CLI 也睡到下一事件、停止目标或 `--duration` 截止时间。
 - **时间戳永不量化**：槽位保留精确微秒，值在槽位时刻求值。核心超跑（醒来晚了）按原始时间戳顺序补发——正确的数据晚到，好过准时的失真数据。
 - **暂停不停车**：`Pacemaker` 记下暂停起点墙钟；恢复时跳过整段暂停，仿真总线时钟冻结，回放源用 `shift_time` 平移锚点；暂停/停止时没有截止时间。
 - **硬件接收**：真实适配器时接收队列按 1 ms 轮询；帧时间用适配器时间戳（Vector `timeStampSync`、Kvaser `canRead`）保留同一批内的真实间隔，只有没有驱动时间戳时才回退到轮询时刻。以太网发送在步内并入同一事件队列，在步外（空闲命令）同步落到会话。
@@ -41,7 +41,7 @@ BusCore（原生宿主线程内手摇；也可由 bus-core 线程驱动）
 
 ## 数据共享：共享分块 + 写时复制
 
-快照在事件步发布（线程路径 Fast RX 时按 10 ms 限流；原生 UI 在 50 ms tick 读取），历史数据的发布代价曾是瓶颈，所以订阅采样缓存与 trace 环都是"封存分块（只读共享，引用计数）+ 活跃尾部"的结构：克隆只是块引用计数加一条尾部拷贝，写侧改动走写时复制，不会影响 UI 持有的块。直播采样走增量追加，回填才走全量展平。
+快照在事件步发布（线程路径 Fast RX 时按 10 ms 限流；原生 UI 在 100 ms（10 Hz）tick 读取），历史数据的发布代价曾是瓶颈，所以订阅采样缓存与 trace 环都是"封存分块（只读共享，引用计数）+ 活跃尾部"的结构：克隆只是块引用计数加一条尾部拷贝，写侧改动走写时复制，不会影响 UI 持有的块。直播采样走增量追加，回填才走全量展平。
 
 大日志 Fast 回放的批量纪律：trace 环满后按小批量（≤64 帧）回收，回收的帧留在内存归档（上限 100 万帧），不写临时文件；信号历史按整个测量保留，受共享内存预算控制（默认约 1 GB），核心按 100 Hz（10 ms）采样，连续变化仍按 stride 抽稀；显示端所有曲线共享约 100 万点预算、单信号最多约 72k 点；DBC 只解码实际订阅的信号，订阅按消息建索引、每步只重建一次；脚本节点的 host input 跨步复用，每步只重新解码计数变化的聚合，帧到达时只并入本帧的信号。少了任何一条，200 MB 级回放都会退化到每帧一次重排、O(n) 历史或全量订阅扫描。
 
@@ -108,7 +108,7 @@ DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Ne
 
 - **范围**：启动进入 `src/native/` 的 canvat 窗口（`canvat = 0.10.10`，当前以固定 git commit `4548aaa` 引入，启用 `window` 与 `image` 特性；Direct2D/DirectWrite 原生窗口），Web 宿主与 Preact 前端已移除。原生界面覆盖 Standard 工作台全部主面板（Trace / Messages / Rate / Graphic / Values / State / Messages stats / Bus load / Spec / SOME/IP / Write）、四种固定布局、槽位页眉选择/新建/交换、信号选择器、行/图例/曲线右键菜单、Buses、Generator、Measurement Setup（Recorders / Pages & filters）、Replay setup（来源 / 录制 / Analyze / Channel map）、Variables、Triggers、Scripts（canvat 代码编辑器 + `.rxcan` 适配器 + 调试/测试/检查）、Panel 操作页，以及工程/样例打开、Start/Stop/Pause/Record、Run mode、Replay speed/Fast/Play for/To、上一/下一触发、回放总时长进度轨、主题切换、窗口几何持久化和未保存 Save/Discard/Cancel 确认；所有弹出窗口统一用 Esc 键或可点击的 Esc 按钮关闭。
 - **模块**：
-  - `mod.rs`：`WindowConfig`（图标、`state_path`、50 ms tick）与跨模块绘制测试；
+  - `mod.rs`：`WindowConfig`（图标、`state_path`、100 ms / 10 Hz tick）与跨模块绘制测试；
   - `app.rs`：持有 `App` 与 `Ui` 状态、菜单/动作/键鼠事件、信号选择器、模态分发与绝大多数跨面板命令；`Scripts` / `Variables` / `Triggers` / `Measurement` / `ReplaySetup` / `Panel` 各自在自己的模块里保存弹窗状态与事件处理；`ui.ticks` 只跟随真实窗口 tick，不随键鼠输入事件推进（避免光标/闪烁文本在鼠标移动时抖动）；
   - `draw.rs`：Standard 工作区的立即模式绘制，把表区域、图表区域、分割条与点击命中填回 `Ui` 供下一帧事件使用；顶栏菜单标题由 canvat `MenuBarState` 渲染，回放条（Replay setup / Speed 菜单 / 触发导航 / Play for 菜单 / To / 进度轨）也在这里绘制；顶栏不画左侧品牌标记，工具条只保留 Start/Stop / Pause/Resume / Record / Mode（独立下拉），不重复 Layout 与 Buses 菜单；整场仿真暂停由工具条、Run 菜单和 F9（含 Panel 页）触发，Trace 页眉不再放暂停；暂停时 `BusCore::step`/`step_to` 直接返回，仿真时钟、发生器/脚本/触发器发送、回放、硬件轮询与 Trace/聚合接收全部停住，恢复后跳过暂停墙钟；弹窗、Panel inspector、Buses、Replay Channel map、Filter 树、Scripts 与 Triggers 表单中的选择项统一打开 canvat `MenuState` 下拉菜单（在弹窗之上绘制，选中项 `●` 标记），不再点击轮换；`app.rs` 把顶栏悬停/点击/左右键交给 `MenuBarState`，打开的菜单在 `Open`/`Switch` 时重建下拉内容，`Close` 时同步关闭；
   - `model.rs`：把核心快照/窗口配置投影成面板行模型、Buses/Generator 视图、replay id 过滤与 Panel 之外的纯选择器（不复制业务逻辑）；
