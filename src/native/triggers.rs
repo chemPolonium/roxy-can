@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
+use super::app::{Hit, Modal, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
@@ -1667,18 +1667,16 @@ impl NativeApp {
 
     pub(super) fn handle_triggers_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let delta = wheel_rows(m);
-            if delta != 0
-                && (self
-                    .ui
-                    .modal_detail
-                    .is_some_and(|rect| rect.contains(m.x, m.y))
-                    || self
-                        .ui
-                        .modal_list
-                        .is_some_and(|rect| rect.contains(m.x, m.y)))
-            {
-                self.triggers_scroll(i64::from(delta));
+            let list = self.ui.modal_list;
+            let detail = self.ui.modal_detail;
+            if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
+                if state.draft.is_some() {
+                    if let Some(rect) = detail {
+                        state.form_scroll.handle_mouse(rect, m);
+                    }
+                } else if let Some(rect) = list {
+                    state.list_scroll.handle_mouse(rect, m);
+                }
             }
             return;
         }
@@ -1952,7 +1950,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             &mut hits,
             view,
             Rect::new(close_x, rect.y, 7, 1),
-            "Close",
+            "Esc",
             btn,
             TriggersAction::Close,
         );

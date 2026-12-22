@@ -178,23 +178,10 @@ fn show_replay_bar(app: &Session) -> bool {
 
 fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Palette) {
     view.fill_bg(Rect::new(0, 0, w, 1), p.header);
-    // Brand mark + title.
-    view.print(
-        1,
-        0,
-        " R ",
-        Style::new().fg(p.background).bg(p.accent).bold(),
-    );
-    view.print(
-        4,
-        0,
-        " roxy-can ",
-        Style::new().fg(p.strong).bg(p.header).bold(),
-    );
-    let bar = Rect::new(14, 0, w.saturating_sub(30), 1);
+    let bar = Rect::new(1, 0, w.saturating_sub(17), 1);
     ui.menu_bar_rect = bar;
     ui.menu_bar.render(view, bar, &menu_bar_style());
-    let x = 14u16.saturating_add(
+    let x = 1u16.saturating_add(
         ui.menu_bar
             .titles()
             .iter()
@@ -244,11 +231,9 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
     let rect = Rect::new(0, y, w, 1);
     view.fill_bg(rect, p.panel_alt);
     let measuring = app.snap.measuring;
-    let paused = app.snap.trace_paused;
     let mut x = 1u16;
     let normal = Style::new().fg(p.text).bg(p.button);
     let accent = Style::new().fg(p.background).bg(p.accent).bold();
-    let warning = Style::new().fg(p.warning).bg(p.button).bold();
     let danger = Style::new().fg(p.background).bg(p.error).bold();
 
     let put = |ui: &mut Ui,
@@ -274,18 +259,6 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
             Hit::Toolbar(MenuAction::Start)
         });
     }
-    put(
-        ui,
-        view,
-        &mut x,
-        if paused {
-            "▶ Resume trace"
-        } else {
-            "⏸ Pause trace"
-        },
-        if paused { warning } else { normal },
-        &|_| Hit::Toolbar(MenuAction::PauseTrace(!paused)),
-    );
     let record_label = if app.snap.recording {
         "● REC"
     } else {
@@ -642,7 +615,7 @@ fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
     } else {
         p.text
     };
-    let hint = "Ctrl+O Open · Ctrl+S Save · Ctrl+R Recording · F1 Help";
+    let hint = "Ctrl+O Open · Ctrl+S Save · F5 Start/Stop · F1 Help";
     let hint_w = text_width(hint) as u16;
     let avail = w.saturating_sub(2 + if w > hint_w + 20 { hint_w + 2 } else { 0 });
     let clip = TableState::clip_text(&text, avail);
@@ -683,17 +656,7 @@ fn header_button_defs(
     maximized: bool,
 ) -> Vec<(&'static str, PanelAction)> {
     match kind {
-        PanelKind::Trace => vec![
-            (
-                if app.snap.trace_paused {
-                    "Resume"
-                } else {
-                    "Pause"
-                },
-                PanelAction::TogglePause,
-            ),
-            ("Clear", PanelAction::ClearTrace),
-        ],
+        PanelKind::Trace => vec![("Clear", PanelAction::ClearTrace)],
         PanelKind::Messages => vec![
             ("Collapse", PanelAction::CollapseMessages),
             ("Clear", PanelAction::ClearMessages),
@@ -3319,6 +3282,14 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         &title,
         Style::new().fg(p.strong).bg(p.panel).bold(),
     );
+    let close_rect = Rect::new(rect.right().saturating_sub(6), rect.y, 5, 1);
+    super::theme::render_button(
+        view,
+        close_rect,
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        true,
+    );
     let count = format!(
         " {} / {} ",
         picker.palette.filtered().len(),
@@ -3423,10 +3394,10 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     picker.layout = Some(PickerLayout {
         rect,
         search,
+        close: close_rect,
         list,
         rows,
     });
-    ui.overlay_hit_start = ui.hits.len();
     let _ = app;
 }
 
@@ -3480,8 +3451,17 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     view.print(
         rect.x + 1,
         rect.y,
-        " roxy-can — Native Standard workspace ",
+        " Help ",
         Style::new().fg(p.strong).bg(p.panel).bold(),
+    );
+    let close_w = 5u16;
+    draw_button(
+        ui,
+        view,
+        Rect::new(rect.right().saturating_sub(close_w + 1), rect.y, close_w, 1),
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::CloseModal),
     );
     let lines = [
         "",
@@ -3496,14 +3476,14 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Setup menu: Generator… (entries, sources, replay blocks) and Buses…",
         "",
         "Shortcuts",
-        "  Ctrl+O Open project    Ctrl+S Save    Ctrl+R Open recording    Ctrl+T Theme",
-        "  F5 Start/Stop          F9 Pause trace F1 Help                   Tab Next table",
+        "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",
+        "  F5 Start/Stop          Tab Next table",
         "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",
         "Press Esc or click to close.",
     ];
-    let max_lines = rect.h.saturating_sub(1) as usize;
+    let max_lines = rect.h.saturating_sub(2) as usize;
     for (index, line) in lines.iter().take(max_lines).enumerate() {
         let style = if index == 0 || line.starts_with("Standard") || line.starts_with("Shortcuts") {
             Style::new().fg(p.accent).bold()
@@ -3581,27 +3561,23 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         if buses.len() == 1 { "" } else { "es" }
     );
     view.print(rect.x + 9, rect.y, &summary, st(p.muted));
-    let esc = " Esc close ";
-    let esc_w = text_width(esc) as u16;
-    if rect.right() > esc_w + 12 {
-        view.print_aligned(
-            rect.right().saturating_sub(esc_w + 1),
-            rect.y,
-            esc_w,
-            esc,
-            Align::Right,
-            st(p.muted),
-        );
-    }
+    let close_w = 5u16;
+    draw_button(
+        ui,
+        view,
+        Rect::new(rect.right().saturating_sub(close_w + 1), rect.y, close_w, 1),
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::Bus(BusHit::Close)),
+    );
 
     // Toolbar row.
     let toolbar_y = rect.y + 1;
-    let toolbar_buttons: [(&str, BusHit); 5] = [
+    let toolbar_buttons: [(&str, BusHit); 4] = [
         ("+ CAN", BusHit::AddCan),
         ("+ FR", BusHit::AddFr),
         ("+ ETH", BusHit::AddEth),
         ("Probe hardware", BusHit::RefreshHardware),
-        ("Close", BusHit::Close),
     ];
     let mut bx = rect.x + 1;
     for (label, action) in toolbar_buttons {
@@ -4402,7 +4378,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         title,
         Style::new().fg(p.strong).bg(p.panel).bold(),
     );
-    let close_label = " Close ";
+    let close_label = " Esc ";
     let close_w = text_width(close_label) as u16;
     let close_x = rect.right().saturating_sub(close_w + 2);
     let summary = format!(
@@ -5741,7 +5717,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             rect.x + 2,
             error_y,
             &TableState::clip_text(
-                "Click a value to edit · Enter applies · Esc cancels",
+                "Click a value to edit · Enter applies · Esc closes",
                 rect.w.saturating_sub(4),
             ),
             st(p.dim),
@@ -5755,10 +5731,10 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         );
     }
 
-    // Footer right: Clear / Apply / Cancel.
+    // Footer right: Clear / Apply / Esc.
     let mut rx = rect.right().saturating_sub(1);
     for (label, action) in [
-        ("Cancel", FilterAction::Close),
+        ("Esc", FilterAction::Close),
         ("Apply", FilterAction::Apply),
         ("Clear", FilterAction::Clear),
     ] {
@@ -6041,14 +6017,14 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         view.print(
             rect.x + 2,
             error_y,
-            &TableState::clip_text("Enter applies · Esc cancels", rect.w.saturating_sub(4)),
+            &TableState::clip_text("Enter applies · Esc closes", rect.w.saturating_sub(4)),
             st(p.dim),
         );
     }
     let y = rect.y + rect.h.saturating_sub(2);
     let mut x = rect.right().saturating_sub(1);
     for (label, action) in [
-        ("Cancel", ModalAction::ReferenceOffsetCancel),
+        ("Esc", ModalAction::ReferenceOffsetCancel),
         ("Apply", ModalAction::ReferenceOffsetApply),
     ] {
         let btn_w = (text_width(label) + 2) as u16;

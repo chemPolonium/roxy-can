@@ -8,7 +8,7 @@ use canvat::{
     ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, NativeApp, Ui, wheel_rows};
+use super::app::{Hit, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -885,15 +885,10 @@ impl NativeApp {
 
     pub(super) fn handle_panel_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && self
-                .ui
-                .panel_inspector
-                .is_some_and(|rect| rect.contains(m.x, m.y))
+            && let Some(rect) = self.ui.panel_inspector
+            && rect.contains(m.x, m.y)
         {
-            let delta = wheel_rows(m);
-            if delta != 0 {
-                self.panel_scroll(i64::from(delta));
-            }
+            self.ui.panel_scroll.handle_mouse(rect, m);
             return;
         }
         let Some(canvas) = self.ui.panel_canvas else {

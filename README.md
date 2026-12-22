@@ -23,10 +23,11 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 ## 功能
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单与 Start / Pause trace / Record / Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
+Help 菜单与 Start / Record / Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
-`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+R` 打开录制、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、
-`F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
+`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F1` 帮助、
+`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。所有弹出窗口都可用键盘 Esc 或右上/底部的
+**Esc** 按钮关闭。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
@@ -43,7 +44,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
-  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.2 `BarStyle` 像素矢量条；
+  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.4 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
@@ -61,7 +62,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   Recorder 与面板；Input filter 会实际过滤 Trace/Messages 帧与 Graphic/Values/State 信号，
   并随工程保存。
 - **Replay setup**（`Setup → Replay setup…`，也可从回放条 **Replay setup** 打开）：管理回放源与
-  录制——`Add file…` / `Add folder` / `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
+  录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Active / Recording / Folder / Modified /
   Size，点选只装载并停在起点）、Run generators during replay（测量中禁用，日志已有的 ID 静音）
   与 Channel map（按录制通道逐行循环 As-is / 工程总线 / No replay，立即生效并随工程保存）。
@@ -73,7 +74,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 - **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.10.2 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.10.4 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
   160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /
@@ -150,8 +151,8 @@ cargo test
 1. 菜单 **Project → Open project…**（Ctrl+O）打开工程，或 **Sample project** 生成示例（两条
    DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
-2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放可直接 **Project → Open
-   recording…**（选完即播），或先在 **Setup → Replay setup…** 选录制再点 ▶。
+2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
+   **Setup → Replay setup…** 添加录制并选 Active，再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
    在 **Setup → Generator…** 里逐条打开发送的报文、调数值与激励。
 4. 要录制时在 **Setup → Measurement setup… → Recorders** 给 Recorder 选文件与 Input filter，

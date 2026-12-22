@@ -16,7 +16,7 @@ use canvat::{
     TableEvent, TableState, TextInputState, View,
 };
 #[cfg(windows)]
-use canvat::{OpenFileDialog, SaveFileDialog};
+use canvat::{OpenFileDialog, SaveFileDialog, SelectFolderDialog};
 
 use super::chart::{ChartCursor, NiceAxis};
 use super::filter::{
@@ -34,18 +34,7 @@ use super::variables::{VariablesAction, VariablesModal, VariablesTab};
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
-/// Rows moved per standard vertical wheel notch across native list surfaces.
-pub(super) const WHEEL_ROWS: i32 = 3;
 pub(super) const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
-
-/// Vertical wheel delta for a single notch event, in rows.
-pub(super) fn wheel_rows(m: MouseEvent) -> i32 {
-    match m.kind {
-        MouseKind::ScrollUp => -WHEEL_ROWS,
-        MouseKind::ScrollDown => WHEEL_ROWS,
-        _ => 0,
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -314,11 +303,9 @@ pub(super) enum MenuAction {
     SampleProject,
     SaveProject,
     SaveProjectAs,
-    OpenRecording,
     Quit,
     Start,
     Stop,
-    PauseTrace(bool),
     SetRunMode(crate::app::Mode),
     ReplaySpeed(f64, bool),
     ReplayPlayFor(u64),
@@ -439,7 +426,6 @@ pub(super) enum ChartCursorAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PanelAction {
-    TogglePause,
     ClearTrace,
     CollapseMessages,
     ClearMessages,
@@ -584,6 +570,7 @@ pub(super) struct PickerEntry {
 pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) search: Rect,
+    pub(super) close: Rect,
     pub(super) list: Rect,
     pub(super) rows: u16,
 }
@@ -847,7 +834,6 @@ pub(super) enum PendingAction {
     Close,
     OpenProject(PathBuf),
     OpenSample,
-    OpenRecording(PathBuf),
 }
 
 pub(super) struct Ui {
@@ -1302,6 +1288,26 @@ impl NativeApp {
         }
     }
 
+    pub(super) fn pick_folder_path_owner(
+        owner: Option<usize>,
+        title: &str,
+        initial_dir: Option<&Path>,
+    ) -> Option<PathBuf> {
+        #[cfg(windows)]
+        {
+            let mut dialog = SelectFolderDialog::new().title(title);
+            if let Some(dir) = initial_dir {
+                dialog = dialog.initial_dir(dir);
+            }
+            dialog.show(owner).ok().flatten()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (owner, title, initial_dir);
+            None
+        }
+    }
+
     fn pick_save_path_inner(
         ctx: &Context,
         title: &str,
@@ -1375,7 +1381,6 @@ impl NativeApp {
             PendingAction::Close => ctx.quit(),
             PendingAction::OpenProject(path) => self.open_project_path(&path),
             PendingAction::OpenSample => self.open_sample_project(),
-            PendingAction::OpenRecording(path) => self.open_recording_path(&path, true),
         }
     }
 
@@ -1390,25 +1395,6 @@ impl NativeApp {
         self.request_pending(ctx, PendingAction::OpenProject(path));
     }
 
-    fn open_recording_dialog(&mut self, ctx: &mut Context) {
-        let Some(path) = Self::pick_open_path(
-            ctx,
-            "Open recording",
-            vec![
-                (
-                    "Recordings (*.asc *.blf *.pcap *.pcapng)",
-                    "*.asc;*.blf;*.pcap;*.pcapng",
-                ),
-                ("ASC (*.asc)", "*.asc"),
-                ("BLF (*.blf)", "*.blf"),
-                ("PCAP (*.pcap *.pcapng)", "*.pcap;*.pcapng"),
-            ],
-        ) else {
-            return;
-        };
-        self.request_pending(ctx, PendingAction::OpenRecording(path));
-    }
-
     fn start_or_stop(&mut self) {
         if self.session.snap.measuring {
             self.session.stop();
@@ -1416,9 +1402,8 @@ impl NativeApp {
         } else if self.session.snap.run_mode == crate::app::Mode::Replay
             && self.session.log_path.trim().is_empty()
         {
-            self.session.fail(
-                "replay needs a recording; choose one in Setup → Replay setup… or Project → Open recording…",
-            );
+            self.session
+                .fail("replay needs a recording; choose one in Setup → Replay setup…");
         } else {
             self.session.start_selected();
             self.ui.rate_window.clear();
@@ -1601,10 +1586,6 @@ impl NativeApp {
                     MenuItem::action("Sample project").hint("Open built-in demo"),
                     Some(MenuAction::SampleProject),
                 );
-                push(
-                    MenuItem::action("Open recording…").hint("Ctrl+R"),
-                    Some(MenuAction::OpenRecording),
-                );
                 push(MenuItem::separator(), None);
                 push(
                     MenuItem::action("Save").hint(if self.session.project_path.is_some() {
@@ -1633,15 +1614,6 @@ impl NativeApp {
                     } else {
                         MenuAction::Start
                     }),
-                );
-                push(
-                    MenuItem::action(if self.session.snap.trace_paused {
-                        "Resume trace"
-                    } else {
-                        "Pause trace"
-                    })
-                    .hint("F9"),
-                    Some(MenuAction::PauseTrace(!self.session.snap.trace_paused)),
                 );
                 push(
                     MenuItem::action(if self.session.snap.recording {
@@ -1873,12 +1845,6 @@ impl NativeApp {
                     self.session.fail("save cancelled");
                 }
             }
-            MenuAction::OpenRecording => {
-                if self.session.snap.measuring {
-                    self.session.stop();
-                }
-                self.open_recording_dialog(ctx);
-            }
             MenuAction::Quit => {
                 self.request_pending(ctx, PendingAction::Close);
             }
@@ -1891,11 +1857,6 @@ impl NativeApp {
                 if self.session.snap.measuring {
                     self.start_or_stop();
                 }
-            }
-            MenuAction::PauseTrace(on) => {
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
             }
             MenuAction::SetRunMode(mode) => self.set_run_mode(mode),
             MenuAction::ReplaySpeed(speed, fast) => {
@@ -2409,12 +2370,6 @@ impl NativeApp {
     fn panel_action(&mut self, key: PanelKey, action: PanelAction) {
         let window_idx = instance_index(&self.session, key.kind, key.id);
         match action {
-            PanelAction::TogglePause => {
-                let on = !self.session.snap.trace_paused;
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
-            }
             PanelAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
                 self.ui.trace_cache.remove(&key);
@@ -4777,10 +4732,6 @@ impl NativeApp {
                 }
                 return;
             }
-            if ev.is_ctrl('r') {
-                self.open_recording_dialog(ctx);
-                return;
-            }
             if ev.is_ctrl('t') {
                 theme::toggle_theme();
                 return;
@@ -4803,12 +4754,6 @@ impl NativeApp {
         match ev.key {
             Key::F(1) => self.ui.modal = Some(Modal::Help),
             Key::F(5) => self.start_or_stop(),
-            Key::F(9) => {
-                let on = !self.session.snap.trace_paused;
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
-            }
             Key::Esc => {
                 self.ui.focused_table = None;
                 self.ui.close_menu();
@@ -5161,12 +5106,12 @@ impl NativeApp {
                 self.ui.focused_table = Some(key);
                 self.ui.active_table = Some(key);
             }
-            if let Some(event) = self
+            let event = self
                 .ui
                 .tables
                 .get_mut(&key)
-                .and_then(|table| table_mouse(table, area, m))
-            {
+                .and_then(|table| table.handle_mouse(area, m));
+            if let Some(event) = event {
                 self.handle_table_event(ctx, key, event);
             }
             return;
@@ -5343,14 +5288,11 @@ impl NativeApp {
             if let Some(slot) = slot {
                 let pref = self.ui.slots[self.ui.layout.index()][slot];
                 let key = panel_key(&self.session, pref);
-                if let Some(scroll) = self.ui.scrolls.get_mut(&key) {
-                    let delta = wheel_rows(m);
-                    if delta != 0 {
-                        scroll.scroll_by(delta);
-                        if key.kind == PanelKind::Write {
-                            self.ui.auto_follow.insert(key, false);
-                        }
-                    }
+                if let Some(scroll) = self.ui.scrolls.get_mut(&key)
+                    && scroll.handle_wheel(m)
+                    && key.kind == PanelKind::Write
+                {
+                    self.ui.auto_follow.insert(key, false);
                 }
             }
             return;
@@ -5399,7 +5341,7 @@ impl NativeApp {
                         .as_ref()
                         .map(|geometry| {
                             let rect = geometry.slots[slot];
-                            Rect::new(rect.x, rect.y + 1, 1, 1)
+                            Rect::new(rect.x, rect.y, 1, 1)
                         })
                         .unwrap_or(Rect::new(0, 1, 1, 1));
                     self.open_slot_menu(ctx, slot, anchor);
@@ -6278,15 +6220,14 @@ impl NativeApp {
             return;
         };
         let outcome = match self.ui.picker.as_mut() {
-            Some(picker) => palette_mouse(&mut picker.palette, layout.list, m),
+            Some(picker) => picker.palette.handle_mouse(layout.list, m),
             None => return,
         };
         if let PaletteOutcome::Activate(index) = outcome {
             self.picker_add(index);
         }
-        if !matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && matches!(m.kind, MouseKind::Down(MouseButton::Left))
-            && !layout.rect.contains(m.x, m.y)
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+            && (layout.close.contains(m.x, m.y) || !layout.rect.contains(m.x, m.y))
         {
             self.ui.picker = None;
         }
@@ -6324,7 +6265,7 @@ impl NativeApp {
                     Some(Modal::Generator(state)) => state
                         .picker
                         .as_mut()
-                        .map(|picker| palette_mouse(&mut picker.palette, list, m)),
+                        .map(|picker| picker.palette.handle_mouse(list, m)),
                     _ => None,
                 }
             });
@@ -6364,10 +6305,7 @@ impl NativeApp {
             && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && let Some(Modal::Filter(modal)) = self.ui.modal.as_mut()
         {
-            let delta = wheel_rows(m);
-            if delta != 0 {
-                modal.scroll.scroll_by(delta);
-            }
+            modal.scroll.handle_wheel(m);
         }
         // Buses list/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Buses(_))) {
@@ -6380,17 +6318,14 @@ impl NativeApp {
                 .modal_detail
                 .is_some_and(|detail| detail.contains(m.x, m.y));
             if over_list || over_detail {
-                let delta = wheel_rows(m);
-                if delta != 0 {
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        if over_list {
-                            state.scroll.scroll_by(delta);
-                        } else {
-                            state.detail_scroll.scroll_by(delta);
-                        }
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    if over_list {
+                        state.scroll.handle_wheel(m);
+                    } else {
+                        state.detail_scroll.handle_wheel(m);
                     }
-                    return;
                 }
+                return;
             }
         }
         // Generator section/detail wheel scrolling.
@@ -6404,17 +6339,14 @@ impl NativeApp {
                 .modal_detail
                 .is_some_and(|detail| detail.contains(m.x, m.y));
             if over_list || over_detail {
-                let delta = wheel_rows(m);
-                if delta != 0 {
-                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
-                        if over_list {
-                            state.scroll.scroll_by(delta);
-                        } else {
-                            state.detail_scroll.scroll_by(delta);
-                        }
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if over_list {
+                        state.scroll.handle_wheel(m);
+                    } else {
+                        state.detail_scroll.handle_wheel(m);
                     }
-                    return;
                 }
+                return;
             }
         }
         if let MouseKind::Down(button) = m.kind {
@@ -6627,11 +6559,6 @@ impl CanvatApp for NativeApp {
                 {
                     input.insert(&text);
                     error.clear();
-                } else if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                    if state.folder_active {
-                        state.folder_input.insert(&text);
-                        state.error.clear();
-                    }
                 } else if self.ui.replay_to_active {
                     self.ui.replay_to.insert(&text);
                     self.ui.replay_to_error.clear();
@@ -6719,13 +6646,6 @@ impl CanvatApp for NativeApp {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
                     }
-                } else if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                    if state.folder_active {
-                        match text {
-                            Some(text) => state.folder_input.set_composition(text),
-                            None => state.folder_input.clear_composition(),
-                        }
-                    }
                 } else if self.ui.replay_to_active {
                     match text {
                         Some(text) => self.ui.replay_to.set_composition(text),
@@ -6750,7 +6670,13 @@ impl CanvatApp for NativeApp {
                             .as_deref(),
                         Some("asc" | "blf" | "pcap" | "pcapng")
                     ) {
-                        self.request_pending(ctx, PendingAction::OpenRecording(path));
+                        match self
+                            .session
+                            .add_replay_file(path.to_string_lossy().into_owned())
+                        {
+                            Ok(_) => self.open_replay_setup_modal(),
+                            Err(error) => self.session.fail(error),
+                        }
                     } else {
                         self.session.fail(format!(
                             "drop binding is not migrated yet; bind {} in Setup → Buses",
@@ -7518,46 +7444,6 @@ fn gen_picker_list_rect(popup: Rect) -> Rect {
         popup.w.saturating_sub(4),
         popup.h.saturating_sub(4),
     )
-}
-
-/// Route a mouse event to a table, treating one wheel notch as [`WHEEL_ROWS`]
-/// rows/columns because canvat's `TableState` scrolls one step per call.
-fn table_mouse(table: &mut TableState, area: Rect, m: MouseEvent) -> Option<TableEvent> {
-    let repeat = if matches!(
-        m.kind,
-        MouseKind::ScrollUp
-            | MouseKind::ScrollDown
-            | MouseKind::ScrollLeft
-            | MouseKind::ScrollRight
-    ) {
-        WHEEL_ROWS as usize
-    } else {
-        1
-    };
-    let mut event = None;
-    for _ in 0..repeat {
-        let next = table.handle_mouse(area, m);
-        if next.is_some() {
-            event = next;
-        }
-    }
-    event
-}
-
-/// Route a mouse event to a command palette, treating one vertical wheel
-/// notch as [`WHEEL_ROWS`] rows while leaving clicks/hover single-step.
-fn palette_mouse(palette: &mut CommandPaletteState, rect: Rect, m: MouseEvent) -> PaletteOutcome {
-    if !matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-        return palette.handle_mouse(rect, m);
-    }
-    let mut outcome = PaletteOutcome::Ignored;
-    for _ in 0..WHEEL_ROWS {
-        let next = palette.handle_mouse(rect, m);
-        if matches!(next, PaletteOutcome::Changed) {
-            outcome = next;
-        }
-    }
-    outcome
 }
 
 pub(super) fn ms_text(us: u64) -> String {
@@ -8830,11 +8716,7 @@ mod tests {
             "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n",
         )
         .expect("temp asc");
-        native.execute_replay_action(ReplayAction::FocusFolder);
-        if let Some(Modal::ReplaySetup(state)) = native.ui.modal.as_mut() {
-            state.folder_input.set_text(dir.to_string_lossy());
-        }
-        native.execute_replay_action(ReplayAction::AddFolder);
+        native.apply_replay_folder(dir.to_string_lossy().into_owned());
         assert!(
             native
                 .session
@@ -9075,10 +8957,17 @@ mod tests {
                 .iter()
                 .any(|item| { item.is_section() && item.label() == Some("Recent projects") })
         );
+        assert!(
+            project.iter().all(|item| {
+                !item
+                    .label()
+                    .is_some_and(|label| label.contains("Open recording"))
+            }),
+            "recordings are managed by Replay setup"
+        );
         let (run, run_actions) = native.build_top_menu(1);
         let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(run_labels.iter().any(|label| label.contains("Start")));
-        assert!(run_labels.iter().any(|label| label.contains("Pause trace")));
         assert!(
             run_labels
                 .iter()
@@ -9086,7 +8975,8 @@ mod tests {
         );
         assert!(
             run_labels.iter().all(|label| {
-                !label.contains("Choose recording")
+                !label.contains("Pause trace")
+                    && !label.contains("Choose recording")
                     && !label.contains("Simulation")
                     && !label.contains("Replay")
                     && !label.contains("Speed")
@@ -9094,7 +8984,7 @@ mod tests {
             "{run_labels:?}"
         );
         assert!(run_actions.iter().all(Option::is_some));
-        assert_eq!(run.len(), 3, "Run menu is only measurement controls");
+        assert_eq!(run.len(), 2, "Run menu is only Start/Stop and recording");
 
         let (setup, _) = native.build_top_menu(3);
         for heading in ["Bus & replay", "Measurement", "Automation"] {
@@ -9183,7 +9073,7 @@ mod tests {
                 .iter()
                 .any(|item| item
                     .label()
-                    .is_some_and(|label| label.contains("Pause trace")))
+                    .is_some_and(|label| label.contains("Start recording")))
         );
 
         let project = native
@@ -9331,19 +9221,24 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         };
-        assert_eq!(WHEEL_ROWS, 3);
-        assert_eq!(wheel_rows(mouse(0, 0, MouseKind::ScrollDown)), 3);
-        assert_eq!(wheel_rows(mouse(0, 0, MouseKind::ScrollUp)), -3);
+        assert_eq!(canvat::ScrollState::WHEEL_STEP, 3);
+        assert_eq!(canvat::ListState::WHEEL_STEP, 3);
+        let mut scroll = canvat::ScrollState::with_len(20);
+        scroll.set_viewport(5);
+        assert!(scroll.handle_wheel(mouse(0, 0, MouseKind::ScrollDown)));
+        assert_eq!(scroll.offset(), 3);
+        assert!(scroll.handle_wheel(mouse(0, 0, MouseKind::ScrollUp)));
+        assert_eq!(scroll.offset(), 0);
 
         let columns = vec![canvat::TableColumn::new("A", 4)];
         let mut table = TableState::new(columns);
         table.set_row_count(20);
         let area = Rect::new(0, 0, 10, 4);
         let _ = table.layout(area);
-        assert!(matches!(
-            table_mouse(&mut table, area, mouse(1, 1, MouseKind::ScrollDown)),
+        assert_eq!(
+            table.handle_mouse(area, mouse(1, 1, MouseKind::ScrollDown)),
             Some(TableEvent::Scrolled)
-        ));
+        );
         assert_eq!(table.row_offset(), 3);
 
         let items = (0..20)
@@ -9352,11 +9247,7 @@ mod tests {
         let mut palette = CommandPaletteState::new(items);
         palette.set_viewport(5);
         assert!(matches!(
-            palette_mouse(
-                &mut palette,
-                Rect::new(0, 0, 20, 5),
-                mouse(1, 1, MouseKind::ScrollDown)
-            ),
+            palette.handle_mouse(Rect::new(0, 0, 20, 5), mouse(1, 1, MouseKind::ScrollDown)),
             PaletteOutcome::Changed
         ));
         assert_eq!(palette.scroll_offset(), 3);
@@ -9369,6 +9260,7 @@ mod tests {
         modal.list_scroll.set_len(20);
         modal.list_scroll.set_viewport(5);
         native.ui.modal = Some(Modal::Measurement(Box::new(modal)));
+        native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
         native.handle_measurement_mouse(mouse(1, 1, MouseKind::ScrollDown));
         assert!(
             matches!(&native.ui.modal, Some(Modal::Measurement(state)) if state.list_scroll.offset() == 3)
@@ -9381,6 +9273,7 @@ mod tests {
             state.scroll.set_len(20);
             state.scroll.set_viewport(5);
         }
+        native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
         native.handle_variables_mouse(mouse(1, 1, MouseKind::ScrollDown));
         assert!(
             matches!(&native.ui.modal, Some(Modal::Variables(state)) if state.scroll.offset() == 3)

@@ -5,10 +5,10 @@ use std::path::Path;
 
 use canvat::{
     BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect,
-    ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
+    ScrollState, Style, TableState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui, WHEEL_ROWS};
+use super::app::{Hit, Modal, NativeApp, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
@@ -19,7 +19,6 @@ pub(super) enum ReplayAction {
     Close,
     AddFile,
     AddFolder,
-    FocusFolder,
     Refresh,
     Analyze,
     RemoveSource(String, bool),
@@ -54,8 +53,6 @@ pub(super) fn fmt_play_for(us: u64) -> String {
 }
 
 pub(super) struct ReplayModal {
-    pub folder_input: TextInputState,
-    pub folder_active: bool,
     pub error: String,
     pub sources_scroll: ScrollState,
     pub recordings_scroll: ScrollState,
@@ -68,8 +65,6 @@ pub(super) struct ReplayModal {
 impl ReplayModal {
     pub(super) fn new() -> Self {
         Self {
-            folder_input: TextInputState::new(),
-            folder_active: false,
             error: String::new(),
             sources_scroll: ScrollState::new(),
             recordings_scroll: ScrollState::new(),
@@ -284,6 +279,18 @@ impl NativeApp {
         self.session.fail(message);
     }
 
+    pub(super) fn apply_replay_folder(&mut self, path: String) {
+        match self.session.add_replay_folder(path) {
+            Ok(count) => {
+                if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+                    state.error.clear();
+                }
+                self.session.status = format!("replay folder added · {count} recording(s)");
+            }
+            Err(error) => self.replay_error(error),
+        }
+    }
+
     pub(super) fn open_replay_setup_modal(&mut self) {
         self.ui.modal = Some(Modal::ReplaySetup(Box::new(ReplayModal::new())));
         self.ui.close_menu();
@@ -293,73 +300,20 @@ impl NativeApp {
     }
 
     pub(super) fn handle_replay_key(&mut self, ev: KeyEvent) {
-        let ticks = self.ui.ticks;
-        let folder_active = matches!(
-            &self.ui.modal,
-            Some(Modal::ReplaySetup(state)) if state.folder_active
-        );
-        if folder_active {
-            match ev.key {
-                Key::Esc => {
-                    if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                        state.folder_active = false;
-                        state.error.clear();
-                    }
-                }
-                Key::Enter => self.execute_replay_action(ReplayAction::AddFolder),
-                Key::Tab => {
-                    if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                        state.folder_active = false;
-                    }
-                }
-                _ => {
-                    if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut()
-                        && state.folder_input.handle_key(ev, ticks)
-                    {
-                        state.error.clear();
-                    }
-                }
-            }
-            return;
-        }
         if ev.key == Key::Esc {
             self.execute_replay_action(ReplayAction::Close);
         }
     }
 
     pub(super) fn handle_replay_mouse(&mut self, m: MouseEvent) {
-        if matches!(
-            m.kind,
-            MouseKind::ScrollUp
-                | MouseKind::ScrollDown
-                | MouseKind::ScrollLeft
-                | MouseKind::ScrollRight
-        ) {
-            let delta = match m.kind {
-                MouseKind::ScrollUp | MouseKind::ScrollLeft => -WHEEL_ROWS,
-                _ => WHEEL_ROWS,
-            };
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                let rect = if state
-                    .sources_rect
-                    .is_some_and(|rect| rect.contains(m.x, m.y))
-                {
-                    Some(&mut state.sources_scroll)
-                } else if state
-                    .channels_rect
-                    .is_some_and(|rect| rect.contains(m.x, m.y))
-                {
-                    Some(&mut state.channels_scroll)
-                } else if state
-                    .recordings_rect
-                    .is_some_and(|rect| rect.contains(m.x, m.y))
-                {
-                    Some(&mut state.recordings_scroll)
-                } else {
-                    None
-                };
-                if let Some(scroll) = rect {
-                    scroll.scroll_by(delta);
+                if let Some(rect) = state.sources_rect {
+                    state.sources_scroll.handle_mouse(rect, m);
+                } else if let Some(rect) = state.channels_rect {
+                    state.channels_scroll.handle_mouse(rect, m);
+                } else if let Some(rect) = state.recordings_rect {
+                    state.recordings_scroll.handle_mouse(rect, m);
                 }
             }
             return;
@@ -373,15 +327,10 @@ impl NativeApp {
                 .rev()
                 .find(|(rect, _)| rect.contains(m.x, m.y))
                 .map(|(_, hit)| hit.clone());
-            if button == MouseButton::Left {
-                match hit {
-                    Some(Hit::Replay(action)) => self.execute_replay_action(action),
-                    _ => {
-                        if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                            state.folder_active = false;
-                        }
-                    }
-                }
+            if button == MouseButton::Left
+                && let Some(Hit::Replay(action)) = hit
+            {
+                self.execute_replay_action(action);
             }
         }
     }
@@ -422,31 +371,15 @@ impl NativeApp {
                 }
             }
             ReplayAction::AddFolder => {
-                let path = match &self.ui.modal {
-                    Some(Modal::ReplaySetup(state)) => state.folder_input.text().trim().to_string(),
-                    _ => return,
-                };
-                if path.is_empty() {
-                    self.replay_error("enter a folder path first");
+                let initial = Path::new(&self.session.log_path).parent();
+                let Some(path) = NativeApp::pick_folder_path_owner(
+                    self.ui.window_handle,
+                    "Add replay folder",
+                    initial,
+                ) else {
                     return;
-                }
-                match self.session.add_replay_folder(path) {
-                    Ok(count) => {
-                        if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                            state.folder_input.set_text("");
-                            state.folder_active = false;
-                            state.error.clear();
-                        }
-                        self.session.status = format!("replay folder added · {count} recording(s)");
-                    }
-                    Err(error) => self.replay_error(error),
-                }
-            }
-            ReplayAction::FocusFolder => {
-                if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                    state.folder_active = true;
-                    state.error.clear();
-                }
+                };
+                self.apply_replay_folder(path.to_string_lossy().into_owned());
             }
             ReplayAction::Refresh => {
                 self.session.refresh_replay_sources();
@@ -697,7 +630,6 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let accent = Style::new().fg(p.accent).bg(p.button);
@@ -727,7 +659,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             &mut hits,
             view,
             Rect::new(close_x, rect.y, 7, 1),
-            "Close",
+            "Esc",
             btn,
             ReplayAction::Close,
             true,
@@ -751,6 +683,17 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             true,
         );
         bx += 12;
+        let add_folder_w = (text_width("Add folder…") + 2) as u16;
+        draw_r_button(
+            &mut hits,
+            view,
+            Rect::new(bx, y, add_folder_w, 1),
+            "Add folder…",
+            btn,
+            ReplayAction::AddFolder,
+            true,
+        );
+        bx += add_folder_w + 1;
         draw_r_button(
             &mut hits,
             view,
@@ -793,62 +736,6 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 st(p.muted),
             );
         }
-        y += 1;
-
-        // Add-folder row.
-        view.print(body.x, y, "Folder", st(p.muted));
-        let add_folder_w = (text_width("Add folder") + 2) as u16;
-        let folder_rect = Rect::new(
-            body.x + 7,
-            y,
-            body.w.saturating_sub(7 + add_folder_w + 2),
-            1,
-        );
-        if state.folder_active {
-            let options = TextInputOptions::default()
-                .styles(
-                    Style::new().fg(p.text),
-                    Style::new().fg(p.strong).bg(p.accent_bg),
-                    Style::new().fg(p.dim),
-                    Style::new().fg(p.background).bg(p.accent),
-                )
-                .placeholder("path to a recordings folder")
-                .background(Style::new().fg(p.text).bg(p.input))
-                .show_cursor(true);
-            state
-                .folder_input
-                .render(view, folder_rect, ticks, &options);
-        } else {
-            let text = state.folder_input.text();
-            let display = if text.is_empty() {
-                "[path to a recordings folder]".to_string()
-            } else {
-                format!("[{text}]")
-            };
-            view.print(
-                folder_rect.x,
-                folder_rect.y,
-                &TableState::clip_text(&display, folder_rect.w),
-                Style::new()
-                    .fg(if text.is_empty() { p.dim } else { p.text })
-                    .bg(p.input),
-            );
-        }
-        hits.push((folder_rect, Hit::Replay(ReplayAction::FocusFolder)));
-        draw_r_button(
-            &mut hits,
-            view,
-            Rect::new(
-                body.right().saturating_sub(add_folder_w),
-                y,
-                add_folder_w,
-                1,
-            ),
-            "Add folder",
-            btn,
-            ReplayAction::AddFolder,
-            true,
-        );
         y += 1;
 
         // Analyze progress bar when a background scan is running.

@@ -4,14 +4,15 @@
 各面板能做什么、数字按什么口径算、出错时说什么，下面按窗口说明。总览与快速上手见 `README.md`，
 脚本语法见 `docs/script_language.md`。
 
-原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+R` 打开录制、
-`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换
-焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
+原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
+主题、`F5` 启动/停止、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
+指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉里选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
 Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
-输入字段点击进入编辑，Enter 提交、Esc 取消；点击其他控件会先提交当前字段。未保存改动在打开
-工程、新建样例或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
+输入字段点击进入编辑，Enter 提交、Esc 取消；点击其他控件会先提交当前字段。所有弹出窗口都可
+用键盘 Esc 关闭，右上角或底部的可点击关闭按钮统一标为 **Esc**。未保存改动在打开工程、新建样例
+或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
 
 ## 工作区与布局
 
@@ -21,7 +22,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，从全部面板实例中选择，或 **New … window**
   新建 Trace / Messages / Graphic / Values / State 实例，也可 **Move / swap** 到另一槽位。
   Trace / Messages / Graphic / Values / State 多实例；其余为单例。每种布局各自记录槽位分配。
-- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Pause / Clear，Messages 的
+- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Collapse / Clear，Values 的 + Add / 1 col|2 col / Clear，State 的 + Add / 时间窗 / Clear，
   Graphic 的 时间窗 / Overlay|Stacked / + Add / + Cur / Fit / Hold|Live / PNG / Max|Restore，
   Spec 的 Clear）。
@@ -48,26 +49,27 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 ## 打开工程、样例与录制
 
 - **Project** 菜单：Open project… / Recent projects（最近工程列表，点击直接打开；不存在会
-  提示并从列表移除）/ Clear recent projects / Sample project / Open recording… / Save / Save as… /
-  Quit。样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
+  提示并从列表移除）/ Clear recent projects / Sample project / Save / Save as… / Quit。
+  样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
   的 Panel 页。
-- **Open recording…** / `Ctrl+R`：选 ASC / BLF / PCAP / PCAPNG 后切到 Replay 并立即播放；也可
-  在 **Setup → Replay setup…** 添加录制，那里点 Active 只装载并停在起点，再点 ▶ 开始。
+- **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup…**（或回放条的 **Replay setup**）
+  用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录，点 Active 只装载并
+  停在起点，再点 ▶ 开始。拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
 
 ## 运行模式与测量状态
 
 - **Run mode**：Simulation 由发生器/脚本/硬件供流量；Replay 由当前录制供流量。工具条 **Mode**
-  菜单只切换 Simulation / Replay；录制来源在 **Setup → Replay setup…** 选择（或直接用
-  **Project → Open recording…** 打开并播放）。**Run** 菜单只保留 Start/Stop、Pause trace 与
-  Start/Stop recording，不再重复模式、录制来源或回放倍速入口。
+  菜单只切换 Simulation / Replay；录制来源统一在 **Setup → Replay setup…** 选择。**Run** 菜单只
+  保留 Start/Stop 与 Start/Stop recording，不再重复模式、录制来源或回放倍速入口。
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
   是否上线，二者独立。
-- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume trace（F9）、Record；开始前将系统变量
-  复位为初值。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate /
-  Trace ring / Sim time / Record / Bus mode。
+- **测量控制**：工具条 Start/Stop（F5）、Record、Mode；开始前将系统变量复位为初值。
+  状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
+  Sim time / Record / Bus mode。不提供手动暂停 Trace 的控制；回放的 Play for / To 完成时仍会
+  按核心语义停住播放头。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 的 Recorders 页。回放模式不录制。
 
@@ -111,8 +113,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 `Setup → Replay setup…`（回放条的 **Replay setup** 按钮也打开这个窗口）：
 
-- **Sources**：`Add file…` 用文件对话框选录制；`Add folder` 在 Folder 输入框填目录路径后点
-  按钮；`Refresh` 重新扫描；`Analyze` 对当前选中的录制后台读取，按钮和进度条显示百分比，
+- **Sources**：`Add file…` 用文件对话框选录制；`Add folder…` 用系统文件夹选择器选目录；
+  `Refresh` 重新扫描；`Analyze` 对当前选中的录制后台读取，按钮和进度条显示百分比，
   完成后在 Active 摘要显示时长、帧数以及 CAN / FlexRay / Ethernet 通道数。已保存的文件夹和
   文件来源逐行列出并可 `×` 移除，随工程保存。
 - **Recordings**：Active / Recording / Folder / Modified / Size 列表；点选一行把该录制设为

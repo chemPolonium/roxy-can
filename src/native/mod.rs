@@ -101,12 +101,16 @@ mod tests {
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("roxy-can"), "{out}");
+            assert!(
+                !out.contains("roxy-can"),
+                "top-left brand title is removed: {out}"
+            );
             assert!(out.contains("Project"), "{out}");
+            assert!(out.contains("Mode: Simulation"), "{out}");
             assert!(out.contains("Messages"), "{out}");
             assert!(out.contains("Rate"), "{out}");
             assert!(out.contains("Messages stats"), "{out}");
-            assert!(out.contains("Pause trace"), "{out}");
+            assert!(!out.contains("Pause trace"), "{out}");
             assert!(
                 !out.contains("Layout:"),
                 "toolbar must not duplicate the Layout menu: {out}"

@@ -5,7 +5,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
+use super::app::{Hit, Modal, NativeApp, Ui};
 use super::model;
 use super::theme::{Palette, st};
 use crate::app::App as Session;
@@ -1072,9 +1072,17 @@ impl NativeApp {
 
     pub(super) fn handle_variables_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let delta = wheel_rows(m);
-            if delta != 0 {
-                self.variables_scroll(i64::from(delta));
+            if let Some(list) = self.ui.modal_list
+                && let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
+            {
+                match state.tab {
+                    VariablesTab::Computed => {
+                        state.ref_scroll.handle_mouse(list, m);
+                    }
+                    VariablesTab::Values | VariablesTab::Bands => {
+                        state.scroll.handle_mouse(list, m);
+                    }
+                }
             }
             return;
         }
@@ -1201,7 +1209,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
         &mut ui.hits,
         view,
         Rect::new(close_x, rect.y, 7, 1),
-        "Close",
+        "Esc",
         btn,
         VariablesAction::Close,
     );
@@ -1242,6 +1250,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
             rect.w.saturating_sub(4),
             rect.bottom().saturating_sub(tab_y + 3),
         );
+        ui.modal_list = Some(body);
         match state.tab {
             VariablesTab::Values => draw_values_tab(app, state, view, body, p, ticks, &mut hits),
             VariablesTab::Computed => {

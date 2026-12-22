@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui, wheel_rows};
+use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -836,9 +836,10 @@ impl NativeApp {
 
     pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let delta = wheel_rows(m);
-            if delta != 0 {
-                self.measure_scroll(i64::from(delta));
+            if let Some(list) = self.ui.modal_list
+                && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+            {
+                state.list_scroll.handle_mouse(list, m);
             }
             return;
         }
@@ -967,7 +968,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             &mut hits,
             view,
             Rect::new(close_x, rect.y, 7, 1),
-            "Close",
+            "Esc",
             btn,
             MeasureAction::Close,
             true,

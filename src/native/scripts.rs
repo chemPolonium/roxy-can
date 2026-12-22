@@ -8,7 +8,7 @@ use canvat::{
     TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
+use super::app::{Hit, Modal, NativeApp, Ui};
 use super::scripts_language::RxcanLanguage;
 use super::theme::{self, Palette, UiTheme, st};
 use crate::app::App as Session;
@@ -1048,15 +1048,11 @@ impl NativeApp {
             }
             return;
         }
-        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && self
-                .ui
-                .modal_list
-                .is_some_and(|list| list.contains(m.x, m.y))
-        {
-            let delta = wheel_rows(m);
-            if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
-                state.list_scroll.scroll_by(delta);
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            if let Some(list) = self.ui.modal_list
+                && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
+            {
+                state.list_scroll.handle_mouse(list, m);
             }
             return;
         }
@@ -1264,7 +1260,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             &mut hits,
             view,
             Rect::new(close_x, rect.y, close_w, 1),
-            "Close",
+            "Esc",
             btn,
             ScriptsAction::Close,
             true,
@@ -2110,12 +2106,12 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 &mut hits,
                 view,
                 Rect::new(
-                    box_rect.right().saturating_sub(9),
+                    box_rect.right().saturating_sub(6),
                     box_rect.bottom().saturating_sub(2),
-                    7,
+                    5,
                     1,
                 ),
-                "Close",
+                "Esc",
                 btn,
                 ScriptsAction::ToggleHelp,
                 true,
