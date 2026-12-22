@@ -8,7 +8,7 @@ use canvat::{
     ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, NativeApp, Ui};
+use super::app::{Hit, NativeApp, Ui, wheel_rows};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -619,30 +619,7 @@ impl NativeApp {
     }
 
     fn panel_scroll(&mut self, delta: i64) {
-        let fields = self.panel_inspector_len();
-        let offset = self.ui.panel_scroll.offset() as i64 + delta;
-        let max = fields.saturating_sub(1) as i64;
-        self.ui.panel_scroll.set_len(fields);
-        self.ui
-            .panel_scroll
-            .scroll_to(offset.clamp(0, max) as usize);
-    }
-
-    fn panel_inspector_len(&self) -> usize {
-        let Some(page) = self.ui.panel_book.active() else {
-            return 0;
-        };
-        let Some(id) = &self.ui.panel_selected else {
-            return 0;
-        };
-        let Some(widget) = page
-            .widgets
-            .iter()
-            .find(|widget| widget_str(widget, "id") == id.as_str())
-        else {
-            return 0;
-        };
-        inspector_fields(widget, page).len()
+        self.ui.panel_scroll.scroll_by(delta as i32);
     }
 
     fn start_panel_input(&mut self, key: PanelInput) {
@@ -907,6 +884,18 @@ impl NativeApp {
     }
 
     pub(super) fn handle_panel_mouse(&mut self, m: MouseEvent) {
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && self
+                .ui
+                .panel_inspector
+                .is_some_and(|rect| rect.contains(m.x, m.y))
+        {
+            let delta = wheel_rows(m);
+            if delta != 0 {
+                self.panel_scroll(i64::from(delta));
+            }
+            return;
+        }
         let Some(canvas) = self.ui.panel_canvas else {
             return;
         };
@@ -1994,6 +1983,7 @@ pub(super) fn draw_panel_shell(
     let danger = Style::new().fg(p.error).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
+    ui.panel_inspector = None;
 
     let hits = {
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -2436,6 +2426,7 @@ pub(super) fn draw_panel_shell(
                 inner.w.saturating_sub(side_x.saturating_sub(inner.x)),
                 inner.h,
             );
+            ui.panel_inspector = Some(side);
             view.vline(
                 side.x.saturating_sub(1),
                 side.y,

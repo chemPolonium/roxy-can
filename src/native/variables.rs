@@ -5,7 +5,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
 use super::model;
 use super::theme::{Palette, st};
 use crate::app::App as Session;
@@ -398,23 +398,10 @@ impl NativeApp {
         if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
             match state.tab {
                 VariablesTab::Computed => {
-                    let len = derived_references(&self.session).len();
-                    let next = (state.ref_scroll.offset() as i64 + delta).clamp(0, len as i64 - 1)
-                        as usize;
-                    state.ref_scroll.set_len(len);
-                    state.ref_scroll.scroll_to(next);
+                    state.ref_scroll.scroll_by(delta as i32);
                 }
-                _ => {
-                    let len = match state.tab {
-                        VariablesTab::Values => self.session.snap.sysvars.len(),
-                        VariablesTab::Bands => self.session.band_sets.len(),
-                        VariablesTab::Computed => 0,
-                    };
-                    let current = state.scroll.offset();
-                    let next =
-                        (current as i64 + delta).clamp(0, len.saturating_sub(1) as i64) as usize;
-                    state.scroll.set_len(len);
-                    state.scroll.scroll_to(next);
+                VariablesTab::Values | VariablesTab::Bands => {
+                    state.scroll.scroll_by(delta as i32);
                 }
             }
         }
@@ -1084,37 +1071,10 @@ impl NativeApp {
     }
 
     pub(super) fn handle_variables_mouse(&mut self, m: MouseEvent) {
-        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && let Some(Modal::Variables(state)) = self.ui.modal.as_mut()
-        {
-            let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
-            match state.tab {
-                VariablesTab::Computed => {
-                    let len = derived_references(&self.session).len();
-                    let offset = state.ref_scroll.offset();
-                    let next = if delta < 0 {
-                        offset.saturating_sub(1)
-                    } else {
-                        (offset + 1).min(len.saturating_sub(1))
-                    };
-                    state.ref_scroll.set_len(len);
-                    state.ref_scroll.scroll_to(next);
-                }
-                _ => {
-                    let len = match state.tab {
-                        VariablesTab::Values => self.session.snap.sysvars.len(),
-                        VariablesTab::Bands => self.session.band_sets.len(),
-                        _ => 0,
-                    };
-                    let offset = state.scroll.offset();
-                    let next = if delta < 0 {
-                        offset.saturating_sub(1)
-                    } else {
-                        (offset + 1).min(len.saturating_sub(1))
-                    };
-                    state.scroll.set_len(len);
-                    state.scroll.scroll_to(next);
-                }
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            let delta = wheel_rows(m);
+            if delta != 0 {
+                self.variables_scroll(i64::from(delta));
             }
             return;
         }

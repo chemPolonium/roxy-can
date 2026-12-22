@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui};
+use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui, wheel_rows};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -430,19 +430,7 @@ impl NativeApp {
 
     fn measure_scroll(&mut self, delta: i64) {
         if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-            let (scroll, len) = match state.tab {
-                MeasureTab::Recorders => {
-                    (&mut state.list_scroll, self.session.snap.recorders.len())
-                }
-                MeasureTab::Pages => (
-                    &mut state.list_scroll,
-                    self.ui.slots[self.ui.layout.index()].len(),
-                ),
-            };
-            let offset = scroll.offset() as i64 + delta;
-            let max = len.saturating_sub(1) as i64;
-            scroll.set_len(len);
-            scroll.scroll_to(offset.clamp(0, max) as usize);
+            state.list_scroll.scroll_by(delta as i32);
         }
     }
 
@@ -848,21 +836,9 @@ impl NativeApp {
 
     pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
-            if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                let (scroll, len) = match state.tab {
-                    MeasureTab::Recorders => {
-                        (&mut state.list_scroll, self.session.snap.recorders.len())
-                    }
-                    MeasureTab::Pages => (
-                        &mut state.list_scroll,
-                        self.ui.slots[self.ui.layout.index()].len(),
-                    ),
-                };
-                let offset = scroll.offset() as i64 + delta;
-                let max = len.saturating_sub(1) as i64;
-                scroll.set_len(len);
-                scroll.scroll_to(offset.clamp(0, max) as usize);
+            let delta = wheel_rows(m);
+            if delta != 0 {
+                self.measure_scroll(i64::from(delta));
             }
             return;
         }

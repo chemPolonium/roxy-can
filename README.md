@@ -44,7 +44,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
   Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.2 `BarStyle` 像素矢量条；
-  列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`。
+  列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
   CAN/FlexRay/Ethernet 硬件通道、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode

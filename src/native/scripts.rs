@@ -8,7 +8,7 @@ use canvat::{
     TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
 use super::scripts_language::RxcanLanguage;
 use super::theme::{self, Palette, UiTheme, st};
 use crate::app::App as Session;
@@ -1054,7 +1054,7 @@ impl NativeApp {
                 .modal_list
                 .is_some_and(|list| list.contains(m.x, m.y))
         {
-            let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
+            let delta = wheel_rows(m);
             if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
                 state.list_scroll.scroll_by(delta);
             }

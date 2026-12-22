@@ -8,7 +8,7 @@ use canvat::{
     ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, Modal, NativeApp, Ui, WHEEL_ROWS};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
@@ -336,8 +336,8 @@ impl NativeApp {
                 | MouseKind::ScrollRight
         ) {
             let delta = match m.kind {
-                MouseKind::ScrollUp | MouseKind::ScrollLeft => -3,
-                _ => 3,
+                MouseKind::ScrollUp | MouseKind::ScrollLeft => -WHEEL_ROWS,
+                _ => WHEEL_ROWS,
             };
             if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                 let rect = if state

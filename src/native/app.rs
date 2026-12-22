@@ -34,7 +34,18 @@ use super::variables::{VariablesAction, VariablesModal, VariablesTab};
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
+/// Rows moved per standard vertical wheel notch across native list surfaces.
+pub(super) const WHEEL_ROWS: i32 = 3;
 pub(super) const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
+
+/// Vertical wheel delta for a single notch event, in rows.
+pub(super) fn wheel_rows(m: MouseEvent) -> i32 {
+    match m.kind {
+        MouseKind::ScrollUp => -WHEEL_ROWS,
+        MouseKind::ScrollDown => WHEEL_ROWS,
+        _ => 0,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -901,6 +912,7 @@ pub(super) struct Ui {
     pub(super) panel_scroll: canvat::ScrollState,
     pub(super) panel_drag: Option<PanelDrag>,
     pub(super) panel_canvas: Option<Rect>,
+    pub(super) panel_inspector: Option<Rect>,
     pub(super) panel_add_kind: usize,
 }
 
@@ -968,6 +980,7 @@ impl Ui {
             panel_scroll: canvat::ScrollState::new(),
             panel_drag: None,
             panel_canvas: None,
+            panel_inspector: None,
             panel_add_kind: 0,
         }
     }
@@ -5148,12 +5161,12 @@ impl NativeApp {
                 self.ui.focused_table = Some(key);
                 self.ui.active_table = Some(key);
             }
-            let event = self
+            if let Some(event) = self
                 .ui
                 .tables
                 .get_mut(&key)
-                .and_then(|table| table.handle_mouse(area, m));
-            if let Some(event) = event {
+                .and_then(|table| table_mouse(table, area, m))
+            {
                 self.handle_table_event(ctx, key, event);
             }
             return;
@@ -5331,11 +5344,7 @@ impl NativeApp {
                 let pref = self.ui.slots[self.ui.layout.index()][slot];
                 let key = panel_key(&self.session, pref);
                 if let Some(scroll) = self.ui.scrolls.get_mut(&key) {
-                    let delta = match m.kind {
-                        MouseKind::ScrollUp => -3,
-                        MouseKind::ScrollDown => 3,
-                        _ => 0,
-                    };
+                    let delta = wheel_rows(m);
                     if delta != 0 {
                         scroll.scroll_by(delta);
                         if key.kind == PanelKind::Write {
@@ -6269,7 +6278,7 @@ impl NativeApp {
             return;
         };
         let outcome = match self.ui.picker.as_mut() {
-            Some(picker) => picker.palette.handle_mouse(layout.list, m),
+            Some(picker) => palette_mouse(&mut picker.palette, layout.list, m),
             None => return,
         };
         if let PaletteOutcome::Activate(index) = outcome {
@@ -6315,7 +6324,7 @@ impl NativeApp {
                     Some(Modal::Generator(state)) => state
                         .picker
                         .as_mut()
-                        .map(|picker| picker.palette.handle_mouse(list, m)),
+                        .map(|picker| palette_mouse(&mut picker.palette, list, m)),
                     _ => None,
                 }
             });
@@ -6355,8 +6364,10 @@ impl NativeApp {
             && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && let Some(Modal::Filter(modal)) = self.ui.modal.as_mut()
         {
-            let delta = if m.kind == MouseKind::ScrollUp { -3 } else { 3 };
-            modal.scroll.scroll_by(delta);
+            let delta = wheel_rows(m);
+            if delta != 0 {
+                modal.scroll.scroll_by(delta);
+            }
         }
         // Buses list/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Buses(_))) {
@@ -6369,11 +6380,7 @@ impl NativeApp {
                 .modal_detail
                 .is_some_and(|detail| detail.contains(m.x, m.y));
             if over_list || over_detail {
-                let delta = match m.kind {
-                    MouseKind::ScrollUp => -3,
-                    MouseKind::ScrollDown => 3,
-                    _ => 0,
-                };
+                let delta = wheel_rows(m);
                 if delta != 0 {
                     if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                         if over_list {
@@ -6397,11 +6404,7 @@ impl NativeApp {
                 .modal_detail
                 .is_some_and(|detail| detail.contains(m.x, m.y));
             if over_list || over_detail {
-                let delta = match m.kind {
-                    MouseKind::ScrollUp => -3,
-                    MouseKind::ScrollDown => 3,
-                    _ => 0,
-                };
+                let delta = wheel_rows(m);
                 if delta != 0 {
                     if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                         if over_list {
@@ -7515,6 +7518,46 @@ fn gen_picker_list_rect(popup: Rect) -> Rect {
         popup.w.saturating_sub(4),
         popup.h.saturating_sub(4),
     )
+}
+
+/// Route a mouse event to a table, treating one wheel notch as [`WHEEL_ROWS`]
+/// rows/columns because canvat's `TableState` scrolls one step per call.
+fn table_mouse(table: &mut TableState, area: Rect, m: MouseEvent) -> Option<TableEvent> {
+    let repeat = if matches!(
+        m.kind,
+        MouseKind::ScrollUp
+            | MouseKind::ScrollDown
+            | MouseKind::ScrollLeft
+            | MouseKind::ScrollRight
+    ) {
+        WHEEL_ROWS as usize
+    } else {
+        1
+    };
+    let mut event = None;
+    for _ in 0..repeat {
+        let next = table.handle_mouse(area, m);
+        if next.is_some() {
+            event = next;
+        }
+    }
+    event
+}
+
+/// Route a mouse event to a command palette, treating one vertical wheel
+/// notch as [`WHEEL_ROWS`] rows while leaving clicks/hover single-step.
+fn palette_mouse(palette: &mut CommandPaletteState, rect: Rect, m: MouseEvent) -> PaletteOutcome {
+    if !matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+        return palette.handle_mouse(rect, m);
+    }
+    let mut outcome = PaletteOutcome::Ignored;
+    for _ in 0..WHEEL_ROWS {
+        let next = palette.handle_mouse(rect, m);
+        if matches!(next, PaletteOutcome::Changed) {
+            outcome = next;
+        }
+    }
+    outcome
 }
 
 pub(super) fn ms_text(us: u64) -> String {
@@ -9271,6 +9314,123 @@ mod tests {
         assert_eq!(reopened.ui.splits.quad_right.size(), 72);
         assert_eq!(reopened.ui.panel_book.active_id, "page2");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wheel_scroll_moves_three_rows_across_lists_and_tables() {
+        let mouse = |x: u16, y: u16, kind: MouseKind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        assert_eq!(WHEEL_ROWS, 3);
+        assert_eq!(wheel_rows(mouse(0, 0, MouseKind::ScrollDown)), 3);
+        assert_eq!(wheel_rows(mouse(0, 0, MouseKind::ScrollUp)), -3);
+
+        let columns = vec![canvat::TableColumn::new("A", 4)];
+        let mut table = TableState::new(columns);
+        table.set_row_count(20);
+        let area = Rect::new(0, 0, 10, 4);
+        let _ = table.layout(area);
+        assert!(matches!(
+            table_mouse(&mut table, area, mouse(1, 1, MouseKind::ScrollDown)),
+            Some(TableEvent::Scrolled)
+        ));
+        assert_eq!(table.row_offset(), 3);
+
+        let items = (0..20)
+            .map(|index| CommandItem::new(format!("item {index}")))
+            .collect();
+        let mut palette = CommandPaletteState::new(items);
+        palette.set_viewport(5);
+        assert!(matches!(
+            palette_mouse(
+                &mut palette,
+                Rect::new(0, 0, 20, 5),
+                mouse(1, 1, MouseKind::ScrollDown)
+            ),
+            PaletteOutcome::Changed
+        ));
+        assert_eq!(palette.scroll_offset(), 3);
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+
+        let mut modal = MeasurementModal::new(&native.ui, MeasureTab::Recorders);
+        modal.list_scroll.set_len(20);
+        modal.list_scroll.set_viewport(5);
+        native.ui.modal = Some(Modal::Measurement(Box::new(modal)));
+        native.handle_measurement_mouse(mouse(1, 1, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::Measurement(state)) if state.list_scroll.offset() == 3)
+        );
+
+        native.ui.modal = Some(Modal::Variables(Box::new(VariablesModal::new(
+            VariablesTab::Values,
+        ))));
+        if let Some(Modal::Variables(state)) = native.ui.modal.as_mut() {
+            state.scroll.set_len(20);
+            state.scroll.set_viewport(5);
+        }
+        native.handle_variables_mouse(mouse(1, 1, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::Variables(state)) if state.scroll.offset() == 3)
+        );
+
+        native.ui.modal = Some(Modal::Triggers(Box::new(TriggersModal::new(
+            &native.session,
+        ))));
+        if let Some(Modal::Triggers(state)) = native.ui.modal.as_mut() {
+            state.list_scroll.set_len(20);
+            state.list_scroll.set_viewport(5);
+        }
+        native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
+        native.handle_triggers_mouse(mouse(1, 1, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::Triggers(state)) if state.list_scroll.offset() == 3)
+        );
+
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.list_scroll.set_len(20);
+            state.list_scroll.set_viewport(5);
+        }
+        native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
+        native.handle_scripts_mouse(mouse(1, 1, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::Scripts(state)) if state.list_scroll.offset() == 3)
+        );
+
+        native.ui.modal = Some(Modal::ReplaySetup(Box::new(ReplayModal::new())));
+        if let Some(Modal::ReplaySetup(state)) = native.ui.modal.as_mut() {
+            state.sources_rect = Some(Rect::new(0, 0, 20, 10));
+            state.sources_scroll.set_len(20);
+            state.sources_scroll.set_viewport(5);
+        }
+        native.handle_replay_mouse(mouse(1, 1, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::ReplaySetup(state)) if state.sources_scroll.offset() == 3)
+        );
+
+        native.ui.modal = None;
+        native.ui.modal_list = None;
+        native.ui.modal_detail = None;
+        native.ui.shell_mode = ShellMode::Panel;
+        native.ui.panel_canvas = Some(Rect::new(0, 2, 60, 20));
+        native.ui.panel_inspector = Some(Rect::new(45, 2, 15, 20));
+        native.ui.panel_scroll.set_len(20);
+        native.ui.panel_scroll.set_viewport(5);
+        native.handle_panel_mouse(mouse(50, 5, MouseKind::ScrollDown));
+        assert_eq!(native.ui.panel_scroll.offset(), 3);
     }
 
     #[test]

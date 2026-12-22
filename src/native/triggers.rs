@@ -6,7 +6,7 @@ use canvat::{
     TextInputOptions, TextInputState, View, text_width,
 };
 
-use super::app::{Hit, Modal, NativeApp, Ui};
+use super::app::{Hit, Modal, NativeApp, Ui, wheel_rows};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
@@ -1293,17 +1293,9 @@ impl NativeApp {
     fn triggers_scroll(&mut self, delta: i64) {
         if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
             if state.draft.is_some() {
-                let len = trigger_form_len(state);
-                let offset = state.form_scroll.offset() as i64 + delta;
-                let max = len.saturating_sub(1) as i64;
-                state.form_scroll.set_len(len);
-                state.form_scroll.scroll_to(offset.clamp(0, max) as usize);
+                state.form_scroll.scroll_by(delta as i32);
             } else {
-                let len = self.session.snap.triggers.len();
-                let offset = state.list_scroll.offset() as i64 + delta;
-                let max = len.saturating_sub(1) as i64;
-                state.list_scroll.set_len(len);
-                state.list_scroll.scroll_to(offset.clamp(0, max) as usize);
+                state.list_scroll.scroll_by(delta as i32);
             }
         }
     }
@@ -1675,30 +1667,20 @@ impl NativeApp {
 
     pub(super) fn handle_triggers_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
-            if self
-                .ui
-                .modal_detail
-                .is_some_and(|rect| rect.contains(m.x, m.y))
+            let delta = wheel_rows(m);
+            if delta != 0
+                && (self
+                    .ui
+                    .modal_detail
+                    .is_some_and(|rect| rect.contains(m.x, m.y))
+                    || self
+                        .ui
+                        .modal_list
+                        .is_some_and(|rect| rect.contains(m.x, m.y)))
             {
-                self.triggers_scroll(delta);
-                return;
+                self.triggers_scroll(i64::from(delta));
             }
-            if self
-                .ui
-                .modal_list
-                .is_some_and(|rect| rect.contains(m.x, m.y))
-            {
-                if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
-                    let len = self.session.snap.triggers.len();
-                    let offset = state.list_scroll.offset() as i64 + delta;
-                    state.list_scroll.set_len(len);
-                    state
-                        .list_scroll
-                        .scroll_to(offset.clamp(0, len.saturating_sub(1) as i64) as usize);
-                }
-                return;
-            }
+            return;
         }
         if let MouseKind::Down(button) = m.kind
             && button == MouseButton::Left
@@ -1726,13 +1708,6 @@ enum Control {
     Text(TriggerInput),
     Toggle(bool, TriggersAction),
     Cycle(String, TriggersAction),
-}
-
-fn trigger_form_len(state: &TriggersModal) -> usize {
-    state.draft.as_ref().map_or(0, |draft| {
-        // Stable upper bound for scrolling; draw recomputes exact rows.
-        form_specs(draft).len().max(1)
-    })
 }
 
 fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
