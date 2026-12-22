@@ -1291,8 +1291,9 @@ impl App {
     }
 
     /// Play/pause as a single action, shared by the toolbar button, Space and
-    /// F9. A pause freezes the replay clock in place; resuming is the same
-    /// action, and starting when nothing runs restarts the playback queue.
+    /// F9. A pause freezes the whole simulation/replay clock in place (no
+    /// sending and no Trace/aggregate receipt); resuming is the same action,
+    /// and starting when nothing runs restarts the playback queue.
     #[cfg(test)]
     pub fn toggle_play(&mut self) {
         if self.snap.measuring {

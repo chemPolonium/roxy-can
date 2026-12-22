@@ -141,8 +141,9 @@ pub enum BusCommand {
     StartVirtual,
     /// Stop measuring and close the recorder.
     Stop,
-    /// Freeze or unfreeze the trace views; frozen arrivals stamp at the
-    /// freeze instant.
+    /// Pause or resume the entire measurement: no steps run while paused,
+    /// so generators/scripts/triggers stop sending, replay stops advancing,
+    /// and nothing is received into Trace or the aggregates.
     SetTracePaused(bool),
     /// Changes the shared whole-measurement signal-history budget. Applies to
     /// the current run too: lowering it trims the oldest samples now.

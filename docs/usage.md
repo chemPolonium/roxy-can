@@ -5,7 +5,7 @@
 脚本语法见 `docs/script_language.md`。
 
 原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
-主题、`F5` 启动/停止、`F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
+主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉里选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
@@ -22,7 +22,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，从全部面板实例中选择，或 **New … window**
   新建 Trace / Messages / Graphic / Values / State 实例，也可 **Move / swap** 到另一槽位。
   Trace / Messages / Graphic / Values / State 多实例；其余为单例。每种布局各自记录槽位分配。
-- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Pause|Resume / Clear，Messages 的
+- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
@@ -72,10 +72,11 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
   是否上线，二者独立。
-- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume trace（F9）、Record、Mode；开始前将
-  系统变量复位为初值。暂停可从工具条、Run 菜单、Trace 页眉或 F9 触发，冻结总线时钟、Trace 与
-  回放播放头，恢复后跳过暂停时段；回放的 Play for / To 完成时仍按核心语义自动暂停。
-  状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
+- **测量控制**：工具条 Start/Stop（F5）、Pause/Resume simulation（F9）、Record、Mode；开始前将
+  系统变量复位为初值。暂停可从工具条、Run 菜单或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
+  仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，
+  硬件接收也不轮询；恢复后从原时刻继续并跳过暂停墙钟区间。回放的 Play for / To 完成时仍按核心语义
+  自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
   Sim time / Record / Bus mode。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 的 Recorders 页。回放模式不录制。
@@ -241,8 +242,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   取消/失焦后恢复默认箭头）；表格默认只在表头显示列/边缘竖线，数据行内部不画竖线，竖线画在
   单元格边界规则层、不占字符格也不改变列宽；滚轮一格滚动 3 行（Shift+滚轮 3 列），主面板自绘列表、
   弹窗列表、Panel inspector 与信号选择器同样按 3 行滚动；行选择与复制（`Ctrl+C`）按当前表；
-  Trace 页眉 Pause/Resume / Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
-  收起全部已解码信号行。
+  Trace 页眉只有 Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
+  收起全部已解码信号行。整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
 - SOME/IP 表显示时间、ETH 路、方向、service/method、类型、端点、字段摘要与 SD 信息，支持

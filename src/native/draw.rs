@@ -268,12 +268,12 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
         view,
         &mut x,
         if paused {
-            "▶ Resume trace"
+            "▶ Resume simulation"
         } else {
-            "⏸ Pause trace"
+            "⏸ Pause simulation"
         },
         if paused { warning } else { normal },
-        &|_| Hit::Toolbar(MenuAction::PauseTrace(!paused)),
+        &|_| Hit::Toolbar(MenuAction::SetPaused(!paused)),
     );
     let record_label = if app.snap.recording {
         "● REC"
@@ -682,17 +682,7 @@ fn header_button_defs(
 ) -> Vec<(String, PanelAction)> {
     let text = |label: &str| label.to_string();
     match kind {
-        PanelKind::Trace => vec![
-            (
-                if app.snap.trace_paused {
-                    text("Resume")
-                } else {
-                    text("Pause")
-                },
-                PanelAction::TogglePause,
-            ),
-            (text("Clear"), PanelAction::ClearTrace),
-        ],
+        PanelKind::Trace => vec![(text("Clear"), PanelAction::ClearTrace)],
         PanelKind::Messages => vec![
             (text("Expand"), PanelAction::ExpandMessages),
             (text("Collapse"), PanelAction::CollapseMessages),
@@ -3509,7 +3499,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "",
         "Shortcuts",
         "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",
-        "  F5 Start/Stop          F9 Pause/Resume trace      Tab Next table",
+        "  F5 Start/Stop          F9 Pause/Resume simulation  Tab Next table",
         "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",

@@ -195,7 +195,10 @@ impl BusCore {
                 }
             }
             BusCommand::PanelWriteSignal { key, value } => {
-                if !self.measuring {
+                if self.trace_paused {
+                    *status =
+                        "[panel] simulation is paused; resume before writing signals".to_string();
+                } else if !self.measuring {
                     *status = "[panel] writing a signal needs a running measurement".to_string();
                 } else if let Err(error) = self.apply_panel_write(key, value) {
                     *status = format!("[panel] {error}");
@@ -209,7 +212,9 @@ impl BusCore {
                 physical,
                 signals,
             } => {
-                if !self.measuring {
+                if self.trace_paused {
+                    *status = "[panel] simulation is paused; resume before sending".to_string();
+                } else if !self.measuring {
                     *status = "[panel] sending a frame needs a running measurement".to_string();
                 } else if channel as usize >= self.can_count() {
                     *status = format!("[panel] CAN channel {channel} does not exist");
@@ -236,7 +241,9 @@ impl BusCore {
                 physical,
                 signals,
             } => {
-                if !self.measuring {
+                if self.trace_paused {
+                    *status = "[panel] simulation is paused; resume before sending".to_string();
+                } else if !self.measuring {
                     *status = "[panel] sending a frame needs a running measurement".to_string();
                 } else if !(1..=2047).contains(&slot) {
                     *status = "[panel] FlexRay slot must be 1..2047".to_string();
@@ -292,7 +299,9 @@ impl BusCore {
                 physical,
                 signals,
             } => {
-                if !self.measuring {
+                if self.trace_paused {
+                    *status = "[panel] simulation is paused; resume before sending".to_string();
+                } else if !self.measuring {
                     *status = "[panel] sending a frame needs a running measurement".to_string();
                 } else if physical {
                     let Some(db) = self.eth_dbs.get(&bus).cloned() else {
@@ -339,7 +348,9 @@ impl BusCore {
                 host,
                 port,
             } => {
-                if !self.measuring {
+                if self.trace_paused {
+                    *status = "[panel] simulation is paused; resume before sending".to_string();
+                } else if !self.measuring {
                     *status =
                         "[panel] sending a SOME/IP message needs a running measurement".to_string();
                 } else {
@@ -1290,10 +1301,9 @@ impl BusCore {
             BusCommand::ClearSpec => self.spec.clear(),
             #[cfg(test)]
             BusCommand::SendNow { ch, id } => {
-                // Only a running bus delivers: a stopped one would hold the
-                // request until some future run, which is never what the
-                // button means.
-                if self.measuring {
+                // Only a running, unpaused bus delivers: a stopped or paused
+                // one would hold the request until later.
+                if self.measuring && !self.trace_paused {
                     self.injected.push((ch, id));
                 }
             }

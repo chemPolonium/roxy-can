@@ -373,6 +373,9 @@ impl BusCore {
         grace: u64,
         status: &mut String,
     ) -> bool {
+        if self.trace_paused {
+            return false;
+        }
         self.advance_clock(now_us);
         self.step(now_us, stride, tol_pct, grace, status)
     }
@@ -395,6 +398,11 @@ impl BusCore {
         grace: u64,
         status: &mut String,
     ) -> bool {
+        // Whole-simulation pause: while paused nothing is polled, sent,
+        // triggered, recorded, or ingested into Trace/aggregates.
+        if self.trace_paused {
+            return false;
+        }
         // Remember the frontend's policy for step commands that run a step
         // outside the normal tick.
         self.last_stride_us = stride;

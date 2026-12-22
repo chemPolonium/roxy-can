@@ -1462,6 +1462,53 @@ fn a_ui_stall_never_punches_a_hole_into_the_sample_timeline() {
 }
 
 #[test]
+fn a_pause_stops_generator_traffic_and_trace_receipt() {
+    let mut app = App::headless();
+    app.add_tx(0, 0x777);
+    let tx = app.tx_list.last_mut().unwrap();
+    tx.cycle_us = 10_000;
+    tx.active = true;
+    app.start_virtual();
+    for i in 1..=4u64 {
+        app.sim_t_us = i * 10_000;
+        app.tick(app.sim_t_us);
+    }
+    let frames = app.snap.frame_counter;
+    let trace_len = app.snap.trace.len();
+    let slots = slots_of(&app, 0x777);
+    assert!(frames > 0 && !slots.is_empty(), "generator emits before pause");
+
+    app.send(crate::bus::BusCommand::SetTracePaused(true));
+    assert!(app.snap.trace_paused);
+    for i in 5..=10u64 {
+        app.sim_t_us = i * 10_000;
+        app.tick(app.sim_t_us);
+    }
+    assert_eq!(
+        app.snap.frame_counter, frames,
+        "paused simulation must not send generator frames"
+    );
+    assert_eq!(
+        app.snap.trace.len(),
+        trace_len,
+        "paused simulation must not receive into Trace"
+    );
+    assert_eq!(slots_of(&app, 0x777), slots);
+
+    app.send(crate::bus::BusCommand::SetTracePaused(false));
+    for i in 11..=15u64 {
+        app.sim_t_us = i * 10_000;
+        app.tick(app.sim_t_us);
+    }
+    assert!(
+        app.snap.frame_counter > frames,
+        "resume continues generator traffic"
+    );
+    assert!(app.snap.trace.len() > trace_len);
+    app.stop();
+}
+
+#[test]
 fn a_pause_freezes_the_simulation_clock_and_its_phase() {
     let mut app = App::headless();
     app.start_virtual();

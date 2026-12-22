@@ -111,7 +111,7 @@ mod tests {
             assert!(out.contains("Messages"), "{out}");
             assert!(out.contains("Rate"), "{out}");
             assert!(out.contains("Messages stats"), "{out}");
-            assert!(out.contains("Pause trace"), "{out}");
+            assert!(out.contains("Pause simulation"), "{out}");
             assert!(out.contains("Expand"), "{out}");
             assert!(
                 !out.contains("Layout:"),
@@ -122,6 +122,27 @@ mod tests {
                 "Buses lives in Setup, not the run toolbar: {out}"
             );
         }
+    }
+
+    #[test]
+    fn trace_panel_header_has_no_pause_control() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Trace);
+        let buffer = render(&mut native, 120, 34);
+        let out = text(&buffer, 120, 34);
+        let header = out
+            .lines()
+            .find(|line| line.contains("▾ Trace"))
+            .expect("trace panel header");
+        assert!(header.contains("Clear"), "{header}");
+        assert!(
+            !header.contains("Pause") && !header.contains("Resume"),
+            "whole-simulation pause belongs in toolbar/Run/F9, not the Trace header: {header}"
+        );
     }
 
     #[test]

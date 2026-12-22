@@ -306,7 +306,7 @@ pub(super) enum MenuAction {
     Quit,
     Start,
     Stop,
-    PauseTrace(bool),
+    SetPaused(bool),
     SetRunMode(crate::app::Mode),
     ReplaySpeed(f64, bool),
     ReplayPlayFor(u64),
@@ -447,7 +447,6 @@ pub(super) enum ChartCursorAction {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum PanelAction {
-    TogglePause,
     ClearTrace,
     ExpandMessages,
     CollapseMessages,
@@ -1576,6 +1575,12 @@ impl NativeApp {
         }
     }
 
+    pub(super) fn set_simulation_paused(&mut self, on: bool) {
+        self.session
+            .send(crate::bus::BusCommand::SetTracePaused(on));
+        self.ui.rate_window.clear();
+    }
+
     fn set_run_mode(&mut self, mode: crate::app::Mode) {
         if self.session.snap.measuring {
             self.session.stop();
@@ -1786,12 +1791,12 @@ impl NativeApp {
                 );
                 push(
                     MenuItem::action(if paused {
-                        "Resume trace"
+                        "Resume simulation"
                     } else {
-                        "Pause trace"
+                        "Pause simulation"
                     })
                     .hint("F9"),
-                    Some(MenuAction::PauseTrace(!paused)),
+                    Some(MenuAction::SetPaused(!paused)),
                 );
                 push(
                     MenuItem::action(if self.session.snap.recording {
@@ -2088,10 +2093,8 @@ impl NativeApp {
                     self.start_or_stop();
                 }
             }
-            MenuAction::PauseTrace(on) => {
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
+            MenuAction::SetPaused(on) => {
+                self.set_simulation_paused(on);
             }
             MenuAction::SetRunMode(mode) => self.set_run_mode(mode),
             MenuAction::ReplaySpeed(speed, fast) => {
@@ -2612,12 +2615,6 @@ impl NativeApp {
     fn panel_action(&mut self, key: PanelKey, action: PanelAction) {
         let window_idx = instance_index(&self.session, key.kind, key.id);
         match action {
-            PanelAction::TogglePause => {
-                let on = !self.session.snap.trace_paused;
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
-            }
             PanelAction::ClearTrace => {
                 self.session.send(crate::bus::BusCommand::ClearTrace);
                 self.ui.trace_cache.remove(&key);
@@ -5372,6 +5369,11 @@ impl NativeApp {
                 return;
             }
         }
+        if ev.key == Key::F(9) {
+            let on = !self.session.snap.trace_paused;
+            self.set_simulation_paused(on);
+            return;
+        }
         if self.ui.shell_mode == ShellMode::Panel {
             self.handle_panel_key(ev);
             return;
@@ -5379,12 +5381,6 @@ impl NativeApp {
         match ev.key {
             Key::F(1) => self.ui.modal = Some(Modal::Help),
             Key::F(5) => self.start_or_stop(),
-            Key::F(9) => {
-                let on = !self.session.snap.trace_paused;
-                self.session
-                    .send(crate::bus::BusCommand::SetTracePaused(on));
-                self.ui.rate_window.clear();
-            }
             Key::Esc => {
                 if let Some(key) = self.ui.active_table.take()
                     && let Some(table) = self.ui.tables.get_mut(&key)
@@ -8642,29 +8638,29 @@ mod tests {
     }
 
     #[test]
-    fn trace_pause_toggles_from_panel_header_and_run_menu() {
+    fn simulation_pause_toggles_from_run_menu_and_shortcut_state() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         assert!(!native.session.snap.trace_paused);
-        let trace_key = panel_key(
-            &native.session,
-            first_ref(&native.session, PanelKind::Trace),
-        );
-        native.panel_action(trace_key, PanelAction::TogglePause);
+        native.set_simulation_paused(true);
         assert!(native.session.snap.trace_paused);
         let (run, _) = native.build_top_menu(1);
         let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(
-            labels.iter().any(|label| label.contains("Resume trace")),
+            labels
+                .iter()
+                .any(|label| label.contains("Resume simulation")),
             "{labels:?}"
         );
-        native.panel_action(trace_key, PanelAction::TogglePause);
+        native.set_simulation_paused(false);
         assert!(!native.session.snap.trace_paused);
         let (run, _) = native.build_top_menu(1);
         let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(
-            labels.iter().any(|label| label.contains("Pause trace")),
+            labels
+                .iter()
+                .any(|label| label.contains("Pause simulation")),
             "{labels:?}"
         );
     }
@@ -10309,7 +10305,9 @@ mod tests {
         let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
         assert!(run_labels.iter().any(|label| label.contains("Start")));
         assert!(
-            run_labels.iter().any(|label| label.contains("Pause trace")),
+            run_labels
+                .iter()
+                .any(|label| label.contains("Pause simulation")),
             "{run_labels:?}"
         );
         assert!(
@@ -10320,7 +10318,6 @@ mod tests {
         assert!(
             run_labels.iter().all(|label| {
                 !label.contains("Choose recording")
-                    && !label.contains("Simulation")
                     && !label.contains("Replay")
                     && !label.contains("Speed")
             }),
@@ -10330,7 +10327,7 @@ mod tests {
         assert_eq!(
             run.len(),
             3,
-            "Run menu is Start/Stop, Pause/Resume trace and recording"
+            "Run menu is Start/Stop, Pause/Resume simulation and recording"
         );
 
         let (setup, _) = native.build_top_menu(3);
