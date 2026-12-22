@@ -26,8 +26,11 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
-- **顶栏菜单**：悬停标题高亮，移出菜单栏后清除；打开下拉菜单后悬停其他标题会直接切换（切换时不会
+- **顶栏菜单与状态行**：悬停标题高亮，移出菜单栏后清除；打开下拉菜单后悬停其他标题会直接切换（切换时不会
   先闪亮第一项），`Left`/`Right` 切换，`Esc` 或再次点击当前标题关闭；鼠标移出下拉菜单后菜单项悬停高亮清除。
+  紧接菜单的下一行同时放 Start/Stop、Pause/Resume、Record、Mode 工具条与实时统计（Frames / Frame rate /
+  Trace ring / Sim time / Record / Bus mode）；回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
+  控件右侧剩余宽度，不单独占行。
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。

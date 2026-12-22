@@ -93,7 +93,9 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
 
     let replay_bar = show_replay_bar(app);
     let replay_track = replay_bar && replay_timeline(app).is_some();
-    let rows_top = 3 + u16::from(replay_bar) + u16::from(replay_track);
+    // Row 0 is the top menu; row 1 combines toolbar buttons and live stats;
+    // the replay controls (and their inline progress track) use row 2.
+    let rows_top = 2 + u16::from(replay_bar);
     let workspace_y = rows_top;
     let status_y = h.saturating_sub(1);
     let workspace_h = status_y.saturating_sub(workspace_y);
@@ -115,10 +117,10 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         }
         return;
     }
-    draw_toolbar(app, ui, view, 1, w, &p);
-    draw_stats_bar(app, ui, view, 2, w, &p);
+    let toolbar_end = draw_toolbar(app, ui, view, 1, w, &p);
+    draw_stats_bar(app, ui, view, 1, toolbar_end.saturating_add(1), w, &p);
     if replay_bar {
-        draw_replay_bar(app, ui, view, 3, w, &p, replay_track);
+        draw_replay_bar(app, ui, view, 2, w, &p, replay_track);
     }
 
     let geometry = compute_dock(ui.layout, &ui.splits, workspace);
@@ -230,7 +232,14 @@ fn draw_button(
     }
 }
 
-fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+fn draw_toolbar(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    y: u16,
+    w: u16,
+    p: &Palette,
+) -> u16 {
     let rect = Rect::new(0, y, w, 1);
     view.fill_bg(rect, p.panel_alt);
     let measuring = app.snap.measuring;
@@ -296,11 +305,18 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
     put(ui, view, &mut x, &mode_label, normal, &|rect| {
         Hit::ToolbarMenu(ToolbarMenu::RunMode, rect)
     });
+    x
 }
 
-fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
-    let rect = Rect::new(0, y, w, 1);
-    view.fill_bg(rect, p.panel_alt);
+fn draw_stats_bar(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    y: u16,
+    start_x: u16,
+    w: u16,
+    p: &Palette,
+) {
     let snap = &app.snap;
     let trace_len = snap.trace.len() + snap.fr_trace.len() + snap.eth_trace.len();
     let recording = if snap.recording {
@@ -367,7 +383,7 @@ fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u1
             },
         ),
     ];
-    let mut x = 1u16;
+    let mut x = start_x;
     for (label, value, color) in items {
         let left = format!("{label} ");
         let right = format!(" {value}  ");
@@ -596,7 +612,38 @@ fn draw_replay_bar(
             }
         }
     }
-    if !ui.replay_to_error.is_empty() && x + 6 < w {
+    let track_rect = (show_track && timeline.is_some())
+        .then(|| {
+            let avail = w.saturating_sub(x + 2);
+            (avail >= 8).then(|| Rect::new(x + 1, y, avail, 1))
+        })
+        .flatten();
+    if let Some(rect) = track_rect {
+        if let Some((pos, dur)) = timeline {
+            let lane = rect.w as f32;
+            let mut segments = vec![canvat::BarSegment::new(
+                0.0,
+                (pos as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane,
+                Fill::new(p.accent),
+            )];
+            for &marker in &app.snap.markers {
+                if marker <= dur {
+                    let at = (marker as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane;
+                    segments.push(canvat::BarSegment::new(
+                        (at - 0.08).max(0.0),
+                        0.16,
+                        Fill::new(p.warning).alpha(0.85),
+                    ));
+                }
+            }
+            BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
+                .inset(0.28)
+                .draw_segments(view, rect, BarOrientation::Horizontal, &segments);
+            ui.hits
+                .push((rect, Hit::ReplayBar(ReplayBarAction::TrackSeek)));
+            ui.replay_track = Some((rect, pos, dur));
+        }
+    } else if !ui.replay_to_error.is_empty() && x + 6 < w {
         view.print(
             x,
             y,
@@ -615,35 +662,6 @@ fn draw_replay_bar(
             };
             let avail = w.saturating_sub(x + 1);
             view.print(x, y, &TableState::clip_text(&info, avail), st(p.muted));
-        }
-    }
-    if show_track && let Some((pos, dur)) = timeline {
-        let track_y = y + 1;
-        view.fill_bg(Rect::new(0, track_y, w, 1), p.panel_alt);
-        let track_rect = Rect::new(1, track_y, w.saturating_sub(2), 1);
-        if track_rect.w > 2 {
-            let lane = track_rect.w as f32;
-            let mut segments = vec![canvat::BarSegment::new(
-                0.0,
-                (pos as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane,
-                Fill::new(p.accent),
-            )];
-            for &marker in &app.snap.markers {
-                if marker <= dur {
-                    let at = (marker as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane;
-                    segments.push(canvat::BarSegment::new(
-                        (at - 0.08).max(0.0),
-                        0.16,
-                        Fill::new(p.warning).alpha(0.85),
-                    ));
-                }
-            }
-            BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
-                .inset(0.28)
-                .draw_segments(view, track_rect, BarOrientation::Horizontal, &segments);
-            ui.hits
-                .push((track_rect, Hit::ReplayBar(ReplayBarAction::TrackSeek)));
-            ui.replay_track = Some((track_rect, pos, dur));
         }
     }
 }

@@ -30,7 +30,9 @@ Bus load / Spec / SOME/IP / Write），总线按 CAN / FlexRay / Ethernet 着色
 ## 功能
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单与 Start/Stop、Pause/Resume、Record、Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
+Help 菜单；下一行左侧是 Start/Stop、Pause/Resume、Record、Mode 工具条，右侧紧接 Frames / Frame rate /
+Trace ring / Sim time / Record / Bus mode 实时统计（窄窗口自动省略放不下的项）；回放模式下第三行放
+Replay 控件，进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。所有弹出窗口都可用键盘 Esc 或右上/底部的
