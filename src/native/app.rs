@@ -1621,6 +1621,9 @@ impl NativeApp {
         let (items, actions) = self.build_top_menu(index);
         let mut menu = MenuState::new(items);
         menu.open();
+        // Top menus open on hover/click; do not flash the first item until
+        // the pointer enters the dropdown or the keyboard moves the highlight.
+        menu.clear_highlight();
         let max_rows = height.saturating_sub(anchor.bottom()).max(4);
         let rect = menu.layout(
             anchor,
@@ -10450,6 +10453,17 @@ mod tests {
                 .any(|item| item
                     .label()
                     .is_some_and(|label| label.contains("Start recording")))
+        );
+        assert_eq!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .expect("Run dropdown")
+                .menu
+                .highlighted(),
+            None,
+            "switching top menus does not flash the first item"
         );
 
         let project = native

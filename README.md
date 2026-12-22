@@ -37,8 +37,8 @@ Help 菜单与 Start/Stop、Pause/Resume、Record、Mode 工具条；Focus / Spl
 **Esc** 按钮关闭。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项。
 原生窗口按 10 Hz 刷新周期文字读数（键鼠操作仍即时响应），避免高速变化的数字闪烁到难以辨认。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
-点击当前标题关闭（使用 canvat `MenuBarState`）。鼠标移出菜单栏或下拉菜单后悬停高亮会清除，
-不会残留；下拉菜单的选中/悬停项绘制连续整行背景，
+点击当前标题关闭（使用 canvat `MenuBarState`）。鼠标切换顶栏菜单时不会先闪亮第一项，移出菜单栏或
+下拉菜单后悬停高亮会清除，不会残留；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play for 都是各自范围独立的下拉菜单。
 
@@ -55,7 +55,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界显示水平调整光标）。Values 的 Range/Bands 进度条、
-  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.10.12 `BarStyle` 像素矢量条；
+  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.10.13 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
@@ -93,7 +93,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.10.12 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.10.13 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
