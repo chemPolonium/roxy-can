@@ -56,6 +56,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .min_size(96, 26)
             .icon_path(icon)
             .state_path(window_state_path())
+            .background(theme::palette().background)
             .tick_rate(Duration::from_millis(50));
         canvat::run_window_with(native, config)
             .map_err(|error| format!("Native window stopped: {error}"))

@@ -41,7 +41,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   提示到 Measurement Setup 重新连接；命名 Filter 的文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
   CAN id / 通道 / FlexRay 槽号列表（空文本表示匹配全部）。Filter 对 Trace / Messages 按帧地址
   过滤，对 Graphic / Values / State 按信号地址过滤；这些分配和 Filter 文本随工程保存。
-- **主题与窗口**：`Ctrl+T` 切换深/浅主题；窗口位置与大小写入
+- **主题与窗口**：`Ctrl+T` 切换深/浅主题；全屏/最大化时角色网格以外的剩余像素区域也填充
+  当前主题背景色而不是黑色；窗口位置与大小写入
   `%LOCALAPPDATA%\roxy-can\window.state`。最近打开的 8 个工程保存在
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`，可在 **Project** 菜单直接重开或清除。
   未修改时点击窗口右上角关闭立即退出；有未保存改动时先弹出 Save / Discard / Cancel。

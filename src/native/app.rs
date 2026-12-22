@@ -6919,6 +6919,7 @@ impl CanvatApp for NativeApp {
         if refresh_info {
             self.sync_title(ctx);
         }
+        ctx.set_background_color(theme::palette().background);
     }
 
     fn draw(&mut self, view: &mut View<'_>) {

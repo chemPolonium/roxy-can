@@ -30,7 +30,7 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-**canvat 框架需求**：canvat v0.10.7 已落地 `ThemePalette`（surface/border/text/语义色与
+**canvat 框架需求**：canvat v0.10.8 已落地 `ThemePalette`（surface/border/text/语义色与
 series/state 色板，`Theme::dark()/light()` 及所有样式都由它推导）、BigText LRU（512 项）、
 通用代码编辑器核心、`TableStyle` 交替行条纹（`row_style` / `row_alt_style` +
 `TableState::render_rows`）、离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` /
@@ -39,7 +39,7 @@ series/state 色板，`Theme::dark()/light()` 及所有样式都由它推导）�
 悬停切换、`MenuState` 连续整行选中高亮、`MenuItem::section` 分组标题与独立分隔线样式）、
 `CommandPaletteState` 的滚轮滚动/公开 `refilter`、统一 3 行/列滚轮步长的 `ScrollState` /
 `ListState` / `ListEvent` 鼠标控制、`SelectFolderDialog` 系统文件夹选择器以及默认开启的
-`TableStyle::vertical_lines` 默认表头边界规则竖线（数据区需显式开启 `vertical_body_lines`）以及表格列宽拖动时的水平调整光标
+`TableStyle::vertical_lines` 默认表头边界规则竖线（数据区需显式开启 `vertical_body_lines`）、表格列宽拖动时的水平调整光标、以及全屏/最大化网格外留白使用当前主题背景色（`WindowConfig::background` / `Context::set_background_color`）
 （`TableState::pointer_shape_at` / `apply_pointer_shape` + `Context::reset_cursor`）；roxy-can 不再
 维护自定义 hex 调色板，分隔条、确认弹窗、选择器、列表滚动、文件夹选择与按钮也都改用框架原语。
 后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见
