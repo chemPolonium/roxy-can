@@ -30,7 +30,7 @@
   Fullscreen API，画布尺寸保持不变。控件类型有 Button（**On click** 二选一：
   Send message / Script action；未配置时为 no-op，仿真控制只在顶部工具栏）、
   Value（只读信号/派生/SysVar，可按升序上限分段染数字颜色）、
-  Bar / Gauge（按 min/max 填充，复用同一套色段）、Lamp（源值达到阈值时点亮，
+  Bar（按 min/max 填充，复用同一套色段）、Lamp（源值达到阈值时点亮，
   颜色可选）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar 或 DBC 信号，
   按所属后端的量程夹取，可带脚本动作）。
 - 新控件先进入 `panelPage.ts` 的控件注册表（创建/字段/最小尺寸/补丁），

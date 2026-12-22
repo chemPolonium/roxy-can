@@ -10152,7 +10152,7 @@ mod tests {
             .ui
             .panel_add_popup
             .expect("the Add dropdown computes a popup layout");
-        let row = layout.list.y + 5;
+        let row = layout.list.y + 4;
         let event = MouseEvent {
             x: layout.list.x + 1,
             y: row,
@@ -10173,7 +10173,7 @@ mod tests {
         assert_eq!(
             crate::native::panel::widget_id(widget),
             "toggle1",
-            "row 6 of the dropdown creates a Toggle control directly"
+            "row 5 of the dropdown creates a Toggle control directly"
         );
     }
 

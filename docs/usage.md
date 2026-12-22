@@ -206,7 +206,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 - 顶栏：`Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；按键按用途分组：Prev / Next / + Page /
   Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
-  `+ Add ▾` 下拉菜单：展开后选择 Button / Value / Bar / Gauge / Lamp / Toggle / Setpoint 会直接创建
+  `+ Add ▾` 下拉菜单：展开后选择 Button / Value / Bar / Lamp / Toggle / Setpoint 会直接创建
   对应控件。这里没有名为 Run 的模式，避免与顶栏测量用的 Run 菜单混淆。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
@@ -215,19 +215,19 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 - **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
   取消选中；点击并拖动控件移动，拖右下角减号形手柄（◢）缩放，位置/尺寸按字符格取整并夹在
   画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar /
-  Gauge / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，默认尺寸为 Button 12×1 /
-  Value 18×2 / Bar 20×2 / Gauge 16×3 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
+  Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，默认尺寸为 Button 12×1 /
+  Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
 - 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits；Lamp 加 Source /
-  Threshold / Color；Bar / Gauge 加 Source / Min / Max / Digits；Toggle 加 Sysvar（`ns::name`）；
+  Threshold / Color；Bar 加 Source / Min / Max / Digits；Toggle 加 Sysvar（`ns::name`）；
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
-  SOME/IP service hex）与 Data hex。Value / Bar / Gauge 的实时数值按 Min/Max 与 Digits
+  SOME/IP service hex）与 Data hex。Value / Bar 的实时数值按 Min/Max 与 Digits
   固定宽度显示，单位列保持不动（Value 无显式 Min/Max 时使用信号声明量程；无可用量程时仅保留精度）。
 - **Operate 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
   （可带 Argument），send 发一条对应协议报文（Invalid 配置或数据 hex 非法时在底栏提示）；
   Toggle 翻转 SysVar 0/1；Setpoint 在底栏显示文本输入（Enter apply · Esc cancel），按目标写
-  SysVar 或信号，并按 Action 触发同名脚本动作。Value / Bar / Gauge / Lamp 只读显示实时信号、
+  SysVar 或信号，并按 Action 触发同名脚本动作。Value / Bar / Lamp 只读显示实时信号、
   派生通道或 SysVar；未绑定/缺失源显示占位。
 - **文件**：Export… 保存当前页为 `.rxpanel`（`format: roxy-can.panel-page`, `version: 1`，不写
   控件 id）；Import… 严格校验格式/版本、画幅范围、控件类型、最小尺寸、越界、非法动作与重叠，

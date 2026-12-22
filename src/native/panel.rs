@@ -23,11 +23,10 @@ const PANEL_FILE_FORMAT: &str = "roxy-can.panel-page";
 const PANEL_FILE_VERSION: u64 = 1;
 
 /// Widget size units are character cells: min width/height and default size.
-const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 7] = [
+const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 6] = [
     ("button", "Button", 5, 1, 12, 1),
     ("value", "Value", 5, 1, 18, 2),
     ("bar", "Bar", 5, 1, 20, 2),
-    ("gauge", "Gauge", 5, 1, 16, 3),
     ("lamp", "Lamp", 5, 1, 12, 1),
     ("toggle", "Toggle", 5, 1, 14, 1),
     ("setpoint", "Setpoint", 5, 1, 16, 1),
@@ -1301,7 +1300,7 @@ impl NativeApp {
                         widget.insert("threshold".into(), serde_json::json!(0.5));
                         widget.insert("color".into(), serde_json::json!(1));
                     }
-                    "bar" | "gauge" => {
+                    "bar" => {
                         widget.insert("source".into(), serde_json::json!(""));
                         widget.insert("min".into(), serde_json::json!(0));
                         widget.insert("max".into(), serde_json::json!(100));
@@ -1963,7 +1962,7 @@ fn inspector_fields(
             ));
             rows.push(("Color".into(), InspectorControl::Text(PanelInput::Color)));
         }
-        "bar" | "gauge" => {
+        "bar" => {
             rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
             rows.push(("Min".into(), InspectorControl::Text(PanelInput::Min)));
             rows.push(("Max".into(), InspectorControl::Text(PanelInput::Max)));
@@ -2463,64 +2462,6 @@ pub(super) fn draw_panel_shell(
                             );
                     }
                 }
-                "gauge" => {
-                    let source = resolve_source(app, widget_str(widget, "source"));
-                    let digits = widget_u16(widget, "digits", 1);
-                    let min = widget_f64(widget, "min", 0.0);
-                    let max = widget_f64(widget, "max", 100.0);
-                    let value_text = format!(
-                        "{} {}",
-                        format_display_value(
-                            source.value,
-                            digits,
-                            (max > min).then_some((min, max))
-                        ),
-                        source.unit
-                    );
-                    if rect.h >= 2 {
-                        let head = if label.is_empty() {
-                            "Gauge".to_string()
-                        } else {
-                            label.to_string()
-                        };
-                        view.print(
-                            rect.x + 1,
-                            rect.y,
-                            &TableState::clip_text(&head, rect.w.saturating_sub(2)),
-                            text_style,
-                        );
-                    }
-                    view.print(
-                        rect.x + 1,
-                        rect.y + if rect.h >= 2 { rect.h / 2 } else { 0 },
-                        &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                        Style::new()
-                            .fg(p.accent)
-                            .bg(if selected {
-                                p.selection_row
-                            } else {
-                                p.panel_alt
-                            })
-                            .bold(),
-                    );
-                    let ratio = source
-                        .value
-                        .filter(|_| max > min)
-                        .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
-                        .unwrap_or(0.0);
-                    let track_w = rect.w.saturating_sub(2);
-                    if track_w > 0 && rect.h >= 3 {
-                        let y = rect.y + rect.h - 1;
-                        BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
-                            .inset(0.28)
-                            .draw_progress(
-                                view,
-                                Rect::new(rect.x + 1, y, track_w, 1),
-                                BarOrientation::Horizontal,
-                                ratio as f32,
-                            );
-                    }
-                }
                 "toggle" => {
                     let reference = widget_str(widget, "sysvar");
                     let on = parse_sysvar_ref(reference)
@@ -2848,6 +2789,15 @@ mod tests {
                 .unwrap_err()
                 .contains("unknown type")
         );
+        let removed_gauge = page_file(serde_json::json!([
+            {"kind":"gauge","x":0,"y":0,"w":16,"h":3}
+        ]));
+        assert!(
+            parse_import_page(&removed_gauge, 0)
+                .unwrap_err()
+                .contains("unknown type")
+        );
+        assert!(!widget_kind_labels().contains(&"Gauge"));
         let outside = page_file(serde_json::json!([
             {"kind":"value","x":70,"y":0,"w":16,"h":6}
         ]));
