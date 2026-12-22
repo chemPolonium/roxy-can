@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 # Native window shell and widgets (Direct2D/DirectWrite).
-canvat = { git = "https://github.com/chemPolonium/canvat", rev = "4548aaa597bdd9dd5df3fccb9738ebc5d2085ae2", default-features = false, features = ["window", "image"] }
+canvat = { git = "https://github.com/chemPolonium/canvat", rev = "57c6bb20a80cb123fc42c2f160e0eeeaf6d16c67", default-features = false, features = ["window", "image"] }
 # Hardware probing uses the Windows device enumeration API; the token check
 # keeps a bare launch from opening an elevated browser.
 windows-sys = { version = "0.52", features = [

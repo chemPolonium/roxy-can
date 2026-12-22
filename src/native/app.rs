@@ -1707,9 +1707,15 @@ impl NativeApp {
     /// hovers, and clicking the active title toggles it closed.
     fn handle_menu_bar_mouse(&mut self, width: u16, height: u16, m: MouseEvent) -> bool {
         let bar = self.ui.menu_bar_rect;
-        if !bar.contains(m.x, m.y)
-            || !matches!(m.kind, MouseKind::Move | MouseKind::Down(MouseButton::Left))
-        {
+        if !matches!(m.kind, MouseKind::Move | MouseKind::Down(MouseButton::Left)) {
+            return false;
+        }
+        if !bar.contains(m.x, m.y) {
+            // Forward pointer moves outside the bar so canvat clears the
+            // hovered title instead of leaving it highlighted.
+            if m.kind == MouseKind::Move {
+                let _ = self.ui.menu_bar.handle_mouse(bar, m);
+            }
             return false;
         }
         if self.ui.menu.is_none() && (self.ui.picker.is_some() || self.ui.modal.is_some()) {
@@ -5655,6 +5661,11 @@ impl NativeApp {
     fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
         if matches!(m.kind, MouseKind::Move) {
             ctx.reset_cursor();
+            // Forward every move to the open dropdown so leaving it clears
+            // the hovered item highlight.
+            if let Some(menu) = self.ui.menu.as_mut() {
+                menu.menu.handle_mouse(menu.rect, m);
+            }
         }
         if self.handle_menu_bar_mouse(ctx.width, ctx.height, m) {
             return;
@@ -5677,9 +5688,6 @@ impl NativeApp {
                     return;
                 }
                 MouseKind::Move => {
-                    if menu.rect.contains(m.x, m.y) {
-                        menu.menu.handle_mouse(menu.rect, m);
-                    }
                     return;
                 }
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
@@ -10390,9 +10398,9 @@ mod tests {
     fn top_menu_hover_switches_open_dropdown() {
         let mut native = NativeApp::new();
         native.ui.menu_bar_rect = Rect::new(14, 0, 100, 1);
-        let event = |x: u16, kind: MouseKind| MouseEvent {
+        let event = |x: u16, y: u16, kind: MouseKind| MouseEvent {
             x,
-            y: 0,
+            y,
             x_frac: 0,
             y_frac: 0,
             kind,
@@ -10411,7 +10419,7 @@ mod tests {
         assert!(native.handle_menu_bar_mouse(
             140,
             40,
-            event(project.x + 1, MouseKind::Down(MouseButton::Left),)
+            event(project.x + 1, 0, MouseKind::Down(MouseButton::Left),)
         ));
         assert_eq!(native.ui.menu_bar.active(), Some(0));
         assert!(native.ui.menu.is_some());
@@ -10421,7 +10429,7 @@ mod tests {
             .menu_bar
             .item_rect(native.ui.menu_bar_rect, 1)
             .expect("Run title");
-        assert!(native.handle_menu_bar_mouse(140, 40, event(run.x + 1, MouseKind::Move)));
+        assert!(native.handle_menu_bar_mouse(140, 40, event(run.x + 1, 0, MouseKind::Move)));
         assert_eq!(native.ui.menu_bar.active(), Some(1));
         assert!(
             native
@@ -10442,7 +10450,7 @@ mod tests {
             .menu_bar
             .item_rect(native.ui.menu_bar_rect, 0)
             .expect("Project title");
-        assert!(native.handle_menu_bar_mouse(140, 40, event(project.x + 1, MouseKind::Move)));
+        assert!(native.handle_menu_bar_mouse(140, 40, event(project.x + 1, 0, MouseKind::Move)));
         assert_eq!(native.ui.menu_bar.active(), Some(0));
         assert!(
             native
@@ -10466,16 +10474,22 @@ mod tests {
         assert!(native.handle_menu_bar_mouse(
             140,
             40,
-            event(run.x + 1, MouseKind::Down(MouseButton::Left))
+            event(run.x + 1, 0, MouseKind::Down(MouseButton::Left))
         ));
         assert_eq!(native.ui.menu_bar.active(), Some(1));
         assert!(native.handle_menu_bar_mouse(
             140,
             40,
-            event(run.x + 1, MouseKind::Down(MouseButton::Left))
+            event(run.x + 1, 0, MouseKind::Down(MouseButton::Left))
         ));
         assert_eq!(native.ui.menu_bar.active(), None);
         assert!(native.ui.menu.is_none());
+
+        // Hovering a title highlights it; moving off the bar clears it.
+        assert!(native.handle_menu_bar_mouse(140, 40, event(project.x + 1, 0, MouseKind::Move)));
+        assert_eq!(native.ui.menu_bar.hovered(), Some(0));
+        assert!(!native.handle_menu_bar_mouse(140, 40, event(project.x + 1, 5, MouseKind::Move)));
+        assert_eq!(native.ui.menu_bar.hovered(), None);
     }
 
     #[test]
