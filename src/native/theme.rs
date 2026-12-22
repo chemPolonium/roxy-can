@@ -133,7 +133,11 @@ mod tests {
         assert_eq!(table_style(), t.table);
         assert!(
             table_style().vertical_lines,
-            "table vertical rules are on by default"
+            "header vertical rules are on by default"
+        );
+        assert!(
+            !table_style().vertical_body_lines,
+            "table body vertical rules stay off by default"
         );
         assert_eq!(
             table_style().vertical_line,
