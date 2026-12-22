@@ -50,7 +50,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 ## 打开工程、样例与录制
 
 - **Project** 菜单：Open project… / Recent projects（最近工程列表，点击直接打开；不存在会
-  提示并从列表移除）/ Clear recent projects / Sample project / Save / Save as… / Quit。
+  提示并从列表移除）/ Clear recent projects / Sample project（弹出系统文件夹选择器，在所选目录
+  下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Save / Save as… / Quit。
   样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button

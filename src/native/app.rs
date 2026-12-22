@@ -1311,18 +1311,34 @@ impl NativeApp {
         }
     }
 
-    fn open_sample_project(&mut self) {
-        let parent = std::env::var_os("USERPROFILE")
+    fn default_sample_parent() -> PathBuf {
+        std::env::var_os("USERPROFILE")
             .map(|home| PathBuf::from(home).join("Documents"))
             .filter(|dir| dir.exists())
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        match crate::sample_project::write_sample_project(&parent) {
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    fn create_sample_project_in(&mut self, parent: &Path) {
+        match crate::sample_project::write_sample_project(parent) {
             Ok(path) => {
                 self.open_project_path(&path);
                 self.session.status = format!("sample project created: {}", path.display());
             }
             Err(error) => self.session.fail(format!("sample project failed: {error}")),
         }
+    }
+
+    fn open_sample_project(&mut self, ctx: &mut Context) {
+        let initial = Self::default_sample_parent();
+        let Some(parent) = Self::pick_folder_path_owner(
+            ctx.raw_window_handle(),
+            "Choose folder for sample project (creates roxy-can-sample/)",
+            Some(&initial),
+        ) else {
+            self.session.status = "sample project cancelled".to_string();
+            return;
+        };
+        self.create_sample_project_in(&parent);
     }
 
     fn save_project(&mut self, force_dialog: bool, ctx: &mut Context) -> bool {
@@ -1486,7 +1502,7 @@ impl NativeApp {
             PendingAction::None => {}
             PendingAction::Close => ctx.quit(),
             PendingAction::OpenProject(path) => self.open_project_path(&path),
-            PendingAction::OpenSample => self.open_sample_project(),
+            PendingAction::OpenSample => self.open_sample_project(ctx),
         }
     }
 
@@ -1691,7 +1707,7 @@ impl NativeApp {
                     push(MenuItem::separator(), None);
                 }
                 push(
-                    MenuItem::action("Sample project").hint("Open built-in demo"),
+                    MenuItem::action("Sample project").hint("Choose folder and create demo"),
                     Some(MenuAction::SampleProject),
                 );
                 push(MenuItem::separator(), None);
@@ -8543,6 +8559,33 @@ mod tests {
         let before = native.session.eth_length_includes_header;
         native.execute_bus_action(BusHit::ToggleEthHeader);
         assert_eq!(native.session.eth_length_includes_header, !before);
+    }
+
+    #[test]
+    fn sample_project_is_created_in_the_chosen_folder() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let parent =
+            std::env::temp_dir().join(format!("roxy_sample_parent_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).expect("temp parent");
+        native.create_sample_project_in(&parent);
+        let project = native
+            .session
+            .project_path
+            .as_ref()
+            .expect("sample project opened");
+        assert_eq!(
+            project,
+            &parent
+                .join("roxy-can-sample")
+                .join(crate::sample_project::SAMPLE_PROJECT_FILE),
+            "the sample is written under the user-selected folder"
+        );
+        assert!(project.exists());
+        assert!(native.session.status.contains("sample project created"));
+        let _ = std::fs::remove_dir_all(&parent);
     }
 
     #[test]

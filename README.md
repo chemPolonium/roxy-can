@@ -162,8 +162,9 @@ cargo test
 
 ## 上手
 
-1. 菜单 **Project → Open project…**（Ctrl+O）打开工程，或 **Sample project** 生成示例（两条
-   DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
+1. 菜单 **Project → Open project…**（Ctrl+O）打开工程，或 **Sample project** 自己选择目标文件夹，
+   在其中的 `roxy-can-sample/` 下生成示例（两条 DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet
+   和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
    **Setup → Replay setup** 把录制加入 Playback queue（单项就是单文件回放），再点 ▶。
