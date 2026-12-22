@@ -1403,7 +1403,7 @@ impl NativeApp {
             && self.session.log_path.trim().is_empty()
         {
             self.session
-                .fail("replay needs a recording; choose one in Setup → Replay setup…");
+                .fail("replay needs a recording; choose one in Setup → Replay setup");
         } else {
             self.session.start_selected();
             self.ui.rate_window.clear();
@@ -1418,7 +1418,7 @@ impl NativeApp {
         self.session.status = match mode {
             crate::app::Mode::Virtual => "simulation mode".to_string(),
             crate::app::Mode::Replay if self.session.log_path.is_empty() => {
-                "replay mode · choose a recording in Setup → Replay setup…".to_string()
+                "replay mode · choose a recording in Setup → Replay setup".to_string()
             }
             crate::app::Mode::Replay => "replay mode".to_string(),
         };
@@ -1648,21 +1648,21 @@ impl NativeApp {
             }
             3 => {
                 push(MenuItem::section("Bus & replay"), None);
-                push(MenuItem::action("Buses…"), Some(MenuAction::Buses));
-                push(MenuItem::action("Generator…"), Some(MenuAction::Generator));
+                push(MenuItem::action("Buses"), Some(MenuAction::Buses));
+                push(MenuItem::action("Generator"), Some(MenuAction::Generator));
                 push(
-                    MenuItem::action("Replay setup…"),
+                    MenuItem::action("Replay setup"),
                     Some(MenuAction::ReplaySetup),
                 );
                 push(MenuItem::section("Measurement"), None);
                 push(
-                    MenuItem::action("Measurement setup…"),
+                    MenuItem::action("Measurement setup"),
                     Some(MenuAction::Measurement),
                 );
                 push(MenuItem::section("Automation"), None);
-                push(MenuItem::action("Scripts…"), Some(MenuAction::Scripts));
-                push(MenuItem::action("Variables…"), Some(MenuAction::Variables));
-                push(MenuItem::action("Triggers…"), Some(MenuAction::Triggers));
+                push(MenuItem::action("Scripts"), Some(MenuAction::Scripts));
+                push(MenuItem::action("Variables"), Some(MenuAction::Variables));
+                push(MenuItem::action("Triggers"), Some(MenuAction::Triggers));
                 push(MenuItem::separator(), None);
                 push(
                     MenuItem::action("Clear Trace"),

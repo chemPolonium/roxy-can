@@ -116,7 +116,7 @@ mod tests {
                 "toolbar must not duplicate the Layout menu: {out}"
             );
             assert!(
-                !out.contains("Buses…"),
+                !out.contains("Buses"),
                 "Buses lives in Setup, not the run toolbar: {out}"
             );
         }

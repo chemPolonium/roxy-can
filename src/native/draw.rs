@@ -3473,7 +3473,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; Window cycles 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",
-        "  Setup menu: Generator… (entries, sources, replay blocks) and Buses…",
+        "  Setup menu: Generator (entries, sources, replay blocks) and Buses",
         "",
         "Shortcuts",
         "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",

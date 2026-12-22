@@ -36,7 +36,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   点值直接输入、删除节点；空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
   保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
   各面板 filter 与命名筛选库保存在工程 workspace 的 `nativeFilters` 段。
-- **Input filter 与断开**：在 **Setup → Measurement setup… → Pages & filters** 给当前布局的
+- **Input filter 与断开**：在 **Setup → Measurement setup → Pages & filters** 给当前布局的
   槽位指定命名 Filter 或 Disconnect。断开或 Filter 被禁用时，该面板显示 Disconnected 占位，
   提示到 Measurement Setup 重新连接；命名 Filter 的文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
   CAN id / 通道 / FlexRay 槽号列表（空文本表示匹配全部）。Filter 对 Trace / Messages 按帧地址
@@ -54,14 +54,14 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
   的 Panel 页。
-- **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup…**（或回放条的 **Replay setup**）
+- **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**（或回放条的 **Replay setup**）
   用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录，点 Active 只装载并
   停在起点，再点 ▶ 开始。拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
 
 ## 运行模式与测量状态
 
 - **Run mode**：Simulation 由发生器/脚本/硬件供流量；Replay 由当前录制供流量。工具条 **Mode**
-  菜单只切换 Simulation / Replay；录制来源统一在 **Setup → Replay setup…** 选择。**Run** 菜单只
+  菜单只切换 Simulation / Replay；录制来源统一在 **Setup → Replay setup** 选择。**Run** 菜单只
   保留 Start/Stop 与 Start/Stop recording，不再重复模式、录制来源或回放倍速入口。
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
@@ -86,7 +86,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Interactive Generator
 
-`Setup → Generator…`：
+`Setup → Generator`：
 
 - 左侧按 CAN / FlexRay 总线与 Replay blocks 分组，选中分组编辑右侧内容。
 - CAN / FlexRay 条目：On、Cycle/Every、Hex、FD/BRS（CAN）、Sources 展开后编辑激励参数
@@ -98,7 +98,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Measurement Setup
 
-`Setup → Measurement setup…` 两个标签：
+`Setup → Measurement setup` 两个标签：
 
 - **Recorders**：列表 + 详情；`+ New Recorder`、选中的模块可改名、改文件路径、编辑自身
   Input filter、连接/断开（Enable/Disable）、Start/Stop、删除（至少保留一个）、循环分配命名
@@ -111,7 +111,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Replay setup
 
-`Setup → Replay setup…`（回放条的 **Replay setup** 按钮也打开这个窗口）：
+`Setup → Replay setup`（回放条的 **Replay setup** 按钮也打开这个窗口）：
 
 - **Sources**：`Add file…` 用文件对话框选录制；`Add folder…` 用系统文件夹选择器选目录；
   `Refresh` 重新扫描；`Analyze` 对当前选中的录制后台读取，按钮和进度条显示百分比，
@@ -126,7 +126,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Variables
 
-`Setup → Variables…` 三个标签：
+`Setup → Variables` 三个标签：
 
 - **System variables**：新增、删除、编辑 namespace/name/init/min/max/unit/comment 与 BandSet
   绑定；校验重名、名称与范围，错误留在输入处；列表显示实时值，可直接编辑运行时值。
@@ -138,7 +138,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Triggers
 
-`Setup → Triggers…`：
+`Setup → Triggers`：
 
 - 规则列表 + 编辑器；顶部按条件类型循环并 **Add** 新建规则。支持的条件涵盖 CAN 信号越阈、
   ID 出现、错误帧、周期超时、FlexRay 帧/信号/槽超时、系统变量越阈、派生信号、CAN 载荷字节、
@@ -151,7 +151,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Scripts
 
-`Setup → Scripts…`：
+`Setup → Scripts`：
 
 - 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点），可 Rename；Enabled 是独立运行时
   开关；Remove 前确认。

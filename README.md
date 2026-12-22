@@ -46,32 +46,32 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
   Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.4 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
-- **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
+- **Buses 完整窗口**（`Buses`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
   CAN/FlexRay/Ethernet 硬件通道、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode
   Local only / Real bus、刷新硬件；移除总线前确认，错误内联显示。
-- **Interactive Generator**（`Setup → Generator…`）：左侧按 CAN / FlexRay 总线与 Replay blocks
+- **Interactive Generator**（`Setup → Generator`）：左侧按 CAN / FlexRay 总线与 Replay blocks
   分组，右侧编辑条目开关、周期、Hex、FD/BRS、信号激励源（Ramp / Sine / Step / Random /
   Triangle / Counter）与静态物理值；可搜索的 Add message / Add source 列表；按描述声明的
   发送槽添加 FlexRay 条目；Replay blocks 可新增、复制、编辑、启停、移除（名称、总线、节点
   过滤、hex id 过滤、ASC/BLF 日志），校验与加载失败就地显示。
-- **Measurement Setup**（`Setup → Measurement setup…`）：Recorders 页管理多个独立录制模块
+- **Measurement Setup**（`Setup → Measurement setup`）：Recorders 页管理多个独立录制模块
   （名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名 Filter）；
   Pages & filters 页管理可复用命名 Filter（CAN id / FR slot 文本，如 `100, CAN1:3F4x, FR0:13`）、
   将 Filter 分配到 Recorder 或当前布局的观测面板、切换/断开面板。禁用 Filter 会断开已分配的
   Recorder 与面板；Input filter 会实际过滤 Trace/Messages 帧与 Graphic/Values/State 信号，
   并随工程保存。
-- **Replay setup**（`Setup → Replay setup…`，也可从回放条 **Replay setup** 打开）：管理回放源与
+- **Replay setup**（`Setup → Replay setup`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Active / Recording / Folder / Modified /
   Size，点选只装载并停在起点）、Run generators during replay（测量中禁用，日志已有的 ID 静音）
   与 Channel map（按录制通道逐行循环 As-is / 工程总线 / No replay，立即生效并随工程保存）。
-- **Variables**（`Setup → Variables…`）：System Variables 增删改、校验、实时值编辑与 BandSet
+- **Variables**（`Setup → Variables`）：System Variables 增删改、校验、实时值编辑与 BandSet
   绑定；Band sets 增删改与区段编辑；Computed channels 表达式编辑、引用插入、Recompute 与删除。
-- **Triggers**（`Setup → Triggers…`）：规则列表、添加条件类型、全部条件/动作/限制编辑、
+- **Triggers**（`Setup → Triggers`）：规则列表、添加条件类型、全部条件/动作/限制编辑、
   复制、删除、启用/停用、单条与全局 Re-arm、录制 limits（冷却/最大次数/pre/post），以及
   `.rxtriggers` JSON 导出/导入与校验。
-- **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
+- **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.10.4 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
@@ -153,10 +153,10 @@ cargo test
    DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
-   **Setup → Replay setup…** 添加录制并选 Active，再点 ▶。
+   **Setup → Replay setup** 添加录制并选 Active，再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
-   在 **Setup → Generator…** 里逐条打开发送的报文、调数值与激励。
-4. 要录制时在 **Setup → Measurement setup… → Recorders** 给 Recorder 选文件与 Input filter，
+   在 **Setup → Generator** 里逐条打开发送的报文、调数值与激励。
+4. 要录制时在 **Setup → Measurement setup → Recorders** 给 Recorder 选文件与 Input filter，
    用行上的 Start / Stop 单独控制；按 **Ctrl+S** 保存工程。
 5. **Spec** 页看实测流量与数据库声明的对账结果；**Variables / Triggers / Scripts** 在 **Setup**
    菜单打开；**Panel** 页在 **View** 菜单切换。
