@@ -43,7 +43,7 @@ Measurement / Run mode / Replay speed 等）。
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
-  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.1 `BarStyle` 像素矢量条；
+  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.2 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
@@ -73,7 +73,7 @@ Measurement / Run mode / Replay speed 等）。
 - **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.10.1 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.10.2 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
   160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /

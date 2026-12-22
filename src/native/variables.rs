@@ -1167,10 +1167,7 @@ fn draw_var_button(
     if rect.is_empty() {
         return;
     }
-    view.fill_char(rect, ' ', style);
-    let text = TableState::clip_text(label, rect.w);
-    let x = rect.x + rect.w.saturating_sub(text_width(&text)) / 2;
-    view.print(x, rect.y, &text, style);
+    super::theme::render_button(view, rect, label, style, true);
     hits.push((rect, Hit::Variables(action)));
 }
 

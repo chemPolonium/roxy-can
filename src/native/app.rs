@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use canvat::{
-    App as CanvatApp, Context, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
-    MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind, PointerShape, Rect, SortState,
-    SplitState, TableEvent, TableState, TextInputState, View,
+    App as CanvatApp, CommandItem, CommandPaletteState, ConfirmDialog, Context, DialogOutcome,
+    Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState,
+    MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, SortState, SplitState,
+    TableEvent, TableState, TextInputState, View,
 };
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog};
@@ -529,10 +530,8 @@ pub(super) struct ChartDrag {
 pub(super) struct Picker {
     pub(super) target: PickTarget,
     pub(super) catalog: model::Catalog,
-    pub(super) query: TextInputState,
     pub(super) entries: Vec<PickerEntry>,
-    pub(super) selected: usize,
-    pub(super) scroll: usize,
+    pub(super) palette: CommandPaletteState,
     pub(super) layout: Option<PickerLayout>,
 }
 
@@ -747,11 +746,8 @@ pub(super) struct GenPickerEntry {
 
 pub(super) struct GenPicker {
     pub(super) title: String,
-    pub(super) query: TextInputState,
     pub(super) entries: Vec<GenPickerEntry>,
-    pub(super) filtered: Vec<usize>,
-    pub(super) selected: usize,
-    pub(super) scroll: canvat::ScrollState,
+    pub(super) palette: CommandPaletteState,
 }
 
 pub(super) struct GenBlockEdit {
@@ -820,7 +816,7 @@ pub(super) enum Modal {
     },
     Unsaved {
         pending: PendingAction,
-        focus: usize,
+        dialog: ConfirmDialog,
     },
 }
 
@@ -1322,7 +1318,31 @@ impl NativeApp {
         }
         self.ui.close_menu();
         self.ui.picker = None;
-        self.ui.modal = Some(Modal::Unsaved { pending, focus: 0 });
+        let project = self
+            .session
+            .project_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Untitled".to_string());
+        let message = format!(
+            "{project} has unsaved changes.\nSave before continuing, discard them, or cancel."
+        );
+        let dialog = ConfirmDialog::new("Unsaved changes", message)
+            .buttons(["Save", "Discard", "Cancel"])
+            .danger(1)
+            .max_width(60);
+        self.ui.modal = Some(Modal::Unsaved { pending, dialog });
+    }
+
+    fn apply_unsaved_outcome(&mut self, ctx: &mut Context, outcome: DialogOutcome) {
+        match outcome {
+            DialogOutcome::Selected(0) => self.execute_modal_action(ctx, ModalAction::Save),
+            DialogOutcome::Selected(1) => self.execute_modal_action(ctx, ModalAction::Discard),
+            DialogOutcome::Selected(2) => self.execute_modal_action(ctx, ModalAction::Cancel),
+            DialogOutcome::Dismissed => self.ui.modal = None,
+            DialogOutcome::Ignored | DialogOutcome::Changed | DialogOutcome::Selected(_) => {}
+        }
     }
 
     fn run_pending(&mut self, ctx: &mut Context, pending: PendingAction) {
@@ -2227,16 +2247,25 @@ impl NativeApp {
 
     pub(super) fn open_picker(&mut self, target: PickTarget) {
         let catalog = model::build_catalog(&self.session);
-        let mut picker = Picker {
+        let entries = build_picker_entries(&catalog);
+        let items = entries
+            .iter()
+            .map(|entry| {
+                let mut label = format!("{} {} {}", entry.bus, entry.message, entry.signal.name);
+                if !entry.signal.unit.is_empty() {
+                    label.push(' ');
+                    label.push_str(&entry.signal.unit);
+                }
+                CommandItem::new(label)
+            })
+            .collect();
+        let picker = Picker {
             target,
             catalog,
-            query: TextInputState::new(),
-            entries: Vec::new(),
-            selected: 0,
-            scroll: 0,
+            entries,
+            palette: CommandPaletteState::new(items),
             layout: None,
         };
-        rebuild_picker_entries(&mut picker);
         self.ui.picker = Some(picker);
         self.ui.active_input = None;
         self.ui.close_menu();
@@ -3363,15 +3392,22 @@ impl NativeApp {
         if entries.is_empty() {
             return;
         }
-        let filtered = (0..entries.len()).collect();
+        let items = entries
+            .iter()
+            .map(|entry| {
+                let label = if entry.search.is_empty() {
+                    entry.label.clone()
+                } else {
+                    entry.search.clone()
+                };
+                CommandItem::new(label)
+            })
+            .collect();
         if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
             state.picker = Some(GenPicker {
                 title: title.into(),
-                query: TextInputState::new(),
                 entries,
-                filtered,
-                selected: 0,
-                scroll: canvat::ScrollState::new(),
+                palette: CommandPaletteState::new(items),
             });
         }
     }
@@ -3849,13 +3885,11 @@ impl NativeApp {
             }
             GenAction::PickerPick(index) => {
                 let chosen = match &self.ui.modal {
-                    Some(Modal::Generator(state)) => state.picker.as_ref().and_then(|picker| {
-                        picker
-                            .filtered
-                            .get(index)
-                            .and_then(|&entry_index| picker.entries.get(entry_index))
-                            .map(|entry| entry.action.clone())
-                    }),
+                    Some(Modal::Generator(state)) => state
+                        .picker
+                        .as_ref()
+                        .and_then(|picker| picker.entries.get(index))
+                        .map(|entry| entry.action.clone()),
                     _ => None,
                 };
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
@@ -4532,55 +4566,24 @@ impl NativeApp {
         }
     }
 
-    fn gen_picker_move(&mut self, delta: i64) {
-        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
-            && let Some(picker) = state.picker.as_mut()
-        {
-            let len = picker.filtered.len();
-            if len == 0 {
-                return;
-            }
-            let next = (picker.selected as i64 + delta).clamp(0, len as i64 - 1) as usize;
-            picker.selected = next;
-            picker.scroll.set_len(len);
-            picker.scroll.ensure_visible(next);
-        }
-    }
-
     fn handle_generator_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
         if matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.picker.is_some()) {
-            match ev.key {
-                Key::Esc => {
+            let outcome = match self.ui.modal.as_mut() {
+                Some(Modal::Generator(state)) => state
+                    .picker
+                    .as_mut()
+                    .map(|picker| picker.palette.handle_key(ev, ticks)),
+                _ => None,
+            };
+            match outcome {
+                Some(PaletteOutcome::Close) => {
                     self.execute_gen_action(GenAction::PickerCancel);
                 }
-                Key::Up => self.gen_picker_move(-1),
-                Key::Down => self.gen_picker_move(1),
-                Key::PageUp => self.gen_picker_move(-8),
-                Key::PageDown => self.gen_picker_move(8),
-                Key::Enter => {
-                    let selected = match &self.ui.modal {
-                        Some(Modal::Generator(state)) => state
-                            .picker
-                            .as_ref()
-                            .map(|picker| picker.selected)
-                            .unwrap_or(0),
-                        _ => 0,
-                    };
-                    self.execute_gen_action(GenAction::PickerPick(selected));
+                Some(PaletteOutcome::Activate(index)) => {
+                    self.execute_gen_action(GenAction::PickerPick(index));
                 }
-                _ => {
-                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
-                        && let Some(picker) = state.picker.as_mut()
-                    {
-                        let changed = picker.query.handle_key(ev, ticks);
-                        if changed {
-                            rebuild_gen_picker(picker);
-                            picker.selected = 0;
-                            picker.scroll = canvat::ScrollState::new();
-                        }
-                    }
-                }
+                Some(PaletteOutcome::Ignored | PaletteOutcome::Changed) | None => {}
             }
             return;
         }
@@ -4767,48 +4770,15 @@ impl NativeApp {
     }
 
     fn handle_picker_key(&mut self, ev: KeyEvent) {
-        let Some(picker) = self.ui.picker.as_mut() else {
-            return;
+        let ticks = self.ui.ticks;
+        let outcome = match self.ui.picker.as_mut() {
+            Some(picker) => picker.palette.handle_key(ev, ticks),
+            None => return,
         };
-        match ev.key {
-            Key::Esc => {
-                self.ui.picker = None;
-                return;
-            }
-            Key::Up => {
-                if picker.selected > 0 {
-                    picker.selected -= 1;
-                }
-                ensure_picker_visible(picker);
-                return;
-            }
-            Key::Down => {
-                if picker.selected + 1 < picker.entries.len() {
-                    picker.selected += 1;
-                }
-                ensure_picker_visible(picker);
-                return;
-            }
-            Key::PageUp => {
-                picker.selected = picker.selected.saturating_sub(8);
-                ensure_picker_visible(picker);
-                return;
-            }
-            Key::PageDown => {
-                picker.selected = (picker.selected + 8).min(picker.entries.len().saturating_sub(1));
-                ensure_picker_visible(picker);
-                return;
-            }
-            Key::Enter => {
-                let index = picker.selected;
-                self.picker_add(index);
-                return;
-            }
-            _ => {}
-        }
-        let before = picker.query.text().to_string();
-        if picker.query.handle_key(ev, self.ui.ticks) && picker.query.text() != before {
-            rebuild_picker_entries(picker);
+        match outcome {
+            PaletteOutcome::Close => self.ui.picker = None,
+            PaletteOutcome::Activate(index) => self.picker_add(index),
+            PaletteOutcome::Ignored | PaletteOutcome::Changed => {}
         }
     }
 
@@ -4820,26 +4790,11 @@ impl NativeApp {
                 }
             }
             Some(Modal::Unsaved { .. }) => {
-                if let Some(Modal::Unsaved { focus, .. }) = self.ui.modal.as_mut() {
-                    match ev.key {
-                        Key::Esc => {
-                            self.ui.modal = None;
-                        }
-                        Key::Left | Key::Right | Key::Tab => {
-                            *focus = (*focus + 1) % 3;
-                        }
-                        Key::Enter | Key::Char(' ') => {
-                            let focus = *focus;
-                            let action = match focus {
-                                0 => ModalAction::Save,
-                                1 => ModalAction::Discard,
-                                _ => ModalAction::Cancel,
-                            };
-                            self.execute_modal_action(ctx, action);
-                        }
-                        _ => {}
-                    }
-                }
+                let outcome = match self.ui.modal.as_mut() {
+                    Some(Modal::Unsaved { dialog, .. }) => dialog.handle_key(ev),
+                    _ => DialogOutcome::Ignored,
+                };
+                self.apply_unsaved_outcome(ctx, outcome);
             }
             Some(Modal::Generator(_)) => {
                 self.handle_generator_key(ev);
@@ -6261,42 +6216,65 @@ impl NativeApp {
     }
 
     fn handle_picker_mouse(&mut self, m: MouseEvent) {
-        let Some(picker) = self.ui.picker.as_mut() else {
+        let Some(layout) = self.ui.picker.as_ref().and_then(|picker| picker.layout) else {
             return;
         };
-        let Some(layout) = picker.layout else {
-            return;
+        let outcome = match self.ui.picker.as_mut() {
+            Some(picker) => picker.palette.handle_mouse(layout.list, m),
+            None => return,
         };
-        match m.kind {
-            MouseKind::ScrollUp | MouseKind::ScrollDown => {
-                let rows = layout.rows.max(1) as usize;
-                if m.kind == MouseKind::ScrollUp {
-                    picker.scroll = picker.scroll.saturating_sub(3);
-                } else {
-                    let max = picker.entries.len().saturating_sub(rows);
-                    picker.scroll = (picker.scroll + 3).min(max);
-                }
-                let _ = layout;
-            }
-            MouseKind::Down(MouseButton::Left) => {
-                if layout.list.contains(m.x, m.y) {
-                    let row = (m.y - layout.list.y) as usize + picker.scroll;
-                    let index = row;
-                    if index < picker.entries.len() {
-                        self.picker_add(index);
-                    }
-                } else if layout.rect.contains(m.x, m.y) && !layout.search.contains(m.x, m.y) {
-                    // Clicking modal chrome keeps it open; Esc or clicking
-                    // outside the dialog closes it.
-                } else if !layout.rect.contains(m.x, m.y) {
-                    self.ui.picker = None;
-                }
-            }
-            _ => {}
+        if let PaletteOutcome::Activate(index) = outcome {
+            self.picker_add(index);
+        }
+        if !matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && matches!(m.kind, MouseKind::Down(MouseButton::Left))
+            && !layout.rect.contains(m.x, m.y)
+        {
+            self.ui.picker = None;
         }
     }
 
     fn handle_modal_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        if matches!(self.ui.modal, Some(Modal::Unsaved { .. })) {
+            let rect = match self.ui.modal.as_ref() {
+                Some(Modal::Unsaved { dialog, .. }) => {
+                    center_dialog_rect(dialog, ctx.width, ctx.height)
+                }
+                _ => return,
+            };
+            let outcome = match self.ui.modal.as_mut() {
+                Some(Modal::Unsaved { dialog, .. }) => dialog.handle_mouse(rect, m),
+                _ => DialogOutcome::Ignored,
+            };
+            self.apply_unsaved_outcome(ctx, outcome);
+            return;
+        }
+        if matches!(
+            &self.ui.modal,
+            Some(Modal::Generator(state)) if state.picker.is_some()
+        ) {
+            let popup = self.ui.modal_picker;
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+                && popup.is_none_or(|rect| !rect.contains(m.x, m.y))
+            {
+                self.execute_gen_action(GenAction::PickerCancel);
+                return;
+            }
+            let outcome = popup.and_then(|popup| {
+                let list = gen_picker_list_rect(popup);
+                match self.ui.modal.as_mut() {
+                    Some(Modal::Generator(state)) => state
+                        .picker
+                        .as_mut()
+                        .map(|picker| picker.palette.handle_mouse(list, m)),
+                    _ => None,
+                }
+            });
+            if let Some(PaletteOutcome::Activate(index)) = outcome {
+                self.execute_gen_action(GenAction::PickerPick(index));
+            }
+            return;
+        }
         let modal_is_help = matches!(self.ui.modal, Some(Modal::Help));
         if modal_is_help {
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
@@ -6359,57 +6337,31 @@ impl NativeApp {
                 }
             }
         }
-        // Generator section/detail/picker wheel scrolling.
+        // Generator section/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Generator(_))) {
-            let picker_open =
-                matches!(&self.ui.modal, Some(Modal::Generator(state)) if state.picker.is_some());
-            if picker_open {
-                if self
-                    .ui
-                    .modal_picker
-                    .is_some_and(|rect| rect.contains(m.x, m.y))
-                {
-                    let delta = match m.kind {
-                        MouseKind::ScrollUp => -3,
-                        MouseKind::ScrollDown => 3,
-                        _ => 0,
-                    };
-                    if delta != 0 {
-                        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
-                            && let Some(picker) = state.picker.as_mut()
-                        {
-                            picker.scroll.scroll_by(delta);
+            let over_list = self
+                .ui
+                .modal_list
+                .is_some_and(|list| list.contains(m.x, m.y));
+            let over_detail = self
+                .ui
+                .modal_detail
+                .is_some_and(|detail| detail.contains(m.x, m.y));
+            if over_list || over_detail {
+                let delta = match m.kind {
+                    MouseKind::ScrollUp => -3,
+                    MouseKind::ScrollDown => 3,
+                    _ => 0,
+                };
+                if delta != 0 {
+                    if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                        if over_list {
+                            state.scroll.scroll_by(delta);
+                        } else {
+                            state.detail_scroll.scroll_by(delta);
                         }
-                        return;
                     }
-                } else if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
                     return;
-                }
-            } else {
-                let over_list = self
-                    .ui
-                    .modal_list
-                    .is_some_and(|list| list.contains(m.x, m.y));
-                let over_detail = self
-                    .ui
-                    .modal_detail
-                    .is_some_and(|detail| detail.contains(m.x, m.y));
-                if over_list || over_detail {
-                    let delta = match m.kind {
-                        MouseKind::ScrollUp => -3,
-                        MouseKind::ScrollDown => 3,
-                        _ => 0,
-                    };
-                    if delta != 0 {
-                        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
-                            if over_list {
-                                state.scroll.scroll_by(delta);
-                            } else {
-                                state.detail_scroll.scroll_by(delta);
-                            }
-                        }
-                        return;
-                    }
                 }
             }
         }
@@ -6441,31 +6393,15 @@ impl NativeApp {
                 return;
             }
             if matches!(self.ui.modal, Some(Modal::Generator(_))) {
-                let picker_open = matches!(
-                    &self.ui.modal,
-                    Some(Modal::Generator(state)) if state.picker.is_some()
-                );
                 if button == MouseButton::Left {
-                    if picker_open {
-                        let inside = self
-                            .ui
-                            .modal_picker
-                            .is_some_and(|rect| rect.contains(m.x, m.y));
-                        if !inside {
-                            self.execute_gen_action(GenAction::PickerCancel);
-                        } else if let Some(Hit::Gen(GenAction::PickerPick(index))) = hit {
-                            self.execute_gen_action(GenAction::PickerPick(index));
+                    match hit {
+                        Some(Hit::Gen(action)) => {
+                            self.execute_gen_action(action);
                         }
-                    } else {
-                        match hit {
-                            Some(Hit::Gen(action)) => {
-                                self.execute_gen_action(action);
-                            }
-                            None => {
-                                let _ = self.commit_gen_input();
-                            }
-                            _ => {}
+                        None => {
+                            let _ = self.commit_gen_input();
                         }
+                        _ => {}
                     }
                 }
                 return;
@@ -6588,18 +6524,16 @@ impl CanvatApp for NativeApp {
                         self.ui.trace_cache.remove(key);
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
-                    picker.query.insert(&text);
-                    rebuild_picker_entries(picker);
+                    picker.palette.input_mut().insert(&text);
+                    picker.palette.refilter();
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
                 {
                     input.insert(&text);
                 } else if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                     if let Some(picker) = state.picker.as_mut() {
-                        picker.query.insert(&text);
-                        rebuild_gen_picker(picker);
-                        picker.selected = 0;
-                        picker.scroll = canvat::ScrollState::new();
+                        picker.palette.input_mut().insert(&text);
+                        picker.palette.refilter();
                     } else if let Some((_, input)) = state.input.as_mut() {
                         input.insert(&text);
                     }
@@ -6661,8 +6595,8 @@ impl CanvatApp for NativeApp {
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
                     match text {
-                        Some(text) => picker.query.set_composition(text),
-                        None => picker.query.clear_composition(),
+                        Some(text) => picker.palette.input_mut().set_composition(text),
+                        None => picker.palette.input_mut().clear_composition(),
                     }
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
@@ -6674,8 +6608,8 @@ impl CanvatApp for NativeApp {
                 } else if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                     if let Some(picker) = state.picker.as_mut() {
                         match text {
-                            Some(text) => picker.query.set_composition(text),
-                            None => picker.query.clear_composition(),
+                            Some(text) => picker.palette.input_mut().set_composition(text),
+                            None => picker.palette.input_mut().clear_composition(),
                         }
                     } else if let Some((_, input)) = state.input.as_mut() {
                         match text {
@@ -6801,6 +6735,18 @@ impl CanvatApp for NativeApp {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
+
+pub(super) fn center_dialog_rect(dialog: &ConfirmDialog, width: u16, height: u16) -> Rect {
+    let bounds = Rect::new(0, 0, width, height);
+    let (w, h) = dialog.size(bounds);
+    canvat::place_overlay(
+        Rect::new(0, 0, 0, 0),
+        (w, h),
+        bounds,
+        canvat::PopupPlacement::Center,
+        0,
+    )
+}
 
 fn recent_project_menu_text(path: &str) -> (String, String) {
     let parsed = Path::new(path);
@@ -7337,27 +7283,23 @@ pub(super) fn message_display_rows(
     out
 }
 
-fn rebuild_picker_entries(picker: &mut Picker) {
-    let needle = picker.query.text().trim().to_lowercase();
+fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
     let mut entries = Vec::new();
     let mut push_signal = |bus: &str, message: &str, signal: &CatalogSignal| {
-        let hay = format!("{} {} {} {}", bus, message, signal.name, signal.unit).to_lowercase();
-        if needle.is_empty() || hay.contains(&needle) {
-            entries.push(PickerEntry {
-                signal: signal.clone(),
-                bus: bus.to_string(),
-                message: message.to_string(),
-            });
-        }
+        entries.push(PickerEntry {
+            signal: signal.clone(),
+            bus: bus.to_string(),
+            message: message.to_string(),
+        });
     };
-    for channel in &picker.catalog.channels {
+    for channel in &catalog.channels {
         for message in &channel.messages {
             for signal in &message.signals {
                 push_signal(&channel.name, &message.name, signal);
             }
         }
     }
-    for signal in &picker.catalog.derived {
+    for signal in &catalog.derived {
         push_signal("Derived", "Derived channel", signal);
     }
     entries.sort_by(|a, b| {
@@ -7366,21 +7308,7 @@ fn rebuild_picker_entries(picker: &mut Picker) {
             .then_with(|| a.message.cmp(&b.message))
             .then_with(|| a.signal.name.cmp(&b.signal.name))
     });
-    picker.entries = entries;
-    picker.selected = 0;
-    picker.scroll = 0;
-}
-
-fn ensure_picker_visible(picker: &mut Picker) {
-    let rows = picker
-        .layout
-        .map(|layout| layout.rows.max(1) as usize)
-        .unwrap_or(10);
-    if picker.selected < picker.scroll {
-        picker.scroll = picker.selected;
-    } else if picker.selected >= picker.scroll + rows {
-        picker.scroll = picker.selected + 1 - rows;
-    }
+    entries
 }
 
 fn next_rate(options: &[u32], current: u32) -> u32 {
@@ -7412,18 +7340,13 @@ fn bus_kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn rebuild_gen_picker(picker: &mut GenPicker) {
-    let needle = picker.query.text().trim().to_ascii_lowercase();
-    picker.filtered = picker
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            needle.is_empty() || entry.search.to_ascii_lowercase().contains(&needle)
-        })
-        .map(|(index, _)| index)
-        .collect();
-    picker.selected = picker.selected.min(picker.filtered.len().saturating_sub(1));
+fn gen_picker_list_rect(popup: Rect) -> Rect {
+    Rect::new(
+        popup.x + 2,
+        popup.y + 2,
+        popup.w.saturating_sub(4),
+        popup.h.saturating_sub(4),
+    )
 }
 
 pub(super) fn ms_text(us: u64) -> String {

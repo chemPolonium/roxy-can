@@ -328,15 +328,14 @@ mod tests {
             state.edit_block = None;
             state.picker = Some(super::app::GenPicker {
                 title: "Add message to CAN1".into(),
-                query: canvat::TextInputState::new(),
                 entries: vec![super::app::GenPickerEntry {
                     label: "0x7A0 TestMessage  (2 signals)".into(),
                     search: "7a0 test".into(),
                     action: super::app::GenAction::AddEntry { ch, id: 0x7A0 },
                 }],
-                filtered: vec![0],
-                selected: 0,
-                scroll: canvat::ScrollState::new(),
+                palette: canvat::CommandPaletteState::new(vec![canvat::CommandItem::new(
+                    "7a0 test",
+                )]),
             });
         }
         let buffer = render(&mut native, 112, 40);
@@ -496,6 +495,28 @@ mod tests {
         let buffer = render(&mut native, 112, 32);
         let out = text(&buffer, 112, 32);
         assert!(out.contains("Connect"), "{out}");
+    }
+
+    #[test]
+    fn unsaved_modal_renders_canvat_confirm_dialog() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(super::app::Modal::Unsaved {
+            pending: super::app::PendingAction::Close,
+            dialog: canvat::ConfirmDialog::new(
+                "Unsaved changes",
+                "demo.rxproj has unsaved changes. Save before continuing, discard them, or cancel.",
+            )
+            .buttons(["Save", "Discard", "Cancel"])
+            .danger(1),
+        });
+        let buffer = render(&mut native, 112, 32);
+        let out = text(&buffer, 112, 32);
+        assert!(out.contains("Unsaved changes"), "{out}");
+        assert!(out.contains("Save"), "{out}");
+        assert!(out.contains("Discard"), "{out}");
+        assert!(out.contains("Cancel"), "{out}");
     }
 
     #[test]

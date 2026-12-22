@@ -5,7 +5,9 @@
 //! styles to the shell. Domain-specific mappings (Tx/Rx, bus/monitor slots)
 //! are thin views over the shared framework palette.
 
-use canvat::{Color, ControlStyle, PopupStyle, Style, TableStyle, Theme, ThemePalette};
+use canvat::{
+    ButtonState, Color, ControlStyle, PopupStyle, Style, TableStyle, Theme, ThemePalette, View,
+};
 use std::cell::Cell;
 
 thread_local! {
@@ -75,6 +77,10 @@ pub fn popup_style() -> PopupStyle {
     theme().popup
 }
 
+pub fn dialog_style() -> canvat::DialogStyle {
+    theme().dialog
+}
+
 pub fn menu_bar_style() -> ControlStyle {
     let p = palette();
     ControlStyle {
@@ -95,6 +101,26 @@ pub fn menu_bar_style() -> ControlStyle {
 pub(super) fn bus_color(p: &Palette, index: usize) -> Color {
     const SLOTS: [usize; 4] = [1, 2, 4, 3];
     p.series[SLOTS[index % SLOTS.len()] % p.series.len()]
+}
+
+/// Shared immediate-mode button rendering through canvat's `ButtonState` and
+/// `ControlStyle` (normal style supplied by the caller, disabled style from
+/// the active theme palette).
+pub(super) fn render_button(
+    view: &mut View<'_>,
+    rect: canvat::Rect,
+    label: &str,
+    style: Style,
+    enabled: bool,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let mut state = ButtonState::new();
+    state.set_enabled(enabled);
+    let p = palette();
+    let control = ControlStyle::new(style).disabled(Style::new().fg(p.dim).bg(p.button));
+    state.render(view, rect, label, &control);
 }
 
 #[cfg(test)]

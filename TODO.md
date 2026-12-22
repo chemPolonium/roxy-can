@@ -30,14 +30,15 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-**canvat 框架需求**：canvat v0.10.1 已落地 `ThemePalette`（surface/border/text/语义色与
+**canvat 框架需求**：canvat v0.10.2 已落地 `ThemePalette`（surface/border/text/语义色与
 series/state 色板，`Theme::dark()/light()` 及所有样式都由它推导）、BigText LRU（512 项）、
 通用代码编辑器核心、`TableStyle` 交替行条纹（`row_style` / `row_alt_style` +
 `TableState::render_rows`）、离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` /
 `save_buffer_png`）、像素文字层（`TextLayer`）、统一像素矢量条 `BarStyle` / `BarSegment` /
-`ScrollbarStyle`（进度条、多段时间轴与滚动条共用）以及菜单栏/菜单原语（`MenuBarState`
-悬停切换、`MenuState` 连续整行选中高亮、`MenuItem::section` 分组标题与独立分隔线样式）；
-roxy-can 不再维护自定义 hex 调色板。
+`ScrollbarStyle`（进度条、多段时间轴与滚动条共用）、菜单栏/菜单原语（`MenuBarState`
+悬停切换、`MenuState` 连续整行选中高亮、`MenuItem::section` 分组标题与独立分隔线样式）
+以及 `CommandPaletteState` 的滚轮滚动/公开 `refilter`；roxy-can 不再维护自定义 hex 调色板，
+分隔条、确认弹窗、选择器与按钮也都改用框架原语。
 后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见
 `docs/canvat_code_editor_proposal.md`。
 

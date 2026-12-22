@@ -6,8 +6,8 @@
 
 use canvat::{
     Align, BarOrientation, BarStyle, BigTextOptions, Color, Fill, Line, Rect, SortState,
-    SplitLayout, SplitStyle, Stroke, Style, TableColumn, TableState, TextInputOptions,
-    TextInputState, VAlign, View, text_width, wrap_text,
+    SplitStyle, Stroke, Style, TableColumn, TableState, TextInputOptions, TextInputState, VAlign,
+    View, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -16,8 +16,8 @@ use crate::observe::ValueBar;
 use super::app::{
     BusHit, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal,
     ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout, SourceField, TraceCache,
-    Ui, compute_dock, fmt_num, instance_index, message_display_rows, ms_text, panel_queries,
-    panel_title,
+    Ui, center_dialog_rect, compute_dock, fmt_num, instance_index, message_display_rows, ms_text,
+    panel_queries, panel_title,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -34,8 +34,9 @@ use super::model::{
     WriteRow,
 };
 use super::replay::ReplayBarAction;
-use super::theme::menu_bar_style;
-use super::theme::{Palette, bus_color, palette, popup_style, st, table_style};
+use super::theme::{
+    Palette, bus_color, dialog_style, menu_bar_style, palette, popup_style, st, table_style,
+};
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
     match row.kind {
@@ -146,8 +147,9 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
             dragging: Style::new().fg(p.accent).bold(),
         };
         for divider in &geometry.dividers {
-            let layout = divider.layout;
-            draw_split_divider(ui, divider.which, view, &layout, &split_style);
+            ui.splits
+                .get(divider.which)
+                .render_divider(view, &divider.layout, &split_style);
         }
     }
 
@@ -164,36 +166,6 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     }
     if ui.modal.is_some() {
         draw_modal(app, ui, view, &p);
-    }
-}
-
-fn draw_split_divider(
-    ui: &mut Ui,
-    which: super::app::DockSplit,
-    view: &mut View<'_>,
-    layout: &SplitLayout,
-    style: &SplitStyle,
-) {
-    if layout.divider.is_empty() {
-        return;
-    }
-    let hovered = ui.splits.get(which).is_hovered();
-    let dragging = ui.splits.get(which).is_dragging();
-    let eff = if dragging {
-        style.dragging
-    } else if hovered {
-        style.hovered
-    } else {
-        style.normal
-    };
-    if layout.divider.w == 1 && layout.divider.h > 1 {
-        for y in layout.divider.y..layout.divider.bottom() {
-            view.print(layout.divider.x, y, "│", eff);
-        }
-    } else {
-        for x in layout.divider.x..layout.divider.right() {
-            view.print(x, layout.divider.y, "─", eff);
-        }
     }
 }
 
@@ -262,10 +234,7 @@ fn draw_button(
     if rect.is_empty() {
         return;
     }
-    view.fill_char(rect, ' ', style);
-    let text = TableState::clip_text(label, rect.w);
-    let x = rect.x + rect.w.saturating_sub(text_width(&text)) / 2;
-    view.print(x, rect.y, &text, style);
+    super::theme::render_button(view, rect, label, style, true);
     if let Some(hit) = hit {
         ui.hits.push((rect, hit));
     }
@@ -3369,7 +3338,11 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         &title,
         Style::new().fg(p.strong).bg(p.panel).bold(),
     );
-    let count = format!(" {} / {} ", picker.entries.len(), picker.entries.len());
+    let count = format!(
+        " {} / {} ",
+        picker.palette.filtered().len(),
+        picker.palette.items().len()
+    );
     let _ = count;
     if rect.h < 6 {
         return;
@@ -3392,7 +3365,10 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         )
         .placeholder("signal, message, bus or unit")
         .background(Style::new().fg(p.text).bg(p.input));
-    picker.query.render(view, input_rect, ui.ticks, &options);
+    picker
+        .palette
+        .input_mut()
+        .render(view, input_rect, ui.ticks, &options);
     let list = Rect::new(
         rect.x + 1,
         rect.y + 2,
@@ -3401,19 +3377,20 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     view.fill_bg(list, p.table_row);
     let rows = list.h;
+    picker.palette.set_viewport(rows);
     let rows_n = rows.max(1) as usize;
-    if picker.selected < picker.scroll {
-        picker.scroll = picker.selected;
-    } else if picker.selected >= picker.scroll + rows_n {
-        picker.scroll = picker.selected + 1 - rows_n;
-    }
+    let offset = picker.palette.scroll_offset();
+    let selected = picker.palette.selected();
     for row in 0..rows_n {
-        let index = picker.scroll + row;
-        let Some(entry) = picker.entries.get(index) else {
+        let pos = offset + row;
+        let Some(&entry_index) = picker.palette.filtered().get(pos) else {
+            break;
+        };
+        let Some(entry) = picker.entries.get(entry_index) else {
             break;
         };
         let y = list.y + row as u16;
-        if index == picker.selected {
+        if pos == selected {
             view.fill_bg(Rect::new(list.x, y, list.w, 1), p.selection_row);
         }
         let unit = if entry.signal.unit.is_empty() {
@@ -3428,7 +3405,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             list.x,
             y,
             &TableState::clip_text(&text, left_w),
-            if index == picker.selected {
+            if pos == selected {
                 Style::new().fg(p.strong).bold()
             } else {
                 st(p.text)
@@ -3443,7 +3420,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             );
         }
     }
-    if picker.entries.is_empty() {
+    if picker.palette.filtered().is_empty() {
         draw_empty(
             view,
             list,
@@ -3501,7 +3478,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         4 => super::variables::draw_variables_modal(app, ui, view, p),
         5 => super::triggers::draw_triggers_modal(app, ui, view, p),
         6 => super::measurement::draw_measurement_modal(app, ui, view, p),
-        7 => draw_unsaved_modal(app, ui, view, p),
+        7 => draw_unsaved_modal(ui, view),
         8 => draw_filter_modal(ui, view, p),
         9 => draw_reference_offset_modal(app, ui, view, p),
         _ => super::replay::draw_replay_modal(app, ui, view, p),
@@ -4793,7 +4770,11 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 &format!(" {} ", picker.title),
                 Style::new().fg(p.strong).bg(p.popup).bold(),
             );
-            let count = format!(" {} / {} ", picker.filtered.len(), picker.entries.len());
+            let count = format!(
+                " {} / {} ",
+                picker.palette.filtered().len(),
+                picker.palette.items().len()
+            );
             let count_w = text_width(&count) as u16;
             if popup.right() > count_w + 2 {
                 view.print(
@@ -4814,60 +4795,45 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     )
                     .placeholder("Type to filter…")
                     .background(Style::new().fg(p.text).bg(p.input));
-                picker.query.render(view, query_rect, ticks, &options);
+                picker
+                    .palette
+                    .input_mut()
+                    .render(view, query_rect, ticks, &options);
             }
             let list_h = popup.h.saturating_sub(4);
             let popup_list = Rect::new(popup.x + 2, popup.y + 2, popup.w.saturating_sub(4), list_h);
-            let total = picker.filtered.len();
-            picker.scroll.set_len(total);
-            picker.scroll.set_viewport(popup_list.h);
-            let offset = picker.scroll.offset();
-            let visible = picker.scroll.visible_range();
-            let can_scroll = picker.scroll.can_scroll();
+            let total = picker.palette.filtered().len();
+            picker.palette.set_viewport(popup_list.h);
+            let offset = picker.palette.scroll_offset();
+            let selected = picker.palette.selected();
             let row_w = popup_list.w.saturating_sub(1);
             if total == 0 {
                 view.print(popup_list.x, popup_list.y, " No matching items", st(p.dim));
             } else {
-                for item_index in visible {
-                    let Some(&entry_index) = picker.filtered.get(item_index) else {
-                        continue;
+                for row in 0..popup_list.h {
+                    let pos = offset + row as usize;
+                    let Some(&entry_index) = picker.palette.filtered().get(pos) else {
+                        break;
                     };
                     let Some(entry) = picker.entries.get(entry_index) else {
                         continue;
                     };
-                    let y = popup_list.y + (item_index - offset) as u16;
-                    if y >= popup_list.bottom() {
-                        break;
-                    }
+                    let y = popup_list.y + row;
                     let row_rect = Rect::new(popup_list.x, y, row_w, 1);
-                    if item_index == picker.selected {
+                    if pos == selected {
                         view.fill_bg(row_rect, p.selection_row);
                     }
                     view.print(
                         popup_list.x,
                         y,
                         &TableState::clip_text(&format!(" {}", entry.label), row_w),
-                        if item_index == picker.selected {
+                        if pos == selected {
                             Style::new().fg(p.strong).bold()
                         } else {
                             st(p.text)
                         },
                     );
-                    pending_hits.push((row_rect, Hit::Gen(GenAction::PickerPick(item_index))));
                 }
-            }
-            if can_scroll {
-                picker.scroll.draw_scrollbar(
-                    view,
-                    Rect::new(
-                        popup_list.right().saturating_sub(1),
-                        popup_list.y,
-                        1,
-                        popup_list.h,
-                    ),
-                    Style::new().fg(p.border_soft).bg(p.popup),
-                    Style::new().fg(p.dim),
-                );
             }
             view.print(
                 popup.x + 2,
@@ -6126,69 +6092,13 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
     ui.modal = Some(Modal::ReferenceOffset { input, error });
 }
 
-fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
-    let width = view.width().saturating_sub(8).clamp(40, 60);
-    let height = 8u16.min(view.height().saturating_sub(2));
-    let rect = Rect::new(
-        view.width().saturating_sub(width) / 2,
-        view.height().saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
-    view.outline(rect, Line::thin(p.border));
-    view.print(
-        rect.x + 1,
-        rect.y,
-        " Unsaved changes ",
-        Style::new().fg(p.strong).bg(p.panel).bold(),
-    );
-    let project = app
-        .project_path
-        .as_ref()
-        .and_then(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Untitled".to_string());
-    let lines = [
-        format!(" {project} has unsaved changes."),
-        " Save before continuing, discard them, or cancel.".to_string(),
-    ];
-    for (index, line) in lines.iter().enumerate() {
-        view.print(
-            rect.x + 2,
-            rect.y + 2 + index as u16,
-            &TableState::clip_text(line, rect.w.saturating_sub(4)),
-            st(p.text),
-        );
-    }
-    let focus = match ui.modal.as_ref() {
-        Some(Modal::Unsaved { focus, .. }) => *focus,
-        _ => 0,
+fn draw_unsaved_modal(ui: &mut Ui, view: &mut View<'_>) {
+    let bounds = view.rect();
+    let Some(Modal::Unsaved { dialog, .. }) = ui.modal.as_mut() else {
+        return;
     };
-    let buttons: [(&str, ModalAction); 3] = [
-        ("Save", ModalAction::Save),
-        ("Discard", ModalAction::Discard),
-        ("Cancel", ModalAction::Cancel),
-    ];
-    let y = rect.y + rect.h.saturating_sub(2);
-    let mut x = rect.x + 2;
-    for (index, (label, action)) in buttons.iter().enumerate() {
-        let width = (text_width(label) + 4) as u16;
-        let style = if index == focus {
-            Style::new().fg(p.background).bg(p.accent).bold()
-        } else if index == 1 {
-            Style::new().fg(p.error).bg(p.button)
-        } else {
-            Style::new().fg(p.text).bg(p.button)
-        };
-        draw_button(
-            ui,
-            view,
-            Rect::new(x, y, width, 1),
-            label,
-            style,
-            Some(Hit::ModalAction(action.clone())),
-        );
-        x += width + 1;
-    }
+    let rect = center_dialog_rect(dialog, bounds.w, bounds.h);
+    let style = dialog_style();
+    view.cover(rect, style.background);
+    dialog.render(view, rect, &style);
 }

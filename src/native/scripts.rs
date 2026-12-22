@@ -1121,17 +1121,7 @@ fn draw_script_button(
     if rect.is_empty() {
         return;
     }
-    let style = if enabled {
-        style
-    } else {
-        Style::new()
-            .fg(theme::palette().dim)
-            .bg(theme::palette().button)
-    };
-    view.fill_char(rect, ' ', style);
-    let text = TableState::clip_text(label, rect.w);
-    let x = rect.x + rect.w.saturating_sub(text_width(&text)) / 2;
-    view.print(x, rect.y, &text, style);
+    theme::render_button(view, rect, label, style, enabled);
     hits.push((rect, Hit::Scripts(action)));
 }
 
