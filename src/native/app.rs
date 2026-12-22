@@ -1471,7 +1471,7 @@ impl NativeApp {
                     Some(MenuAction::OpenProject),
                 );
                 if !self.session.recent_projects.is_empty() {
-                    push(MenuItem::action("Recent projects").disabled(), None);
+                    push(MenuItem::section("Recent projects"), None);
                     for path in self.session.recent_projects.iter().take(8) {
                         let (label, hint) = recent_project_menu_text(path);
                         push(
@@ -1514,6 +1514,7 @@ impl NativeApp {
             }
             1 => {
                 let measuring = self.session.snap.measuring;
+                push(MenuItem::section("Measurement"), None);
                 push(
                     MenuItem::action(if measuring { "Stop" } else { "Start" }).hint("F5"),
                     Some(if measuring {
@@ -1536,6 +1537,7 @@ impl NativeApp {
                     Some(MenuAction::ToggleRecord),
                 );
                 push(MenuItem::separator(), None);
+                push(MenuItem::section("Run mode"), None);
                 let virtual_mode = self.session.snap.run_mode == crate::app::Mode::Virtual;
                 push(
                     MenuItem::action(format!(
@@ -1556,6 +1558,7 @@ impl NativeApp {
                     Some(MenuAction::OpenRecording),
                 );
                 push(MenuItem::separator(), None);
+                push(MenuItem::section("Replay speed"), None);
                 for (label, speed, fast) in [
                     ("Speed 0.5x", 0.5, false),
                     ("Speed 1x", 1.0, false),
@@ -8925,12 +8928,26 @@ mod tests {
 
     #[test]
     fn every_top_menu_builds_actions() {
-        let native = NativeApp::new();
+        let mut native = NativeApp::new();
+        native.session.recent_projects = vec!["C:\\demo.rxproj".into()];
         for index in 0..6 {
             let (items, actions) = native.build_top_menu(index);
             assert_eq!(items.len(), actions.len());
             assert!(!items.is_empty());
             assert!(actions.iter().any(|action| action.is_some()));
+        }
+        let (project, _) = native.build_top_menu(0);
+        assert!(
+            project
+                .iter()
+                .any(|item| { item.is_section() && item.label() == Some("Recent projects") })
+        );
+        let (run, _) = native.build_top_menu(1);
+        for heading in ["Measurement", "Run mode", "Replay speed"] {
+            assert!(
+                run.iter()
+                    .any(|item| item.is_section() && item.label() == Some(heading))
+            );
         }
     }
 
