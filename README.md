@@ -23,14 +23,14 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 ## 功能
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / Quad 四种固定布局，
+Help 菜单与 Start / Pause trace / Record / Mode 工具条；Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+R` 打开录制、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、
 `F9` 暂停/恢复 Trace、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。下拉菜单的选中/悬停项绘制连续整行背景，
-分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Run 的
-Measurement / Run mode / Replay speed 等）。
+分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
+Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play for 都是各自范围独立的下拉菜单。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace / Messages / Graphic / Values /
@@ -60,7 +60,7 @@ Measurement / Run mode / Replay speed 等）。
   将 Filter 分配到 Recorder 或当前布局的观测面板、切换/断开面板。禁用 Filter 会断开已分配的
   Recorder 与面板；Input filter 会实际过滤 Trace/Messages 帧与 Graphic/Values/State 信号，
   并随工程保存。
-- **Replay setup**（`Setup → Replay setup…`，也可从回放条 **Channels** 打开）：管理回放源与
+- **Replay setup**（`Setup → Replay setup…`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder` / `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Active / Recording / Folder / Modified /
   Size，点选只装载并停在起点）、Run generators during replay（测量中禁用，日志已有的 ID 静音）
@@ -112,8 +112,8 @@ Measurement / Run mode / Replay speed 等）。
   流，每次测量开始复位初值。
 - **录制与回放**：读写 Vector ASC / BLF（含 FlexRay 与 Ethernet 对象），PCAP/PCAPNG 回放；
   多 Recorder 独立运行；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
-  Analyze、生成器注入与 Channel map；回放条提供 Channels、Speed/Fast、上一/下一触发、Play for
-  预设与 Play、To + Go 以及带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
+  Analyze、生成器注入与 Channel map；回放条提供 Replay setup、Speed 菜单（含 Fast）、上一/下一
+  触发、Play for 预设与 Play、To + Go 以及带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
   图表视图；停止时 Play for / Go 自动开始 Replay）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
   信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源与通道映射、Panel 页与布局存一个
@@ -150,8 +150,8 @@ cargo test
 1. 菜单 **Project → Open project…**（Ctrl+O）打开工程，或 **Sample project** 生成示例（两条
    DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
-2. 顶栏 **Run** 选择 Simulation / Replay 后点 **▶ Start**；回放可直接 **Open recording…**
-   （选完即播），或先在 **Setup → Replay setup…** 选录制再点 ▶。
+2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放可直接 **Project → Open
+   recording…**（选完即播），或先在 **Setup → Replay setup…** 选录制再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
    在 **Setup → Generator…** 里逐条打开发送的报文、调数值与激励。
 4. 要录制时在 **Setup → Measurement setup… → Recorders** 给 Recorder 选文件与 Input filter，

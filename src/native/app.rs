@@ -310,6 +310,7 @@ pub(super) enum MenuAction {
     PauseTrace(bool),
     SetRunMode(crate::app::Mode),
     ReplaySpeed(f64, bool),
+    ReplayPlayFor(u64),
     ToggleRecord,
     SetLayout(LayoutId),
     ResetPanels,
@@ -451,7 +452,7 @@ pub(super) enum PanelAction {
 
 #[derive(Clone, Debug)]
 pub(super) enum Hit {
-    TopMenuAt(usize, Rect),
+    ToolbarMenu(ToolbarMenu, Rect),
     Toolbar(MenuAction),
     SlotHeader(usize),
     PanelAction { key: PanelKey, action: PanelAction },
@@ -471,6 +472,13 @@ pub(super) enum Hit {
     Panel(PanelShellAction),
     Filter(FilterAction),
     CloseModal,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ToolbarMenu {
+    RunMode,
+    ReplaySpeed,
+    ReplayPlayFor,
 }
 
 #[derive(Clone, Debug)]
@@ -1395,8 +1403,9 @@ impl NativeApp {
         } else if self.session.snap.run_mode == crate::app::Mode::Replay
             && self.session.log_path.trim().is_empty()
         {
-            self.session
-                .fail("replay needs a log; choose a recording first");
+            self.session.fail(
+                "replay needs a recording; choose one in Setup → Replay setup… or Project → Open recording…",
+            );
         } else {
             self.session.start_selected();
             self.ui.rate_window.clear();
@@ -1411,7 +1420,7 @@ impl NativeApp {
         self.session.status = match mode {
             crate::app::Mode::Virtual => "simulation mode".to_string(),
             crate::app::Mode::Replay if self.session.log_path.is_empty() => {
-                "replay mode · load a log".to_string()
+                "replay mode · choose a recording in Setup → Replay setup…".to_string()
             }
             crate::app::Mode::Replay => "replay mode".to_string(),
         };
@@ -1453,6 +1462,73 @@ impl NativeApp {
             rect,
         });
         self.ui.active_input = None;
+    }
+
+    fn build_toolbar_menu(&self, menu: ToolbarMenu) -> (Vec<MenuItem>, Vec<Option<MenuAction>>) {
+        let mut items = Vec::new();
+        let mut actions = Vec::new();
+        match menu {
+            ToolbarMenu::RunMode => {
+                let virtual_mode = self.session.snap.run_mode == crate::app::Mode::Virtual;
+                for (mode, label, hint) in [
+                    (
+                        crate::app::Mode::Virtual,
+                        "Simulation",
+                        "generators, scripts and hardware",
+                    ),
+                    (
+                        crate::app::Mode::Replay,
+                        "Replay",
+                        "uses the recording selected in Replay setup",
+                    ),
+                ] {
+                    let active = (mode == crate::app::Mode::Virtual) == virtual_mode;
+                    items.push(
+                        MenuItem::action(format!("{}{label}", if active { "● " } else { "  " }))
+                            .hint(hint),
+                    );
+                    actions.push(Some(MenuAction::SetRunMode(mode)));
+                }
+            }
+            ToolbarMenu::ReplaySpeed => {
+                for (label, speed, fast) in [
+                    ("0.5x", 0.5, false),
+                    ("1x", 1.0, false),
+                    ("2x", 2.0, false),
+                    ("4x", 4.0, false),
+                    ("Fast replay", self.session.replay_speed, true),
+                ] {
+                    let active = if fast {
+                        self.session.replay_fast
+                    } else {
+                        !self.session.replay_fast
+                            && (self.session.replay_speed - speed).abs() < 1e-6
+                    };
+                    items.push(MenuItem::action(format!(
+                        "{}{label}",
+                        if active { "● " } else { "  " }
+                    )));
+                    actions.push(Some(MenuAction::ReplaySpeed(speed, fast)));
+                }
+            }
+            ToolbarMenu::ReplayPlayFor => {
+                for duration in super::replay::PLAY_FOR_CHOICES {
+                    let active = duration == self.ui.replay_play_for_us;
+                    items.push(MenuItem::action(format!(
+                        "{}{}",
+                        if active { "● " } else { "  " },
+                        super::replay::fmt_play_for(duration)
+                    )));
+                    actions.push(Some(MenuAction::ReplayPlayFor(duration)));
+                }
+            }
+        }
+        (items, actions)
+    }
+
+    fn open_toolbar_menu(&mut self, ctx: &mut Context, menu: ToolbarMenu, anchor: Rect) {
+        let (items, actions) = self.build_toolbar_menu(menu);
+        self.open_menu_at(ctx, anchor, items, actions);
     }
 
     /// Route pointer interactions over the top menu bar through canvat's
@@ -1531,13 +1607,12 @@ impl NativeApp {
                 );
                 push(MenuItem::separator(), None);
                 push(
-                    MenuItem::action("Close window").hint("Ctrl+Q"),
+                    MenuItem::action("Quit").hint("Ctrl+Q"),
                     Some(MenuAction::Quit),
                 );
             }
             1 => {
                 let measuring = self.session.snap.measuring;
-                push(MenuItem::section("Measurement"), None);
                 push(
                     MenuItem::action(if measuring { "Stop" } else { "Start" }).hint("F5"),
                     Some(if measuring {
@@ -1556,50 +1631,13 @@ impl NativeApp {
                     Some(MenuAction::PauseTrace(!self.session.snap.trace_paused)),
                 );
                 push(
-                    MenuItem::action("Toggle record"),
+                    MenuItem::action(if self.session.snap.recording {
+                        "Stop recording"
+                    } else {
+                        "Start recording"
+                    }),
                     Some(MenuAction::ToggleRecord),
                 );
-                push(MenuItem::separator(), None);
-                push(MenuItem::section("Run mode"), None);
-                let virtual_mode = self.session.snap.run_mode == crate::app::Mode::Virtual;
-                push(
-                    MenuItem::action(format!(
-                        "{}Simulation mode",
-                        if virtual_mode { "● " } else { "  " }
-                    )),
-                    Some(MenuAction::SetRunMode(crate::app::Mode::Virtual)),
-                );
-                push(
-                    MenuItem::action(format!(
-                        "{}Replay mode",
-                        if virtual_mode { "  " } else { "● " }
-                    )),
-                    Some(MenuAction::SetRunMode(crate::app::Mode::Replay)),
-                );
-                push(
-                    MenuItem::action("Choose recording…"),
-                    Some(MenuAction::OpenRecording),
-                );
-                push(MenuItem::separator(), None);
-                push(MenuItem::section("Replay speed"), None);
-                for (label, speed, fast) in [
-                    ("Speed 0.5x", 0.5, false),
-                    ("Speed 1x", 1.0, false),
-                    ("Speed 2x", 2.0, false),
-                    ("Speed 4x", 4.0, false),
-                    ("Fast replay", self.session.replay_speed, true),
-                ] {
-                    let active = if fast {
-                        self.session.replay_fast
-                    } else {
-                        !self.session.replay_fast
-                            && (self.session.replay_speed - speed).abs() < 1e-6
-                    };
-                    push(
-                        MenuItem::action(format!("{}{label}", if active { "● " } else { "  " })),
-                        Some(MenuAction::ReplaySpeed(speed, fast)),
-                    );
-                }
             }
             2 => {
                 for layout in LayoutId::ALL {
@@ -1624,16 +1662,19 @@ impl NativeApp {
                 );
             }
             3 => {
-                push(MenuItem::action("Generator…"), Some(MenuAction::Generator));
+                push(MenuItem::section("Bus & replay"), None);
                 push(MenuItem::action("Buses…"), Some(MenuAction::Buses));
-                push(
-                    MenuItem::action("Measurement setup…"),
-                    Some(MenuAction::Measurement),
-                );
+                push(MenuItem::action("Generator…"), Some(MenuAction::Generator));
                 push(
                     MenuItem::action("Replay setup…"),
                     Some(MenuAction::ReplaySetup),
                 );
+                push(MenuItem::section("Measurement"), None);
+                push(
+                    MenuItem::action("Measurement setup…"),
+                    Some(MenuAction::Measurement),
+                );
+                push(MenuItem::section("Automation"), None);
                 push(MenuItem::action("Scripts…"), Some(MenuAction::Scripts));
                 push(MenuItem::action("Variables…"), Some(MenuAction::Variables));
                 push(MenuItem::action("Triggers…"), Some(MenuAction::Triggers));
@@ -1849,6 +1890,11 @@ impl NativeApp {
                     self.session.set_replay_fast(true);
                 } else if speed.is_finite() && speed > 0.0 {
                     self.session.set_replay_speed(speed);
+                }
+            }
+            MenuAction::ReplayPlayFor(duration) => {
+                if duration > 0 {
+                    self.ui.replay_play_for_us = duration;
                 }
             }
             MenuAction::ToggleRecord => self.toggle_record(),
@@ -5326,9 +5372,9 @@ impl NativeApp {
 
     fn activate_hit(&mut self, ctx: &mut Context, hit: Hit, m: MouseEvent, button: MouseButton) {
         match hit {
-            Hit::TopMenuAt(index, anchor) => {
+            Hit::ToolbarMenu(menu, anchor) => {
                 if button == MouseButton::Left {
-                    self.open_top_menu(ctx, index, anchor);
+                    self.open_toolbar_menu(ctx, menu, anchor);
                 }
             }
             Hit::Toolbar(action) => {
@@ -8824,8 +8870,7 @@ mod tests {
         .expect("temp asc");
         native.open_recording_path(&file, false);
         assert!(!native.session.snap.measuring);
-        native.handle_replay_bar_action(ReplayBarAction::CyclePlayFor, 0.0);
-        assert_eq!(native.ui.replay_play_for_us, 5_000_000);
+        native.ui.replay_play_for_us = 5_000_000;
         native.handle_replay_bar_action(ReplayBarAction::PlayFor, 0.0);
         assert!(native.session.snap.measuring, "Play for starts Replay");
         assert!(
@@ -8987,13 +9032,64 @@ mod tests {
                 .iter()
                 .any(|item| { item.is_section() && item.label() == Some("Recent projects") })
         );
-        let (run, _) = native.build_top_menu(1);
-        for heading in ["Measurement", "Run mode", "Replay speed"] {
+        let (run, run_actions) = native.build_top_menu(1);
+        let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
+        assert!(run_labels.iter().any(|label| label.contains("Start")));
+        assert!(run_labels.iter().any(|label| label.contains("Pause trace")));
+        assert!(
+            run_labels
+                .iter()
+                .any(|label| label.contains("Start recording"))
+        );
+        assert!(
+            run_labels.iter().all(|label| {
+                !label.contains("Choose recording")
+                    && !label.contains("Simulation")
+                    && !label.contains("Replay")
+                    && !label.contains("Speed")
+            }),
+            "{run_labels:?}"
+        );
+        assert!(run_actions.iter().all(Option::is_some));
+        assert_eq!(run.len(), 3, "Run menu is only measurement controls");
+
+        let (setup, _) = native.build_top_menu(3);
+        for heading in ["Bus & replay", "Measurement", "Automation"] {
             assert!(
-                run.iter()
+                setup
+                    .iter()
                     .any(|item| item.is_section() && item.label() == Some(heading))
             );
         }
+    }
+
+    #[test]
+    fn toolbar_menus_are_scoped_to_their_controls() {
+        let native = NativeApp::new();
+        let labels = |menu: ToolbarMenu| -> Vec<String> {
+            let (items, actions) = native.build_toolbar_menu(menu);
+            assert_eq!(items.len(), actions.len());
+            items
+                .iter()
+                .filter_map(|item| item.label().map(str::to_string))
+                .collect()
+        };
+
+        let mode = labels(ToolbarMenu::RunMode);
+        assert_eq!(mode.len(), 2, "{mode:?}");
+        assert!(mode.iter().any(|label| label.contains("Simulation")));
+        assert!(mode.iter().any(|label| label.contains("Replay")));
+        assert!(mode.iter().all(|label| !label.contains("recording")));
+
+        let speed = labels(ToolbarMenu::ReplaySpeed);
+        assert_eq!(speed.len(), 5, "{speed:?}");
+        assert!(speed.iter().any(|label| label.contains("Fast replay")));
+        assert!(speed.iter().all(|label| !label.contains("Start")));
+
+        let play_for = labels(ToolbarMenu::ReplayPlayFor);
+        assert_eq!(play_for.len(), super::super::replay::PLAY_FOR_CHOICES.len());
+        assert!(play_for.iter().any(|label| label.contains("10 ms")));
+        assert!(play_for.iter().any(|label| label.contains("60 s")));
     }
 
     #[test]
@@ -9044,7 +9140,7 @@ mod tests {
                 .iter()
                 .any(|item| item
                     .label()
-                    .is_some_and(|label| label.contains("Simulation mode")))
+                    .is_some_and(|label| label.contains("Pause trace")))
         );
 
         let project = native

@@ -15,9 +15,9 @@ use crate::observe::ValueBar;
 
 use super::app::{
     BusHit, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal,
-    ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout, SourceField, TraceCache,
-    Ui, center_dialog_rect, compute_dock, fmt_num, instance_index, message_display_rows, ms_text,
-    panel_queries, panel_title,
+    ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout, SourceField,
+    ToolbarMenu, TraceCache, Ui, center_dialog_rect, compute_dock, fmt_num, instance_index,
+    message_display_rows, ms_text, panel_queries, panel_title,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -278,7 +278,11 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
         ui,
         view,
         &mut x,
-        if paused { "▶ Resume" } else { "⏸ Pause" },
+        if paused {
+            "▶ Resume trace"
+        } else {
+            "⏸ Pause trace"
+        },
         if paused { warning } else { normal },
         &|_| Hit::Toolbar(MenuAction::PauseTrace(!paused)),
     );
@@ -303,14 +307,7 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
         }
     );
     put(ui, view, &mut x, &mode_label, normal, &|rect| {
-        Hit::TopMenuAt(1, rect)
-    });
-    let layout_label = format!("Layout: {} ▾", ui.layout.label());
-    put(ui, view, &mut x, &layout_label, normal, &|rect| {
-        Hit::TopMenuAt(2, rect)
-    });
-    put(ui, view, &mut x, "Buses…", normal, &|_| {
-        Hit::Toolbar(MenuAction::Buses)
+        Hit::ToolbarMenu(ToolbarMenu::RunMode, rect)
     });
 }
 
@@ -395,16 +392,6 @@ fn replay_timeline(app: &Session) -> Option<(u64, u64)> {
         .map(|dur| (0, dur))
 }
 
-fn fmt_play_for(us: u64) -> String {
-    if us >= 1_000_000 && us.is_multiple_of(1_000_000) {
-        format!("{} s", us / 1_000_000)
-    } else if us >= 1_000_000 {
-        format!("{:.1} s", us as f64 / 1e6)
-    } else {
-        format!("{:.0} ms", us as f64 / 1e3)
-    }
-}
-
 fn draw_replay_bar(
     app: &Session,
     ui: &mut Ui,
@@ -457,18 +444,18 @@ fn draw_replay_bar(
         };
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
-    let channels_label = if dropped_channels == 0 {
-        "Channels".to_string()
+    let setup_label = if dropped_channels == 0 {
+        "Replay setup".to_string()
     } else if w >= 124 {
-        format!("Channels · {dropped_channels} not replayed")
+        format!("Replay setup · {dropped_channels} not replayed")
     } else {
-        format!("Channels ({dropped_channels} drop)")
+        format!("Replay setup ({dropped_channels} drop)")
     };
     put(
         ui,
         view,
         &mut x,
-        &channels_label,
+        &setup_label,
         btn,
         Hit::ReplayBar(ReplayBarAction::Setup),
     );
@@ -505,37 +492,31 @@ fn draw_replay_bar(
             speed_rect,
             &speed_label,
             btn,
-            Some(Hit::TopMenuAt(1, speed_rect)),
+            Some(Hit::ToolbarMenu(ToolbarMenu::ReplaySpeed, speed_rect)),
         );
         x += width + 1;
     }
-    let fast_label = if fast { "Fast: on" } else { "Fast: off" };
-    let width = (text_width(fast_label) + 1) as u16;
+    let play_for_label = format!(
+        "For: {} ▾",
+        super::replay::fmt_play_for(ui.replay_play_for_us)
+    );
+    let width = (text_width(&play_for_label) + 1) as u16;
     if x + width < w {
+        let play_for_rect = Rect::new(x, y, width, 1);
         draw_button(
             ui,
             view,
-            Rect::new(x, y, width, 1),
-            fast_label,
-            if fast {
-                Style::new().fg(p.background).bg(p.accent).bold()
-            } else {
-                btn
-            },
-            Some(Hit::Toolbar(MenuAction::ReplaySpeed(1.0, !fast))),
+            play_for_rect,
+            &play_for_label,
+            btn,
+            Some(Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, play_for_rect)),
         );
         x += width + 1;
     }
-    let play_for_label = format!("For {} ▾", fmt_play_for(ui.replay_play_for_us));
-    put(
-        ui,
-        view,
-        &mut x,
-        &play_for_label,
-        btn,
-        Hit::ReplayBar(ReplayBarAction::CyclePlayFor),
+    let play_label = format!(
+        "▶ Play {}",
+        super::replay::fmt_play_for(ui.replay_play_for_us)
     );
-    let play_label = format!("Play {}", fmt_play_for(ui.replay_play_for_us));
     put(
         ui,
         view,

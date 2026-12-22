@@ -31,13 +31,26 @@ pub(super) enum ReplayAction {
 #[derive(Clone, Debug)]
 pub(super) enum ReplayBarAction {
     Setup,
-    CyclePlayFor,
     PlayFor,
     FocusTo,
     PlayTo,
     TrackSeek,
     PrevTrigger,
     NextTrigger,
+}
+
+pub(super) const PLAY_FOR_CHOICES: [u64; 9] = [
+    10_000, 50_000, 100_000, 500_000, 1_000_000, 5_000_000, 10_000_000, 30_000_000, 60_000_000,
+];
+
+pub(super) fn fmt_play_for(us: u64) -> String {
+    if us >= 1_000_000 && us.is_multiple_of(1_000_000) {
+        format!("{} s", us / 1_000_000)
+    } else if us >= 1_000_000 {
+        format!("{:.1} s", us as f64 / 1e6)
+    } else {
+        format!("{:.0} ms", us as f64 / 1e3)
+    }
 }
 
 pub(super) struct ReplayModal {
@@ -573,17 +586,6 @@ impl NativeApp {
     pub(super) fn handle_replay_bar_action(&mut self, action: ReplayBarAction, fx: f32) {
         match action {
             ReplayBarAction::Setup => self.open_replay_setup_modal(),
-            ReplayBarAction::CyclePlayFor => {
-                const CHOICES: [u64; 9] = [
-                    10_000, 50_000, 100_000, 500_000, 1_000_000, 5_000_000, 10_000_000, 30_000_000,
-                    60_000_000,
-                ];
-                let index = CHOICES
-                    .iter()
-                    .position(|us| *us == self.ui.replay_play_for_us)
-                    .unwrap_or(4);
-                self.ui.replay_play_for_us = CHOICES[(index + 1) % CHOICES.len()];
-            }
             ReplayBarAction::PlayFor => {
                 let duration = self.ui.replay_play_for_us;
                 if self.ensure_replay_started() {
