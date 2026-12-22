@@ -511,6 +511,8 @@ pub(super) enum ModalAction {
     Cancel,
     ReferenceOffsetApply,
     ReferenceOffsetCancel,
+    ReplayPlayToApply,
+    ReplayPlayToCancel,
 }
 
 pub(super) struct PopupMenu {
@@ -957,6 +959,10 @@ pub(super) enum Modal {
         input: TextInputState,
         error: String,
     },
+    ReplayPlayTo {
+        input: TextInputState,
+        error: String,
+    },
     Unsaved {
         pending: PendingAction,
         dialog: ConfirmDialog,
@@ -990,9 +996,6 @@ pub(super) struct Ui {
     pub(super) filter_library: Vec<SavedFilter>,
     pub(super) next_filter_id: u64,
     pub(super) replay_play_for_us: u64,
-    pub(super) replay_to: TextInputState,
-    pub(super) replay_to_active: bool,
-    pub(super) replay_to_error: String,
     pub(super) replay_track: Option<(Rect, u64, u64)>,
     pub(super) rate_series: VecDeque<RatePoint>,
     pub(super) rate_window: VecDeque<(Instant, u64)>,
@@ -1064,9 +1067,6 @@ impl Ui {
             filter_library: Vec::new(),
             next_filter_id: 1,
             replay_play_for_us: 1_000_000,
-            replay_to: TextInputState::new(),
-            replay_to_active: false,
-            replay_to_error: String::new(),
             replay_track: None,
             rate_series: VecDeque::with_capacity(121),
             rate_window: VecDeque::new(),
@@ -1133,9 +1133,6 @@ impl Ui {
         self.panel_filters.clear();
         self.filter_library.clear();
         self.replay_play_for_us = 1_000_000;
-        self.replay_to = TextInputState::new();
-        self.replay_to_active = false;
-        self.replay_to_error.clear();
         self.replay_track = None;
         self.rate_series.clear();
         self.rate_window.clear();
@@ -3165,6 +3162,12 @@ impl NativeApp {
                 self.apply_reference_offset();
             }
             ModalAction::ReferenceOffsetCancel => {
+                self.ui.modal = None;
+            }
+            ModalAction::ReplayPlayToApply => {
+                self.apply_replay_play_to();
+            }
+            ModalAction::ReplayPlayToCancel => {
                 self.ui.modal = None;
             }
             ModalAction::Save => {
@@ -5331,21 +5334,6 @@ impl NativeApp {
             }
             return;
         }
-        if self.ui.replay_to_active {
-            match ev.key {
-                Key::Esc | Key::Tab => self.ui.replay_to_active = false,
-                Key::Enter => {
-                    self.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
-                }
-                _ => {
-                    let ticks = self.ui.ticks;
-                    if self.ui.replay_to.handle_key(ev, ticks) {
-                        self.ui.replay_to_error.clear();
-                    }
-                }
-            }
-            return;
-        }
         // Global shortcuts.
         if ev.ctrl && !ev.alt {
             if ev.is_ctrl('o') {
@@ -5466,6 +5454,17 @@ impl NativeApp {
                 Key::Enter => self.execute_modal_action(ctx, ModalAction::ReferenceOffsetApply),
                 _ => {
                     if let Some(Modal::ReferenceOffset { input, error }) = self.ui.modal.as_mut()
+                        && input.handle_key(ev, self.ui.ticks)
+                    {
+                        error.clear();
+                    }
+                }
+            },
+            Some(Modal::ReplayPlayTo { .. }) => match ev.key {
+                Key::Esc => self.ui.modal = None,
+                Key::Enter => self.execute_modal_action(ctx, ModalAction::ReplayPlayToApply),
+                _ => {
+                    if let Some(Modal::ReplayPlayTo { input, error }) = self.ui.modal.as_mut()
                         && input.handle_key(ev, self.ui.ticks)
                     {
                         error.clear();
@@ -5714,7 +5713,6 @@ impl NativeApp {
         }
         if matches!(m.kind, MouseKind::Down(_)) {
             self.blur_active_input();
-            self.ui.replay_to_active = false;
         }
         // Chart cursor/pan drags keep receiving events outside the plot.
         if self.handle_chart_drag(m) {
@@ -5982,7 +5980,9 @@ impl NativeApp {
     fn activate_hit(&mut self, ctx: &mut Context, hit: Hit, m: MouseEvent, button: MouseButton) {
         match hit {
             Hit::ToolbarMenu(menu, anchor) => {
-                if button == MouseButton::Left {
+                if button == MouseButton::Left
+                    || (button == MouseButton::Right && matches!(menu, ToolbarMenu::ReplayPlayFor))
+                {
                     self.open_toolbar_menu(ctx, menu, anchor);
                 }
             }
@@ -6019,11 +6019,21 @@ impl NativeApp {
                     self.open_filter_modal(key);
                 }
             }
-            Hit::ReplayBar(action) => {
-                if button == MouseButton::Left {
-                    self.handle_replay_bar_action(action, m.fx());
+            Hit::ReplayBar(action) => match action {
+                ReplayBarAction::PlayFor => {
+                    if button == MouseButton::Left {
+                        self.handle_replay_bar_action(action, m.fx());
+                    } else if button == MouseButton::Right {
+                        let anchor = self.ui.last_hit_rect.unwrap_or(Rect::new(m.x, m.y, 1, 1));
+                        self.open_toolbar_menu(ctx, ToolbarMenu::ReplayPlayFor, anchor);
+                    }
                 }
-            }
+                _ => {
+                    if button == MouseButton::Left {
+                        self.handle_replay_bar_action(action, m.fx());
+                    }
+                }
+            },
             Hit::Search { key } => {
                 if button == MouseButton::Left {
                     let text = self.ui.queries.get(&key).cloned().unwrap_or_default();
@@ -7444,9 +7454,9 @@ impl CanvatApp for NativeApp {
                 {
                     input.insert(&text);
                     error.clear();
-                } else if self.ui.replay_to_active {
-                    self.ui.replay_to.insert(&text);
-                    self.ui.replay_to_error.clear();
+                } else if let Some(Modal::ReplayPlayTo { input, error }) = self.ui.modal.as_mut() {
+                    input.insert(&text);
+                    error.clear();
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     input.insert(&text);
                 }
@@ -7531,10 +7541,10 @@ impl CanvatApp for NativeApp {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
                     }
-                } else if self.ui.replay_to_active {
+                } else if let Some(Modal::ReplayPlayTo { input, .. }) = self.ui.modal.as_mut() {
                     match text {
-                        Some(text) => self.ui.replay_to.set_composition(text),
-                        None => self.ui.replay_to.clear_composition(),
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
                     }
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     match text {
@@ -10103,15 +10113,22 @@ mod tests {
             native.session.status
         );
 
-        native.handle_replay_bar_action(ReplayBarAction::FocusTo, 0.0);
-        native.ui.replay_to.set_text("not-a-time");
-        native.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
-        assert!(native.ui.replay_to_error.contains("finite"));
-        assert!(native.ui.replay_to_active);
+        native.handle_replay_bar_action(ReplayBarAction::OpenPlayTo, 0.0);
+        assert!(matches!(native.ui.modal, Some(Modal::ReplayPlayTo { .. })));
+        if let Some(Modal::ReplayPlayTo { input, .. }) = native.ui.modal.as_mut() {
+            input.set_text("not-a-time");
+        }
+        assert!(!native.apply_replay_play_to());
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplayPlayTo { error, .. }) if error.contains("finite")
+        ));
 
-        native.ui.replay_to.set_text("0.500");
-        native.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
-        assert!(native.ui.replay_to_error.is_empty());
+        if let Some(Modal::ReplayPlayTo { input, .. }) = native.ui.modal.as_mut() {
+            input.set_text("0.500");
+        }
+        assert!(native.apply_replay_play_to());
+        assert!(native.ui.modal.is_none());
         assert!(
             native.session.status.contains("replaying to 0.500s")
                 || native.session.status.contains("behind"),

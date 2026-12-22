@@ -824,10 +824,24 @@ mod tests {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
             assert!(out.contains("Replay"), "{out}");
-            assert!(out.contains("Replay setup"), "{out}");
+            assert!(out.contains("1x"), "{out}");
             assert!(out.contains("Play 1 s"), "{out}");
-            assert!(out.contains("To"), "{out}");
-            assert!(out.contains("Go"), "{out}");
+            assert!(out.contains("Play to…"), "{out}");
+            assert!(
+                !out.contains("Replay setup"),
+                "Replay setup lives in the Setup menu, not the replay bar: {out}"
+            );
+            assert!(
+                !out.contains("Speed:"),
+                "replay speed shows only the rate and arrow: {out}"
+            );
+            assert!(
+                native.ui.hits.iter().any(|(_, hit)| matches!(
+                    hit,
+                    super::app::Hit::ToolbarMenu(super::app::ToolbarMenu::ReplayPlayFor, _)
+                )),
+                "the split Play arrow opens the duration menu"
+            );
             assert!(
                 !buffer.vectors().is_empty(),
                 "the Replay timeline uses BarStyle segments at {w}x{h}"

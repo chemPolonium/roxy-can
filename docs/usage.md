@@ -11,7 +11,7 @@
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉里选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
-Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
+Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
 输入字段点击进入编辑，Enter 提交、Esc 取消；点击其他控件会先提交当前字段。所有弹出窗口都可
 用键盘 Esc 关闭，右上角或底部的可点击关闭按钮统一标为 **Esc**。未保存改动在打开工程、新建样例
 或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
@@ -28,13 +28,15 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
-  会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放速度/Play for/播放按钮、
+  会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度，点击时按钮自身和相邻按钮都不会移位。
 - **顶栏菜单与状态行**：悬停标题高亮，移出菜单栏后清除；打开下拉菜单后悬停其他标题会直接切换（切换时不会
   先闪亮第一项），`Left`/`Right` 切换，`Esc` 或再次点击当前标题关闭；鼠标移出下拉菜单后菜单项悬停高亮清除。
   紧接菜单的下一行同时放 Start/Stop、Pause/Resume、Record、Mode 工具条与实时统计（Frames / Frame rate /
   Trace ring / Sim time / Record / Bus mode）；回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
-  控件右侧剩余宽度，不单独占行。
+  控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ Play 1 s` 是分体按钮，
+  点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`Play to…` 打开目标时间输入
+  弹窗，确认后播放到该时刻；Replay setup 不在回放条中，统一在 **Setup → Replay setup**。
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
@@ -68,7 +70,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
   的 Panel 页。
-- **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**（或回放条的 **Replay setup**）
+- **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**
   用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录；点选 Recording files
   中的文件只是预览（Analyze / Channel map），不决定播放；双击文件会把它加入 **Playback queue**。
   必须把录制加入 **Playback queue** 才能回放：单项队列就是单文件回放，多项时 Start 从第 1 项
@@ -143,7 +145,7 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Replay setup
 
-`Setup → Replay setup`（回放条的 **Replay setup** 按钮也打开这个窗口）：
+`Setup → Replay setup`：
 
 - **Sources**：`Add file…` 用文件对话框选录制；`Add folder…` 用系统文件夹选择器选目录；
   `Refresh` 重新扫描；`Analyze` 对当前预览文件后台读取，按钮和进度条显示百分比，完成后在
@@ -349,13 +351,14 @@ roxy-can -h                               完整帮助
   不在批次之间等待界面刷新，以核心/解析器吞吐上限运行。读取跟不上时按已交付数据降速，
   不跳帧不伪造时间。大文件 Fast 按批推进，Trace 环满后旧帧进入内存归档（最多 100 万帧），
   不写磁盘临时文件。
-- **Play for / To** 从当前播放头向前的目标播放并自动暂停；目标在播放头之前会被拒绝。停止
-  状态下点按钮会先自动 Start。回放条的 **For** 下拉从 10 ms–60 s 预设中选择，**Play** 按
-  当前预设播放；**To** 输入绝对秒数后按 **Go** 或 Enter，非法输入在控件旁提示。
-- **Replay bar**（有回放源或 Replay 模式时显示）：**Replay setup** 打开同一配置窗口（有通道不
-  回放时标出数量）、**Speed** 下拉（0.5x / 1x / 2x / 4x / Fast，不再另放 Fast 按钮）、上一/
-  下一触发（只移动图表视图，播放继续）、For / Play / To 控件、录制文件名（队列播放时带
-  `Queue n/N`），以及总时长进度轨。
+- **Play for / Play to** 从当前播放头向前的目标播放并自动暂停；目标在播放头之前会被拒绝。停止
+  状态下点按钮会先自动 Start。回放条 `▶ Play 1 s` 分体按钮的右侧 `▾`（或右键按钮）打开
+  10 ms–60 s 时长预设菜单，点击主体按当前时长播放；`Play to…` 弹窗要求输入绝对秒数并确认，
+  非法输入在输入框下方提示。
+- **Replay bar**（有回放源或 Replay 模式时显示）：倍速下拉（0.5x / 1x / 2x / 4x / Fast，只显示
+  `1x ▾` / `Fast ▾`）、上一/下一触发（只移动图表视图，播放继续）、`▶ Play <时长>` 分体按钮、
+  `Play to…` 按钮、录制文件名（队列播放时带 `Queue n/N`），以及嵌在该行右侧的总时长进度轨；
+  Replay setup 只在 **Setup** 菜单中。
   进度轨用 `BarStyle` 画填充与触发标记：正在回放时点击播放头前方会播放到该时刻并暂停，点击
   后方只移动图表视图；未回放时点击只移动视图。
 - **Analyze** 手动触发后台分析，完成后给出录制末尾时间、帧数与各协议通道行，并即时填充

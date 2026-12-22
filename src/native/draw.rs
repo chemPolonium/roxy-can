@@ -446,11 +446,6 @@ fn draw_replay_bar(
     view.print(x, y, tag, Style::new().fg(p.accent).bg(p.accent_bg).bold());
     x += tw + 1;
     let timeline = replay_timeline(app);
-    let rows = super::replay::replay_rows(app);
-    let dropped_channels = rows
-        .iter()
-        .filter(|row| row.count > 0 && row.target.is_none())
-        .count();
     let text = match (app.snap.replay, app.snap.replay_analysis.as_ref()) {
         (Some((pos, dur)), _) => format!("{:.3} s / {:.3} s", pos as f64 / 1e6, dur as f64 / 1e6),
         (None, Some(analysis)) if super::replay::same_path(&analysis.path, &app.log_path) => {
@@ -493,29 +488,6 @@ fn draw_replay_bar(
     };
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
-    let setup_label = if dropped_channels == 0 {
-        "Replay setup".to_string()
-    } else if w >= 124 {
-        format!("Replay setup · {dropped_channels} not replayed")
-    } else {
-        format!("Replay setup ({dropped_channels} drop)")
-    };
-    let setup_w = if w >= 124 {
-        max_label_width(&["Replay setup", "Replay setup · 0 not replayed"])
-    } else {
-        max_label_width(&["Replay setup", "Replay setup (0 drop)"])
-    }
-    .max(text_width(&setup_label))
-        + 1;
-    put(
-        ui,
-        view,
-        &mut x,
-        &setup_label,
-        setup_w,
-        btn,
-        Hit::ReplayBar(ReplayBarAction::Setup),
-    );
     if !app.snap.markers.is_empty() {
         put(
             ui,
@@ -538,11 +510,11 @@ fn draw_replay_bar(
     }
     let fast = app.replay_fast;
     let speed_label = if fast {
-        "Speed: Fast ▾".to_string()
+        "Fast ▾".to_string()
     } else {
-        format!("Speed: {}x ▾", app.replay_speed)
+        format!("{}x ▾", app.replay_speed)
     };
-    let speed_w = max_label_width(&["Speed: Fast ▾", "Speed: 1x ▾", "Speed: 2x ▾", "Speed: 4x ▾"])
+    let speed_w = max_label_width(&["Fast ▾", "0.5x ▾", "1x ▾", "2x ▾", "4x ▾"])
         .max(text_width(&speed_label))
         + 1;
     if x + speed_w < w {
@@ -557,98 +529,51 @@ fn draw_replay_bar(
         );
         x += speed_w + 1;
     }
-    let play_for_label = format!(
-        "For: {} ▾",
-        super::replay::fmt_play_for(ui.replay_play_for_us)
-    );
-    let play_for_w = super::replay::PLAY_FOR_CHOICES
-        .iter()
-        .map(|us| text_width(&format!("For: {} ▾", super::replay::fmt_play_for(*us))))
-        .max()
-        .unwrap_or(0)
-        .max(text_width(&play_for_label))
-        + 1;
-    if x + play_for_w < w {
-        let play_for_rect = Rect::new(x, y, play_for_w, 1);
-        draw_button(
-            ui,
-            view,
-            play_for_rect,
-            &play_for_label,
-            btn,
-            Some(Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, play_for_rect)),
-        );
-        x += play_for_w + 1;
-    }
     let play_label = format!(
         "▶ Play {}",
         super::replay::fmt_play_for(ui.replay_play_for_us)
     );
-    let play_w = super::replay::PLAY_FOR_CHOICES
+    let play_main_w = super::replay::PLAY_FOR_CHOICES
         .iter()
         .map(|us| text_width(&format!("▶ Play {}", super::replay::fmt_play_for(*us))))
         .max()
         .unwrap_or(0)
         .max(text_width(&play_label))
         + 1;
+    let arrow_w = 3u16;
+    let split_w = play_main_w.saturating_add(arrow_w);
+    if x + split_w < w {
+        let main_rect = Rect::new(x, y, play_main_w, 1);
+        draw_button(
+            ui,
+            view,
+            main_rect,
+            &play_label,
+            accent_btn,
+            Some(Hit::ReplayBar(ReplayBarAction::PlayFor)),
+        );
+        let arrow_rect = Rect::new(x + play_main_w, y, arrow_w, 1);
+        let split_rect = Rect::new(x, y, split_w, 1);
+        draw_button(
+            ui,
+            view,
+            arrow_rect,
+            "▾",
+            accent_btn,
+            Some(Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, split_rect)),
+        );
+        x += split_w + 1;
+    }
+    let play_to_w = text_width("Play to…") + 1;
     put(
         ui,
         view,
         &mut x,
-        &play_label,
-        play_w,
-        accent_btn,
-        Hit::ReplayBar(ReplayBarAction::PlayFor),
+        "Play to…",
+        play_to_w,
+        btn,
+        Hit::ReplayBar(ReplayBarAction::OpenPlayTo),
     );
-    if x + 13 < w {
-        view.print(x, y, "To", st(p.muted));
-        x += 3;
-        let input_rect = Rect::new(x, y, 9.min(w.saturating_sub(x + 5)), 1);
-        if input_rect.w > 0 {
-            let options = TextInputOptions::default()
-                .styles(
-                    Style::new().fg(p.text),
-                    Style::new().fg(p.strong).bg(p.accent_bg),
-                    Style::new().fg(p.dim),
-                    Style::new().fg(p.background).bg(p.accent),
-                )
-                .placeholder("sec")
-                .background(Style::new().fg(p.text).bg(p.input))
-                .show_cursor(ui.replay_to_active);
-            if ui.replay_to_active {
-                ui.replay_to.render(view, input_rect, ui.ticks, &options);
-            } else {
-                let raw = ui.replay_to.text();
-                let shown = if raw.is_empty() {
-                    "[sec]".to_string()
-                } else {
-                    format!("[{raw}]")
-                };
-                view.print(
-                    input_rect.x,
-                    input_rect.y,
-                    &TableState::clip_text(&shown, input_rect.w),
-                    Style::new()
-                        .fg(if raw.is_empty() { p.dim } else { p.text })
-                        .bg(p.input),
-                );
-            }
-            ui.hits
-                .push((input_rect, Hit::ReplayBar(ReplayBarAction::FocusTo)));
-            x += input_rect.w + 1;
-            if x + 3 < w {
-                draw_button(
-                    ui,
-                    view,
-                    Rect::new(x, y, 3, 1),
-                    "Go",
-                    btn,
-                    Some(Hit::ReplayBar(ReplayBarAction::PlayTo)),
-                );
-                x += 4;
-            }
-        }
-    }
     let track_rect = (show_track && timeline.is_some())
         .then(|| {
             let avail = w.saturating_sub(x + 2);
@@ -680,13 +605,6 @@ fn draw_replay_bar(
                 .push((rect, Hit::ReplayBar(ReplayBarAction::TrackSeek)));
             ui.replay_track = Some((rect, pos, dur));
         }
-    } else if !ui.replay_to_error.is_empty() && x + 6 < w {
-        view.print(
-            x,
-            y,
-            &TableState::clip_text(&ui.replay_to_error, w.saturating_sub(x + 1)),
-            Style::new().fg(p.error),
-        );
     } else {
         let log = std::path::Path::new(&app.log_path)
             .file_name()
@@ -3611,6 +3529,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::Filter(_)) => 8,
         Some(Modal::ReferenceOffset { .. }) => 9,
         Some(Modal::ReplaySetup(_)) => 10,
+        Some(Modal::ReplayPlayTo { .. }) => 11,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -3625,7 +3544,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         7 => draw_unsaved_modal(ui, view),
         8 => draw_filter_modal(ui, view, p),
         9 => draw_reference_offset_modal(app, ui, view, p),
-        _ => super::replay::draw_replay_modal(app, ui, view, p),
+        10 => super::replay::draw_replay_modal(app, ui, view, p),
+        _ => draw_replay_play_to_modal(ui, view, p),
     }
 }
 
@@ -6979,6 +6899,93 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         x = x.saturating_sub(1);
     }
     ui.modal = Some(Modal::ReferenceOffset { input, error });
+}
+
+fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(Modal::ReplayPlayTo { mut input, error }) = ui.modal.take() else {
+        return;
+    };
+    let width = view.width().saturating_sub(8).clamp(44, 64);
+    let height = view.height().saturating_sub(4).clamp(8, 10);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " Play to time ",
+        role_style(p, Role::ModalReplay),
+    );
+    view.print(
+        rect.x + 2,
+        rect.y + 2,
+        &TableState::clip_text(
+            "Jump the replay to a target time (seconds).",
+            rect.w.saturating_sub(4),
+        ),
+        st(p.muted),
+    );
+    let label = " Time ";
+    view.print(rect.x + 2, rect.y + 4, label, st(p.muted));
+    let label_w = text_width(label) as u16;
+    let input_rect = Rect::new(
+        rect.x + 2 + label_w,
+        rect.y + 4,
+        rect.w.saturating_sub(4 + label_w),
+        1,
+    );
+    if input_rect.w > 0 {
+        let options = TextInputOptions::default()
+            .styles(
+                Style::new().fg(p.text),
+                Style::new().fg(p.strong).bg(p.accent_bg),
+                Style::new().fg(p.dim),
+                Style::new().fg(p.background).bg(p.accent),
+            )
+            .placeholder("seconds")
+            .background(Style::new().fg(p.text).bg(p.input))
+            .show_cursor(true);
+        input.render(view, input_rect, ui.ticks, &options);
+    }
+    if !error.is_empty() {
+        view.print(
+            rect.x + 2,
+            rect.y + 5,
+            &TableState::clip_text(&error, rect.w.saturating_sub(4)),
+            Style::new().fg(p.error),
+        );
+    }
+    let y = rect.y + rect.h.saturating_sub(2);
+    let mut x = rect.right().saturating_sub(1);
+    for (label, action) in [
+        ("Play", ModalAction::ReplayPlayToApply),
+        ("Cancel", ModalAction::ReplayPlayToCancel),
+    ] {
+        let btn_w = (text_width(label) + 2) as u16;
+        if x < rect.x + btn_w {
+            break;
+        }
+        x = x.saturating_sub(btn_w);
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, btn_w, 1),
+            label,
+            if matches!(action, ModalAction::ReplayPlayToApply) {
+                Style::new().fg(p.background).bg(p.accent).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.button)
+            },
+            Some(Hit::ModalAction(action)),
+        );
+        x = x.saturating_sub(1);
+    }
+    ui.modal = Some(Modal::ReplayPlayTo { input, error });
 }
 
 fn draw_unsaved_modal(ui: &mut Ui, view: &mut View<'_>) {

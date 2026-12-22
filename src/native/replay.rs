@@ -5,7 +5,7 @@ use std::path::Path;
 
 use canvat::{
     BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect,
-    ScrollState, Style, TableState, View, text_width,
+    ScrollState, Style, TableState, TextInputState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
@@ -41,12 +41,10 @@ pub(super) enum ReplayMapChoice {
     Drop,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReplayBarAction {
-    Setup,
     PlayFor,
-    FocusTo,
-    PlayTo,
+    OpenPlayTo,
     TrackSeek,
     PrevTrigger,
     NextTrigger,
@@ -325,7 +323,43 @@ impl NativeApp {
         self.ui.close_menu();
         self.ui.picker = None;
         self.ui.active_input = None;
-        self.ui.replay_to_active = false;
+    }
+
+    pub(super) fn open_replay_play_to_modal(&mut self) {
+        self.ui.modal = Some(Modal::ReplayPlayTo {
+            input: TextInputState::new(),
+            error: String::new(),
+        });
+        self.ui.close_menu();
+        self.ui.picker = None;
+        self.ui.active_input = None;
+    }
+
+    pub(super) fn apply_replay_play_to(&mut self) -> bool {
+        let parsed = match &self.ui.modal {
+            Some(Modal::ReplayPlayTo { input, .. }) => input
+                .text()
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite()),
+            _ => None,
+        };
+        let Some(seconds) = parsed else {
+            if let Some(Modal::ReplayPlayTo { error, .. }) = self.ui.modal.as_mut() {
+                *error = "Enter a finite time in seconds".to_string();
+            }
+            return false;
+        };
+        if seconds < 0.0 {
+            if let Some(Modal::ReplayPlayTo { error, .. }) = self.ui.modal.as_mut() {
+                *error = "Time must be non-negative".to_string();
+            }
+            return false;
+        }
+        self.ui.modal = None;
+        self.play_replay_to_us((seconds * 1e6).round() as u64);
+        true
     }
 
     pub(super) fn handle_replay_key(&mut self, ev: KeyEvent) {
@@ -623,7 +657,6 @@ impl NativeApp {
 
     pub(super) fn handle_replay_bar_action(&mut self, action: ReplayBarAction, fx: f32) {
         match action {
-            ReplayBarAction::Setup => self.open_replay_setup_modal(),
             ReplayBarAction::PlayFor => {
                 let duration = self.ui.replay_play_for_us;
                 if self.ensure_replay_started() {
@@ -632,28 +665,7 @@ impl NativeApp {
                     });
                 }
             }
-            ReplayBarAction::FocusTo => {
-                if let Some(Modal::ReplaySetup(_)) = self.ui.modal {
-                    self.ui.modal = None;
-                }
-                self.ui.replay_to_active = true;
-                self.ui.replay_to_error.clear();
-            }
-            ReplayBarAction::PlayTo => {
-                let text = self.ui.replay_to.text().trim().to_string();
-                let seconds = text.parse::<f64>().ok().filter(|value| value.is_finite());
-                let Some(seconds) = seconds else {
-                    self.ui.replay_to_error = "enter a finite time in seconds".into();
-                    return;
-                };
-                if seconds < 0.0 {
-                    self.ui.replay_to_error = "time must be non-negative".into();
-                    return;
-                }
-                self.ui.replay_to_error.clear();
-                self.ui.replay_to_active = false;
-                self.play_replay_to_us((seconds * 1e6).round() as u64);
-            }
+            ReplayBarAction::OpenPlayTo => self.open_replay_play_to_modal(),
             ReplayBarAction::TrackSeek => {
                 if let Some((rect, pos_us, total_us)) = self.ui.replay_track
                     && total_us > 0
