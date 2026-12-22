@@ -89,7 +89,7 @@ const DARK: Palette = Palette {
     tx: Color::hex(0xf2b45e),
     rx: Color::hex(0x4c9dff),
     row_sel: Color::hex(0x1d4468),
-    btn_bg: Color::hex(0x1b2635),
+    btn_bg: Color::hex(0x1e3048),
     popup_bg: Color::hex(0x121821),
     signals: [
         Color::hex(0x4c9dff),
@@ -153,7 +153,7 @@ const LIGHT: Palette = Palette {
     tx: Color::hex(0xa15f00),
     rx: Color::hex(0x1f6fd0),
     row_sel: Color::hex(0xcfdfef),
-    btn_bg: Color::hex(0xffffff),
+    btn_bg: Color::hex(0xe0e8f4),
     popup_bg: Color::hex(0xffffff),
     signals: [
         Color::hex(0x1f6fd0),
@@ -244,5 +244,19 @@ pub fn popup_style() -> PopupStyle {
         disabled: Style::new().fg(p.dim).bg(p.popup_bg),
         muted: Style::new().fg(p.muted).bg(p.popup_bg),
         danger: Style::new().fg(p.error).bg(p.popup_bg).bold(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn button_surface_is_distinct_from_panel_and_table_backgrounds() {
+        for p in [DARK, LIGHT] {
+            assert_ne!(p.btn_bg, p.panel);
+            assert_ne!(p.btn_bg, p.table_bg);
+            assert_ne!(p.btn_bg, p.panel_alt);
+        }
     }
 }
