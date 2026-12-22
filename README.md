@@ -40,7 +40,9 @@ Replay 控件，进度轨嵌在该行右侧剩余宽度里，不再单独占一�
 原生窗口按 10 Hz 刷新周期文字读数（键鼠操作仍即时响应），避免高速变化的数字闪烁到难以辨认。
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。鼠标切换顶栏菜单时不会先闪亮第一项，移出菜单栏或
-下拉菜单后悬停高亮会清除，不会残留；下拉菜单的选中/悬停项绘制连续整行背景，
+下拉菜单后悬停高亮会清除，不会残留。Start/Stop、Pause/Resume、Record、Mode、回放速度/时长、面板页眉
+（Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文字的按钮按最长文案
+预留固定宽度，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play for 都是各自范围独立的下拉菜单。
 

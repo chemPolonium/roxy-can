@@ -2066,7 +2066,13 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         let toolbar_y = rect.y + 1;
         let mut hx = rect.x + 1;
         let kind_label_text = format!("{} ▾", KINDS[state.add_kind].1);
-        let kind_w = (text_width(&kind_label_text) + 2) as u16;
+        let kind_w = (KINDS
+            .iter()
+            .map(|(_, label)| text_width(&format!("{label} ▾")))
+            .max()
+            .unwrap_or(0)
+            .max(text_width(&kind_label_text))
+            + 2) as u16;
         if hx + kind_w + 5 < rect.right().saturating_sub(2) {
             draw_trig_button(
                 &mut hits,

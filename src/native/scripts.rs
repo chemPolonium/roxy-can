@@ -1242,14 +1242,14 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         } else {
             "Expand"
         };
-        let full_w = (text_width(full_label) + 2) as u16;
+        let full_w = (text_width("Collapse").max(text_width("Expand")) + 2) as u16;
         let full_x = close_x.saturating_sub(full_w + 1);
         let new_label = if state.new_open {
             "Close form"
         } else {
             "+ New script"
         };
-        let new_w = (text_width(new_label) + 2) as u16;
+        let new_w = (text_width("+ New script").max(text_width("Close form")) + 2) as u16;
         let new_x = rect.x + 1 + title_w;
         if rect.w >= 72 && full_x > new_x + new_w + 12 {
             draw_script_button(

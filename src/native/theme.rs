@@ -7,6 +7,7 @@
 
 use canvat::{
     ButtonState, Color, ControlStyle, PopupStyle, Style, TableStyle, Theme, ThemePalette, View,
+    text_width,
 };
 use std::cell::Cell;
 
@@ -235,6 +236,16 @@ pub(super) fn role_color(p: &Palette, role: Role) -> Color {
 
 pub(super) fn role_style(p: &Palette, role: Role) -> Style {
     Style::new().fg(role_color(p, role)).bold()
+}
+
+/// Widest label among a set of toggling button captions. Buttons use this to
+/// keep a fixed width when their text changes on click.
+pub(super) fn max_label_width(labels: &[&str]) -> u16 {
+    labels
+        .iter()
+        .map(|label| text_width(label))
+        .max()
+        .unwrap_or(0)
 }
 
 pub(super) fn role_fill_style(p: &Palette, role: Role) -> Style {

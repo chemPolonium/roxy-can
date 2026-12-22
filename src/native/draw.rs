@@ -35,8 +35,9 @@ use super::model::{
 };
 use super::replay::ReplayBarAction;
 use super::theme::{
-    Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, menu_bar_style, palette,
-    panel_role, popup_style, role_color, role_fill_style, role_style, st, table_style,
+    Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, max_label_width,
+    menu_bar_style, palette, panel_role, popup_style, role_color, role_fill_style, role_style, st,
+    table_style,
 };
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -255,9 +256,9 @@ fn draw_toolbar(
                view: &mut View<'_>,
                x: &mut u16,
                label: &str,
+               width: u16,
                style: Style,
                hit: &dyn Fn(Rect) -> Hit| {
-        let width = (text_width(label) + 1) as u16;
         if *x + width > w.saturating_sub(1) {
             return;
         }
@@ -265,12 +266,16 @@ fn draw_toolbar(
         draw_button(ui, view, rect, label, style, Some(hit(rect)));
         *x += width + 1;
     };
+    let start_w = max_label_width(&["■ Stop", "▶ Start (F5)"]) + 1;
+    let pause_w = max_label_width(&["⏸ Pause", "▶ Resume"]) + 1;
+    let record_w = max_label_width(&["● Record", "● REC"]) + 1;
+    let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 1;
     if measuring {
-        put(ui, view, &mut x, "■ Stop", stop, &|_| {
+        put(ui, view, &mut x, "■ Stop", start_w, stop, &|_| {
             Hit::Toolbar(MenuAction::Stop)
         });
     } else {
-        put(ui, view, &mut x, "▶ Start (F5)", start, &|_| {
+        put(ui, view, &mut x, "▶ Start (F5)", start_w, start, &|_| {
             Hit::Toolbar(MenuAction::Start)
         });
     }
@@ -279,6 +284,7 @@ fn draw_toolbar(
         view,
         &mut x,
         if paused { "▶ Resume" } else { "⏸ Pause" },
+        pause_w,
         if paused { warning } else { normal },
         &|_| Hit::Toolbar(MenuAction::SetPaused(!paused)),
     );
@@ -292,6 +298,7 @@ fn draw_toolbar(
         view,
         &mut x,
         record_label,
+        record_w,
         if app.snap.recording { danger } else { normal },
         &|_| Hit::Toolbar(MenuAction::ToggleRecord),
     );
@@ -302,7 +309,7 @@ fn draw_toolbar(
             crate::app::Mode::Replay => "Replay",
         }
     );
-    put(ui, view, &mut x, &mode_label, normal, &|rect| {
+    put(ui, view, &mut x, &mode_label, mode_w, normal, &|rect| {
         Hit::ToolbarMenu(ToolbarMenu::RunMode, rect)
     });
     x
@@ -470,16 +477,20 @@ fn draw_replay_bar(
         view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));
         x += tw + 1;
     }
-    let put =
-        |ui: &mut Ui, view: &mut View<'_>, x: &mut u16, label: &str, style: Style, hit: Hit| {
-            let width = (text_width(label) + 1) as u16;
-            if *x + width >= w {
-                return;
-            }
-            let button_rect = Rect::new(*x, y, width, 1);
-            draw_button(ui, view, button_rect, label, style, Some(hit));
-            *x += width + 1;
-        };
+    let put = |ui: &mut Ui,
+               view: &mut View<'_>,
+               x: &mut u16,
+               label: &str,
+               width: u16,
+               style: Style,
+               hit: Hit| {
+        if *x + width >= w {
+            return;
+        }
+        let button_rect = Rect::new(*x, y, width, 1);
+        draw_button(ui, view, button_rect, label, style, Some(hit));
+        *x += width + 1;
+    };
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
     let setup_label = if dropped_channels == 0 {
@@ -489,11 +500,19 @@ fn draw_replay_bar(
     } else {
         format!("Replay setup ({dropped_channels} drop)")
     };
+    let setup_w = if w >= 124 {
+        max_label_width(&["Replay setup", "Replay setup · 0 not replayed"])
+    } else {
+        max_label_width(&["Replay setup", "Replay setup (0 drop)"])
+    }
+    .max(text_width(&setup_label))
+        + 1;
     put(
         ui,
         view,
         &mut x,
         &setup_label,
+        setup_w,
         btn,
         Hit::ReplayBar(ReplayBarAction::Setup),
     );
@@ -503,6 +522,7 @@ fn draw_replay_bar(
             view,
             &mut x,
             "◀",
+            2,
             btn,
             Hit::ReplayBar(ReplayBarAction::PrevTrigger),
         );
@@ -511,6 +531,7 @@ fn draw_replay_bar(
             view,
             &mut x,
             "▶",
+            2,
             btn,
             Hit::ReplayBar(ReplayBarAction::NextTrigger),
         );
@@ -521,9 +542,11 @@ fn draw_replay_bar(
     } else {
         format!("Speed: {}x ▾", app.replay_speed)
     };
-    let width = (text_width(&speed_label) + 1) as u16;
-    if x + width < w {
-        let speed_rect = Rect::new(x, y, width, 1);
+    let speed_w = max_label_width(&["Speed: Fast ▾", "Speed: 1x ▾", "Speed: 2x ▾", "Speed: 4x ▾"])
+        .max(text_width(&speed_label))
+        + 1;
+    if x + speed_w < w {
+        let speed_rect = Rect::new(x, y, speed_w, 1);
         draw_button(
             ui,
             view,
@@ -532,15 +555,21 @@ fn draw_replay_bar(
             btn,
             Some(Hit::ToolbarMenu(ToolbarMenu::ReplaySpeed, speed_rect)),
         );
-        x += width + 1;
+        x += speed_w + 1;
     }
     let play_for_label = format!(
         "For: {} ▾",
         super::replay::fmt_play_for(ui.replay_play_for_us)
     );
-    let width = (text_width(&play_for_label) + 1) as u16;
-    if x + width < w {
-        let play_for_rect = Rect::new(x, y, width, 1);
+    let play_for_w = super::replay::PLAY_FOR_CHOICES
+        .iter()
+        .map(|us| text_width(&format!("For: {} ▾", super::replay::fmt_play_for(*us))))
+        .max()
+        .unwrap_or(0)
+        .max(text_width(&play_for_label))
+        + 1;
+    if x + play_for_w < w {
+        let play_for_rect = Rect::new(x, y, play_for_w, 1);
         draw_button(
             ui,
             view,
@@ -549,17 +578,25 @@ fn draw_replay_bar(
             btn,
             Some(Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, play_for_rect)),
         );
-        x += width + 1;
+        x += play_for_w + 1;
     }
     let play_label = format!(
         "▶ Play {}",
         super::replay::fmt_play_for(ui.replay_play_for_us)
     );
+    let play_w = super::replay::PLAY_FOR_CHOICES
+        .iter()
+        .map(|us| text_width(&format!("▶ Play {}", super::replay::fmt_play_for(*us))))
+        .max()
+        .unwrap_or(0)
+        .max(text_width(&play_label))
+        + 1;
     put(
         ui,
         view,
         &mut x,
         &play_label,
+        play_w,
         accent_btn,
         Hit::ReplayBar(ReplayBarAction::PlayFor),
     );
@@ -721,14 +758,21 @@ fn header_button_defs(
     ui: &Ui,
     key: PanelKey,
     maximized: bool,
-) -> Vec<(String, PanelAction)> {
+) -> Vec<(String, PanelAction, u16)> {
     let text = |label: &str| label.to_string();
+    let fixed = |label: &str, action: PanelAction, labels: &[&str]| {
+        (
+            text(label),
+            action,
+            max_label_width(labels).max(text_width(label)) + 1,
+        )
+    };
     match kind {
-        PanelKind::Trace => vec![(text("Clear"), PanelAction::ClearTrace)],
+        PanelKind::Trace => vec![fixed("Clear", PanelAction::ClearTrace, &["Clear"])],
         PanelKind::Messages => vec![
-            (text("Expand"), PanelAction::ExpandMessages),
-            (text("Collapse"), PanelAction::CollapseMessages),
-            (text("Clear"), PanelAction::ClearMessages),
+            fixed("Expand", PanelAction::ExpandMessages, &["Expand"]),
+            fixed("Collapse", PanelAction::CollapseMessages, &["Collapse"]),
+            fixed("Clear", PanelAction::ClearMessages, &["Clear"]),
         ],
         PanelKind::Values => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
@@ -737,13 +781,15 @@ fn header_button_defs(
                 .get(window)
                 .map(|window| window.columns)
                 .unwrap_or(1);
+            let cols_label = format!("{} col ▾", if cols >= 2 { 2 } else { 1 });
             vec![
-                (text("+ Add"), PanelAction::ValuesAdd),
+                fixed("+ Add", PanelAction::ValuesAdd, &["+ Add"]),
                 (
-                    format!("{} col ▾", if cols >= 2 { 2 } else { 1 }),
+                    cols_label,
                     PanelAction::ValuesColumnsMenu,
+                    max_label_width(&["1 col ▾", "2 col ▾"]) + 1,
                 ),
-                (text("Clear"), PanelAction::ValuesClear),
+                fixed("Clear", PanelAction::ValuesClear, &["Clear"]),
             ]
         }
         PanelKind::State => {
@@ -763,9 +809,20 @@ fn header_button_defs(
             };
             let _ = ui;
             vec![
-                (text("+ Add"), PanelAction::StateAdd),
-                (format!("{label} ▾"), PanelAction::StateWindowMenu),
-                (text("Clear"), PanelAction::StateClear),
+                fixed("+ Add", PanelAction::StateAdd, &["+ Add"]),
+                (
+                    format!("{label} ▾"),
+                    PanelAction::StateWindowMenu,
+                    max_label_width(&[
+                        "5 s ▾",
+                        "20 s ▾",
+                        "1 min ▾",
+                        "5 min ▾",
+                        "30 min ▾",
+                        "Window ▾",
+                    ]) + 1,
+                ),
+                fixed("Clear", PanelAction::StateClear, &["Clear"]),
             ]
         }
         PanelKind::Graphic => {
@@ -773,6 +830,14 @@ fn header_button_defs(
             let cfg = app.graphics.get(window);
             let seconds = cfg.map(|cfg| cfg.time_window_s).unwrap_or(10.0);
             let label = super::chart::chart_window_label(seconds);
+            let window_label = format!("{label} ▾");
+            let window_w = super::chart::CHART_WINDOW_PRESETS
+                .iter()
+                .map(|(_, label)| text_width(&format!("{label} ▾")))
+                .max()
+                .unwrap_or(0)
+                .max(text_width(&window_label))
+                + 1;
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
                 "Stacked"
             } else {
@@ -783,23 +848,29 @@ fn header_button_defs(
                 .get(&key.id)
                 .is_some_and(|view| view.end_s.is_some());
             vec![
-                (format!("{label} ▾"), PanelAction::GraphicWindowMenu),
-                (format!("{stack} ▾"), PanelAction::GraphicStackMenu),
-                (text("PNG"), PanelAction::GraphicExportPng),
-                (text("+ Cur"), PanelAction::GraphicAddCursor),
-                (text("Fit"), PanelAction::GraphicFit),
+                (window_label, PanelAction::GraphicWindowMenu, window_w),
                 (
-                    text(if held { "Live" } else { "Hold" }),
-                    PanelAction::GraphicToggleLive,
+                    format!("{stack} ▾"),
+                    PanelAction::GraphicStackMenu,
+                    max_label_width(&["Overlay ▾", "Stacked ▾"]) + 1,
                 ),
-                (text("+ Add"), PanelAction::GraphicAdd),
-                (
-                    text(if maximized { "Restore" } else { "Max" }),
+                fixed("PNG", PanelAction::GraphicExportPng, &["PNG"]),
+                fixed("+ Cur", PanelAction::GraphicAddCursor, &["+ Cur"]),
+                fixed("Fit", PanelAction::GraphicFit, &["Fit"]),
+                fixed(
+                    if held { "Live" } else { "Hold" },
+                    PanelAction::GraphicToggleLive,
+                    &["Live", "Hold"],
+                ),
+                fixed("+ Add", PanelAction::GraphicAdd, &["+ Add"]),
+                fixed(
+                    if maximized { "Restore" } else { "Max" },
                     PanelAction::GraphicToggleMax,
+                    &["Restore", "Max"],
                 ),
             ]
         }
-        PanelKind::Spec => vec![(text("Clear"), PanelAction::SpecClear)],
+        PanelKind::Spec => vec![fixed("Clear", PanelAction::SpecClear, &["Clear"])],
         _ => Vec::new(),
     }
 }
@@ -839,8 +910,8 @@ fn draw_panel(
     // Reserve space for buttons right-to-left.
     let mut buttons: Vec<(Rect, String, PanelAction)> = Vec::new();
     let mut right = slot_rect.right().saturating_sub(1);
-    for (label, action) in defs.iter().rev() {
-        let width = (text_width(label) + 1) as u16;
+    for (label, action, width) in defs.iter().rev() {
+        let width = *width;
         if width == 0 || right < slot_rect.x + width {
             break;
         }
@@ -3636,7 +3707,7 @@ struct BusDetailLine {
     tail: Option<(&'static str, BusHit)>,
     edit_name: bool,
     select_placeholder: Option<&'static str>,
-    dropdown: Option<(String, BusHit)>,
+    dropdown: Option<(String, u16, BusHit)>,
     button: bool,
 }
 
@@ -3669,8 +3740,8 @@ impl BusDetailLine {
         self
     }
 
-    fn dropdown(mut self, label: impl Into<String>, hit: BusHit) -> Self {
-        self.dropdown = Some((label.into(), hit));
+    fn dropdown(mut self, label: impl Into<String>, width: u16, hit: BusHit) -> Self {
+        self.dropdown = Some((label.into(), width, hit));
         self
     }
 
@@ -4039,13 +4110,21 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         }
         if let Some(can) = &bus.can {
             push_header(&mut lines, " Rates".to_string());
+            let bitrate_w = max_label_width(&["1000 kbit/s ▾"]) + 2;
+            let fd_rate_w = max_label_width(&["8000 kbit/s ▾"]) + 2;
             lines.push(
-                BusDetailLine::plain("  Bitrate        ", st(p.text))
-                    .dropdown(format!("{} kbit/s", can.bitrate_kbps), BusHit::BitrateMenu),
+                BusDetailLine::plain("  Bitrate        ", st(p.text)).dropdown(
+                    format!("{} kbit/s", can.bitrate_kbps),
+                    bitrate_w,
+                    BusHit::BitrateMenu,
+                ),
             );
             lines.push(
-                BusDetailLine::plain("  FD data phase  ", st(p.text))
-                    .dropdown(format!("{} kbit/s", can.fd_data_kbps), BusHit::FdRateMenu),
+                BusDetailLine::plain("  FD data phase  ", st(p.text)).dropdown(
+                    format!("{} kbit/s", can.fd_data_kbps),
+                    fd_rate_w,
+                    BusHit::FdRateMenu,
+                ),
             );
         } else if let Some(fr) = &bus.flexray {
             push_header(&mut lines, " FlexRay".to_string());
@@ -4398,12 +4477,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
             continue;
         }
-        if let Some((label, hit)) = &line.dropdown {
+        if let Some((label, width, hit)) = &line.dropdown {
             let prefix = line.text.as_str();
             view.print(row_x, y, prefix, line.style);
             let prefix_w = text_width(prefix) as u16;
             let label = format!("{label} ▾");
-            let bw = (text_width(&label) as u16 + 2).min(row_w.saturating_sub(prefix_w));
+            let bw = (*width).min(row_w.saturating_sub(prefix_w));
             if bw > 0 {
                 draw_button(
                     ui,
@@ -5846,6 +5925,7 @@ fn build_gen_can_lines(
         } else {
             format!("Sources {}", entry.srcs.len())
         };
+        let sources_label = format!("{sources_label:<9}");
         lines.push(GenLine {
             spans: vec![
                 GenSpan::text("Cycle ", st(p.muted)),
@@ -5927,7 +6007,7 @@ fn build_gen_can_lines(
                         GenSpan::text(src.name.clone(), bold),
                         GenSpan::text("  ", st(p.text)),
                         GenSpan::button(
-                            format!("{} ▾", src.kind.label()),
+                            format!("{:<8} ▾", src.kind.label()),
                             if kind_open { on_btn } else { btn },
                             GenAction::OpenSourceKind {
                                 ch,
@@ -6247,7 +6327,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 GenSpan::button("Copy", btn, GenAction::BlockDuplicate(block.id)),
                 GenSpan::text(" ", st(p.text)),
                 GenSpan::button(
-                    if editing { "Close" } else { "Edit" },
+                    format!("{:<5}", if editing { "Close" } else { "Edit" }),
                     if editing { on_btn } else { btn },
                     if editing {
                         GenAction::BlockEditClose
@@ -6681,7 +6761,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 },
             };
             let logic_label = format!("{} ▾", logic.label());
-            let logic_w = (text_width(&logic_label) + 2) as u16;
+            let logic_w = max_label_width(&["AND ▾", "OR ▾"]) + 2;
             draw_button(
                 ui,
                 view,

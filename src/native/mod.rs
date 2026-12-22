@@ -935,6 +935,76 @@ mod tests {
     }
 
     #[test]
+    fn toggling_button_labels_keeps_layout_stable() {
+        use super::app::{Hit, MenuAction, PanelAction, ToolbarMenu};
+        use canvat::Rect;
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+
+        let find = |native: &NativeApp, pred: &dyn Fn(&Hit) -> bool| -> Rect {
+            native
+                .ui
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| pred(hit).then_some(*rect))
+                .expect("expected hit rect")
+        };
+        let header_rects = |native: &mut NativeApp| -> [Rect; 4] {
+            let _ = render(native, 140, 40);
+            let panel_hit = |action: PanelAction| {
+                find(
+                    native,
+                    &|hit| matches!(hit, Hit::PanelAction { action: found, .. } if *found == action),
+                )
+            };
+            [
+                panel_hit(PanelAction::GraphicToggleMax),
+                panel_hit(PanelAction::GraphicToggleLive),
+                panel_hit(PanelAction::GraphicWindowMenu),
+                panel_hit(PanelAction::GraphicStackMenu),
+            ]
+        };
+        let before = header_rects(&mut native);
+        native.session.graphics[0].stacked = true;
+        native.session.graphics[0].time_window_s = 3600.0;
+        let id = native.session.graphics[0].id;
+        native.ui.chart_views.entry(id).or_default().end_s = Some(1.0);
+        native.ui.maximized_slot = Some(0);
+        let after = header_rects(&mut native);
+        assert_eq!(
+            before, after,
+            "toggling panel header labels must not move sibling buttons"
+        );
+
+        let toolbar_rects = |native: &mut NativeApp| -> (Rect, Rect) {
+            let _ = render(native, 140, 40);
+            let mode = find(native, &|hit| {
+                matches!(hit, Hit::ToolbarMenu(ToolbarMenu::RunMode, _))
+            });
+            let pause = find(native, &|hit| {
+                matches!(hit, Hit::Toolbar(MenuAction::SetPaused(_)))
+            });
+            (mode, pause)
+        };
+        let before = toolbar_rects(&mut native);
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+        snap.measuring = true;
+        snap.trace_paused = true;
+        snap.recording = true;
+        snap.run_mode = crate::app::Mode::Replay;
+        let after = toolbar_rects(&mut native);
+        assert_eq!(
+            before, after,
+            "toolbar label and color changes must not resize buttons"
+        );
+    }
+
+    #[test]
     fn panel_shell_renders_canvas_widgets_and_inspector() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

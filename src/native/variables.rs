@@ -1498,15 +1498,16 @@ fn draw_values_tab(
         };
         let band_x = body.x + 27;
         view.print(band_x, y + 2, "Band set", st(p.muted));
+        let band_w = 18u16;
         draw_var_button(
             hits,
             view,
-            Rect::new(band_x + 9, y + 2, (text_width(&band_label) + 4).min(18), 1),
+            Rect::new(band_x + 9, y + 2, band_w, 1),
             &format!("{band_label} ▾"),
             btn,
             VariablesAction::SysBandSetMenu,
         );
-        let comment_x = band_x + 9 + (text_width(&band_label) + 4).min(18) + 2;
+        let comment_x = band_x + 9 + band_w + 2;
         if comment_x + 10 < body.right().saturating_sub(18) {
             let comment_w = body.right().saturating_sub(comment_x + 18);
             view.print(comment_x, y + 2, "Note", st(p.muted));

@@ -2135,12 +2135,26 @@ pub(super) fn draw_panel_shell(
         let mode_label = if ui.panel_edit { "Operate" } else { "Edit" };
         // Top row: title/status on the left, mode and file actions on the right.
         let mut rx = area.right().saturating_sub(1);
-        for (label, action, style) in [
-            ("Import…", PanelShellAction::Import, btn),
-            ("Export…", PanelShellAction::Export, btn),
-            (mode_label, PanelShellAction::EditToggle, primary),
+        for (label, action, style, w) in [
+            (
+                "Import…",
+                PanelShellAction::Import,
+                btn,
+                (text_width("Import…") + 2) as u16,
+            ),
+            (
+                "Export…",
+                PanelShellAction::Export,
+                btn,
+                (text_width("Export…") + 2) as u16,
+            ),
+            (
+                mode_label,
+                PanelShellAction::EditToggle,
+                primary,
+                (text_width("Operate") + 2) as u16,
+            ),
         ] {
-            let w = text_width(label) + 2;
             if rx < w {
                 break;
             }

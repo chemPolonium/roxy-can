@@ -824,7 +824,10 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         } else {
             "Analyze".to_string()
         };
-        let analyze_w = (text_width(&analyze_label) + 2) as u16;
+        let analyze_w = (text_width(&analyze_label)
+            .max(text_width("Analyze"))
+            .max(text_width("Analyzing… 100%"))
+            + 2) as u16;
         draw_r_button(
             &mut hits,
             view,
