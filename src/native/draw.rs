@@ -1066,6 +1066,7 @@ fn draw_data_table(
     area: Rect,
     row_count: usize,
     cell: &dyn Fn(usize, usize) -> (String, Style),
+    span_row: Option<&dyn Fn(usize) -> Option<(String, Style)>>,
     empty_title: &str,
     empty_hint: &str,
     p: &Palette,
@@ -1085,6 +1086,15 @@ fn draw_data_table(
     let columns = table.columns().to_vec();
     table.render_rows(view, &layout, &tstyle);
     for row in table.visible_rows() {
+        if let Some((text, base)) = span_row.and_then(|span| span(row))
+            && let Some(span) = table.row_span_rect(&layout, row)
+        {
+            let padded = format!(" {text}");
+            let clipped = TableState::clip_text(&padded, span.w);
+            let eff = table.cell_style(row, usize::MAX, base, &tstyle);
+            view.print(span.x, span.y, &clipped, eff);
+            continue;
+        }
         for &col in &visible_cols {
             let Some(cr) = table.cell_rect(&layout, row, col) else {
                 continue;
@@ -1243,6 +1253,7 @@ fn draw_trace_panel(
         area,
         row_count,
         &cell,
+        None,
         title,
         hint,
         p,
@@ -1297,34 +1308,38 @@ fn draw_messages_panel(
     );
     let display: Vec<MessageDisplay> = message_display_rows(app, &rows);
     let row_count = display.len();
+    let span_row = |row: usize| -> Option<(String, Style)> {
+        let entry = display.get(row)?;
+        let child = entry.child?;
+        let signal = rows.get(entry.msg)?.signals.get(child)?;
+        let unit = if signal.unit.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", signal.unit)
+        };
+        let mut line = format!(
+            "  ↳ {} = {}{}  raw {}",
+            signal.name, signal.value, unit, signal.raw
+        );
+        if let Some(label) = signal
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|label| !label.is_empty())
+        {
+            line.push_str("  · ");
+            line.push_str(label);
+        }
+        Some((line, st(p.text)))
+    };
     let cell = |row: usize, col: usize| -> (String, Style) {
         let Some(entry) = display.get(row) else {
             return (String::new(), st(p.text));
         };
-        let msg = &rows[entry.msg];
-        if let Some(child) = entry.child {
-            let Some(signal) = msg.signals.get(child) else {
-                return (String::new(), st(p.text));
-            };
-            return match col {
-                2 => (format!("  ↳ {}", signal.name), st(p.text)),
-                3 => (
-                    format!(
-                        "{}{}",
-                        signal.value,
-                        if signal.unit.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" {}", signal.unit)
-                        }
-                    ),
-                    st(p.strong),
-                ),
-                5 => (signal.raw.to_string(), st(p.muted)),
-                6 => (signal.label.clone().unwrap_or_default(), st(p.muted)),
-                _ => (String::new(), st(p.muted)),
-            };
+        if entry.child.is_some() {
+            return (String::new(), st(p.text));
         }
+        let msg = &rows[entry.msg];
         match col {
             0 => (msg.bus_name.clone(), st(p.muted)),
             1 => (msg.addr.clone(), Style::new().fg(p.text).bold()),
@@ -1376,6 +1391,7 @@ fn draw_messages_panel(
         area,
         row_count,
         &cell,
+        Some(&span_row),
         title,
         hint,
         p,
@@ -1440,6 +1456,7 @@ fn draw_stats_panel(
         area,
         row_count,
         &cell,
+        None,
         "No message statistics yet",
         "Start a measurement; cycle, jitter and share accumulate per message.",
         p,
@@ -1503,6 +1520,7 @@ fn draw_spec_panel(
         area,
         row_count,
         &cell,
+        None,
         "No violations",
         &hint,
         p,
@@ -1600,6 +1618,7 @@ fn draw_someip_panel(
         area,
         row_count,
         &cell,
+        None,
         title,
         hint,
         p,

@@ -243,7 +243,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   单元格边界规则层、不占字符格也不改变列宽；滚轮一格滚动 3 行（Shift+滚轮 3 列），主面板自绘列表、
   弹窗列表、Panel inspector 与信号选择器同样按 3 行滚动；行选择与复制（`Ctrl+C`）按当前表；
   Trace 页眉只有 Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
-  收起全部已解码信号行。整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
+  收起全部已解码信号行；展开的信号子行跨整行显示 `信号 = 值 单位  raw  label`，不按列宽截断。
+  整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
 - SOME/IP 表显示时间、ETH 路、方向、service/method、类型、端点、字段摘要与 SD 信息，支持

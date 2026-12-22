@@ -146,6 +146,55 @@ mod tests {
     }
 
     #[test]
+    fn messages_expanded_signal_rows_use_full_body_width() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = "can:0:256:false".to_string();
+        native.session.expanded_messages.insert(key.clone());
+        native.session.snap = std::sync::Arc::new(crate::bus::Snapshot {
+            aggs: vec![crate::aggregate::MessageAgg {
+                id: 0x100,
+                extended: false,
+                channel: 0,
+                dir: crate::can::frame::Direction::Rx,
+                count: 2,
+                rx: 2,
+                tx: 0,
+                last_t_us: 20_000,
+                cycle_us: 10_000.0,
+                min_us: 10_000.0,
+                max_us: 10_000.0,
+                jitter_us: 0.0,
+                len: 2,
+                data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                flags: crate::can::frame::FrameFlags::NONE,
+            }],
+            expanded_signals: std::collections::BTreeMap::from([(
+                key,
+                vec![crate::bus::ExpandedSignal {
+                    name: "EngineSpeed".into(),
+                    value: "4000".into(),
+                    raw: 4000,
+                    unit: "rpm".into(),
+                    label: Some("engine speed label".into()),
+                }],
+            )]),
+            measuring: true,
+            ..Default::default()
+        });
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Messages);
+        let buffer = render(&mut native, 64, 16);
+        let out = text(&buffer, 64, 16);
+        assert!(
+            out.contains("↳ EngineSpeed = 4000 rpm  raw 4000  · engine speed label"),
+            "expanded signal row spans the full table width: {out}"
+        );
+    }
+
+    #[test]
     fn every_panel_kind_renders_without_panicking() {
         let mut native = NativeApp::new();
         for kind in PanelKind::ALL {
