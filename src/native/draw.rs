@@ -2464,13 +2464,13 @@ fn draw_graphic_panel(
             if pts.len() >= 2 {
                 chart.polyline(&pts, Stroke::new(color, 1.4));
             } else if let Some(&(x, y)) = pts.first() {
-                chart.fill_circle(x, y, 0.25, Fill::new(color));
+                chart_square(&mut chart, x, y, 0.5, Fill::new(color));
             }
             if cfg.show_markers && !pts.is_empty() {
                 let density = plot_len as f32 / pts.len() as f32;
                 if density >= 4.0 {
                     for &(x, y) in &pts {
-                        chart.fill_circle(x, y, 0.12, Fill::new(color));
+                        chart_square(&mut chart, x, y, 0.24, Fill::new(color));
                     }
                 }
             }
@@ -2975,6 +2975,28 @@ fn draw_cursor_analysis(
             Style::new().fg(p.dim),
         );
     }
+}
+
+/// Character cells are roughly 2.75 times taller than they are wide with the
+/// default 16 px canvat font; divide the row span by that ratio so marker
+/// points stay visually square on screen instead of turning into ovals.
+const CHART_CELL_ASPECT: f32 = 2.75;
+
+fn chart_square(
+    chart: &mut canvat::VectorCanvas<'_>,
+    x: f32,
+    y: f32,
+    width_cells: f32,
+    fill: Fill,
+) {
+    let height_cells = width_cells / CHART_CELL_ASPECT;
+    chart.fill_rect(
+        x - width_cells / 2.0,
+        y - height_cells / 2.0,
+        width_cells,
+        height_cells,
+        fill,
+    );
 }
 
 fn time_axis_label(seconds: f64, window_s: f64) -> String {
