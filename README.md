@@ -55,8 +55,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.10.12 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
-  选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase、CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、
-  切换 CAN 节点模拟、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port、Detach、
+  选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
+  CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，ARXML 多 cluster 可选）、
+  切换 CAN 节点模拟、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port（菜单紧贴字段下方且无搜索空行）、Detach、
   `FRAME-LENGTH` 开关、Bus mode Local only / Real bus、刷新硬件；硬件探测结果收进下拉菜单而非
   平铺列表；移除总线前确认，错误内联显示。
 - **Interactive Generator**（`Setup → Generator`）：TUI 式分组列表 + 紧凑条目表格 + 选中项

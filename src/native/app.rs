@@ -654,7 +654,11 @@ impl BusModal {
             scroll: canvat::ScrollState::new(),
             detail_scroll: canvat::ScrollState::new(),
             hardware: model::probe_hardware(),
-            hardware_select: canvat::SelectState::new(Vec::<String>::new()),
+            hardware_select: {
+                let mut select = canvat::SelectState::new(Vec::<String>::new());
+                select.set_searchable(false);
+                select
+            },
             hardware_choices: Vec::new(),
             hardware_key: String::new(),
             hardware_field_rect: None,
@@ -8935,6 +8939,7 @@ mod tests {
         if let Some(Modal::Buses(state)) = native.ui.modal.as_mut() {
             state.hardware_field_rect = Some(Rect::new(5, 5, 20, 1));
             state.hardware_select = canvat::SelectState::new(["alpha", "beta"]);
+            state.hardware_select.set_searchable(false);
             state.hardware_select.set_enabled(true);
             state.hardware_choices = vec![
                 BusHwChoice {
@@ -8973,8 +8978,10 @@ mod tests {
                     Rect::new(0, 0, 140, 40),
                     8,
                     canvat::PopupPlacement::Below,
-                    1,
+                    0,
                 );
+                assert!(layout.search.is_none(), "hardware list has no search row");
+                assert_eq!(layout.rect.y, 6, "popup starts directly below the field");
                 state.hardware_popup = Some(layout);
                 layout
             }

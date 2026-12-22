@@ -3585,6 +3585,8 @@ struct BusDetailLine {
     tail: Option<(&'static str, BusHit)>,
     edit_name: bool,
     select_placeholder: Option<&'static str>,
+    dropdown: Option<(String, BusHit)>,
+    button: bool,
 }
 
 impl BusDetailLine {
@@ -3596,6 +3598,8 @@ impl BusDetailLine {
             tail: None,
             edit_name: false,
             select_placeholder: None,
+            dropdown: None,
+            button: false,
         }
     }
 
@@ -3611,6 +3615,17 @@ impl BusDetailLine {
 
     fn hardware_select(mut self, placeholder: &'static str) -> Self {
         self.select_placeholder = Some(placeholder);
+        self
+    }
+
+    fn dropdown(mut self, label: impl Into<String>, hit: BusHit) -> Self {
+        self.dropdown = Some((label.into(), hit));
+        self
+    }
+
+    fn button(mut self, hit: BusHit) -> Self {
+        self.hit_all = Some(hit);
+        self.button = true;
         self
     }
 }
@@ -3950,6 +3965,8 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         tail: None,
                         edit_name: true,
                         select_placeholder: None,
+                        dropdown: None,
+                        button: false,
                     });
                 } else {
                     lines.push(
@@ -3963,20 +3980,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         if let Some(can) = &bus.can {
             push_header(&mut lines, " Rates".to_string());
             lines.push(
-                BusDetailLine::plain(
-                    format!("  Bitrate        {} kbit/s", can.bitrate_kbps),
-                    st(p.text),
-                )
-                .action(BusHit::BitrateMenu)
-                .tail("[▾]", BusHit::BitrateMenu),
+                BusDetailLine::plain("  Bitrate        ", st(p.text))
+                    .dropdown(format!("{} kbit/s", can.bitrate_kbps), BusHit::BitrateMenu),
             );
             lines.push(
-                BusDetailLine::plain(
-                    format!("  FD data phase  {} kbit/s", can.fd_data_kbps),
-                    st(p.text),
-                )
-                .action(BusHit::FdRateMenu)
-                .tail("[▾]", BusHit::FdRateMenu),
+                BusDetailLine::plain("  FD data phase  ", st(p.text))
+                    .dropdown(format!("{} kbit/s", can.fd_data_kbps), BusHit::FdRateMenu),
             );
         } else if let Some(fr) = &bus.flexray {
             push_header(&mut lines, " FlexRay".to_string());
@@ -4076,8 +4085,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             lines.push(BusDetailLine::plain("  Cancel", st(p.muted)).action(BusHit::CancelPending));
         }
         lines.push(
-            BusDetailLine::plain("  + Add description…", Style::new().fg(p.accent))
-                .action(BusHit::AddDescription),
+            BusDetailLine::plain("+ Add description…", st(p.text)).button(BusHit::AddDescription),
         );
 
         if let Some(can) = &bus.can {
@@ -4323,10 +4331,42 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         bounds,
                         8,
                         PopupPlacement::Below,
-                        1,
+                        0,
                     );
                     state.hardware_popup = Some(layout);
                 }
+            }
+            continue;
+        }
+        if let Some((label, hit)) = &line.dropdown {
+            let prefix = line.text.as_str();
+            view.print(row_x, y, prefix, line.style);
+            let prefix_w = text_width(prefix) as u16;
+            let label = format!("{label} ▾");
+            let bw = (text_width(&label) as u16 + 2).min(row_w.saturating_sub(prefix_w));
+            if bw > 0 {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(row_x + prefix_w, y, bw, 1),
+                    &label,
+                    Style::new().fg(p.text).bg(p.button),
+                    Some(Hit::Bus(hit.clone())),
+                );
+            }
+            continue;
+        }
+        if line.button {
+            let bw = (text_width(&line.text) as u16 + 2).min(row_w);
+            if bw > 0 {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(row_x, y, bw, 1),
+                    &line.text,
+                    Style::new().fg(p.text).bg(p.button),
+                    line.hit_all.clone().map(Hit::Bus),
+                );
             }
             continue;
         }
