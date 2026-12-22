@@ -55,10 +55,12 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
   的 Panel 页。
 - **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**（或回放条的 **Replay setup**）
-  用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录，点 Active 只装载并
-  停在起点，再点 ▶ 开始。需要多个文件连续回放时，把录制加入 **Playback queue**：Start 会从第
-  1 项依次回放到末尾，每项作为一个独立回放趟（Trace/统计重新开始）；手动 Stop 会取消后续项。
-  队列为空时仍只回放当前 Active 录制。拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
+  用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录；点选录制只是
+  **Selected** 预览（Analyze / Channel map），不决定播放。必须把录制加入 **Playback queue**
+  才能回放：单项队列就是单文件回放，多项时 Start 从第 1 项依次回放到末尾，每项作为一个独立
+  回放趟（Trace/统计重新开始）；手动 Stop 会取消后续项。**队列为空时按 Start 不会播放
+  Selected 录制，而是在状态行提示先到 Replay setup 添加录制**，播放来源只有队列一个。
+  拖入录制文件也会加入 Replay setup 的已保存来源并打开该窗口。
 
 ## 运行模式与测量状态
 
@@ -117,17 +119,19 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 - **Sources**：`Add file…` 用文件对话框选录制；`Add folder…` 用系统文件夹选择器选目录；
   `Refresh` 重新扫描；`Analyze` 对当前选中的录制后台读取，按钮和进度条显示百分比，
-  完成后在 Active 摘要显示时长、帧数以及 CAN / FlexRay / Ethernet 通道数。已保存的文件夹和
+  完成后在 Selected 摘要显示时长、帧数以及 CAN / FlexRay / Ethernet 通道数。已保存的文件夹和
   文件来源逐行列出并可 `×` 移除，随工程保存。
-- **Recordings**：Active / Recording / Folder / Modified / Size 列表；点选一行把该录制设为
-  回放源并停在起点（不自动开始；再从回放条或工具条 ▶ 开始）。`Run generators during replay`
-  默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持静音。加载/校验错误留在弹窗底栏。
-- **Playback queue**：录制列表下方的有序回放队列，编号 1..N；`+ Active` 把当前 Active 录制追加
-  到队尾，`+ All` 把当前列表里的录制按显示顺序全部追加（已存在的跳过），`Clear` 清空；每行
-  `↑` / `↓` 调整顺序、`×` 移除。回放期间队列锁定（标题显示 `stop to edit`），当前文件有 `▶`
-  标记、Active 文件有 `●` 标记；回放条同时显示 `Queue 2/5`。队列随工程字段 `replayQueue`
-  保存，非空时 Start 按 1..N 自动依次播放，最后一个完成后停止并提示 queue finished；Stop
-  会取消剩余项。缺失或损坏的队列项会记错误并跳到下一项。
+- **Recordings**：Selected / Recording / Folder / Modified / Size 列表；点选一行只把该录制设为
+  Selected（用于 Analyze、Channel map 与摘要查看，不自动播放，也不作为 Start 的回放来源）。
+  `Run generators during replay` 默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持
+  静音。加载/校验错误留在弹窗底栏。
+- **Playback queue**：录制列表下方的有序回放队列，也是 Replay 模式**唯一**的播放来源，编号
+  1..N；`+ Selected` 把当前 Selected 录制追加到队尾，`+ All` 把当前列表里的录制按显示顺序
+  全部追加（已存在的跳过），`Clear` 清空；每行 `↑` / `↓` 调整顺序、`×` 移除。回放期间队列
+  锁定（标题显示 `stop to edit`），当前播放项有 `▶` 标记、Selected 录制有 `●` 标记；回放条
+  同时显示 `Queue 2/5`。队列随工程字段 `replayQueue` 保存，Start 按 1..N 自动依次播放，
+  最后一个完成后停止并提示 queue finished；Stop 会取消剩余项。队列为空时 Start 不播放任何
+  文件，并提示先在 Replay setup 添加录制。缺失或损坏的队列项会记错误并跳到下一项。
 - **Channel map**：按当前/已保存的来源列出通道编号、帧数与落点；点击目标按钮在
   As-is（按日志编号）/ 各工程总线 / No replay 之间循环。标题显示已路由数量、未回放帧数与
   录制中不存在的保存行。映射改动立即发送核心并随工程保存。

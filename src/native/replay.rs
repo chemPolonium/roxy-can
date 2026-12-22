@@ -23,7 +23,7 @@ pub(super) enum ReplayAction {
     Analyze,
     RemoveSource(String, bool),
     Pick(String),
-    QueueAddActive,
+    QueueAddSelected,
     QueueAddAll,
     QueueClear,
     QueueMoveUp(usize),
@@ -452,7 +452,7 @@ impl NativeApp {
                     }
                 }
             }
-            ReplayAction::QueueAddActive => {
+            ReplayAction::QueueAddSelected => {
                 let path = self.session.log_path.clone();
                 let result = self.session.add_to_replay_queue(path);
                 self.finish_replay_queue_action(result.map(|_| ()));
@@ -553,14 +553,9 @@ impl NativeApp {
         if self.session.snap.measuring {
             return true;
         }
-        let path = if self.session.log_path.trim().is_empty() {
-            self.session.snap.last_record.clone()
-        } else {
-            self.session.log_path.clone()
-        };
-        if path.trim().is_empty() || !Path::new(&path).is_file() {
+        if self.session.replay_queue.is_empty() {
             self.session
-                .fail("replay needs a log; choose a recording first");
+                .fail("playback queue is empty; add a recording in Setup → Replay setup");
             return false;
         }
         if self.session.snap.run_mode != crate::app::Mode::Replay {
@@ -893,7 +888,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let rec_h = base.saturating_sub(map_h).max(2);
         let rec = Rect::new(body.x, y, body.w, rec_h);
         state.recordings_rect = Some(rec);
-        let marker_w = 6u16;
+        let marker_w = 8u16;
         let size_w = 9u16;
         let modified_w = 16u16;
         let folder_w = (body.w / 3).clamp(12, 28);
@@ -910,7 +905,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             &TableState::clip_text(
                 &format!(
                     "{:<marker_w$} {:<name_w$} {:<folder_w$} {:<modified_w$} {:>size_w$}",
-                    "Active",
+                    "Selected",
                     "Recording",
                     "Folder",
                     "Modified",
@@ -1006,7 +1001,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             if queue_locked {
                 " · stop to edit"
             } else if app.replay_queue.is_empty() {
-                " · Start plays the queue"
+                " · add recordings to enable Start"
             } else {
                 " · Start plays 1..N"
             }
@@ -1015,7 +1010,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         for (label, action) in [
             ("Clear", ReplayAction::QueueClear),
             ("+ All", ReplayAction::QueueAddAll),
-            ("+ Active", ReplayAction::QueueAddActive),
+            ("+ Selected", ReplayAction::QueueAddSelected),
         ] {
             let w = (text_width(label) + 2) as u16;
             if qrx < w {
@@ -1052,7 +1047,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 queue_area.x,
                 queue_area.y,
                 &TableState::clip_text(
-                    " No queued recordings — pick an Active row and press + Active, or add all listed files.",
+                    " No queued recordings — pick a Selected row and press + Selected, or add all listed files.",
                     queue_area.w.saturating_sub(1),
                 ),
                 st(p.dim),
@@ -1176,7 +1171,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             }
             y += 1;
         }
-        // Active recording summary.
+        // Selected recording summary (preview / analysis target, not playback).
         if y < body.bottom() {
             let log_name = Path::new(&app.log_path)
                 .file_name()
@@ -1196,17 +1191,17 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             } else if !app.replay_queue.is_empty() {
                 format!(" · queue {} item(s)", app.replay_queue.len())
             } else {
-                String::new()
+                " · playback queue empty".to_string()
             };
             let text = if let Some(analysis) = analysis {
                 format!(
-                    "Active: {log_name} · {}{queue_note}",
+                    "Selected: {log_name} · {}{queue_note}",
                     analysis_line(analysis)
                 )
             } else if log_name.is_empty() {
-                "No active recording — pick one in the list above.".to_string()
+                "No selected recording — click a recording to inspect it.".to_string()
             } else {
-                format!("Active: {log_name} · Start plays it{queue_note}")
+                format!("Selected: {log_name}{queue_note}")
             };
             view.print(
                 body.x,
@@ -1350,7 +1345,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 rect.x + 2,
                 rect.bottom().saturating_sub(1),
                 &TableState::clip_text(
-                    "Folders and the playback queue are saved with the project; Start plays the queue in order when it is non-empty.",
+                    "Selected only previews/analyzes a file; Start plays the ordered playback queue (add recordings to play).",
                     rect.w.saturating_sub(4),
                 ),
                 st(p.dim),

@@ -468,6 +468,7 @@ fn replay_position_tracks_playback() {
     app.stop();
     let file = app.recorder.last_record.clone();
     app.load_log(&file);
+    app.add_to_replay_queue(file.clone()).unwrap();
     app.replay();
     let (pos0, dur) = app.replay_position().expect("replay has a timeline");
     assert!(dur > 0.0, "timeline covers the whole log");
@@ -518,6 +519,8 @@ fn play_after_a_finished_run_restarts_from_the_top() {
     let mut app = App::headless();
     let path = write_timed_asc("roxy_can_replay_restart.asc", 100, 10_000);
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.send(crate::bus::BusCommand::AddNode {
         name: "replay check".to_string(),
         channel: 0,
@@ -571,6 +574,8 @@ fn stop_makes_the_next_play_restart_from_zero() {
     let mut app = App::headless();
     let path = write_timed_asc("roxy_can_replay_stop.asc", 100, 10_000);
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     // Park the playhead deep in the log, then Stop explicitly -- the gesture
     // that used to leave a resume-in-place option open.
     app.set_replay_fast(true);
@@ -593,6 +598,8 @@ fn the_plot_clock_follows_the_replay_playhead() {
     let mut app = App::headless();
     let path = write_timed_asc("roxy_can_plot_clock.asc", 100, 10_000);
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     app.update();
     let advanced = app.plot_now_s();
@@ -620,6 +627,8 @@ fn loading_another_log_mid_replay_is_refused() {
     let a = write_timed_asc("roxy_can_guard_a.asc", 50, 10_000);
     let b = write_timed_asc("roxy_can_guard_b.asc", 50, 10_000);
     app.load_log(&a.to_string_lossy());
+    app.add_to_replay_queue(a.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     assert!(app.measuring);
 
@@ -651,16 +660,16 @@ fn loading_another_log_mid_replay_is_refused() {
 }
 
 #[test]
-fn play_after_choosing_a_new_log_opens_that_log() {
+fn play_after_choosing_a_new_log_follows_the_queue() {
     let mut app = App::headless();
     let a = write_timed_asc("roxy_can_switch_a.asc", 100, 10_000);
     let b = write_timed_asc("roxy_can_switch_b.asc", 20, 10_000);
     app.load_log(&a.to_string_lossy());
+    app.add_to_replay_queue(a.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     app.set_replay_speed(8.0);
-    // Let the first log run to its natural end, which leaves the run settled
-    // but still replay-able -- exactly where the old code could resume the
-    // wrong file.
+    // Let the first log run to its natural end.
     let (_, dur_a) = app.replay_position().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while app.measuring && std::time::Instant::now() < deadline {
@@ -673,13 +682,25 @@ fn play_after_choosing_a_new_log_opens_that_log() {
         dur_a
     );
 
+    // Selecting B only previews it; Play still follows the queued A.
     app.load_log(&b.to_string_lossy());
+    app.toggle_play();
+    let (_, dur_again) = app.replay_position().expect("the queued log has a timeline");
+    assert!(
+        (dur_again - dur_a).abs() < 1e-6,
+        "Play must follow the queue ({dur_a}s), not the selected log's {dur_again}s"
+    );
+    app.stop();
+
+    // Replacing the queue with B makes Play open B.
+    app.clear_replay_queue().unwrap();
+    app.add_to_replay_queue(b.to_string_lossy().into_owned())
+        .unwrap();
     app.toggle_play();
     let (_, dur_b) = app.replay_position().expect("the new log has a timeline");
     assert!(
         dur_b < dur_a,
-        "Play must open the newly selected log ({dur_b}s) rather than resume \
-             the finished one ({dur_a}s)"
+        "Play must open the queued B ({dur_b}s) rather than the old queue ({dur_a}s)"
     );
     app.stop();
     std::fs::remove_file(&a).ok();
@@ -1087,6 +1108,7 @@ fn sample_cache_trims_by_span_not_by_count() {
 #[test]
 fn a_second_replay_run_samples_from_the_top() {
     let (mut app, key, file) = app_with_replayable_recording("resample", 60);
+    app.add_to_replay_queue(file.clone()).unwrap();
 
     // First run: play the log out so the subscription ends up with a
     // sampling baseline near the end of it.
@@ -1156,6 +1178,8 @@ fn replay_injection_lands_on_the_log_timeline() {
     // 角色开关允许发送：条目 node 戳仍是 EngineECU。
     app.set_node_role(tx_ch, "EngineECU", NodeRole::Simulated);
     app.replay_generators = true;
+    app.add_to_replay_queue(file.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     // Drive the replay by hand: 50 ms wall steps release the log frames at
     // 0 / 100 / 200 ms. Injection at 40 ms into a quiet stretch must wait

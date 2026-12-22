@@ -234,6 +234,7 @@ fn replay_after_recorded_simulation_creates_no_second_file() {
     let first = app.recorder.last_record.clone();
     assert!(!first.is_empty(), "simulation should have recorded a file");
     app.log_path = first.clone();
+    app.add_to_replay_queue(first.clone()).unwrap();
     app.replay();
     assert!(!app.recorder.recording, "replay must drop the Record state");
     assert_eq!(
@@ -801,6 +802,7 @@ fn loading_log_does_not_start_replay() {
     app.load_log(&first);
     assert!(!app.measuring, "loading must not start playback");
     assert!(app.log_info.is_some(), "load should cache a stream summary");
+    app.add_to_replay_queue(first.clone()).unwrap();
     app.replay();
     assert!(app.measuring, "replay starts on demand");
     assert!(matches!(app.mode, Mode::Replay));
@@ -835,6 +837,18 @@ fn playback_queue_replays_recordings_in_order() {
     let mut app = App::headless();
     app.add_replay_file(a_text.clone()).unwrap();
     app.add_replay_file(b_text.clone()).unwrap();
+    app.load_log(&a_text);
+    app.switch_run_mode(Mode::Replay);
+    app.start_selected();
+    assert!(
+        !app.measuring,
+        "selected recording alone does not bypass an empty queue"
+    );
+    assert!(
+        app.status.contains("playback queue is empty"),
+        "{}",
+        app.status
+    );
     app.add_to_replay_queue(a_text.clone()).unwrap();
     app.add_to_replay_queue(b_text.clone()).unwrap();
     assert!(
@@ -896,6 +910,8 @@ fn replay_play_to_advances_forward() {
     .unwrap();
     let mut app = App::headless();
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     app.update();
     assert!(app.measuring);
@@ -932,6 +948,8 @@ fn fast_replay_play_for_still_pauses_at_the_requested_duration() {
     let path = write_timed_asc("roxy_fast_play_for.asc", 101, 10_000);
     let mut app = App::headless();
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     app.update();
     app.send(crate::bus::BusCommand::SetTracePaused(true));
@@ -989,6 +1007,8 @@ fn fast_play_for_covers_the_whole_requested_span() {
     let path = write_timed_asc("roxy_fast_play_for_dense.asc", 12_000, 1_000);
     let mut app = App::headless();
     app.load_log(&path.to_string_lossy());
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     app.update();
     app.send(crate::bus::BusCommand::SetTracePaused(true));
@@ -1029,6 +1049,8 @@ fn loading_blf_does_not_start_replay() {
         app.status
     );
     assert!(!app.measuring, "loading must not start playback");
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     assert!(app.measuring, "replay starts on demand");
     assert!(matches!(app.mode, Mode::Replay));
@@ -3091,6 +3113,9 @@ fn write_mixed_fr_asc(name: &str, rows: u64, slot: u16) -> std::path::PathBuf {
 /// Replays `path` on the manual drive until the core has published it.
 fn replay_to_the_end(app: &mut App, path: &std::path::Path) {
     app.load_log(&path.to_string_lossy());
+    app.clear_replay_queue().unwrap();
+    app.add_to_replay_queue(path.to_string_lossy().into_owned())
+        .unwrap();
     app.replay();
     for _ in 0..8 {
         std::thread::sleep(std::time::Duration::from_millis(11));

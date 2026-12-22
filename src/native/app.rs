@@ -1083,7 +1083,14 @@ impl NativeApp {
             }
         }
         if let Some(path) = replay {
-            app.open_recording_path(Path::new(&path), true);
+            let path = PathBuf::from(path);
+            match app
+                .session
+                .add_to_replay_queue(path.to_string_lossy().into_owned())
+            {
+                Ok(()) => app.open_recording_path(&path, true),
+                Err(error) => app.session.fail(error),
+            }
         }
         Ok(app)
     }
@@ -1400,10 +1407,10 @@ impl NativeApp {
             self.session.stop();
             self.ui.rate_window.clear();
         } else if self.session.snap.run_mode == crate::app::Mode::Replay
-            && self.session.log_path.trim().is_empty()
+            && self.session.replay_queue.is_empty()
         {
             self.session
-                .fail("replay needs a recording; choose one in Setup → Replay setup");
+                .fail("playback queue is empty; add a recording in Setup → Replay setup");
         } else {
             self.session.start_selected();
             self.ui.rate_window.clear();
@@ -1419,8 +1426,8 @@ impl NativeApp {
         self.session.send(crate::bus::BusCommand::SetRunMode(mode));
         self.session.status = match mode {
             crate::app::Mode::Virtual => "simulation mode".to_string(),
-            crate::app::Mode::Replay if self.session.log_path.is_empty() => {
-                "replay mode · choose a recording in Setup → Replay setup".to_string()
+            crate::app::Mode::Replay if self.session.replay_queue.is_empty() => {
+                "replay mode · playback queue is empty".to_string()
             }
             crate::app::Mode::Replay => "replay mode".to_string(),
         };
@@ -8729,7 +8736,7 @@ mod tests {
         let file_text = file.to_string_lossy().into_owned();
         native.execute_replay_action(ReplayAction::Pick(file_text.clone()));
         assert_eq!(native.session.log_path, file_text);
-        native.execute_replay_action(ReplayAction::QueueAddActive);
+        native.execute_replay_action(ReplayAction::QueueAddSelected);
         assert_eq!(native.session.replay_queue, vec![file_text.clone()]);
         native.execute_replay_action(ReplayAction::QueueAddAll);
         assert_eq!(
@@ -8800,6 +8807,10 @@ mod tests {
         .expect("temp asc");
         native.open_recording_path(&file, false);
         assert!(!native.session.snap.measuring);
+        native
+            .session
+            .add_to_replay_queue(file.to_string_lossy().into_owned())
+            .expect("queue recording");
         native.ui.replay_play_for_us = 5_000_000;
         native.handle_replay_bar_action(ReplayBarAction::PlayFor, 0.0);
         assert!(native.session.snap.measuring, "Play for starts Replay");
@@ -9756,6 +9767,10 @@ mod tests {
         native.ensure_windows();
         native.open_recording_path(&path, false);
         native.session.set_replay_fast(true);
+        native
+            .session
+            .add_to_replay_queue(path.to_string_lossy().into_owned())
+            .expect("queue recording");
         native.session.start_selected();
         assert!(native.session.snap.measuring, "fast replay started");
         native.tick();
@@ -9808,6 +9823,10 @@ mod tests {
         native.ensure_windows();
         native.open_recording_path(&path, false);
         native.session.set_replay_fast(true);
+        native
+            .session
+            .add_to_replay_queue(path.to_string_lossy().into_owned())
+            .expect("queue recording");
         native.session.start_selected();
         let start = Instant::now();
         native.tick();

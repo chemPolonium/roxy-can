@@ -865,6 +865,7 @@ fn visible_curve(app: &mut App, key: &crate::observe::SigKey) -> (f64, usize, f6
 #[test]
 fn the_replay_curve_holds_still_at_a_one_second_window() {
     let (mut app, key, file) = app_with_replayable_recording("breathe_1s", 500);
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     app.set_replay_speed(4.0);
     app.graphics[0].opened = true;
@@ -1289,6 +1290,7 @@ fn a_replay_block_stays_silent_in_replay_mode() {
     app.set_replay_block_enabled(id, true);
     app.settle();
     app.set_replay_speed(100.0);
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     app.settle();
     for t in 1..=40 {

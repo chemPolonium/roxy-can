@@ -188,6 +188,7 @@ fn a_headless_replay_runs_the_log_and_mutes_the_twin() {
         on: true,
     });
     app.log_path = log.to_string_lossy().to_string();
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     assert!(matches!(app.mode, Mode::Replay));
 
@@ -1025,6 +1026,7 @@ fn the_threaded_core_replays_a_log_and_survives_a_pause() {
 
     let mut app = App::new();
     app.load_log(&log);
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     while std::time::Instant::now() < deadline && app.snap.frame_counter < 10 {
@@ -1296,6 +1298,7 @@ fn perf_flexray_readouts_under_load() {
     // would leave the published ring view behind, and the readouts read that
     // view.
     app.log_path = blf.to_string_lossy().to_string();
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     let t0 = Instant::now();
     let mut now = 0u64;
@@ -1409,6 +1412,7 @@ fn perf_flexray_child_build_split() {
     app.load_cluster_description(arxml, Some(0));
     app.load_cluster_description(fibex, Some(1));
     app.log_path = blf.to_string_lossy().to_string();
+    app.add_to_replay_queue(app.log_path.clone()).unwrap();
     app.replay();
     let mut now = 0u64;
     for _ in 0..52_000 {
@@ -2246,6 +2250,7 @@ fn perf_replay_reading_throughput() {
         app.load_log(&path_text);
         let load_s = load.elapsed().as_secs_f64();
         app.set_replay_fast(true);
+        app.add_to_replay_queue(app.log_path.clone()).unwrap();
         app.replay();
         let start = std::time::Instant::now();
         if wall == 1 {

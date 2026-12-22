@@ -871,19 +871,17 @@ impl App {
     }
 
     /// Starts measurement in the mode selected by the Simulation/Replay
-    /// dropdown; replay requires a recording chosen from the Replay list.
+    /// dropdown. Replay plays the ordered playback queue; selecting a
+    /// recording in Replay setup only previews/analyzes it.
     pub fn start_selected(&mut self) {
         match self.snap.run_mode {
             Mode::Virtual => self.start_virtual(),
             Mode::Replay => {
-                if !self.can_replay() {
-                    self.status = "choose a recording in Setup → Replay setup first".to_string();
+                if self.replay_queue.is_empty() {
+                    self.fail("playback queue is empty; add a recording in Setup → Replay setup");
+                    return;
                 }
-                // Start expressed the intent to run, so begin playback as
-                // soon as a log is actually available.
-                if self.can_replay() {
-                    self.replay();
-                }
+                self.replay();
             }
         }
     }
@@ -899,10 +897,6 @@ impl App {
             self.stop();
         }
         self.send(crate::bus::BusCommand::SetRunMode(mode));
-    }
-
-    fn can_replay(&self) -> bool {
-        !self.log_path.trim().is_empty() || !self.snap.last_record.trim().is_empty()
     }
 
     pub fn stop(&mut self) {
@@ -1197,35 +1191,19 @@ impl App {
         self.replay_scan = out;
     }
 
-    /// Starts playback of the selected log (the path the user loaded, or
-    /// the last recording as a fallback). The open, the silence-set scan
-    /// and the source swap live in the command; what stays here is the
-    /// frontend's own memory: which path it selected and the wall-clock
-    /// anchors.
+    /// Starts playback from the ordered playback queue, the only replay
+    /// source. Selecting a recording in Replay setup only previews it.
     pub fn replay(&mut self) {
-        if !self.replay_queue.is_empty() {
-            let start = if self.replay_queue_running {
-                self.replay_queue_pos
-            } else {
-                0
-            };
-            self.start_replay_queue_from(start);
+        if self.replay_queue.is_empty() {
+            self.fail("playback queue is empty; add a recording in Setup → Replay setup");
             return;
         }
-        self.cancel_replay_queue();
-        let path = {
-            let p = self.log_path.trim();
-            if p.is_empty() {
-                self.snap.last_record.clone()
-            } else {
-                p.to_string()
-            }
+        let start = if self.replay_queue_running {
+            self.replay_queue_pos
+        } else {
+            0
         };
-        if path.trim().is_empty() {
-            self.status = "replay: no log selected".to_string();
-            return;
-        }
-        self.send_start_replay(path);
+        self.start_replay_queue_from(start);
     }
 
     fn send_start_replay(&mut self, path: String) {
@@ -1313,7 +1291,7 @@ impl App {
 
     /// Play/pause as a single action, shared by the toolbar button, Space and
     /// F9. A pause freezes the replay clock in place; resuming is the same
-    /// action, and starting when nothing runs re-opens the selected log.
+    /// action, and starting when nothing runs restarts the playback queue.
     #[cfg(test)]
     pub fn toggle_play(&mut self) {
         if self.snap.measuring {

@@ -432,6 +432,8 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
         // replay starts, since recording a replay would only duplicate the
         // log.)
         app.set_replay_speed(opts.speed);
+        app.add_to_replay_queue(log.to_string())
+            .map_err(|error| format!("replay queue failed: {error}"))?;
         app.replay();
     }
 
