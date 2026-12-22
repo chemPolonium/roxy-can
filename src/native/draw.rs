@@ -1079,7 +1079,7 @@ fn draw_data_table(
         .tables
         .entry(key)
         .or_insert_with(|| TableState::new(table_columns(kind)));
-    sync_table_row_count(table, row_count);
+    table.set_row_count(row_count);
     let layout = table.layout(area);
     let visible_cols = table.visible_columns(&layout);
     let columns = table.columns().to_vec();
@@ -1106,24 +1106,6 @@ fn draw_data_table(
         draw_empty(view, layout.body, empty_title, empty_hint, p);
     }
     ui.table_areas.insert(key, area);
-}
-
-/// Updates a table's row count without pinning the viewport to the selected
-/// row. canvat's `set_row_count` re-runs `ensure_visible(selected_row)` on
-/// every call, so a per-frame sync would pull the view back after wheel or
-/// scrollbar scrolling; restore the user's offset when the selection stays
-/// valid (streaming Trace rows grow every frame, so a change-only call is not
-/// enough either).
-fn sync_table_row_count(table: &mut TableState, row_count: usize) {
-    if table.row_count() == row_count {
-        return;
-    }
-    let selected = table.selected_row();
-    let offset = table.row_offset();
-    table.set_row_count(row_count);
-    if selected.is_some() && table.selected_row() == selected {
-        table.scroll_rows_to(offset);
-    }
 }
 
 fn sort_rows<T, F>(rows: &mut [T], sort: Option<SortState>, compare: F)
@@ -6815,58 +6797,4 @@ fn draw_unsaved_modal(ui: &mut Ui, view: &mut View<'_>) {
     let style = dialog_style();
     view.cover(rect, style.background);
     dialog.render(view, rect, &style);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use canvat::{MouseEvent, MouseKind, TableColumn};
-
-    fn wheel_down() -> MouseEvent {
-        MouseEvent {
-            x: 2,
-            y: 3,
-            x_frac: 0,
-            y_frac: 0,
-            kind: MouseKind::ScrollDown,
-            clicks: 0,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            wheel_x: 0,
-            wheel_y: 0,
-        }
-    }
-
-    #[test]
-    fn syncing_row_count_does_not_pin_scroll_to_selected_row() {
-        let mut table = TableState::new(vec![TableColumn::new("A", 8)]);
-        table.set_row_count(100);
-        let area = Rect::new(0, 0, 24, 8);
-        table.layout(area);
-        assert!(table.select_row(2));
-        table.layout(area);
-        for _ in 0..20 {
-            table.handle_mouse(area, wheel_down());
-        }
-        let offset = table.row_offset();
-        assert!(offset > 2, "wheel moved past the selected row");
-
-        // Re-syncing the same row count (per-frame draw) must not snap back.
-        sync_table_row_count(&mut table, 100);
-        assert_eq!(table.row_offset(), offset);
-        assert_eq!(table.selected_row(), Some(2));
-
-        // Streaming Trace rows grow row_count; the user's scroll stays put.
-        sync_table_row_count(&mut table, 120);
-        assert_eq!(table.row_offset(), offset);
-        assert_eq!(table.row_count(), 120);
-        assert_eq!(table.selected_row(), Some(2));
-
-        // A shrink clamps the offset; a clamped selection stays visible.
-        sync_table_row_count(&mut table, 3);
-        assert_eq!(table.selected_row(), Some(2));
-        let layout = table.layout(area);
-        assert!(table.cell_rect(&layout, 2, 0).is_some());
-    }
 }

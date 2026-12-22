@@ -30,7 +30,7 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-**canvat 框架需求**：canvat v0.10.8 已落地 `ThemePalette`（surface/border/text/语义色与
+**canvat 框架需求**：canvat v0.10.9 已落地 `ThemePalette`（surface/border/text/语义色与
 series/state 色板，`Theme::dark()/light()` 及所有样式都由它推导）、BigText LRU（512 项）、
 通用代码编辑器核心、`TableStyle` 交替行条纹（`row_style` / `row_alt_style` +
 `TableState::render_rows`）、离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` /
