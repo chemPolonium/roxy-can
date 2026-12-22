@@ -113,16 +113,17 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Measurement Setup
 
-`Setup → Measurement setup` 两个标签：
+`Setup → Measurement setup` 两个标签（TUI 标签栏 + 紧凑列表/详情）：
 
-- **Recorders**：列表 + 详情；`+ New Recorder`、选中的模块可改名、改文件路径、编辑自身
-  Input filter、连接/断开（Enable/Disable）、Start/Stop、删除（至少保留一个）、循环分配命名
-  Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter 的 Recorder；禁用 Filter 会停用
-  这些 Recorder。录制过滤和 Filter 文本随工程保存。
-- **Pages & filters**：`+ New Filter` 新建命名 Filter；每行可改名称与 CAN id / FR slot 文本、
-  切换启用、删除。下方列出当前布局各槽位：Prev / Next 切换面板实例，Disconnect/Connect 切换
-  显式断开，Filter 按钮循环选择命名 Filter（包含已禁用的 Filter，禁用时槽位同时显示
-  `(off)` 并断开）。Input filter 与断开状态保存在工程 `workspace` 的 `nativeMeasurement` 段。
+- **Recorders**：左侧 `Recorders` 列表显示名称与状态，右侧紧凑 Inspector；`+ New Recorder`、
+  选中的模块可改名、改文件路径、编辑自身 Input filter、连接/断开（Enable/Disable）、Start/Stop、
+  删除（至少保留一个）、循环分配命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
+  的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。
+- **Pages & filters**：`+ New Filter` 新建命名 Filter；表格按 `On / Name / Filter text` 列出，
+  可改名称与 CAN id / FR slot 文本、切换启用、删除。下方 `slots` 表格一行显示一个槽位：
+  `Slot / Panel / Link / Filter`，Filter 单元格点击循环选择命名 Filter（含已禁用的 Filter，禁用时
+  显示 `(off)`），右侧 Prev / Next 切换面板实例，Disconnect/Connect 切换显式断开。Input filter
+  与断开状态保存在工程 `workspace` 的 `nativeMeasurement` 段。
 
 ## Replay setup
 
@@ -152,12 +153,13 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Variables
 
-`Setup → Variables` 三个标签：
+`Setup → Variables` 三个 TUI 标签页（紧凑表格 + Inspector 编辑区）：
 
 - **System variables**：新增、删除、编辑 namespace/name/init/min/max/unit/comment 与 BandSet
-  绑定；校验重名、名称与范围，错误留在输入处；列表显示实时值，可直接编辑运行时值。
+  绑定；Inspector 把字段分成多行紧凑排列，不再横向溢出；校验重名、名称与范围，错误留在输入处；
+  列表显示实时值，可直接编辑运行时值，右侧 `edit / ×` 为文本操作。
 - **Band sets**：新建/删除 BandSet，编辑区段上限、是否包含边界（`<` / `≤`）、文字与颜色槽位；
-  删除被引用的 BandSet 前确认并清理引用。
+  区段编辑带 `# / Upper / Op / Color / Text` 表头；删除被引用的 BandSet 前确认并清理引用。
 - **Computed channels**：新建/编辑派生表达式、名称、单位与 Bands；可从当前目录插入信号引用；
   Save 应用定义，Recompute 从已加载源历史重建，Remove 删除。参数引用 `[Bus:Frame:Signal]` 或
   `[derived:Name]`，表达式支持算术、比较、数学函数与窗口函数，详见 README 与脚本参考。
@@ -166,7 +168,9 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 `Setup → Triggers`：
 
-- 规则列表 + 编辑器；顶部按条件类型循环并 **Add** 新建规则。支持的条件涵盖 CAN 信号越阈、
+- 规则表格 + Inspector 编辑器；标题行下方独立工具栏放条件类型 / **Add** / Re-arm all / Export /
+  Import；表格列对齐显示 On / 编号 / Condition → Action / fired / last / 文本操作（rearm / copy /
+  edit / ×），选中编辑行高亮，表单与 limits 行使用紧凑输入框和文本控件。支持的条件涵盖 CAN 信号越阈、
   ID 出现、错误帧、周期超时、FlexRay 帧/信号/槽超时、系统变量越阈、派生信号、CAN 载荷字节、
   E2E 与 SOME/IP；动作涵盖录制启停、发送 CAN/FR/ETH/SOME/IP 消息、写系统变量、脚本动作、
   插入标记与清空 Trace。

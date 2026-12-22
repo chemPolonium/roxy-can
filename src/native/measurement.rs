@@ -937,7 +937,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let recorder_filter_map = ui.recorder_filters.clone();
@@ -980,16 +979,26 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
         let mut tx = rect.x + 1;
         let tab_y = rect.y + 1;
         for (label, tab) in tabs {
-            let w = (text_width(label) + 2) as u16;
-            draw_m_button(
-                &mut hits,
-                view,
-                Rect::new(tx, tab_y, w, 1),
-                label,
-                if state.tab == tab { primary } else { btn },
-                MeasureAction::Tab(tab),
-                true,
+            let active = state.tab == tab;
+            let text = format!("{}{}", if active { "▸ " } else { "  " }, label);
+            let w = (text_width(&text) + 1) as u16;
+            if active {
+                view.fill_bg(Rect::new(tx, tab_y, w, 1), p.panel_alt);
+            }
+            view.print(
+                tx + 1,
+                tab_y,
+                &text,
+                if active {
+                    Style::new().fg(p.accent).bold()
+                } else {
+                    st(p.muted)
+                },
             );
+            hits.push((
+                Rect::new(tx, tab_y, w, 1),
+                Hit::Measure(MeasureAction::Tab(tab)),
+            ));
             tx += w + 1;
         }
         view.hline(
@@ -1098,7 +1107,7 @@ fn draw_recorders_tab(
         true,
     );
     let list_y = body.y + 2;
-    let list_h = body.h.saturating_sub(2).clamp(3, 10);
+    let list_h = body.h.saturating_sub(2).clamp(3, 12);
     let list = Rect::new(body.x, list_y, 25.min(body.w / 3).max(18), list_h);
     let detail = Rect::new(
         list.right() + 2,
@@ -1110,9 +1119,12 @@ fn draw_recorders_tab(
     *detail_rect_out = Some(detail);
     view.fill_bg(list, p.table_row);
     view.vline(list.right(), list.y, list.h, Line::thin(p.border_soft));
+    view.print(list.x + 1, list.y, " Recorders", st(p.muted));
+    let rows_y = list.y + 1;
+    let rows_h = list.h.saturating_sub(1);
     let recorders = &app.snap.recorders;
     state.list_scroll.set_len(recorders.len());
-    state.list_scroll.set_viewport(list.h);
+    state.list_scroll.set_viewport(rows_h);
     if state.selected_recorder.is_none() {
         state.selected_recorder = recorders.first().map(|recorder| recorder.id);
     }
@@ -1130,7 +1142,7 @@ fn draw_recorders_tab(
         .skip(visible.start)
         .take(visible.len())
     {
-        let y = list.y + (index - offset) as u16;
+        let y = rows_y + (index - offset) as u16;
         if y >= list.bottom() {
             break;
         }
@@ -1164,11 +1176,11 @@ fn draw_recorders_tab(
         ));
     }
     if recorders.is_empty() {
-        view.print(list.x + 1, list.y, "No recorders.", st(p.dim));
+        view.print(list.x + 1, rows_y, "No recorders.", st(p.dim));
     } else if state.list_scroll.can_scroll() {
         state.list_scroll.draw_scrollbar(
             view,
-            Rect::new(list.right() - 1, list.y, 1, list.h),
+            Rect::new(list.right() - 1, rows_y, 1, rows_h),
             Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
@@ -1181,6 +1193,32 @@ fn draw_recorders_tab(
         return;
     };
     let mut y = detail.y;
+    view.print(
+        detail.x,
+        y,
+        &TableState::clip_text(
+            &format!(
+                " Recorder · {}  [{}]",
+                recorder.name,
+                if recorder.recording {
+                    "recording"
+                } else if recorder.enabled {
+                    "connected"
+                } else {
+                    "disconnected"
+                }
+            ),
+            detail.w,
+        ),
+        bold,
+    );
+    view.hline(
+        detail.x,
+        y + 1,
+        detail.w.saturating_sub(1),
+        Line::thin(p.border_soft),
+    );
+    y += 2;
     view.print(detail.x, y, "Name", st(p.muted));
     let name_rect = Rect::new(detail.x + 10, y, 28.min(detail.w.saturating_sub(12)), 1);
     draw_m_field(
@@ -1250,7 +1288,7 @@ fn draw_recorders_tab(
         MeasureAction::RecorderCycleFilter(recorder.id),
         true,
     );
-    y += 2;
+    y += 1;
     view.print(
         detail.x,
         y,
@@ -1274,7 +1312,7 @@ fn draw_recorders_tab(
         ),
         st(p.muted),
     );
-    y += 2;
+    y += 1;
     let mut bx = detail.x;
     let label = if recorder.recording { "Stop" } else { "Start" };
     draw_m_button(
@@ -1311,12 +1349,12 @@ fn draw_recorders_tab(
         MeasureAction::RecorderDelete(recorder.id),
         recorders.len() > 1,
     );
-    y += 2;
+    y += 1;
     view.print(
         detail.x,
         y,
         &TableState::clip_text(
-            "Field codes: {date} day, {time} clock, {index} per-session counter. Without a code the recorder appends its timestamp.",
+            "Fields: {date} {time} {index}; no code appends a timestamp.",
             detail.w,
         ),
         st(p.dim),
@@ -1340,7 +1378,6 @@ fn draw_pages_tab(
 ) {
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.button);
     let accent = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let mut y = body.y;
@@ -1356,13 +1393,15 @@ fn draw_pages_tab(
     view.print(
         body.x + 14,
         y,
-        "Filters pre-filter recorder and page traffic by CAN id / FR slot (e.g. 100, CAN1:3F4x, FR0:13).",
+        "CAN id / FR slot filters, e.g. 100, CAN1:3F4x, FR0:13",
         st(p.muted),
     );
-    y += 2;
+    y += 1;
     let filter_h = state.filters.len().clamp(1, 4) as u16;
+    view.print(body.x, y, "On Name             Filter text", st(p.muted));
+    y += 1;
     if state.filters.is_empty() {
-        view.print(body.x, y, "No named filters yet.", st(p.dim));
+        view.print(body.x, y, "(no named filters)", st(p.dim));
     } else {
         let filters = state.filters.clone();
         for (index, filter) in filters.iter().take(4).enumerate() {
@@ -1371,16 +1410,21 @@ fn draw_pages_tab(
             if selected {
                 view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.selection_row);
             }
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(body.x, ry, 4, 1),
+            view.print(
+                body.x,
+                ry,
                 if filter.enabled { "[x]" } else { "[ ]" },
-                if filter.enabled { primary } else { btn },
-                MeasureAction::FilterToggle(filter.id.clone()),
-                true,
+                if filter.enabled {
+                    Style::new().fg(p.accent).bold()
+                } else {
+                    st(p.dim)
+                },
             );
-            let name_rect = Rect::new(body.x + 5, ry, 16, 1);
+            hits.push((
+                Rect::new(body.x, ry, 3, 1),
+                Hit::Measure(MeasureAction::FilterToggle(filter.id.clone())),
+            ));
+            let name_rect = Rect::new(body.x + 4, ry, 16, 1);
             draw_m_field(
                 view,
                 name_rect,
@@ -1392,7 +1436,7 @@ fn draw_pages_tab(
                 ticks,
                 hits,
             );
-            let text_rect = Rect::new(body.x + 23, ry, body.w.saturating_sub(30), 1);
+            let text_rect = Rect::new(body.x + 21, ry, body.w.saturating_sub(26), 1);
             draw_m_field(
                 view,
                 text_rect,
@@ -1408,15 +1452,12 @@ fn draw_pages_tab(
                 ticks,
                 hits,
             );
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(body.right().saturating_sub(4), ry, 3, 1),
-                "×",
-                danger,
-                MeasureAction::FilterDelete(filter.id.clone()),
-                true,
-            );
+            let del = Rect::new(body.right().saturating_sub(2), ry, 1, 1);
+            view.print(del.x, del.y, "×", Style::new().fg(p.error).bold());
+            hits.push((
+                del,
+                Hit::Measure(MeasureAction::FilterDelete(filter.id.clone())),
+            ));
         }
     }
     y += filter_h.max(1).min(state.filters.len().max(1) as u16) + 1;
@@ -1424,7 +1465,14 @@ fn draw_pages_tab(
     view.print(
         body.x,
         y,
-        &format!("{} layout · slots", layout.label()),
+        &format!("{} · slots", layout.label()),
+        st(p.muted),
+    );
+    y += 1;
+    view.print(
+        body.x,
+        y,
+        "Slot Panel                Link      Filter",
         st(p.muted),
     );
     y += 1;
@@ -1432,16 +1480,21 @@ fn draw_pages_tab(
     let slots_rect = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
     *list_rect_out = Some(slots_rect);
     for (slot, pref) in layout_slots.iter().take(slot_count).enumerate() {
-        let ry = y + slot as u16 * 2;
-        if ry + 1 >= body.bottom() {
+        let ry = y + slot as u16;
+        if ry >= body.bottom() {
             break;
         }
         let pref = *pref;
         let title = super::app::panel_title(app, pref);
+        view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.panel_alt);
         view.print(
             body.x,
             ry,
-            &format!(" {}: {}", layout.slot_labels()[slot], title),
+            &format!(
+                " {:<4} {}",
+                layout.slot_labels()[slot],
+                TableState::clip_text(&title, 20)
+            ),
             bold,
         );
         let key = PanelKey {
@@ -1462,8 +1515,38 @@ fn draw_pages_tab(
                 }
             })
             .unwrap_or_else(|| "none".to_string());
-        let mut bx = body.x + 2;
-        let labels: [(&str, MeasureAction, Style); 4] = [
+        let link_x = body.x + 27;
+        view.print(
+            link_x,
+            ry,
+            if disconnected { "disconn" } else { "connect" },
+            if disconnected {
+                Style::new().fg(p.warning).bold()
+            } else {
+                st(p.muted)
+            },
+        );
+        let filter_x = body.x + 37;
+        let filter_w = 20u16.min(body.w.saturating_sub(37 + 28));
+        if filter_w >= 4 {
+            let label = format!("{} ▾", TableState::clip_text(&filter_name, filter_w - 2));
+            view.print(
+                filter_x,
+                ry,
+                &label,
+                if filter_name == "none" {
+                    st(p.muted)
+                } else {
+                    Style::new().fg(p.accent).bold()
+                },
+            );
+            hits.push((
+                Rect::new(filter_x, ry, filter_w, 1),
+                Hit::Measure(MeasureAction::SlotCycleFilter(slot)),
+            ));
+        }
+        let mut bx = body.right().saturating_sub(26);
+        for (label, action, style) in [
             ("Prev", MeasureAction::SlotPrev(slot), btn),
             ("Next", MeasureAction::SlotNext(slot), btn),
             (
@@ -1475,38 +1558,22 @@ fn draw_pages_tab(
                 MeasureAction::SlotDisconnect(slot),
                 if disconnected { primary } else { accent },
             ),
-            (
-                if filter_name == "none" {
-                    "Filter: none ▾"
-                } else {
-                    "Filter: selected ▾"
-                },
-                MeasureAction::SlotCycleFilter(slot),
-                btn,
-            ),
-        ];
-        for (index, (label, action, style)) in labels.into_iter().enumerate() {
-            let label = if index == 3 {
-                format!("Filter: {filter_name} ▾")
-            } else {
-                label.to_string()
-            };
-            let w = text_width(&label) + 2;
+        ] {
+            let w = (text_width(label) + 2) as u16;
+            if bx + w > body.right() {
+                break;
+            }
             draw_m_button(
                 hits,
                 view,
-                Rect::new(bx, ry + 1, w, 1),
-                &label,
+                Rect::new(bx, ry, w, 1),
+                label,
                 style,
                 action,
                 true,
             );
             bx += w + 1;
-            if bx + 8 > body.right() {
-                break;
-            }
         }
-        let _ = app;
     }
 }
 

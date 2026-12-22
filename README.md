@@ -62,12 +62,11 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
-- **Measurement Setup**（`Setup → Measurement setup`）：Recorders 页管理多个独立录制模块
-  （名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名 Filter）；
-  Pages & filters 页管理可复用命名 Filter（CAN id / FR slot 文本，如 `100, CAN1:3F4x, FR0:13`）、
-  将 Filter 分配到 Recorder 或当前布局的观测面板、切换/断开面板。禁用 Filter 会断开已分配的
-  Recorder 与面板；Input filter 会实际过滤 Trace/Messages 帧与 Graphic/Values/State 信号，
-  并随工程保存。
+- **Measurement Setup**（`Setup → Measurement setup`）：TUI 标签页 + 紧凑列表/详情。Recorders
+  页管理多个独立录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名
+  Filter）；Pages & filters 页用 `On / Name / Filter text` 表格管理命名 Filter（CAN id / FR slot
+  文本，如 `100, CAN1:3F4x, FR0:13`），下方 `Slot / Panel / Link / Filter` 行分配或断开当前布局
+  面板。禁用 Filter 会断开已分配的 Recorder 与面板；Input filter 随工程保存。
 - **Replay setup**（`Setup → Replay setup`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**
@@ -77,11 +76,12 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   队列为空时拒绝启动并提示添加录制，每项显示当前播放指针，随工程保存）、
   Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行循环
   As-is / 工程总线 / No replay，立即生效并随工程保存）。
-- **Variables**（`Setup → Variables`）：System Variables 增删改、校验、实时值编辑与 BandSet
-  绑定；Band sets 增删改与区段编辑；Computed channels 表达式编辑、引用插入、Recompute 与删除。
-- **Triggers**（`Setup → Triggers`）：规则列表、添加条件类型、全部条件/动作/限制编辑、
-  复制、删除、启用/停用、单条与全局 Re-arm、录制 limits（冷却/最大次数/pre/post），以及
-  `.rxtriggers` JSON 导出/导入与校验。
+- **Variables**（`Setup → Variables`）：TUI 标签页 + 表格 + 紧凑多行 Inspector；System Variables
+  增删改、校验、实时值编辑与 BandSet 绑定；Band sets 带表头的区段编辑；Computed channels
+  表达式编辑、引用插入、Recompute 与删除。
+- **Triggers**（`Setup → Triggers`）：独立工具栏 + 对齐规则表格 + Inspector 表单；添加条件类型、
+  全部条件/动作/限制编辑、复制、删除、启用/停用、单条与全局 Re-arm、录制 limits（冷却/最大次数/
+  pre/post），以及 `.rxtriggers` JSON 导出/导入与校验。
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。

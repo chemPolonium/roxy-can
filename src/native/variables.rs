@@ -1195,7 +1195,6 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let title = format!(
@@ -1227,15 +1226,26 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
         let mut tx = rect.x + 1;
         let tab_y = rect.y + 1;
         for (label, tab) in tabs {
-            let w = (text_width(label) + 2) as u16;
-            draw_var_button(
-                &mut hits,
-                view,
-                Rect::new(tx, tab_y, w, 1),
-                label,
-                if state.tab == tab { primary } else { btn },
-                VariablesAction::Tab(tab),
+            let active = state.tab == tab;
+            let text = format!("{}{}", if active { "▸ " } else { "  " }, label);
+            let w = (text_width(&text) + 1) as u16;
+            if active {
+                view.fill_bg(Rect::new(tx, tab_y, w, 1), p.panel_alt);
+            }
+            view.print(
+                tx + 1,
+                tab_y,
+                &text,
+                if active {
+                    Style::new().fg(p.accent).bold()
+                } else {
+                    st(p.muted)
+                },
             );
+            hits.push((
+                Rect::new(tx, tab_y, w, 1),
+                Hit::Variables(VariablesAction::Tab(tab)),
+            ));
             tx += w + 1;
         }
         view.hline(
@@ -1345,11 +1355,13 @@ fn draw_values_tab(
     );
     y += 2;
     if let Some(draft) = state.sys_draft.clone() {
+        let panel = Rect::new(body.x, y, body.w, 4);
+        view.fill_bg(panel, p.panel_alt);
         view.print(
             body.x,
             y,
             &format!(
-                "{} Namespace",
+                " {} variable",
                 if draft.editing.is_some() {
                     "Edit"
                 } else {
@@ -1358,48 +1370,53 @@ fn draw_values_tab(
             ),
             bold,
         );
-        let mut x = body.x;
-        let mut field = |label: &str,
-                         key: VariablesInput,
-                         value: &str,
-                         placeholder: bool,
-                         width: u16,
-                         hits: &mut Vec<(Rect, Hit)>| {
-            view.print(x, y + 1, label, st(p.muted));
-            x += text_width(label) as u16 + 1;
-            let rect = Rect::new(x, y + 1, width, 1);
-            draw_var_field(
-                view,
-                rect,
-                state,
-                key,
-                if value.is_empty() { label } else { value },
-                placeholder && value.is_empty(),
-                p,
-                ticks,
-                hits,
-            );
-            x += width + 2;
+        let mut draw_fields = |row: u16,
+                               fields: &[(&str, VariablesInput, &str, bool, u16)],
+                               state: &mut VariablesModal,
+                               hits: &mut Vec<(Rect, Hit)>| {
+            let mut x = body.x;
+            for &(label, ref key, value, placeholder, width) in fields {
+                view.print(x, y + row, label, st(p.muted));
+                x += text_width(label) as u16 + 1;
+                let rect = Rect::new(x, y + row, width, 1);
+                draw_var_field(
+                    view,
+                    rect,
+                    state,
+                    key.clone(),
+                    if value.is_empty() { label } else { value },
+                    placeholder && value.is_empty(),
+                    p,
+                    ticks,
+                    hits,
+                );
+                x += width + 2;
+            }
         };
-        field(
-            "NS",
-            VariablesInput::SysNamespace,
-            &draft.namespace,
-            false,
-            12,
+        draw_fields(
+            1,
+            &[
+                (
+                    "NS",
+                    VariablesInput::SysNamespace,
+                    &draft.namespace,
+                    false,
+                    10,
+                ),
+                ("Name", VariablesInput::SysName, &draft.name, true, 14),
+                ("Init", VariablesInput::SysInit, &draft.init, false, 7),
+                ("Unit", VariablesInput::SysUnit, &draft.unit, true, 7),
+            ],
+            state,
             hits,
         );
-        field("Name", VariablesInput::SysName, &draft.name, true, 16, hits);
-        field("Init", VariablesInput::SysInit, &draft.init, false, 8, hits);
-        field("Min", VariablesInput::SysMin, &draft.min, true, 8, hits);
-        field("Max", VariablesInput::SysMax, &draft.max, true, 8, hits);
-        field("Unit", VariablesInput::SysUnit, &draft.unit, true, 8, hits);
-        field(
-            "Comment",
-            VariablesInput::SysComment,
-            &draft.comment,
-            true,
-            16,
+        draw_fields(
+            2,
+            &[
+                ("Min", VariablesInput::SysMin, &draft.min, true, 7),
+                ("Max", VariablesInput::SysMax, &draft.max, true, 7),
+            ],
+            state,
             hits,
         );
         let band_label = if draft.band_set_id.is_empty() {
@@ -1411,28 +1428,57 @@ fn draw_values_tab(
                 .map(|set| set.name.clone())
                 .unwrap_or_else(|| draft.band_set_id.clone())
         };
+        let band_x = body.x + 22;
+        view.print(band_x, y + 2, "Band set", st(p.muted));
         draw_var_button(
             hits,
             view,
-            Rect::new(body.x, y + 2, (text_width(&band_label) + 13) as u16, 1),
-            &format!("Band set: {band_label}"),
+            Rect::new(band_x + 9, y + 2, (text_width(&band_label) + 4).min(18), 1),
+            &format!("{band_label} ▾"),
             btn,
             VariablesAction::SysCycleBandSet,
         );
-        let error = sys_draft_validate(&draft).err();
-        if let Some(error) = &error {
-            view.print(
-                body.x + 30,
-                y + 2,
-                &TableState::clip_text(error, body.w.saturating_sub(30)),
-                Style::new().fg(p.error),
+        let comment_x = band_x + 9 + (text_width(&band_label) + 4).min(18) + 2;
+        if comment_x + 10 < body.right().saturating_sub(18) {
+            let comment_w = body.right().saturating_sub(comment_x + 18);
+            view.print(comment_x, y + 2, "Note", st(p.muted));
+            draw_var_field(
+                view,
+                Rect::new(comment_x + 5, y + 2, comment_w.saturating_sub(6), 1),
+                state,
+                VariablesInput::SysComment,
+                if draft.comment.is_empty() {
+                    "comment"
+                } else {
+                    &draft.comment
+                },
+                draft.comment.is_empty(),
+                p,
+                ticks,
+                hits,
             );
         }
+        let error = sys_draft_validate(&draft).err();
+        view.print(
+            body.x,
+            y + 3,
+            &TableState::clip_text(
+                error
+                    .as_deref()
+                    .unwrap_or("Namespace::Name defines the script key."),
+                body.w.saturating_sub(20),
+            ),
+            if error.is_some() {
+                Style::new().fg(p.error)
+            } else {
+                st(p.dim)
+            },
+        );
         let apply_x = body.right().saturating_sub(16);
         draw_var_button(
             hits,
             view,
-            Rect::new(apply_x, y + 2, 7, 1),
+            Rect::new(apply_x, y + 3, 7, 1),
             "Apply",
             primary,
             VariablesAction::SysApply,
@@ -1440,12 +1486,12 @@ fn draw_values_tab(
         draw_var_button(
             hits,
             view,
-            Rect::new(apply_x + 8, y + 2, 8, 1),
+            Rect::new(apply_x + 8, y + 3, 8, 1),
             "Cancel",
             btn,
             VariablesAction::SysCancel,
         );
-        y += 4;
+        y += 5;
     }
     let list = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
     let vars = &app.snap.sysvars;
@@ -1505,24 +1551,24 @@ fn draw_values_tab(
                 &TableState::clip_text(meta.trim(), list.w.saturating_sub(67)),
                 st(p.muted),
             );
-            let actions_x = list.right().saturating_sub(12);
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x, ry, 5, 1),
-                "edit",
-                btn,
-                VariablesAction::SysEdit(var.def.namespace.clone(), var.def.name.clone()),
-            );
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x + 6, ry, 3, 1),
-                "×",
-                danger,
-                VariablesAction::SysDelete(var.def.namespace.clone(), var.def.name.clone()),
-            );
-            let _ = key;
+            let actions_x = list.right().saturating_sub(8);
+            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            hits.push((
+                Rect::new(actions_x, ry, 4, 1),
+                Hit::Variables(VariablesAction::SysEdit(
+                    var.def.namespace.clone(),
+                    var.def.name.clone(),
+                )),
+            ));
+            view.print(actions_x + 5, ry, "×", Style::new().fg(p.error).bold());
+            hits.push((
+                Rect::new(actions_x + 5, ry, 1, 1),
+                Hit::Variables(VariablesAction::SysDelete(
+                    var.def.namespace.clone(),
+                    var.def.name.clone(),
+                )),
+            ));
+            let _ = (key, danger);
         }
     } else {
         view.print(list.x, list.y + 1, "No system variables.", st(p.dim));
@@ -1603,6 +1649,8 @@ fn draw_bands_tab(
             btn,
             VariablesAction::BandAddRow,
         );
+        y += 1;
+        view.print(body.x, y, " #  Upper       Op  Color  Text", st(p.muted));
         y += 1;
         let rows = draft.bands.len().min(6);
         for index in 0..rows {
@@ -1729,25 +1777,20 @@ fn draw_bands_tab(
                 &TableState::clip_text(&format!("{} bands", set.bands.len()), 20),
                 st(p.muted),
             );
-            let actions_x = list.right().saturating_sub(12);
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x, ry, 5, 1),
-                "edit",
-                btn,
-                VariablesAction::BandEdit(set.id.clone()),
-            );
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x + 6, ry, 3, 1),
-                "×",
-                danger,
-                VariablesAction::BandDelete(set.id.clone()),
-            );
+            let actions_x = list.right().saturating_sub(8);
+            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            hits.push((
+                Rect::new(actions_x, ry, 4, 1),
+                Hit::Variables(VariablesAction::BandEdit(set.id.clone())),
+            ));
+            view.print(actions_x + 5, ry, "×", Style::new().fg(p.error).bold());
+            hits.push((
+                Rect::new(actions_x + 5, ry, 1, 1),
+                Hit::Variables(VariablesAction::BandDelete(set.id.clone())),
+            ));
         }
     }
+    let _ = danger;
 }
 
 fn draw_computed_tab(
@@ -1761,7 +1804,6 @@ fn draw_computed_tab(
 ) {
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let refs = derived_references(app);
@@ -1806,23 +1848,17 @@ fn draw_computed_tab(
                 &TableState::clip_text(&def.expression, list.w.saturating_sub(44)),
                 st(p.text),
             );
-            let actions_x = list.right().saturating_sub(20);
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x, ry, 5, 1),
-                "edit",
-                btn,
-                VariablesAction::DerivedEdit(def.id.clone()),
-            );
-            draw_var_button(
-                hits,
-                view,
-                Rect::new(actions_x + 6, ry, 6, 1),
-                "remove",
-                danger,
-                VariablesAction::DerivedRemove(def.id.clone()),
-            );
+            let actions_x = list.right().saturating_sub(13);
+            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            hits.push((
+                Rect::new(actions_x, ry, 4, 1),
+                Hit::Variables(VariablesAction::DerivedEdit(def.id.clone())),
+            ));
+            view.print(actions_x + 5, ry, "remove", Style::new().fg(p.error).bold());
+            hits.push((
+                Rect::new(actions_x + 5, ry, 6, 1),
+                Hit::Variables(VariablesAction::DerivedRemove(def.id.clone())),
+            ));
         }
     }
     y += list_h + 1;

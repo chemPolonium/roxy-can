@@ -1954,14 +1954,15 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             btn,
             TriggersAction::Close,
         );
-        let mut hx = rect.x + 1 + 19;
+        let toolbar_y = rect.y + 1;
+        let mut hx = rect.x + 1;
         let kind_label_text = format!("{} ▾", KINDS[state.add_kind].1);
         let kind_w = (text_width(&kind_label_text) + 2) as u16;
-        if hx + kind_w + 5 < close_x {
+        if hx + kind_w + 5 < rect.right().saturating_sub(2) {
             draw_trig_button(
                 &mut hits,
                 view,
-                Rect::new(hx, rect.y, kind_w, 1),
+                Rect::new(hx, toolbar_y, kind_w, 1),
                 &kind_label_text,
                 btn,
                 TriggersAction::AddKindCycle,
@@ -1970,45 +1971,38 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             draw_trig_button(
                 &mut hits,
                 view,
-                Rect::new(hx, rect.y, 5, 1),
+                Rect::new(hx, toolbar_y, 5, 1),
                 "Add",
                 primary,
                 TriggersAction::AddRule,
             );
             hx += 6;
         }
-        if hx + 28 < close_x {
+        let mut rx = rect.right().saturating_sub(2);
+        for (label, action) in [
+            ("Import", TriggersAction::Import),
+            ("Export", TriggersAction::Export),
+            ("Re-arm all", TriggersAction::RearmAll),
+        ] {
+            let w = (text_width(label) + 2) as u16;
+            if rx < hx + w {
+                break;
+            }
+            rx = rx.saturating_sub(w);
             draw_trig_button(
                 &mut hits,
                 view,
-                Rect::new(hx, rect.y, 8, 1),
-                "Re-arm",
-                accent,
-                TriggersAction::RearmAll,
+                Rect::new(rx, toolbar_y, w, 1),
+                label,
+                if label == "Re-arm all" { accent } else { btn },
+                action,
             );
-            hx += 9;
-            draw_trig_button(
-                &mut hits,
-                view,
-                Rect::new(hx, rect.y, 6, 1),
-                "Export",
-                btn,
-                TriggersAction::Export,
-            );
-            hx += 7;
-            draw_trig_button(
-                &mut hits,
-                view,
-                Rect::new(hx, rect.y, 6, 1),
-                "Import",
-                btn,
-                TriggersAction::Import,
-            );
+            rx = rx.saturating_sub(1);
         }
 
         let limits_y = rect.bottom().saturating_sub(2);
         let footer_y = rect.bottom().saturating_sub(1);
-        let body_top = rect.y + 1;
+        let body_top = rect.y + 2;
         let body_bottom = limits_y;
         let draft_len = state
             .draft
@@ -2041,14 +2035,18 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 st(p.dim),
             );
         } else {
+            view.fill_bg(
+                Rect::new(list.x, list.y, list.w.saturating_sub(1), 1),
+                p.panel_alt,
+            );
             view.print(
                 list.x + 1,
                 list.y,
                 &TableState::clip_text(
-                    "On  Rule · Condition → Action · fired · last",
+                    "On  #  Condition → Action                           fired  last    Actions",
                     list.w.saturating_sub(2),
                 ),
-                st(p.muted),
+                Style::new().fg(p.muted).bold(),
             );
             let rows_y = list.y + 1;
             for (index, trigger) in app
@@ -2070,35 +2068,35 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 {
                     view.fill_bg(Rect::new(list.x, ry, list.w, 1), p.selection_row);
                 }
-                draw_trig_button(
-                    &mut hits,
-                    view,
-                    Rect::new(list.x, ry, 4, 1),
+                view.print(
+                    list.x,
+                    ry,
                     if trigger.enabled { "[x]" } else { "[ ]" },
-                    if trigger.enabled { primary } else { btn },
-                    TriggersAction::ToggleEnabled(index, !trigger.enabled),
+                    if trigger.enabled {
+                        Style::new().fg(p.accent).bold()
+                    } else {
+                        st(p.dim)
+                    },
                 );
+                hits.push((
+                    Rect::new(list.x, ry, 3, 1),
+                    Hit::Triggers(TriggersAction::ToggleEnabled(index, !trigger.enabled)),
+                ));
                 let last = if trigger.last_fire_t_us == 0 {
                     "—".to_string()
                 } else {
                     format!("{:.3}s", trigger.last_fire_t_us as f64 / 1e6)
                 };
                 let summary = format!(
-                    "{} · {} → {} · fired {}{}",
+                    "{}  {} → {}",
                     index + 1,
                     kind_label(condition_kind(&trigger.cond)),
                     trigger.action.label(),
-                    trigger.fired,
-                    if last == "—" {
-                        String::new()
-                    } else {
-                        format!(" · last {last}")
-                    }
                 );
-                let buttons_w = 7 + 1 + 5 + 1 + 5 + 1 + 3;
-                let summary_w = list.w.saturating_sub(4 + buttons_w + 4);
+                let buttons_w = 17u16;
+                let summary_w = list.w.saturating_sub(4 + buttons_w + 24);
                 view.print(
-                    list.x + 5,
+                    list.x + 4,
                     ry,
                     &TableState::clip_text(&summary, summary_w),
                     if trigger.enabled {
@@ -2107,42 +2105,44 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                         st(p.dim)
                     },
                 );
-                let mut bx = list.right().saturating_sub(buttons_w);
-                draw_trig_button(
-                    &mut hits,
-                    view,
-                    Rect::new(bx, ry, 7, 1),
-                    "Re-arm",
-                    accent,
-                    TriggersAction::Rearm(index),
+                view.print(
+                    list.right().saturating_sub(18),
+                    ry,
+                    &format!(
+                        "{:>3}  {:<6}",
+                        trigger.fired,
+                        TableState::clip_text(&last, 6)
+                    ),
+                    st(p.muted),
                 );
-                bx += 8;
-                draw_trig_button(
-                    &mut hits,
-                    view,
-                    Rect::new(bx, ry, 5, 1),
-                    "Copy",
-                    btn,
-                    TriggersAction::Copy(index),
-                );
-                bx += 6;
-                draw_trig_button(
-                    &mut hits,
-                    view,
-                    Rect::new(bx, ry, 5, 1),
-                    "Edit",
-                    btn,
-                    TriggersAction::Edit(index),
-                );
-                bx += 6;
-                draw_trig_button(
-                    &mut hits,
-                    view,
-                    Rect::new(bx, ry, 3, 1),
-                    "×",
-                    danger,
-                    TriggersAction::Remove(index),
-                );
+                let mut bx = list.right().saturating_sub(buttons_w + 1);
+                for (label, action, style) in [
+                    (
+                        "rearm",
+                        TriggersAction::Rearm(index),
+                        Style::new().fg(p.accent).bold(),
+                    ),
+                    (
+                        "copy",
+                        TriggersAction::Copy(index),
+                        Style::new().fg(p.muted),
+                    ),
+                    (
+                        "edit",
+                        TriggersAction::Edit(index),
+                        Style::new().fg(p.accent).bold(),
+                    ),
+                    (
+                        "×",
+                        TriggersAction::Remove(index),
+                        Style::new().fg(p.error).bold(),
+                    ),
+                ] {
+                    let w = text_width(label) as u16;
+                    view.print(bx, ry, label, style);
+                    hits.push((Rect::new(bx, ry, w, 1), Hit::Triggers(action)));
+                    bx += w + 1;
+                }
             }
         }
         if state.list_scroll.can_scroll() {
@@ -2162,11 +2162,15 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 limits_y.saturating_sub(list.bottom() + 2),
             );
             form_rect_out = Some(form);
-            view.vline(
+            view.hline(
                 rect.x + 1,
                 list.bottom(),
                 rect.w.saturating_sub(2),
                 Line::thin(p.border_soft),
+            );
+            view.fill_bg(
+                Rect::new(form.x, form.y, form.w.saturating_sub(18), 1),
+                p.panel_alt,
             );
             let header = if let Some(index) = draft.index {
                 format!(" Edit rule {} · {}", index + 1, kind_label(draft.kind))
@@ -2243,26 +2247,37 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                         );
                     }
                     Control::Toggle(value, action) => {
-                        draw_trig_button(
-                            &mut hits,
-                            view,
-                            Rect::new(control_rect.x, ry, 10, 1),
-                            if *value { "[x] yes" } else { "[ ] no" },
-                            if *value { primary } else { btn },
-                            action.clone(),
+                        let label = if *value { "[x] yes" } else { "[ ] no" };
+                        let w = text_width(label) as u16;
+                        view.print(
+                            control_rect.x,
+                            ry,
+                            label,
+                            if *value {
+                                Style::new().fg(p.accent).bold()
+                            } else {
+                                st(p.muted)
+                            },
                         );
+                        hits.push((
+                            Rect::new(control_rect.x, ry, w, 1),
+                            Hit::Triggers(action.clone()),
+                        ));
                     }
                     Control::Cycle(value, action) => {
                         let label = format!("{value} ▾");
-                        let w = (text_width(&label) + 2) as u16;
-                        draw_trig_button(
-                            &mut hits,
-                            view,
-                            Rect::new(control_rect.x, ry, w.min(control_rect.w), 1),
-                            &label,
-                            btn,
-                            action.clone(),
+                        let w = (text_width(&label) + 2).min(control_rect.w);
+                        view.fill_bg(Rect::new(control_rect.x, ry, w, 1), p.input);
+                        view.print(
+                            control_rect.x + 1,
+                            ry,
+                            &TableState::clip_text(&label, w.saturating_sub(2)),
+                            Style::new().fg(p.accent).bold(),
                         );
+                        hits.push((
+                            Rect::new(control_rect.x, ry, w, 1),
+                            Hit::Triggers(action.clone()),
+                        ));
                     }
                 }
             }
@@ -2285,8 +2300,9 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         }
 
         // Global record/trigger limits row.
-        view.print(rect.x + 2, limits_y, "Limits pre", st(p.muted));
-        let pre_rect = Rect::new(rect.x + 12, limits_y, 7, 1);
+        view.print(rect.x + 2, limits_y, "Limits", st(p.muted));
+        view.print(rect.x + 9, limits_y, "pre", st(p.muted));
+        let pre_rect = Rect::new(rect.x + 13, limits_y, 7, 1);
         let pre_val = state.limits_pre.clone();
         draw_trig_field(
             view,
@@ -2313,8 +2329,8 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             ticks,
             &mut hits,
         );
-        view.print(rect.x + 35, limits_y, "marker cap", st(p.muted));
-        let cap_rect = Rect::new(rect.x + 46, limits_y, 8, 1);
+        view.print(rect.x + 34, limits_y, "cap", st(p.muted));
+        let cap_rect = Rect::new(rect.x + 38, limits_y, 8, 1);
         let cap_val = state.limits_cap.clone();
         draw_trig_field(
             view,
@@ -2330,11 +2346,12 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         draw_trig_button(
             &mut hits,
             view,
-            Rect::new(rect.x + 56, limits_y, 8, 1),
+            Rect::new(rect.x + 47, limits_y, 8, 1),
             "Apply",
             btn,
             TriggersAction::ApplyLimits,
         );
+        let _ = danger;
         if !state.error.is_empty() {
             view.print(
                 rect.x + 2,

@@ -459,7 +459,8 @@ mod tests {
         assert!(out.contains("System variables"), "{out}");
         assert!(out.contains("Computed channels"), "{out}");
         assert!(out.contains("Band sets"), "{out}");
-        assert!(out.contains("Namespace"), "{out}");
+        assert!(out.contains("New variable"), "{out}");
+        assert!(out.contains("NS"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::Tab(
             super::variables::VariablesTab::Bands,
         ));
