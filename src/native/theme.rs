@@ -5,7 +5,7 @@
 //! styles to the shell. Domain-specific mappings (Tx/Rx, bus/monitor slots)
 //! are thin views over the shared framework palette.
 
-use canvat::{Color, PopupStyle, Style, TableStyle, Theme, ThemePalette};
+use canvat::{Color, ControlStyle, PopupStyle, Style, TableStyle, Theme, ThemePalette};
 use std::cell::Cell;
 
 thread_local! {
@@ -73,6 +73,21 @@ pub fn table_style() -> TableStyle {
 
 pub fn popup_style() -> PopupStyle {
     theme().popup
+}
+
+pub fn menu_bar_style() -> ControlStyle {
+    let p = palette();
+    ControlStyle {
+        normal: Style::new().fg(p.text).bg(p.header),
+        hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
+        active: Style::new().fg(p.background).bg(p.accent).bold(),
+        focused: Style::new()
+            .fg(p.background)
+            .bg(p.accent)
+            .bold()
+            .underline(),
+        disabled: Style::new().fg(p.dim).bg(p.header).dim(),
+    }
 }
 
 /// Pick a stable CAN/FlexRay/Ethernet bus series color from the framework

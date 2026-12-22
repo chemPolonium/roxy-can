@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use canvat::{
-    App as CanvatApp, Context, Event, Key, KeyEvent, MenuItem, MenuOutcome, MenuState, MouseButton,
-    MouseEvent, MouseKind, PointerShape, Rect, SortState, SplitState, TableEvent, TableState,
-    TextInputState, View,
+    App as CanvatApp, Context, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
+    MenuOutcome, MenuState, MouseButton, MouseEvent, MouseKind, PointerShape, Rect, SortState,
+    SplitState, TableEvent, TableState, TextInputState, View,
 };
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog};
@@ -33,6 +33,7 @@ use super::variables::{VariablesAction, VariablesModal, VariablesTab};
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
+pub(super) const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PanelKind {
@@ -860,6 +861,8 @@ pub(super) struct Ui {
     pub(super) last_rate_push: Instant,
     pub(super) fps: f64,
     pub(super) hits: Vec<(Rect, Hit)>,
+    pub(super) menu_bar: MenuBarState,
+    pub(super) menu_bar_rect: Rect,
     pub(super) menu: Option<PopupMenu>,
     pub(super) picker: Option<Picker>,
     pub(super) modal: Option<Modal>,
@@ -925,6 +928,8 @@ impl Ui {
             last_rate_push: Instant::now() - Duration::from_secs(1),
             fps: 0.0,
             hits: Vec::new(),
+            menu_bar: MenuBarState::new(MENU_TITLES),
+            menu_bar_rect: Rect::new(0, 0, 0, 0),
             menu: None,
             picker: None,
             modal: None,
@@ -986,6 +991,8 @@ impl Ui {
         self.rate_window.clear();
         self.fps = 0.0;
         self.hits.clear();
+        self.menu_bar.close();
+        self.menu_bar_rect = Rect::new(0, 0, 0, 0);
         self.menu = None;
         self.picker = None;
         self.modal = None;
@@ -993,6 +1000,11 @@ impl Ui {
         self.focused_table = None;
         self.active_table = None;
         self.active_split = None;
+    }
+
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+        self.menu_bar.close();
     }
 }
 
@@ -1308,7 +1320,7 @@ impl NativeApp {
             self.run_pending(ctx, pending);
             return;
         }
-        self.ui.menu = None;
+        self.ui.close_menu();
         self.ui.picker = None;
         self.ui.modal = Some(Modal::Unsaved { pending, focus: 0 });
     }
@@ -1394,25 +1406,55 @@ impl NativeApp {
     // -----------------------------------------------------------------------
 
     fn open_top_menu(&mut self, ctx: &mut Context, index: usize, anchor: Rect) {
-        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
+        self.open_top_menu_size(ctx.width, ctx.height, index, anchor);
+    }
+
+    fn open_top_menu_size(&mut self, width: u16, height: u16, index: usize, anchor: Rect) {
+        let bounds = Rect::new(0, 0, width, height);
         let (items, actions) = self.build_top_menu(index);
         let mut menu = MenuState::new(items);
         menu.open();
-        let max_rows = ctx.height.saturating_sub(anchor.bottom()).max(4);
+        let max_rows = height.saturating_sub(anchor.bottom()).max(4);
         let rect = menu.layout(
             anchor,
             bounds,
-            ctx.width.saturating_sub(1),
+            width.saturating_sub(1),
             max_rows,
             canvat::PopupPlacement::Below,
             0,
         );
+        self.ui.menu_bar.open(index);
         self.ui.menu = Some(PopupMenu {
             menu,
             actions,
             rect,
         });
         self.ui.active_input = None;
+    }
+
+    /// Route pointer interactions over the top menu bar through canvat's
+    /// `MenuBarState`: an open dropdown switches to whichever title the pointer
+    /// hovers, and clicking the active title toggles it closed.
+    fn handle_menu_bar_mouse(&mut self, width: u16, height: u16, m: MouseEvent) -> bool {
+        let bar = self.ui.menu_bar_rect;
+        if !bar.contains(m.x, m.y)
+            || !matches!(m.kind, MouseKind::Move | MouseKind::Down(MouseButton::Left))
+        {
+            return false;
+        }
+        if self.ui.menu.is_none() && (self.ui.picker.is_some() || self.ui.modal.is_some()) {
+            return false;
+        }
+        match self.ui.menu_bar.handle_mouse(bar, m) {
+            MenuBarOutcome::Open(index) | MenuBarOutcome::Switch(index) => {
+                if let Some(anchor) = self.ui.menu_bar.item_rect(bar, index) {
+                    self.open_top_menu_size(width, height, index, anchor);
+                }
+            }
+            MenuBarOutcome::Close => self.ui.close_menu(),
+            MenuBarOutcome::Hover | MenuBarOutcome::Ignored => {}
+        }
+        true
     }
 
     fn build_top_menu(&self, index: usize) -> (Vec<MenuItem>, Vec<Option<MenuAction>>) {
@@ -1684,6 +1726,7 @@ impl NativeApp {
             canvat::PopupPlacement::Below,
             0,
         );
+        self.ui.menu_bar.close();
         self.ui.menu = Some(PopupMenu {
             menu,
             actions,
@@ -1710,6 +1753,7 @@ impl NativeApp {
             canvat::PopupPlacement::Below,
             0,
         );
+        self.ui.menu_bar.close();
         self.ui.menu = Some(PopupMenu {
             menu,
             actions,
@@ -2192,7 +2236,7 @@ impl NativeApp {
         rebuild_picker_entries(&mut picker);
         self.ui.picker = Some(picker);
         self.ui.active_input = None;
-        self.ui.menu = None;
+        self.ui.close_menu();
     }
 
     fn picker_add(&mut self, index: usize) {
@@ -2440,7 +2484,7 @@ impl NativeApp {
         }
         self.ui.modal = Some(Modal::Filter(Box::new(modal)));
         self.ui.active_input = None;
-        self.ui.menu = None;
+        self.ui.close_menu();
     }
 
     fn execute_filter_action(&mut self, action: FilterAction) {
@@ -2658,7 +2702,7 @@ impl NativeApp {
             error: String::new(),
         });
         self.ui.active_input = None;
-        self.ui.menu = None;
+        self.ui.close_menu();
     }
 
     fn execute_modal_action(&mut self, ctx: &mut Context, action: ModalAction) {
@@ -4577,6 +4621,19 @@ impl NativeApp {
 
     fn handle_key(&mut self, ctx: &mut Context, ev: KeyEvent) {
         if self.ui.menu.is_some() {
+            match self.ui.menu_bar.handle_key(ev.key) {
+                MenuBarOutcome::Switch(index) => {
+                    if let Some(anchor) = self.ui.menu_bar.item_rect(self.ui.menu_bar_rect, index) {
+                        self.open_top_menu(ctx, index, anchor);
+                        return;
+                    }
+                }
+                MenuBarOutcome::Close => {
+                    self.ui.close_menu();
+                    return;
+                }
+                _ => {}
+            }
             let outcome = self
                 .ui
                 .menu
@@ -4590,12 +4647,12 @@ impl NativeApp {
                         .menu
                         .as_ref()
                         .and_then(|menu| menu.actions.get(index).cloned().flatten());
-                    self.ui.menu = None;
+                    self.ui.close_menu();
                     if let Some(action) = action {
                         self.execute_menu_action(ctx, action);
                     }
                 }
-                MenuOutcome::Close => self.ui.menu = None,
+                MenuOutcome::Close => self.ui.close_menu(),
                 _ => {}
             }
             return;
@@ -4686,7 +4743,7 @@ impl NativeApp {
             }
             Key::Esc => {
                 self.ui.focused_table = None;
-                self.ui.menu = None;
+                self.ui.close_menu();
             }
             Key::Tab => {
                 // Cycle the focused slot's panel table/list focus is handled
@@ -4986,6 +5043,9 @@ impl NativeApp {
     }
 
     fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        if self.handle_menu_bar_mouse(ctx.width, ctx.height, m) {
+            return;
+        }
         if let Some(menu) = self.ui.menu.as_mut() {
             match m.kind {
                 MouseKind::Down(MouseButton::Left) => {
@@ -4993,13 +5053,13 @@ impl NativeApp {
                         let outcome = menu.menu.handle_mouse(menu.rect, m);
                         if let MenuOutcome::Activate(index) = outcome {
                             let action = menu.actions.get(index).cloned().flatten();
-                            self.ui.menu = None;
+                            self.ui.close_menu();
                             if let Some(action) = action {
                                 self.execute_menu_action(ctx, action);
                             }
                         }
                     } else {
-                        self.ui.menu = None;
+                        self.ui.close_menu();
                     }
                     return;
                 }
@@ -6711,7 +6771,7 @@ impl CanvatApp for NativeApp {
                 }
             }
             Event::Blur => {
-                self.ui.menu = None;
+                self.ui.close_menu();
             }
             Event::CloseRequested => {
                 if self.session.is_dirty() {
@@ -8872,6 +8932,98 @@ mod tests {
             assert!(!items.is_empty());
             assert!(actions.iter().any(|action| action.is_some()));
         }
+    }
+
+    #[test]
+    fn top_menu_hover_switches_open_dropdown() {
+        let mut native = NativeApp::new();
+        native.ui.menu_bar_rect = Rect::new(14, 0, 100, 1);
+        let event = |x: u16, kind: MouseKind| MouseEvent {
+            x,
+            y: 0,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let project = native
+            .ui
+            .menu_bar
+            .item_rect(native.ui.menu_bar_rect, 0)
+            .expect("Project title");
+        assert!(native.handle_menu_bar_mouse(
+            140,
+            40,
+            event(project.x + 1, MouseKind::Down(MouseButton::Left),)
+        ));
+        assert_eq!(native.ui.menu_bar.active(), Some(0));
+        assert!(native.ui.menu.is_some());
+
+        let run = native
+            .ui
+            .menu_bar
+            .item_rect(native.ui.menu_bar_rect, 1)
+            .expect("Run title");
+        assert!(native.handle_menu_bar_mouse(140, 40, event(run.x + 1, MouseKind::Move)));
+        assert_eq!(native.ui.menu_bar.active(), Some(1));
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .expect("Run dropdown")
+                .menu
+                .items()
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("Simulation mode")))
+        );
+
+        let project = native
+            .ui
+            .menu_bar
+            .item_rect(native.ui.menu_bar_rect, 0)
+            .expect("Project title");
+        assert!(native.handle_menu_bar_mouse(140, 40, event(project.x + 1, MouseKind::Move)));
+        assert_eq!(native.ui.menu_bar.active(), Some(0));
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .expect("Project dropdown")
+                .menu
+                .items()
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("Open project")))
+        );
+
+        let run = native
+            .ui
+            .menu_bar
+            .item_rect(native.ui.menu_bar_rect, 1)
+            .expect("Run title");
+        assert!(native.handle_menu_bar_mouse(
+            140,
+            40,
+            event(run.x + 1, MouseKind::Down(MouseButton::Left))
+        ));
+        assert_eq!(native.ui.menu_bar.active(), Some(1));
+        assert!(native.handle_menu_bar_mouse(
+            140,
+            40,
+            event(run.x + 1, MouseKind::Down(MouseButton::Left))
+        ));
+        assert_eq!(native.ui.menu_bar.active(), None);
+        assert!(native.ui.menu.is_none());
     }
 
     #[test]

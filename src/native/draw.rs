@@ -34,6 +34,7 @@ use super::model::{
     WriteRow,
 };
 use super::replay::ReplayBarAction;
+use super::theme::menu_bar_style;
 use super::theme::{Palette, bus_color, palette, popup_style, st, table_style};
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -65,8 +66,6 @@ pub(super) fn message_filter_target(row: &MessageRow) -> Option<FilterTarget> {
         _ => None,
     }
 }
-
-const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
 
 pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let w = view.width();
@@ -220,18 +219,16 @@ fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Pa
         " roxy-can ",
         Style::new().fg(p.strong).bg(p.header).bold(),
     );
-    let mut x = 14u16;
-    for (index, title) in MENU_TITLES.iter().enumerate() {
-        let label = format!(" {title} ");
-        let width = text_width(&label);
-        if x + width >= w.saturating_sub(16) {
-            break;
-        }
-        view.print(x, 0, &label, Style::new().fg(p.text).bg(p.header));
-        let hit_rect = Rect::new(x, 0, width, 1);
-        ui.hits.push((hit_rect, Hit::TopMenuAt(index, hit_rect)));
-        x += width;
-    }
+    let bar = Rect::new(14, 0, w.saturating_sub(30), 1);
+    ui.menu_bar_rect = bar;
+    ui.menu_bar.render(view, bar, &menu_bar_style());
+    let x = 14u16.saturating_add(
+        ui.menu_bar
+            .titles()
+            .iter()
+            .map(|title| (text_width(title) + 2) as u16)
+            .sum::<u16>(),
+    );
     let project = &ui.project_label;
     let dirty = if ui.project_dirty { " *" } else { "" };
     let project_text = format!("{project}{dirty}");

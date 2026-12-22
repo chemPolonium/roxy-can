@@ -273,7 +273,7 @@ impl NativeApp {
 
     pub(super) fn open_replay_setup_modal(&mut self) {
         self.ui.modal = Some(Modal::ReplaySetup(Box::new(ReplayModal::new())));
-        self.ui.menu = None;
+        self.ui.close_menu();
         self.ui.picker = None;
         self.ui.active_input = None;
         self.ui.replay_to_active = false;

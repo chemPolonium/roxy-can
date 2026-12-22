@@ -583,7 +583,7 @@ impl NativeApp {
                     self.ui.shell_mode = ShellMode::Standard;
                 } else {
                     self.ui.focused_table = None;
-                    self.ui.menu = None;
+                    self.ui.close_menu();
                 }
             }
             Key::Up => self.panel_scroll(-1),
