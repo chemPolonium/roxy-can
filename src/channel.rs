@@ -57,7 +57,7 @@ use crate::workspace::SigScope;
 pub const DETACH_LABEL: &str = "Detach";
 
 /// The clusters found in one uploaded ARXML, as `(kind, name)` pairs with
-/// `kind` spelled the way the web state and commands spell it.
+/// `kind` spelled the way the UI state and commands spell it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArxmlScan {
     pub path: String,
@@ -212,10 +212,10 @@ impl App {
 
     /// Removes a bus and remaps every channel-indexed reference one step
     /// down. The bus remaps its own state (command `RemoveChannel`); this
-    /// wrapper afterwards remaps the frontend's window state, so both
+    /// wrapper afterwards remaps the UI's window state, so both
     /// sides agree on the new indexing.
     pub fn remove_channel(&mut self, ch: usize) {
-        // Mirror the command's refusal so the frontend never remaps when
+        // Mirror the command's refusal so the UI never remaps when
         // the bus did not.
         if self.snap.channel_count <= 1 {
             self.status = "at least one bus is required".to_string();
@@ -748,7 +748,7 @@ impl App {
         }
     }
 
-    /// Copies the frontend's parsed Ethernet matrices into the bus core,
+    /// Copies the UI's parsed Ethernet matrices into the bus core,
     /// which decodes each arriving frame against the one for its own bus.
     pub(crate) fn push_eth_db_to_core(&mut self) {
         let dbs: std::collections::BTreeMap<u8, _> = self
@@ -976,7 +976,7 @@ impl App {
         }
     }
 
-    /// Copies the frontend's parsed FlexRay databases into the bus core, which
+    /// Copies the UI's parsed FlexRay databases into the bus core, which
     /// decodes arriving FlexRay frames against the one for their own bus.
     pub(crate) fn push_fr_db_to_core(&mut self) {
         let dbs: std::collections::BTreeMap<u8, _> = self

@@ -194,7 +194,7 @@ impl ScriptNode {
     }
 
     /// Runs every `on panel_action("name")` handler in declaration order.
-    /// The web button path uses this instead of calling a user function
+    /// The Panel button path uses this instead of calling a user function
     /// directly, so the handler still runs inside the node's step budget and
     /// its sends/emits/log lines follow the normal outbox path. `value` is
     /// the control's numeric argument; a handler that declares a parameter

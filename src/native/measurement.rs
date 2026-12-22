@@ -304,7 +304,7 @@ impl MeasurementModal {
 
 pub(super) fn load_measurement_state(session: &Session, ui: &mut Ui) {
     let Some(state) = session
-        .web_workspace
+        .project_workspace
         .as_ref()
         .and_then(|workspace| workspace.get(FILTER_FORMAT_KEY))
     else {
@@ -347,7 +347,7 @@ pub(super) fn load_measurement_state(session: &Session, ui: &mut Ui) {
 
 pub(super) fn save_measurement_state(session: &mut Session, ui: &Ui) {
     let mut workspace = session
-        .web_workspace
+        .project_workspace
         .clone()
         .unwrap_or_else(|| serde_json::json!({}));
     let Some(object) = workspace.as_object_mut() else {
@@ -377,7 +377,7 @@ pub(super) fn save_measurement_state(session: &mut Session, ui: &Ui) {
             "disconnected": disconnected,
         }),
     );
-    session.web_workspace = Some(workspace);
+    session.project_workspace = Some(workspace);
 }
 
 pub(super) fn panel_key_text(key: PanelKey) -> String {

@@ -15,7 +15,6 @@ pub struct EthRing {
     tail: Vec<EthFrame>,
     total: usize,
     bytes: usize,
-    dropped: u64,
     next_seq: u64,
     cap_bytes: usize,
     cap_rows: usize,
@@ -28,7 +27,6 @@ impl Default for EthRing {
             tail: Vec::new(),
             total: 0,
             bytes: 0,
-            dropped: 0,
             next_seq: 0,
             cap_bytes: DEFAULT_ETH_RING_BYTES,
             cap_rows: DEFAULT_ETH_RING_ROWS,
@@ -57,7 +55,6 @@ impl EthRing {
                 let frame = self.tail.remove(0);
                 self.total -= 1;
                 self.bytes -= frame.len();
-                self.dropped += 1;
                 continue;
             };
             let over_rows = self.total > self.cap_rows;
@@ -66,7 +63,6 @@ impl EthRing {
                 let gone = self.chunks.remove(0);
                 self.total -= gone.len();
                 self.bytes -= gone.iter().map(EthFrame::len).sum::<usize>();
-                self.dropped += gone.len() as u64;
             } else if over_bytes && head_len > 0 {
                 let head = Arc::make_mut(self.chunks.first_mut().expect("checked above"));
                 // Drop just enough frames from the head to fit the byte cap.
@@ -82,7 +78,6 @@ impl EthRing {
                 head.drain(..remove);
                 self.total -= remove;
                 self.bytes -= freed;
-                self.dropped += remove as u64;
             } else {
                 break;
             }
@@ -94,7 +89,6 @@ impl EthRing {
         self.tail.clear();
         self.total = 0;
         self.bytes = 0;
-        self.dropped = 0;
         self.next_seq = 0;
     }
 
@@ -108,16 +102,11 @@ impl EthRing {
         self.bytes
     }
 
-    pub fn dropped(&self) -> u64 {
-        self.dropped
-    }
-
     pub fn publish(&self) -> Arc<EthTraceView> {
         Arc::new(EthTraceView {
             chunks: self.chunks.clone(),
             tail: self.tail.clone(),
             total: self.total,
-            dropped: self.dropped(),
         })
     }
 
@@ -130,24 +119,17 @@ impl EthRing {
     }
 }
 
-/// The frontend's frozen view of the ring at a publish instant.
+/// The UI's frozen view of the ring at a publish instant.
 #[derive(Debug, Default)]
 pub struct EthTraceView {
     chunks: Vec<Arc<Vec<EthFrame>>>,
     tail: Vec<EthFrame>,
     total: usize,
-    dropped: u64,
 }
 
 impl EthTraceView {
     pub fn len(&self) -> usize {
         self.total
-    }
-
-    /// Frames trimmed from the head since the last clear; see
-    /// [`FrTraceView::dropped`](crate::trace::FrTraceView::dropped).
-    pub fn dropped(&self) -> u64 {
-        self.dropped
     }
 
     #[cfg(test)]
@@ -170,13 +152,6 @@ impl EthTraceView {
     #[cfg(test)]
     pub fn last(&self) -> Option<&EthFrame> {
         self.get(self.total.saturating_sub(1))
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &EthFrame> {
-        self.chunks
-            .iter()
-            .flat_map(|c| c.iter())
-            .chain(self.tail.iter())
     }
 
     /// Newest first, for the Trace section and future merged rows.
@@ -236,11 +211,6 @@ mod tests {
         }
         assert!(ring.bytes() <= 3000);
         assert!(ring.len() <= 3);
-        assert!(ring.dropped() >= 7);
-        assert!(
-            ring.publish().dropped() >= 7,
-            "the published view carries the head loss"
-        );
     }
 
     #[test]
@@ -268,8 +238,8 @@ mod tests {
         assert_eq!(seqs, [0, 1]);
         let published = ring.publish();
         assert_eq!(
-            published.iter().map(|f| f.seq).collect::<Vec<_>>(),
-            [0, 1],
+            published.iter_rev().map(|f| f.seq).collect::<Vec<_>>(),
+            [1, 0],
             "the identity survives the snapshot"
         );
     }

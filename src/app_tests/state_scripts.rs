@@ -339,267 +339,6 @@ fn graphics_legends_hold_still_until_the_text_gate_fires() {
     app.stop();
 }
 
-#[test]
-fn a_signal_value_condition_filters_the_trace() {
-    let mut app = quiet_app();
-    // Filter text of the `Signal>value` form is a signal-value condition:
-    // only frames whose decoded EngineSpeed passes it match.
-    app.trace_windows[0].filter = "EngineSpeed>=200".to_string();
-    feed_rpm(&mut app, &[(10_000, 100.0), (30_000, 300.0)]);
-
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 1, "only the >=200 frame");
-    assert_eq!(app.trace_windows[0].rows[0].t_us(), 30_000);
-    app.stop();
-}
-
-#[test]
-fn trace_rows_reveal_in_batches_on_the_text_gate() {
-    let mut app = quiet_app();
-    if app.trace_windows.is_empty() {
-        app.new_trace_window();
-    }
-    feed_rpm(&mut app, &[(10_000, 100.0), (30_000, 110.0)]);
-
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 2, "first reveal");
-    assert_eq!(
-        app.trace_revealed(&app.trace_windows[0]).count(),
-        2,
-        "both rows are on screen"
-    );
-
-    // More traffic, gate closed: the fresh tail stays hidden while the
-    // drawn rows hold still.
-    feed_rpm(&mut app, &[(50_000, 120.0)]);
-    app.text_fresh = false;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace.len(), 3, "the frame did arrive");
-    assert_eq!(
-        app.trace_revealed(&app.trace_windows[0]).count(),
-        2,
-        "stale by design between text frames"
-    );
-
-    // The gate fires and the row appears in one step.
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_revealed(&app.trace_windows[0]).count(), 3);
-    assert_eq!(app.trace_windows[0].rows.len(), 3);
-    app.stop();
-}
-
-/// A window's hand-picked set now speaks both numbering spaces. Picking a
-/// FlexRay slot admits that slot's rows and no others, and the two spaces share
-/// arbitrary integers -- `(0, 5)` is CAN channel 0's id 5 *and* cluster 0's slot
-/// 5 -- so a pick must not read as the other kind.
-#[test]
-fn a_hand_picked_flexray_slot_admits_only_that_slot() {
-    use crate::workspace::Pick;
-    let manual: std::collections::HashSet<Pick> =
-        [Pick::Fr { bus: 0, slot: 5 }, Pick::Can { ch: 1, id: 5 }]
-            .into_iter()
-            .collect();
-    assert!(App::scope_match_fr(SigScope::Manual, &manual, 0, 5));
-    assert!(
-        !App::scope_match_fr(SigScope::Manual, &manual, 1, 5),
-        "another cluster's slot 5 is a different pick"
-    );
-    assert!(!App::scope_match_fr(SigScope::Manual, &manual, 0, 6));
-    assert!(App::scope_match(SigScope::Manual, &manual, 1, 5));
-    assert!(
-        !App::scope_match(SigScope::Manual, &manual, 0, 5),
-        "the FlexRay pick must not admit CAN channel 0's id 5"
-    );
-    // The other scopes behave as before.
-    assert!(App::scope_match_fr(SigScope::All, &manual, 3, 99));
-    assert!(App::scope_match_fr(SigScope::FrBus(0), &manual, 0, 6));
-    assert!(
-        !App::scope_match_fr(SigScope::Bus(1), &manual, 0, 5),
-        "a CAN channel scope still restricts the table to CAN"
-    );
-    assert!(!App::scope_match(SigScope::FrBus(0), &manual, 0, 5));
-}
-
-/// The shape of a Trace window's cache as the table would draw it: the order,
-/// which ring each row came from, its address, and for a decoded FlexRay signal
-/// row the signal and value text it prints -- one entry per *table* row, so a
-/// frame row with three children contributes four. Two caches with the same
-/// shape drew the same table.
-fn cache_shape(app: &App) -> Vec<(u64, u8, u32, String)> {
-    let mut out = Vec::new();
-    for r in app.trace_windows[0].rows.iter() {
-        match r {
-            TraceRow::Can(f) => out.push((f.t_us, 0, f.id, String::new())),
-            TraceRow::Fr(f, kids) => {
-                out.push((f.t_us, 1, u32::from(f.slot), String::new()));
-                for child in 0..*kids {
-                    // Resolved the way the window resolves it, so the deferred
-                    // decoding is what this compares, not just the count.
-                    let (signal, value) = app.fr_child_cell(f, child).unwrap_or_default();
-                    out.push((f.t_us, 2, u32::from(f.slot), format!("{signal}={value}")));
-                }
-            }
-            TraceRow::Eth(f) => out.push((f.t_us, 3, u32::from(f.ethertype), app.eth_row_name(f))),
-        }
-    }
-    out
-}
-
-/// A steady run only prepends to the Trace row cache. Getting that wrong shows
-/// up as duplicated or missing rows, so the check is against the thing it
-/// replaces: extending the cache batch after batch has to end with exactly the
-/// list one walk of the whole ring gives -- here with FlexRay frames expanded
-/// into their decoded signal children, the shape where a stale row is easiest
-/// to lose.
-#[test]
-fn the_trace_row_cache_extends_in_place_without_losing_rows() {
-    use std::sync::Arc;
-    let arxml = crate::test_assets::path("FlexRaySample.arxml");
-    let mut app = quiet_app();
-    app.tx_list.retain(|t| t.channel != 0);
-    let Ok(bytes) = std::fs::read(arxml) else {
-        panic!(
-            "{arxml} missing -- it is tracked in the repository, so a broken checkout must fail, not skip"
-        );
-    };
-    let db = crate::fr_db::FrDb::parse(&crate::dbc::text_from_bytes(bytes)).expect("parses");
-    // Slots whose frame actually declares signals, with the cycle that frame is
-    // scheduled in: those rows are the ones that grow children under.
-    let drive: Vec<(u16, u8)> = db
-        .frames
-        .iter()
-        .enumerate()
-        .filter(|(ix, _)| !db.decode(*ix, &[0u8; 48]).is_empty())
-        .map(|(_, f)| (f.triggering.slot_id as u16, f.triggering.base_cycle as u8))
-        .take(3)
-        .collect();
-    assert!(
-        !drive.is_empty(),
-        "the asset has no static frame with signals to expand"
-    );
-    app.fr_buses.insert(0, Arc::new(db));
-    app.push_fr_db_to_core();
-    let q = app.hw.attach_fr_mock(0, 5);
-    app.start_virtual();
-    app.trace_windows[0].fr_expand = true;
-    for (round, (slot, cycle)) in drive.iter().enumerate() {
-        use crate::hw::vector::flexray::FrFrame;
-        q.lock().expect("mock lock").push_back(FrFrame {
-            slot: *slot,
-            cycle: *cycle,
-            // Long enough for the signals the selection above counted: a
-            // payload that does not reach a signal decodes to nothing.
-            payload: vec![0; 48],
-            header_crc: 0,
-            flags: 0,
-        });
-        let t = (round as u64 + 1) * 20_000;
-        app.advance_clock(t);
-        app.tick(t);
-        app.refresh_snapshot();
-        app.text_fresh = true;
-        app.sync_trace_rows(0);
-    }
-    let extended = cache_shape(&app);
-    assert!(
-        !app.trace_windows[0].rows.is_empty(),
-        "the cache is not empty, or this proves nothing"
-    );
-    assert!(
-        extended.len() > app.trace_windows[0].rows.len(),
-        "the drawn table has more rows than the list has entries, because a \
-         FlexRay frame row carries its children: {extended:?}"
-    );
-    assert!(
-        extended.iter().any(|(_, kind, ..)| *kind == 2),
-        "FlexRay children are in the cache: {extended:?}"
-    );
-    assert!(
-        extended.windows(2).all(|w| w[0].0 >= w[1].0),
-        "newest first: {extended:?}"
-    );
-    // The same traffic, walked once from scratch.
-    app.trace_windows[0].rows_build = None;
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(
-        cache_shape(&app),
-        extended,
-        "batch by batch and all at once have to agree"
-    );
-    app.stop();
-}
-
-/// What must throw the incremental cache away: an edited filter (rows that no
-/// longer match have to leave), a column sort (a sorted cache is no longer
-/// time-ordered, so there is nothing to prepend to), and a cleared trace (the
-/// rows under the build point are gone from the ring). Each case ends with the
-/// cache describing the ring as it is now.
-#[test]
-fn an_edited_filter_or_a_cleared_trace_rebuilds_the_row_cache() {
-    let mut app = quiet_app();
-    for round in 0..3u64 {
-        feed_rpm(&mut app, &[(round * 30_000 + 10_000, 100.0)]);
-    }
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 3);
-
-    // The filter text narrows, so every row is tested again: the cache shrinks
-    // to what matches instead of keeping the old rows plus the new ones.
-    app.trace_windows[0].filter = "no-such-frame-name".to_string();
-    feed_rpm(&mut app, &[(120_000, 110.0)]);
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert!(
-        app.trace_windows[0].rows.is_empty(),
-        "a filter edit rebuilds: {:?}",
-        cache_shape(&app)
-    );
-    // Back to no filter: the whole ring is in again, in one refresh.
-    app.trace_windows[0].filter.clear();
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(
-        app.trace_windows[0].rows.len(),
-        4,
-        "and the rebuild finds the whole ring"
-    );
-
-    // A sorted cache is no longer time-ordered, so a refresh has to rebuild it
-    // rather than prepend: turned oldest-first here, where prepending the new
-    // row would leave a list that runs backwards right after the newest row.
-    app.trace_windows[0].rows.make_contiguous().reverse();
-    app.trace_windows[0].rows_sorted = true;
-    feed_rpm(&mut app, &[(150_000, 120.0)]);
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    let shape = cache_shape(&app);
-    assert_eq!(shape.len(), 5);
-    assert!(
-        shape.windows(2).all(|w| w[0].0 >= w[1].0),
-        "back in time order: {shape:?}"
-    );
-    assert!(
-        !app.trace_windows[0].rows_sorted,
-        "the flag is consumed by the rebuild"
-    );
-
-    // A cleared trace: the ring is empty, so the cache has to be too.
-    app.send(crate::bus::BusCommand::ClearTrace);
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert!(
-        app.trace_windows[0].rows.is_empty(),
-        "clearing the trace empties the cache: {:?}",
-        cache_shape(&app)
-    );
-    app.stop();
-}
-
 /// A one-slot FlexRay description whose frame declares exactly these signals,
 /// on a cluster whose static slot lasts `slot_wire_us` microseconds (0 = the
 /// description declares no timing at all). Enough to pin how many child rows a
@@ -1816,163 +1555,6 @@ fn clearing_the_message_counters_clears_the_flexray_tallies_too() {
     app.stop();
 }
 
-/// What must also throw the expanded cache away: the cluster description a
-/// child row was indexed against. An expanded FlexRay row stores `(frame,
-/// child)` indices into that description, so when the bus gets a different one
-/// the old rows mean something else -- here the new frame declares a signal the
-/// old one has no row for, and a cache that kept extending would go on showing
-/// one child where the walk now yields two.
-#[test]
-fn a_new_cluster_description_rebuilds_the_expanded_rows() {
-    use crate::hw::vector::flexray::FrFrame;
-    let mut app = quiet_app();
-    app.tx_list.retain(|t| t.channel != 0);
-    let describe = |app: &mut App, signals: &[&str]| {
-        app.fr_buses.insert(0, one_slot_db(signals, 40.0));
-        app.push_fr_db_to_core();
-    };
-    describe(&mut app, &["One"]);
-    let q = app.hw.attach_fr_mock(0, 5);
-    app.start_virtual();
-    app.trace_windows[0].fr_expand = true;
-    q.lock().expect("mock lock").push_back(FrFrame {
-        slot: 5,
-        cycle: 0,
-        payload: vec![0x2A],
-        header_crc: 0,
-        flags: 0,
-    });
-    app.advance_clock(20_000);
-    app.tick(20_000);
-    app.refresh_snapshot();
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    let kids = |app: &App| {
-        cache_shape(app)
-            .into_iter()
-            .filter(|(_, kind, ..)| *kind == 2)
-            .map(|(.., text)| text)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        kids(&app),
-        vec!["One=42  (2Ah)"],
-        "the first description's one child row"
-    );
-
-    // The swap, with no new traffic: the filter, the rings and every timestamp
-    // still say "extend", so only the description can be what rebuilds.
-    describe(&mut app, &["One", "Two"]);
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(
-        kids(&app),
-        vec!["One=42  (2Ah)", "Two=42  (2Ah)"],
-        "rebuilt against the description the bus has now"
-    );
-    app.stop();
-}
-
-/// "仅 DBC" asks one question of every row in a mixed table: does a database
-/// account for *this arrival*? A FlexRay frame the cluster description schedules
-/// answers yes and stays -- the old reading dropped the entire FlexRay side,
-/// which threw away precisely the rows the checkbox exists to keep. What has to
-/// go is what no database describes, and there are two distinct kinds of that: a
-/// slot this cluster's schedule holds no frame for, and any row on a bus with no
-/// description at all.
-#[test]
-fn dbc_only_keeps_the_flexray_rows_a_description_covers() {
-    use crate::aggregate::{FrFrameAgg, FrOccupant};
-    let mut app = quiet_app();
-    let arxml = crate::test_assets::path("FlexRaySample.arxml");
-    let text = read_fr_asset(arxml);
-    let db = crate::fr_db::FrDb::parse(&text).expect("the asset parses");
-    let (slot, cycle) = {
-        let f = &db.frames[0];
-        (f.triggering.slot_id as u16, f.triggering.base_cycle as u8)
-    };
-    let ix = db
-        .frame_ix_at(slot, cycle, 0)
-        .expect("the first frame resolves at its own slot and phase");
-    app.fr_buses.insert(0, std::sync::Arc::new(db));
-    let row = |bus: u8, at: u16| crate::trace::FrRow {
-        bus,
-        t_us: 1_000,
-        ab: 0,
-        slot: at,
-        cycle,
-        payload: vec![1],
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    };
-    let flt = |app: &App, dbc_only: bool| {
-        let mut w = app.trace_windows[0].clone();
-        w.dbc_only = dbc_only;
-        w.filter_lens()
-    };
-    assert!(
-        app.trace_fr_match(&flt(&app, true), &row(0, slot)),
-        "the description schedules this frame: the row stays"
-    );
-    assert!(
-        !app.trace_fr_match(&flt(&app, true), &row(0, 4095)),
-        "no frame is scheduled in that slot"
-    );
-    assert!(
-        !app.trace_fr_match(&flt(&app, true), &row(1, slot)),
-        "FR1 has no description at all"
-    );
-    assert!(
-        app.trace_fr_match(&flt(&app, false), &row(1, slot)),
-        "unticked, an undescribed row is table material again"
-    );
-
-    // Messages asks the same question, because its CSV must match its table.
-    // The tally carries its occupant in the row as well as in the map key --
-    // that field is what "described" is read from.
-    app.fr_aggs.insert(
-        (0, slot, FrOccupant::Frame(ix)),
-        FrFrameAgg {
-            bus: 0,
-            slot,
-            count: 3,
-            ab: 0,
-            occupant: FrOccupant::Frame(ix),
-            ..Default::default()
-        },
-    );
-    app.fr_aggs.insert(
-        (1, slot, FrOccupant::Unknown),
-        FrFrameAgg {
-            bus: 1,
-            slot,
-            count: 3,
-            ab: 0,
-            occupant: FrOccupant::Unknown,
-            ..Default::default()
-        },
-    );
-    app.refresh_snapshot();
-    app.msg_windows[0].dbc_only = true;
-    app.text_fresh = true;
-    app.sync_msg_text(0);
-    let buses: Vec<String> = app.msg_windows[0]
-        .text_rows
-        .iter()
-        .map(|r| r.bus.clone())
-        .collect();
-    assert!(
-        buses.iter().any(|b| b == "FR0"),
-        "the described cluster's row is still listed: {buses:?}"
-    );
-    assert!(
-        !buses.iter().any(|b| b == "FR1"),
-        "the row no description covers is not: {buses:?}"
-    );
-    app.stop();
-}
-
 /// Reads a generated cluster description the way the product does. The ARXML
 /// export is GBK, so `read_to_string` fails on it -- and a test written as
 /// "skip when the read fails" then silently never runs. These assets are
@@ -1980,98 +1562,6 @@ fn dbc_only_keeps_the_flexray_rows_a_description_covers() {
 fn read_fr_asset(path: &str) -> String {
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path} is committed: {e}"));
     crate::dbc::text_from_bytes(bytes)
-}
-
-/// The trace text filter matches FlexRay frame names from the watch's
-/// description database (and slot numbers), instead of hiding FR rows
-/// wholesale. Value conditions still exclude them.
-#[test]
-fn the_trace_text_filter_matches_fr_frame_names() {
-    let mut app = quiet_app();
-    let text = read_fr_asset(crate::test_assets::path("FlexRaySample.arxml"));
-    let db = crate::fr_db::FrDb::parse(&text).expect("FlexRaySample.arxml parses");
-    app.fr_buses.insert(0, std::sync::Arc::new(db));
-    // The database's first frame defines the identity the filter must
-    // match: its name and its slot number.
-    let first = &app.fr_db(0).expect("bus 0 has a description").frames[0];
-    let name = first.name.clone();
-    let slot = first.triggering.slot_id;
-    let row = crate::trace::FrRow {
-        bus: 0,
-        t_us: 1_000,
-        ab: 0,
-        slot: slot as u16,
-        cycle: first.triggering.base_cycle as u8,
-        payload: vec![1, 2, 3],
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    };
-
-    let mk_flt = |app: &App, filter: &str| {
-        let mut w = app.trace_windows[0].clone();
-        w.filter = filter.to_string();
-        w.filter_lens()
-    };
-    let flt = mk_flt(&app, &name);
-    assert!(app.trace_fr_match(&flt, &row), "name match: {name}");
-    let flt = mk_flt(&app, &name.to_lowercase());
-    assert!(app.trace_fr_match(&flt, &row), "lowercase matches");
-    let flt = mk_flt(&app, &format!("slot {slot}"));
-    assert!(app.trace_fr_match(&flt, &row), "slot text matches");
-    let flt = mk_flt(&app, "\u{7f}no-such-frame\u{7f}");
-    assert!(
-        !app.trace_fr_match(&flt, &row),
-        "another name filters it out"
-    );
-    let flt = mk_flt(&app, "EngineSpeed>=200");
-    assert!(
-        !app.trace_fr_match(&flt, &row),
-        "a signal-value condition is CAN-only"
-    );
-    app.stop();
-}
-
-/// A CANoe ASC names the rows it logs even where no cluster description is
-/// loaded, and the Trace table shows that name -- so the text filter has to
-/// match the name the row *displays*, not just the description's. The visible
-/// slot number counts too: it is what the address column shows.
-#[test]
-fn the_trace_text_filter_matches_a_log_carried_fr_frame_name() {
-    let mut app = quiet_app();
-    assert!(
-        app.fr_buses.is_empty(),
-        "this case is about a row with no description behind it"
-    );
-    let row = crate::trace::FrRow {
-        bus: 0,
-        t_us: 1_000,
-        ab: 2,
-        slot: 47,
-        cycle: 3,
-        payload: vec![1],
-        header_crc: 0,
-        flags: 0,
-        name: Some("Frame_47_3_1".into()),
-    };
-    let flt = |app: &App, filter: &str| {
-        let mut w = app.trace_windows[0].clone();
-        w.filter = filter.to_string();
-        w.filter_lens()
-    };
-    assert!(
-        app.trace_fr_match(&flt(&app, "frame_47"), &row),
-        "the log's own name matches, case-insensitively"
-    );
-    assert!(
-        app.trace_fr_match(&flt(&app, "47"), &row),
-        "so does the slot number the address column shows"
-    );
-    assert!(
-        !app.trace_fr_match(&flt(&app, "Frame_13"), &row),
-        "another frame's name still filters it out"
-    );
-    app.stop();
 }
 
 /// Slot numbers repeat across clusters, so a table showing two of them cannot
@@ -2122,51 +1612,6 @@ fn an_analysis_window_can_be_scoped_to_one_flexray_cluster() {
     );
     app.refresh_snapshot();
     assert_eq!(app.snap.fr_aggs.len(), 3, "one tally per bus and slot");
-
-    // The combo offers every cluster the windows could show. Nothing is
-    // configured here -- the rows alone make both clusters pickable.
-    assert_eq!(app.fr_scope_buses(SigScope::All), vec![0, 1]);
-    // A choice whose rows have all aged out stays listed, or the combo would
-    // drop the entry the window is looking at.
-    assert_eq!(app.fr_scope_buses(SigScope::FrBus(3)), vec![0, 1, 3]);
-
-    let fr_row = |bus: u8, slot: u16| crate::trace::FrRow {
-        bus,
-        t_us: 1_000,
-        ab: 0,
-        slot,
-        cycle: 0,
-        payload: vec![0],
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    };
-    let flt = |app: &App, scope: SigScope| {
-        let mut w = app.trace_windows[0].clone();
-        w.scope = scope;
-        w.filter_lens()
-    };
-    let (r0, r1) = (fr_row(0, 13), fr_row(1, 13));
-    assert!(app.trace_fr_match(&flt(&app, SigScope::All), &r0));
-    assert!(
-        app.trace_fr_match(&flt(&app, SigScope::FrBus(1)), &r1),
-        "the scoped cluster's rows stay"
-    );
-    assert!(
-        !app.trace_fr_match(&flt(&app, SigScope::FrBus(1)), &r0),
-        "the other cluster is out, same slot number and all"
-    );
-    assert!(
-        !app.trace_fr_match(&flt(&app, SigScope::Bus(0)), &r0),
-        "a CAN channel scope is still CAN-only"
-    );
-    let mut w = app.trace_windows[0].clone();
-    w.scope = SigScope::FrBus(1);
-    let can = frame_at(1_000, 0x100, 8, Direction::Rx);
-    assert!(
-        !app.trace_match(&w, &can),
-        "an FR cluster scope keeps CAN out of the table"
-    );
 
     // The Messages table: one cluster's slots, and not the CAN row.
     let shown = |app: &App| -> Vec<(String, String)> {
@@ -2290,30 +1735,6 @@ fn a_send_to_another_nodes_message_logs_a_warning() {
             .any(|l| l.contains("0x200") && l.contains("ChassisECU")),
         "log should warn about the foreign message: {:?}",
         node.log
-    );
-    app.stop();
-}
-
-#[test]
-fn a_rewound_or_restarted_run_reveals_its_rows_at_once() {
-    let mut app = quiet_app();
-    if app.trace_windows.is_empty() {
-        app.new_trace_window();
-    }
-    feed_rpm(&mut app, &[(10_000, 100.0), (30_000, 110.0)]);
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].shown_t_us, 30_000);
-
-    // A backward seek re-stamps frames below the watermark; those must not
-    // wait for the gate -- only the fresh tail is batched.
-    feed_rpm(&mut app, &[(5_000, 40.0)]);
-    app.text_fresh = false;
-    app.sync_trace_rows(0);
-    assert_eq!(
-        app.trace_revealed(&app.trace_windows[0]).count(),
-        3,
-        "the older-stamped row shows immediately"
     );
     app.stop();
 }
@@ -2644,7 +2065,7 @@ fn a_flexray_bus_can_be_detached_and_removed() {
     app.hw.attach_fr_mock(0, 5);
     app.refresh_snapshot();
     app.remove_fr_bus(0);
-    assert!(app.fr_buses.is_empty(), "the frontend forgot it");
+    assert!(app.fr_buses.is_empty(), "the UI forgot it");
     assert!(app.fr_dbs.is_empty(), "and told the core");
     assert!(app.snap.fr_watches.is_empty(), "the port went with it");
     assert!(
@@ -2691,9 +2112,7 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
     app.msg_windows[0].scope = SigScope::FrBus(0);
     app.stats_windows[0].scope = SigScope::FrBus(1);
     // A rule on each 路: removal has one to take away and one to leave alone.
-    // `add_fr_trigger` aims at `fr_default_slot`, which reads the first 路 --
-    // the one being deleted.
-    app.add_fr_trigger();
+    app.add_trigger_cond(TriggerCond::FrFramePresent { bus: 0, slot });
     app.send(crate::bus::BusCommand::AddTrigger {
         cond: TriggerCond::FrSignalCross {
             bus: 1,
@@ -2991,110 +2410,10 @@ fn messages_and_statistics_list_ethernet_flows() {
         "Statistics lists the Ethernet flow"
     );
 }
-
-/// The three streams share one Trace list, interleaved by time, and the
-/// scope/manual filters name Ethernet flows by their L2 identity. A frame
-/// stamped between a CAN and a FlexRay arrival must land between them, or the
-/// merged table is just three tables wearing one header.
-#[test]
-fn trace_merges_ethernet_rows_and_scopes_them_by_flow() {
-    let mut app = App::headless();
-    app.new_trace_window();
-    app.trace_windows[0].manual.clear();
-    app.trace_windows[0].scope = SigScope::All;
-    {
-        let mut f = crate::can::frame::CanFrame {
-            t_us: 1_000,
-            channel: 0,
-            id: 0x100,
-            extended: false,
-            len: 2,
-            data: [0; MAX_CAN_FD_LEN],
-            dir: crate::can::frame::Direction::Rx,
-            flags: FrameFlags::NONE,
-        };
-        f.data[0] = 0xAA;
-        app.ingest(f, 1_000);
-    }
-    app.ingest_fr_row(crate::trace::FrRow {
-        t_us: 1_500,
-        bus: 0,
-        slot: 13,
-        cycle: 0,
-        ab: 0,
-        payload: vec![0x11; 8],
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    });
-    app.ingest_eth(crate::eth::EthFrame::new(
-        2_000,
-        0,
-        crate::can::frame::Direction::Rx,
-        [9, 8, 7, 6, 5, 4],
-        [1, 2, 3, 4, 5, 6],
-        Some(100),
-        0x0800,
-        vec![0x22; 8],
-    ));
-    app.refresh_snapshot();
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-
-    let shape: Vec<(u64, u8)> = app.trace_windows[0]
-        .rows
-        .iter()
-        .map(|r| match r {
-            TraceRow::Can(f) => (f.t_us, 0),
-            TraceRow::Fr(r, _) => (r.t_us, 1),
-            TraceRow::Eth(f) => (f.t_us, 2),
-        })
-        .collect();
-    assert_eq!(
-        shape,
-        [(2_000, 2), (1_500, 1), (1_000, 0)],
-        "newest first, with Ethernet between the other two arrivals"
-    );
-    let eth_frame = match &app.trace_windows[0].rows[0] {
-        TraceRow::Eth(f) => f.clone(),
-        other => panic!("newest row should be Ethernet, got {other:?}"),
-    };
-
-    // One Ethernet bus scope keeps that bus's flow and drops the other
-    // streams; the cache rebuilds because the lens changed.
-    app.trace_windows[0].scope = SigScope::EthBus(0);
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 1);
-    assert!(matches!(app.trace_windows[0].rows[0], TraceRow::Eth(_)));
-
-    // A CAN bus scope is a different cable and drops Ethernet entirely.
-    app.trace_windows[0].scope = SigScope::Bus(0);
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 1);
-    assert!(matches!(app.trace_windows[0].rows[0], TraceRow::Can(_)));
-
-    // Manual picks the captured flow, the same key Messages/Statistics use.
-    let pick = crate::workspace::Pick::Eth(crate::aggregate::EthFlowKey::of_frame(&eth_frame));
-    app.trace_windows[0].manual.insert(pick);
-    app.trace_windows[0].scope = SigScope::Manual;
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 1);
-    assert!(matches!(app.trace_windows[0].rows[0], TraceRow::Eth(_)));
-
-    // Text finds the row through the Ethernet numbers the columns show,
-    // which no CAN name or id would match.
-    app.trace_windows[0].scope = SigScope::All;
-    app.trace_windows[0].filter = "0800".to_string();
-    app.sync_trace_rows(0);
-    assert_eq!(app.trace_windows[0].rows.len(), 1);
-    assert!(matches!(app.trace_windows[0].rows[0], TraceRow::Eth(_)));
-}
-
 /// The FRAME-LENGTH convention is a project switch, not a build constant:
-/// flipping it must change which ARXML frame a captured flow names and rebuild
-/// the Trace cache, or the Name column keeps a stale match.
+/// flipping it must change which ARXML frame a captured flow names.
 #[test]
-fn the_frame_length_convention_renames_trace_rows() {
+fn the_frame_length_convention_renames_the_flow() {
     let mut app = App::headless();
     let db = crate::eth::db::EthDb {
         clusters: vec![crate::eth::db::EthCluster {
@@ -3118,7 +2437,7 @@ fn the_frame_length_convention_renames_trace_rows() {
         ..Default::default()
     };
     app.eth_buses.insert(0, std::sync::Arc::new(db));
-    app.ingest_eth(crate::eth::EthFrame::new(
+    let frame = crate::eth::EthFrame::new(
         1_000,
         0,
         crate::can::frame::Direction::Rx,
@@ -3127,122 +2446,28 @@ fn the_frame_length_convention_renames_trace_rows() {
         Some(100),
         0x0800,
         vec![0xAA; 8],
-    ));
+    );
+    app.ingest_eth(frame.clone());
     app.refresh_snapshot();
-    app.text_fresh = true;
-    app.sync_trace_rows(0);
-    let name = |app: &App| match &app.trace_windows[0].rows[0] {
-        TraceRow::Eth(f) => app.eth_row_name(f),
-        other => panic!("expected an Ethernet row, got {other:?}"),
-    };
+    let flow = crate::aggregate::EthFlowKey::of_frame(&frame);
     assert!(
-        name(&app).contains(" > "),
+        app.eth_flow_name(&flow).contains(" > "),
         "the default convention states payload length, so the flow stays unnamed"
     );
 
     app.set_eth_length_includes_header(true);
     app.settle();
     assert!(app.eth_length_includes_header);
-    app.sync_trace_rows(0);
     assert_eq!(
-        name(&app),
+        app.eth_flow_name(&flow),
         "LenFrame",
-        "the cache rebuilt under the new convention and matched the frame"
+        "the new convention matches the frame"
     );
 }
-
-/// Trace export speaks PCAP when the chosen name ends in `.pcap`: Ethernet
-/// frames keep their MACs, VLAN tag, EtherType and payload, and the same
-/// Trace filter decides which records land in the file.
+/// Statistics CSV includes Ethernet flows under the same scope rules as its
+/// window, with the EtherType in the id column and the VLAN in the name.
 #[test]
-fn export_trace_writes_pcap_for_ethernet() {
-    let mut app = App::headless();
-    app.ingest_eth(crate::eth::EthFrame::new(
-        1_000,
-        0,
-        crate::can::frame::Direction::Rx,
-        [9, 8, 7, 6, 5, 4],
-        [1, 2, 3, 4, 5, 6],
-        Some(100),
-        0x0800,
-        vec![0xDE, 0xAD, 0xBE, 0xEF],
-    ));
-    app.ingest_eth(crate::eth::EthFrame::new(
-        2_000,
-        1,
-        crate::can::frame::Direction::Tx,
-        [0xAA; 6],
-        [0xBB; 6],
-        None,
-        0x88B5,
-        vec![0x01, 0x02],
-    ));
-    app.refresh_snapshot();
-
-    let path = std::env::temp_dir().join(format!("roxy_can_eth_{}.pcap", std::process::id()));
-    app.export_trace(0, &path.to_string_lossy());
-    let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(
-        &bytes[0..4],
-        &[0xd4, 0xc3, 0xb2, 0xa1],
-        "little-endian magic"
-    );
-    assert_eq!(u16::from_le_bytes(bytes[4..6].try_into().unwrap()), 2);
-    assert_eq!(u16::from_le_bytes(bytes[6..8].try_into().unwrap()), 4);
-    assert_eq!(
-        u32::from_le_bytes(bytes[20..24].try_into().unwrap()),
-        1,
-        "LINKTYPE_ETHERNET"
-    );
-
-    fn records(bytes: &[u8]) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut off = 24usize;
-        while off + 16 <= bytes.len() {
-            let len = u32::from_le_bytes(bytes[off + 8..off + 12].try_into().unwrap()) as usize;
-            let orig = u32::from_le_bytes(bytes[off + 12..off + 16].try_into().unwrap()) as usize;
-            assert_eq!(len, orig, "nothing was truncated in the record header");
-            off += 16;
-            out.push(bytes[off..off + len].to_vec());
-            off += len;
-        }
-        assert_eq!(off, bytes.len(), "no trailing bytes");
-        out
-    }
-
-    let all = records(&bytes);
-    assert_eq!(all.len(), 2, "both frames exported, oldest first");
-    let tagged = &all[0];
-    assert_eq!(&tagged[0..6], &[9, 8, 7, 6, 5, 4], "destination MAC");
-    assert_eq!(&tagged[6..12], &[1, 2, 3, 4, 5, 6], "source MAC");
-    assert_eq!(&tagged[12..14], &[0x81, 0x00], "802.1Q TPID");
-    assert_eq!(&tagged[14..16], &[0x00, 0x64], "VLAN 100");
-    assert_eq!(&tagged[16..18], &[0x08, 0x00], "EtherType");
-    assert_eq!(&tagged[18..], &[0xDE, 0xAD, 0xBE, 0xEF]);
-    let plain = &all[1];
-    assert_eq!(plain.len(), 14 + 2, "untagged frame has no VLAN tag");
-    assert_eq!(&plain[0..6], &[0xAA; 6]);
-    assert_eq!(&plain[6..12], &[0xBB; 6]);
-    assert_eq!(&plain[12..14], &[0x88, 0xB5]);
-
-    // The Trace filter narrows the capture: only the 0x88B5 flow remains.
-    app.trace_windows[0].filter = "88B5".to_string();
-    let filtered =
-        std::env::temp_dir().join(format!("roxy_can_eth_filtered_{}.pcap", std::process::id()));
-    app.export_trace(0, &filtered.to_string_lossy());
-    let filtered_bytes = std::fs::read(&filtered).unwrap();
-    let only = records(&filtered_bytes);
-    assert_eq!(only.len(), 1);
-    assert_eq!(&only[0][12..14], &[0x88, 0xB5]);
-    std::fs::remove_file(&path).ok();
-    std::fs::remove_file(&filtered).ok();
-}
-
-/// Messages and Statistics CSV include Ethernet flows under the same scope
-/// rules as their windows, with the EtherType in the id column and the VLAN
-/// in the name.
-#[test]
-fn ethernet_flows_reach_messages_and_statistics_csv() {
+fn ethernet_flows_reach_statistics_csv() {
     let mut app = App::headless();
     for t in [1_000u64, 2_000] {
         app.ingest_eth(crate::eth::EthFrame::new(
@@ -3258,18 +2483,6 @@ fn ethernet_flows_reach_messages_and_statistics_csv() {
     }
     app.refresh_snapshot();
 
-    let msgs = std::env::temp_dir().join(format!("roxy_eth_msgs_{}.csv", std::process::id()));
-    app.export_messages_csv(0, &msgs.to_string_lossy());
-    let text = std::fs::read_to_string(&msgs).unwrap();
-    let row = text
-        .lines()
-        .find(|l| l.starts_with("ETH0,0x0800,"))
-        .unwrap_or_else(|| panic!("no Ethernet row in Messages CSV:\n{text}"));
-    assert!(row.contains("VLAN 100"), "the VLAN rides the name: {row}");
-    assert!(row.contains("01:02:03:04:05:06 > 09:08:07:06:05:04"));
-    assert!(row.contains(",2,"), "two arrivals counted: {row}");
-    std::fs::remove_file(&msgs).ok();
-
     let stats = std::env::temp_dir().join(format!("roxy_eth_stats_{}.csv", std::process::id()));
     app.export_stats_csv(0, &stats.to_string_lossy());
     let text = std::fs::read_to_string(&stats).unwrap();
@@ -3281,14 +2494,8 @@ fn ethernet_flows_reach_messages_and_statistics_csv() {
     assert!(row.contains(",2,"), "two arrivals counted: {row}");
     std::fs::remove_file(&stats).ok();
 
-    // A CAN-bus scope is a different cable: Ethernet leaves both exports.
-    app.msg_windows[0].scope = crate::app::SigScope::Bus(0);
+    // A CAN-bus scope is a different cable: Ethernet leaves the export.
     app.stats_windows[0].scope = crate::app::SigScope::Bus(0);
-    let msgs =
-        std::env::temp_dir().join(format!("roxy_eth_msgs_scoped_{}.csv", std::process::id()));
-    app.export_messages_csv(0, &msgs.to_string_lossy());
-    assert!(!std::fs::read_to_string(&msgs).unwrap().contains("ETH0"));
-    std::fs::remove_file(&msgs).ok();
     let stats =
         std::env::temp_dir().join(format!("roxy_eth_stats_scoped_{}.csv", std::process::id()));
     app.export_stats_csv(0, &stats.to_string_lossy());
@@ -3437,7 +2644,7 @@ fn replay_folders_scan_asc_and_blf_files() {
     std::fs::remove_file(&direct).ok();
 }
 
-/// Analyze starts a background index while the bus is stopped. The idle web
+/// Analyze starts a background index while the bus is stopped. The idle UI
 /// loop must publish the result without waiting for a measurement step.
 #[test]
 fn a_stopped_app_publishes_a_finished_replay_analysis() {

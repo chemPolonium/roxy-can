@@ -331,13 +331,6 @@ impl App {
         self.send(crate::bus::BusCommand::DuplicateReplayBlock { id });
     }
 
-    /// Sets the record filter: only the CAN frames and FlexRay slots it names
-    /// land in the recorded file; both halves empty records everything.
-    #[cfg(test)]
-    pub fn set_record_filter(&mut self, filter: crate::recorder::RecordFilter) {
-        self.send(crate::bus::BusCommand::SetRecordFilter { filter });
-    }
-
     /// Sets the trace ring's retention in frames.
     pub fn set_trace_limit(&mut self, frames: usize) {
         self.send(crate::bus::BusCommand::SetTraceLimit { frames });

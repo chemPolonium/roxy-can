@@ -348,6 +348,7 @@ impl BusCore {
     }
 
     /// The cluster the bus at `bus` names in one protocol space.
+    #[cfg(test)]
     pub(crate) fn cluster_of_bus(
         &self,
         kind: crate::replay_map::LogBusKind,

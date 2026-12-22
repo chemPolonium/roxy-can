@@ -33,10 +33,6 @@ impl ScriptNode {
     }
 
     /// Panel action names declared by the last successful compile.
-    pub fn panel_actions(&self) -> &[String] {
-        &self.panel_actions
-    }
-
     pub fn errored(&self) -> bool {
         self.errored
     }

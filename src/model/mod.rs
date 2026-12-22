@@ -1,9 +1,8 @@
 //! The unified AUTOSAR communication model.
 //!
 //! Cluster → Network → Frame → PDU → Signal is the single shape every
-//! importer feeds, and the only shape the runtime will read after the
-//! switch-over. DBC and FIBEX are adapters into this model; ARXML is the
-//! canonical source.
+//! importer feeds and the runtime reads. DBC and FIBEX are adapters into this
+//! model; ARXML is the canonical source.
 
 mod arxml;
 mod dbc_import;
@@ -26,29 +25,24 @@ mod runtime_tests;
 #[cfg(test)]
 mod tests;
 
-// Phase 2 importers and the Phase 4 runtime consume this surface; until then
-// the public re-exports are intentionally ahead of their callers.
-#[allow(unused_imports)]
-pub use arxml::{ScannedCluster, import_cluster, scan_clusters};
-#[allow(unused_imports)]
-pub use dbc_import::{
-    empty_can_comm, import_dbc, import_symbol_table, import_symbol_table_sources,
-};
-#[allow(unused_imports)]
+#[cfg(test)]
+pub use arxml::ScannedCluster;
+pub use arxml::{import_cluster, scan_clusters};
+pub use dbc_import::{empty_can_comm, import_symbol_table, import_symbol_table_sources};
 pub use id::{ClusterIds, ElementIds, ElementKind};
-#[allow(unused_imports)]
-pub use import::{import_eth_db, import_eth_db_obj, import_fibex, import_fr_db};
-#[allow(unused_imports)]
-pub use plan::{PlanCache, build_decode_plan};
-#[allow(unused_imports)]
+pub use import::{import_eth_db_obj, import_fr_db};
+pub use plan::PlanCache;
+#[cfg(test)]
+pub use plan::build_decode_plan;
 pub use runtime::{
     DecodedSignal, E2eReading, decode_e2e, decode_payload, decode_payload_only, decode_plan_read,
     encode_payload,
 };
-#[allow(unused_imports)]
+#[cfg(test)]
+pub use schema::PROJECT_FORMAT;
 pub use schema::{
-    CanCfg, ClusterCfg, EtherCfg, FlexRayCfg, FrameOverrideCfg, GeneratorCfg, HwCfg, IdAliasCfg,
-    PROJECT_FORMAT, PROJECT_VERSION, ProjectV2, ReplayCfg, TriggerCfgV2,
+    CanCfg, ClusterCfg, EtherCfg, FlexRayCfg, GeneratorCfg, HwCfg, PROJECT_VERSION, ProjectV2,
+    ReplayCfg, TriggerCfgV2,
 };
 
 use serde::{Deserialize, Serialize};
@@ -61,16 +55,6 @@ macro_rules! model_id {
         )]
         #[serde(transparent)]
         pub struct $name(pub $raw);
-
-        impl $name {
-            pub fn get(self) -> $raw {
-                self.0
-            }
-
-            pub fn text(self) -> String {
-                self.0.to_string()
-            }
-        }
 
         impl std::fmt::Display for $name {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -104,16 +88,6 @@ pub enum ClusterKind {
     Ethernet,
 }
 
-impl ClusterKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            ClusterKind::Can => "CAN",
-            ClusterKind::FlexRay => "FlexRay",
-            ClusterKind::Ethernet => "Ethernet",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cluster {
     pub id: ClusterId,
@@ -127,13 +101,6 @@ pub struct Cluster {
     pub sources: Vec<ClusterSource>,
     #[serde(default)]
     pub networks: Vec<NetworkId>,
-}
-
-impl Cluster {
-    pub fn matches_name(&self, name: &str) -> bool {
-        self.name.eq_ignore_ascii_case(name)
-            || self.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -215,17 +182,6 @@ impl EthernetPhy {
             "1000BASE-T" => Some(Self::Base1000T),
             "IEEE802.11P" => Some(Self::Ieee80211p),
             _ => None,
-        }
-    }
-
-    pub fn xml_name(self) -> &'static str {
-        match self {
-            Self::Base10T1s => "10BASE-T1S",
-            Self::Base100T1 => "100BASE-T1",
-            Self::Base1000T1 => "1000BASE-T1",
-            Self::Base100Tx => "100BASE-TX",
-            Self::Base1000T => "1000BASE-T",
-            Self::Ieee80211p => "IEEE802.11P",
         }
     }
 }
@@ -426,16 +382,6 @@ pub enum ContainerHeaderType {
     None,
 }
 
-impl ContainerHeaderType {
-    pub fn header_size(self) -> u32 {
-        match self {
-            ContainerHeaderType::Short => 4,
-            ContainerHeaderType::Long => 8,
-            ContainerHeaderType::None => 0,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SecuredPduHeader {
@@ -576,34 +522,8 @@ impl Signal {
         raw * self.factor + self.offset
     }
 
-    pub fn raw(&self, physical: f64) -> f64 {
-        if self.factor == 0.0 {
-            physical - self.offset
-        } else {
-            (physical - self.offset) / self.factor
-        }
-    }
-
     pub fn initial_physical(&self) -> Option<f64> {
         self.initial_raw.map(|raw| self.physical(raw))
-    }
-
-    pub fn in_range(&self, value: f64) -> bool {
-        let above = self.min.is_none_or(|min| {
-            if self.min_open {
-                value > min
-            } else {
-                value >= min
-            }
-        });
-        let below = self.max.is_none_or(|max| {
-            if self.max_open {
-                value < max
-            } else {
-                value <= max
-            }
-        });
-        above && below
     }
 }
 
@@ -1108,32 +1028,8 @@ impl Comm {
         self.issues.extend(other.issues);
     }
 
-    pub fn cluster_by_name(&self, name: &str) -> Option<&Cluster> {
-        self.clusters.values().find(|c| c.matches_name(name))
-    }
-
     pub fn frames_in_cluster(&self, cluster: ClusterId) -> impl Iterator<Item = &Frame> {
         self.frames.values().filter(move |f| f.cluster == cluster)
-    }
-
-    /// The stable SOME/IP service entity for one cluster + service id.
-    pub fn service(&self, cluster: ClusterId, id: u16) -> Option<&Service> {
-        self.services
-            .iter()
-            .find(|service| service.cluster == cluster && service.id.0 == u32::from(id))
-    }
-
-    /// ECU by its document name; DBC nodes and ARXML ECUs meet here.
-    pub fn ecu_by_name(&self, name: &str) -> Option<&Ecu> {
-        self.ecus
-            .values()
-            .find(|ecu| ecu.name.eq_ignore_ascii_case(name))
-    }
-
-    /// Resolution used by node/role UI: a DBC node name maps to the same
-    /// ECU identity the ARXML model uses when one exists.
-    pub fn ecu_for_node(&self, name: &str) -> Option<EcuId> {
-        self.ecu_by_name(name).map(|ecu| ecu.id)
     }
 
     pub fn frame_by_name(&self, cluster: ClusterId, name: &str) -> Option<&Frame> {
@@ -1279,13 +1175,6 @@ impl Comm {
             .into_iter()
             .filter(|s| s.name.eq_ignore_ascii_case(name))
             .collect()
-    }
-
-    pub fn sender_of_frame(&self, frame: FrameId) -> Option<&Ecu> {
-        self.frame_relations
-            .iter()
-            .find(|r| r.frame == frame && r.role == RelationRole::Sender)
-            .and_then(|r| self.ecus.get(&r.ecu))
     }
 
     /// Structural checks that need no XML: every reference points at an

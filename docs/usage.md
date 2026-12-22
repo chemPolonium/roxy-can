@@ -1,6 +1,6 @@
 # 使用说明
 
-默认且唯一的界面是 **canvat 原生窗口**（Direct2D/DirectWrite），不再有浏览器 UI 或 `--web`。
+界面是 **canvat 原生窗口**（Direct2D/DirectWrite）。
 各面板能做什么、数字按什么口径算、出错时说什么，下面按窗口说明。总览与快速上手见 `README.md`，
 脚本语法见 `docs/script_language.md`。
 
@@ -275,7 +275,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 - Rate 用 12 s 滚动窗画帧率曲线；Messages stats 列出标签/总线/计数/周期/Jitter/负载占比等，
   支持搜索、高级 Filter、排序与 Clear；Bus load 按线上占时加权计算 1 s 窗口负载（FlexRay
   按静态槽长度，无描述时不报占用率）；Spec 把实测流量与数据库声明对账为 Unknown / Dlc /
-  Cycle / Missing，支持 Clear。口径与旧实现一致。
+  Cycle / Missing，支持 Clear。
 
 ### Graphic / Values / State
 
@@ -349,8 +349,7 @@ roxy-can -h                               完整帮助
 - 回放按日志原始时间轴（ASC 从 0 起算，不归一化），按时间戳顺序调度，不提供随机跳转；倍速
   只缩放墙钟映射，Fast 一次读到末尾或 Play for / To 目标，窗口 tick 内连续分批读取直到目标，
   不在批次之间等待界面刷新，以核心/解析器吞吐上限运行。读取跟不上时按已交付数据降速，
-  不跳帧不伪造时间。大文件 Fast 按批推进，Trace 环满后旧帧进入内存归档（最多 100 万帧），
-  不写磁盘临时文件。
+  不跳帧不伪造时间。大文件 Fast 按批推进，Trace 环满后按批丢弃最旧帧，不写磁盘临时文件。
 - **Play for / Play to** 从当前播放头向前的目标播放并自动暂停；目标在播放头之前会被拒绝。停止
   状态下点按钮会先自动 Start。回放条 `▶ Play 1 s` 分体按钮的右侧 `▾`（或右键按钮）打开
   10 ms–60 s 时长预设菜单，点击主体按当前时长播放；`Play to…` 弹窗要求输入绝对秒数并确认，
@@ -381,8 +380,8 @@ roxy-can -h                               完整帮助
   滚动窗只由新帧推进，错误帧计数并计占时；FlexRay 按静态槽长度 × 宏 tick，动态段不计，缺
   描述/槽时长只计帧不报占用率。
 - **Spec**：逐步区间判周期，不受运行平均影响；Unknown / Dlc / Cycle / Missing 四类，持续
-  违规只加深计数；FlexRay 用调度表作前提，Dlc 只判载荷短于声明。容差/宽限编辑尚未迁移到
-  原生 Spec 页，当前使用核心默认值（见 TODO）。
+  违规只加深计数；FlexRay 用调度表作前提，Dlc 只判载荷短于声明。容差/宽限编辑尚未提供入口，
+  当前使用核心默认值（见 TODO）。
 - **Stats**：Messages stats 清空只清逐报文计数，不影响负载/规格记忆与过滤器。
 
 ## State Tracker / 派生信号 / 系统变量

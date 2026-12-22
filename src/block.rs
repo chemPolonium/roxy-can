@@ -34,7 +34,7 @@ pub struct ReplayBlock {
     /// Replay only these `(id, extended)` frames; empty = no id filter.
     pub ids: Vec<(u32, bool)>,
     pub enabled: bool,
-    /// Set when the last load failed: the frontend shows it instead of
+    /// Set when the last load failed: the UI shows it instead of
     /// pretending the block contributes nothing on purpose.
     pub last_error: Option<String>,
     /// Preloaded frames, timestamps normalized so the first one is due at

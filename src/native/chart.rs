@@ -197,31 +197,6 @@ pub(crate) fn nice_axis(low: f64, high: f64, max_ticks: usize) -> NiceAxis {
     })
 }
 
-/// Rebuilds ticks for an already-nice frozen Lock range without expanding it.
-pub(crate) fn frozen_axis(low: f64, high: f64, max_ticks: usize) -> NiceAxis {
-    let mut axis = nice_axis(low, high, max_ticks.max(3));
-    axis.low = low;
-    axis.high = high;
-    let span = (high - low).max(f64::MIN_POSITIVE);
-    let step = if axis.step > 0.0 {
-        axis.step
-    } else {
-        span / 4.0
-    };
-    let start = (low / step).ceil() * step;
-    let mut ticks = Vec::new();
-    let mut value = start;
-    while value <= high + step * 1e-6 && ticks.len() < max_ticks.max(3) + 2 {
-        ticks.push(clean_num(value));
-        value += step;
-    }
-    if ticks.len() < 2 {
-        ticks = vec![low, high];
-    }
-    axis.ticks = ticks;
-    axis
-}
-
 fn decimal_digits(step: f64) -> usize {
     let step = step.abs();
     if !step.is_finite() || step == 0.0 {
@@ -281,19 +256,6 @@ pub(crate) fn cursor_label(index: usize) -> String {
     out.iter().rev().collect()
 }
 
-/// Latest sample at or before `t_us`, matching the bus's sample-and-hold
-/// semantics (the line between samples is only a visual join).
-pub(crate) fn sample_at(points: &[(u64, f64)], t_us: u64) -> Option<f64> {
-    if points.is_empty() {
-        return None;
-    }
-    let index = points.partition_point(|&(t, _)| t <= t_us);
-    if index == 0 {
-        return points.first().map(|p| p.1);
-    }
-    points.get(index - 1).map(|p| p.1)
-}
-
 /// Summary statistics over samples inside an inclusive time range. Used by
 /// the Graphic panel's maximized A/B cursor analysis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -348,27 +310,6 @@ pub(crate) fn reference_time_us(time_s: f64, offset_s: f64) -> Option<u64> {
     }
     let micros = (shifted * 1e6).round();
     micros.is_finite().then_some(micros as u64)
-}
-
-pub(crate) fn nearest_sample(points: &[(u64, f64)], t_us: u64, tolerance: u64) -> Option<u64> {
-    if points.is_empty() {
-        return None;
-    }
-    let index = points.partition_point(|&(t, _)| t < t_us);
-    let mut best: Option<(u64, u64)> = None;
-    for candidate in [
-        index.checked_sub(1).and_then(|i| points.get(i)),
-        points.get(index),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let distance = candidate.0.abs_diff(t_us);
-        if distance <= tolerance && best.is_none_or(|(_, d)| distance < d) {
-            best = Some((candidate.0, distance));
-        }
-    }
-    best.map(|(t, _)| t)
 }
 
 #[cfg(test)]
@@ -482,18 +423,5 @@ mod tests {
         assert_eq!(reference_time_us(1.5, -2.0), None);
         assert_eq!(reference_time_us(f64::NAN, 0.0), None);
         assert_eq!(reference_time_us(1.0, f64::INFINITY), None);
-    }
-
-    #[test]
-    fn sample_at_holds_the_previous_sample() {
-        let points = [(100, 1.0), (200, 2.0), (300, 3.0)];
-        assert_eq!(sample_at(&points, 50), Some(1.0));
-        assert_eq!(sample_at(&points, 100), Some(1.0));
-        assert_eq!(sample_at(&points, 199), Some(1.0));
-        assert_eq!(sample_at(&points, 200), Some(2.0));
-        assert_eq!(sample_at(&points, 999), Some(3.0));
-        assert_eq!(sample_at(&[], 0), None);
-        assert_eq!(nearest_sample(&points, 196, 10), Some(200));
-        assert_eq!(nearest_sample(&points, 150, 10), None);
     }
 }

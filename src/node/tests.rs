@@ -97,7 +97,7 @@ fn panel_actions_dispatch_by_name_and_queue_their_sends() {
             "#,
     );
     n.start(None);
-    assert_eq!(n.panel_actions(), ["Go"]);
+    assert_eq!(n.panel_actions, ["Go"]);
     let (ran, out) = n.dispatch_panel_action("Go", None, &HostInput::default());
     assert_eq!(ran, 1);
     assert_eq!(out, vec![(0x123, false, vec![7], 0)]);

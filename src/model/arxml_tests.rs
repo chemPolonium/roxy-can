@@ -160,7 +160,12 @@ fn imports_can_frame_pdu_and_signal() {
     assert_eq!(signal.id, comm.signals.keys().next().copied().unwrap());
 
     let ecu = comm.ecus.values().find(|ecu| ecu.name == "ECU_A").unwrap();
-    assert_eq!(comm.sender_of_frame(frame.id), Some(ecu));
+    let sender = comm
+        .frame_relations
+        .iter()
+        .find(|relation| relation.frame == frame.id && relation.role == RelationRole::Sender)
+        .and_then(|relation| comm.ecus.get(&relation.ecu));
+    assert_eq!(sender, Some(ecu));
     let group = comm.groups.values().next().unwrap();
     assert_eq!(signal.group, Some(group.id));
     assert!(comm.integrity_issues().is_empty());

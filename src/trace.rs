@@ -5,9 +5,6 @@
 //! [`SEAL_FRAMES`], mutate shared chunks only through `Arc::make_mut`,
 //! and publish by refcount bumps plus one tail copy.
 //!
-//! Frames the limit trims are **not** lost: they stay in a bounded memory
-//! archive that the trace export replays ahead of the hot ring, so a long
-//! capture keeps its head without writing a temporary file to disk.
 
 use crate::can::frame::CanFrame;
 use std::sync::Arc;
@@ -164,14 +161,10 @@ impl FrTraceView {
     }
 
     /// Rows trimmed from the head since the last clear. `len` alone stops
-    /// changing once the ring is full, so the web store needs this to notice
+    /// changing once the ring is full, so the native UI needs this to notice
     /// that new rows arrived.
     pub fn dropped(&self) -> u64 {
         self.dropped
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.total == 0
     }
 
     pub fn get(&self, i: usize) -> Option<&FrRow> {
@@ -275,12 +268,6 @@ impl<'a> DoubleEndedIterator for FrTraceIter<'a> {
 /// shared chunk at this size, bounding a publish's copy to one tail.
 const SEAL_FRAMES: usize = 512;
 
-/// Trimmed frames stay in RAM for export. The cap bounds the memory a long
-/// run may pin; past it the oldest archived frames are forgotten (the live
-/// ring is untouched). No temporary file is opened, so a replay never writes
-/// to disk just because Trace overflowed.
-const ARCHIVE_FRAMES: usize = 1_000_000;
-
 /// The bus-side ring: append at the back, trim from the front once the
 /// limit is exceeded -- and everything trimmed lands in the memory
 /// archive instead of vanishing. Head trims are accounted either way:
@@ -297,8 +284,6 @@ pub struct TraceRing {
     /// Timestamp of the first frame the ring ever dropped (its own
     /// timeline), so the loss has a visible position, not just a count.
     first_dropped_t_us: Option<u64>,
-    /// Trimmed frames, oldest first, bounded by [`ARCHIVE_FRAMES`].
-    archive: std::collections::VecDeque<CanFrame>,
 }
 
 impl TraceRing {
@@ -330,7 +315,6 @@ impl TraceRing {
                 Self::note_dropped_parts(
                     &mut self.dropped,
                     &mut self.first_dropped_t_us,
-                    &mut self.archive,
                     &self.tail[..stale],
                 );
                 self.tail.drain(..stale);
@@ -347,7 +331,6 @@ impl TraceRing {
                 Self::note_dropped_parts(
                     &mut self.dropped,
                     &mut self.first_dropped_t_us,
-                    &mut self.archive,
                     &head[..overflow],
                 );
                 head.drain(..overflow);
@@ -358,20 +341,12 @@ impl TraceRing {
     }
 
     fn note_dropped(&mut self, frames: &[CanFrame]) {
-        Self::note_dropped_parts(
-            &mut self.dropped,
-            &mut self.first_dropped_t_us,
-            &mut self.archive,
-            frames,
-        );
+        Self::note_dropped_parts(&mut self.dropped, &mut self.first_dropped_t_us, frames);
     }
 
-    /// Copies trimmed frames into the bounded archive without allocating a
-    /// temporary `Vec` for the slice being trimmed from the ring.
     fn note_dropped_parts(
         dropped: &mut u64,
         first_dropped_t_us: &mut Option<u64>,
-        archive: &mut std::collections::VecDeque<CanFrame>,
         frames: &[CanFrame],
     ) {
         if frames.is_empty() {
@@ -380,10 +355,6 @@ impl TraceRing {
         *dropped += frames.len() as u64;
         if first_dropped_t_us.is_none() {
             *first_dropped_t_us = Some(frames[0].t_us);
-        }
-        archive.extend(frames.iter().copied());
-        if archive.len() > ARCHIVE_FRAMES {
-            archive.drain(..archive.len() - ARCHIVE_FRAMES);
         }
     }
 
@@ -434,7 +405,6 @@ impl TraceRing {
         self.total = 0;
         self.dropped = 0;
         self.first_dropped_t_us = None;
-        self.archive.clear();
     }
 
     /// Frames trimmed from the head since the last clear, and where the
@@ -442,16 +412,6 @@ impl TraceRing {
     #[cfg(test)]
     pub fn head_loss(&self) -> (u64, Option<u64>) {
         (self.dropped, self.first_dropped_t_us)
-    }
-
-    /// The memory archive, oldest first, up to the `dropped_then` a published
-    /// view saw. The snapshot can lag the core by one lap; that view still
-    /// shows the frames trimmed since, so only strictly older archive frames
-    /// belong ahead of it. `u64::MAX` asks for everything retained.
-    pub fn archive_frames(&self, dropped_then: u64) -> Vec<CanFrame> {
-        let oldest = self.dropped - self.archive.len() as u64;
-        let keep = dropped_then.min(self.dropped).saturating_sub(oldest) as usize;
-        self.archive.iter().take(keep).copied().collect()
     }
 
     /// Core-side iteration, for test assertions on the working ring.
@@ -464,7 +424,7 @@ impl TraceRing {
     }
 }
 
-/// The frontend's frozen view of the ring at a publish instant.
+/// The UI's frozen view of the ring at a publish instant.
 #[derive(Debug, Default)]
 pub struct TraceView {
     chunks: Vec<Arc<Vec<CanFrame>>>,
@@ -479,21 +439,10 @@ impl TraceView {
         self.total
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.total == 0
-    }
-
     /// Frames the ring trimmed from its head (the loss the limit causes),
     /// and the first lost frame's timestamp when any were lost.
     pub fn head_loss(&self) -> (u64, Option<u64>) {
         (self.dropped, self.first_dropped_t_us)
-    }
-
-    #[cfg(test)]
-    pub fn last(&self) -> Option<&CanFrame> {
-        self.tail
-            .last()
-            .or_else(|| self.chunks.last().and_then(|c| c.last()))
     }
 
     pub fn iter(&self) -> TraceIter<'_> {
@@ -613,51 +562,6 @@ mod tests {
         assert_eq!(ring.head_loss(), (0, None), "a fresh run forgets the loss");
     }
 
-    /// Trimmed frames stay in memory, in order, with payloads and flags
-    /// intact. A fresh run forgets them; no temporary file is involved.
-    #[test]
-    fn trimmed_frames_are_archived_in_memory() {
-        let mut ring = TraceRing::default();
-        for t in 0..10u64 {
-            let mut f = frame(t * 100);
-            f.data[0] = t as u8;
-            if t == 3 {
-                f.flags = crate::can::frame::FrameFlags::FD;
-                f.len = 12;
-            }
-            ring.push(f);
-        }
-        ring.enforce_limit(5);
-
-        let archived = ring.archive_frames(u64::MAX);
-        assert_eq!(archived.len(), 5);
-        for (k, f) in archived.iter().enumerate() {
-            assert_eq!(f.t_us, k as u64 * 100);
-            assert_eq!(f.data[0], k as u8, "payloads round-trip");
-        }
-        assert_eq!(archived[3].flags, crate::can::frame::FrameFlags::FD);
-        assert_eq!(archived[3].len, 12, "FD payload length survives");
-
-        // More trims append; a clear forgets the archive for the fresh run.
-        for t in 10..15u64 {
-            ring.push(frame(t * 100));
-        }
-        ring.enforce_limit(5);
-        assert_eq!(
-            ring.archive_frames(u64::MAX).len(),
-            10,
-            "trims append in order"
-        );
-        // A snapshot that saw only the first trim stops at its dropped count,
-        // so the export cannot repeat frames its hot ring still shows.
-        let older = ring.archive_frames(5);
-        assert_eq!(older.len(), 5);
-        assert_eq!(older[4].t_us, 400);
-        assert!(ring.archive_frames(0).is_empty());
-        ring.clear();
-        assert!(ring.archive_frames(u64::MAX).is_empty());
-    }
-
     fn fr_row(slot: u16, cycle: u8) -> FrRow {
         FrRow {
             bus: 0,
@@ -690,7 +594,7 @@ mod tests {
         assert_eq!(
             view.dropped(),
             2,
-            "a full ring still tells the web store that new rows arrived"
+            "a full ring still tells the native UI that new rows arrived"
         );
         assert_eq!(view[0].slot, 3);
         assert_eq!(view[2].header_crc, 0xABCD);

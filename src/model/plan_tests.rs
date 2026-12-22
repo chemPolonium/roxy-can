@@ -287,7 +287,6 @@ fn plan_cache_holds_one_plan_per_frame() {
     let (cache, issues) = PlanCache::build(&comm, 7);
     assert!(issues.is_empty());
     assert_eq!(cache.len(), 4);
-    assert_eq!(cache.version, 7);
     assert_eq!(cache.get(FrameId(3)).unwrap().frame, Some(FrameId(3)));
     assert!(cache.get(FrameId(99)).is_none());
 }

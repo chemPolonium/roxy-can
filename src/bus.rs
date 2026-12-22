@@ -1,6 +1,6 @@
 //! The bus core: everything that must keep running at the bus's own rate,
-//! independent of the frontend's frame loop. Commands arrive from the
-//! frontend, snapshots go back; the core lives on its own thread.
+//! independent of the UI's frame loop. Commands arrive from the
+//! UI, snapshots go back; the core lives on its own thread.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -71,7 +71,7 @@ pub(crate) const MAX_EMITTED_STREAMS: usize = 256;
 /// reaction chains intact and turns a runaway script into one warning.
 pub(crate) const MAX_NODE_REACTIONS_PER_STEP: usize = 1024;
 
-/// One replay block as the frontend sees it this frame: the declaration
+/// One replay block as the UI sees it this frame: the declaration
 /// plus what the runtime made of it (queue size, load failure).
 #[derive(Clone, Debug)]
 pub struct ReplayBlockView {
@@ -89,7 +89,7 @@ pub struct ReplayBlockView {
     pub last_error: Option<String>,
 }
 
-/// One bus's hardware attachment as the frontend sees it.
+/// One bus's hardware attachment as the UI sees it.
 #[derive(Clone, Debug)]
 pub struct HwBusView {
     pub bus: u8,
@@ -121,7 +121,7 @@ pub fn wire_note(attached: usize, real_bus: bool) -> String {
     }
 }
 
-/// The FlexRay watch as the frontend sees it: identity only --
+/// The FlexRay watch as the UI sees it: identity only --
 /// the port itself stays core-side.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrWatchView {
@@ -132,9 +132,9 @@ pub struct FrWatchView {
     pub fibex_path: String,
 }
 
-/// What the frontend may ask the bus to do. One variant per transport
+/// What the UI may ask the bus to do. One variant per transport
 /// action, deliberately carrying no UI state -- no picked file paths, no
-/// window selections; the frontend resolves those before asking.
+/// window selections; the UI resolves those before asking.
 pub enum BusCommand {
     /// Fresh virtual run: swap in a new virtual source, blank every
     /// run-scored counter, measure against the wall clock.
@@ -145,11 +145,6 @@ pub enum BusCommand {
     /// so generators/scripts/triggers stop sending, replay stops advancing,
     /// and nothing is received into Trace or the aggregates.
     SetTracePaused(bool),
-    /// Changes the shared whole-measurement signal-history budget. Applies to
-    /// the current run too: lowering it trims the oldest samples now.
-    SetHistoryBudget {
-        bytes: u64,
-    },
     /// Play forward until the playhead reaches this absolute log time,
     /// then pause. A target behind the playhead is refused.
     ReplayPlayTo {
@@ -241,7 +236,7 @@ pub enum BusCommand {
     /// Add a bus with no description: raw monitoring until files are bound.
     AddEmptyChannel,
     /// Remove bus `ch` and remap every channel-indexed reference one step
-    /// down. The frontend remaps its own window state in the same stroke.
+    /// down. The UI remaps its own window state in the same stroke.
     RemoveChannel {
         ch: usize,
     },
@@ -254,14 +249,14 @@ pub enum BusCommand {
     },
     /// Replay pacing: a finite multiplier, or Fast as its own mode. (The
     /// remembered choice for the next run and the combo's display stay
-    /// frontend.)
+    /// UI.)
     SetReplaySpeed {
         speed: f64,
         fast: bool,
     },
     /// Replaces the FlexRay descriptions the core decodes arriving frames
     /// against, one per bus, with the source file each came from. The whole
-    /// map moves at once so the core's view can never hold a bus the frontend
+    /// map moves at once so the core's view can never hold a bus the UI
     /// dropped.
     SetFrDbs {
         dbs: std::collections::BTreeMap<u8, Arc<crate::fr_db::FrDb>>,
@@ -293,8 +288,8 @@ pub enum BusCommand {
         fr: std::collections::BTreeMap<u8, u32>,
         eth: std::collections::BTreeMap<u8, u32>,
     },
-    /// Message rows the frontend has expanded, so the snapshot can carry
-    /// their decoded signal children without the frontend decoding again.
+    /// Message rows the UI has expanded, so the snapshot can carry
+    /// their decoded signal children without the UI decoding again.
     SetExpandedMessages(Vec<String>),
     /// Generator-entry edits, keyed by `(channel, id)` -- `add_tx`
     /// dedupes on that pair, so the key is stable where an index would
@@ -366,7 +361,7 @@ pub enum BusCommand {
     /// The FlexRay twin of the entry commands above, keyed by `(bus, slot)`:
     /// one entry per slot per cluster, the same identity a window's hand-picked
     /// set and `fr_sig` use. A slot is addressed, not identified by a message
-    /// id, so the two keying spaces stay apart. `node` is the ECU the frontend
+    /// id, so the two keying spaces stay apart. `node` is the ECU the UI
     /// resolved from the description as this frame's sender -- the grouping the
     /// Network tree edits under.
     AddFrEntry {
@@ -401,7 +396,7 @@ pub enum BusCommand {
         src: crate::sim::ValueSrc,
     },
     /// Adds one line to the Write ring without touching the status bar. The
-    /// frontend's own news -- a failed export, a refused operation, a project
+    /// UI's own news -- a failed export, a refused operation, a project
     /// that half-loaded -- has no other way into the log, and one line on the
     /// bar is the only place it currently appears: whatever writes next erases
     /// it, and a message produced during a synchronous load is never drawn at
@@ -416,7 +411,7 @@ pub enum BusCommand {
     Subscribe {
         key: SigKey,
     },
-    /// Drop the subscription. The frontend only asks after none of its
+    /// Drop the subscription. The UI only asks after none of its
     /// windows references the signal anymore.
     Unsubscribe {
         key: SigKey,
@@ -428,7 +423,7 @@ pub enum BusCommand {
     RecomputeDerived,
     /// Open `path` and replay it: generators stand down for the ids the
     /// log carries, a fresh replay source replaces the old input at
-    /// `speed`, and run-scored state resets. `speed` is the frontend's
+    /// `speed`, and run-scored state resets. `speed` is the UI's
     /// remembered multiplier, passed at start like the other policy
     /// knobs.
     StartReplay {
@@ -478,13 +473,6 @@ pub enum BusCommand {
     /// The dated ASC file the recorder derives its name from. Only read
     /// when recording actually arms.
     SetRecordPath(String),
-    /// Whitelist for recorded files: the CAN `(id, extended)` frames and the
-    /// FlexRay `(bus, slot)` arrivals that land in the log (both halves empty =
-    /// record everything). Gates the file, the pre-trigger context, and post-roll
-    /// counting; never the trace, aggregates, or the spec.
-    SetRecordFilter {
-        filter: crate::recorder::RecordFilter,
-    },
     /// Add a recorder module. Every module is independent.
     AddRecorder {
         name: String,
@@ -546,7 +534,7 @@ pub enum BusCommand {
         bus: u8,
     },
     /// Recovery after a USB replug: close Vector ports, reopen the XL
-    /// driver so it rescans the adapter, and let the frontend re-enumerate.
+    /// driver so it rescans the adapter, and let the UI re-enumerate.
     /// Other drivers' attachments are untouched.
     RefreshHardware,
     /// Attach (or move) the FlexRay watch to a Vector channel,
@@ -566,8 +554,8 @@ pub enum BusCommand {
     /// [`BusCore::remove_fr_bus`].
     RemoveFrBus {
         bus: u8,
-        /// The 路 as the operator named it, resolved by the frontend: the bar's
-        /// confirmation has to say which one went, and only the frontend holds
+        /// The 路 as the operator named it, resolved by the UI: the bar's
+        /// confirmation has to say which one went, and only the UI holds
         /// user names for clusters.
         label: String,
     },
@@ -618,7 +606,7 @@ pub enum BusCommand {
         on: bool,
     },
     /// Replace the node list wholesale -- the project-restore shape. Ids
-    /// are minted fresh; the frontend's drafts are keyed by id and simply
+    /// are minted fresh; the UI's drafts are keyed by id and simply
     /// detach, matching the removed sources.
     SetNodes {
         nodes: Vec<crate::config::NodeCfg>,
@@ -894,32 +882,6 @@ impl SysVarDef {
         let v = self.min.map(|lo| v.max(lo)).unwrap_or(v);
         self.max.map(|hi| v.min(hi)).unwrap_or(v)
     }
-
-    /// Multi-set labels for the frontend, with the old single `labels`
-    /// field folded into a default text-only set.
-    pub fn display_label_sets(&self) -> Vec<SysVarLabelSet> {
-        if !self.label_sets.is_empty() {
-            return self.label_sets.clone();
-        }
-        if self.labels.is_empty() {
-            return Vec::new();
-        }
-        vec![SysVarLabelSet {
-            id: "default".to_string(),
-            name: "Default".to_string(),
-            is_default: true,
-            bands: self
-                .labels
-                .iter()
-                .map(|label| crate::band::Band {
-                    upper: Some(label.value),
-                    inclusive: true,
-                    text: label.label.clone(),
-                    color: None,
-                })
-                .collect(),
-        }]
-    }
 }
 
 /// One system variable as of the last publish: the definition plus its
@@ -957,8 +919,6 @@ pub struct NodeView {
     pub issue: Option<crate::node::ScriptIssue>,
     /// `test(...)` results from the last stopped run.
     pub tests: Vec<crate::script::TestResult>,
-    /// `on panel_action("…")` names the compiled script declares.
-    pub panel_actions: Vec<String>,
     /// Oldest-first log lines (print output and errors).
     pub log: Vec<String>,
 }
@@ -1026,12 +986,11 @@ pub struct RecorderView {
     pub recording: bool,
     pub record_path: String,
     pub last_record: String,
-    pub last_eth_record: String,
     pub filter: crate::recorder::RecordFilter,
     pub filter_text: String,
 }
 
-/// What the frontend may see of the bus: one immutable, frame-shaped
+/// What the UI may see of the bus: one immutable, frame-shaped
 /// bundle of the read-only facts, published behind an Arc swap.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -1060,10 +1019,10 @@ pub struct Snapshot {
     pub replay_census_fr: Vec<(u8, u64)>,
     /// 同上，以太网抓包里的 channel。
     pub replay_census_eth: Vec<(u8, u64)>,
-    /// How many buses exist (frontends key window state off this).
+    /// How many buses exist (UIs key window state off this).
     pub channel_count: usize,
     /// Global cluster ids, written into schema v2 project files.
-    pub cluster_ids: WebClusterIds,
+    pub cluster_ids: ClusterIdsView,
     /// The unified model's own frame names and signal counts, keyed like a
     /// CAN Messages row. The tables prefer these over the DBC table: the
     /// model keeps standard and extended ids apart and counts container
@@ -1079,20 +1038,17 @@ pub struct Snapshot {
     pub fr_model_frames: std::collections::BTreeMap<(u8, u16), ModelFrameView>,
     /// The same for Ethernet frames, keyed by frame name.
     pub eth_model_frames: std::collections::BTreeMap<String, ModelFrameView>,
-    /// Decoded children for the Messages rows the frontend has expanded,
+    /// Decoded children for the Messages rows the UI has expanded,
     /// keyed by the row's stable message key. CAN only for now; FR/ETH rows
-    /// still decode in the frontend.
+    /// still decode in the UI.
     pub expanded_signals: std::collections::BTreeMap<String, Vec<ExpandedSignal>>,
-    /// Commands the core has processed; a threaded frontend watches it to
+    /// Commands the core has processed; a threaded UI watches it to
     /// tell whether its sent commands have been applied yet.
     pub laps: u64,
-    /// Generation of the last Vector driver reopen. The Buses dropdown
-    /// clears its cache when this changes, not when Refresh is clicked.
-    pub hw_refresh: u64,
-    /// The counter that mints "CAN{n}" for new buses; the frontend reads it
+    /// The counter that mints "CAN{n}" for new buses; the UI reads it
     /// for saves and pins it back on project restore.
     pub bus_counter: usize,
-    /// The simulation clock, for frontends that anchor plots on bus time.
+    /// The simulation clock, for UIs that anchor plots on bus time.
     pub sim_t_us: u64,
     /// The violation monitor's latched rows, for the report export.
     pub spec: crate::spec::Spec,
@@ -1125,23 +1081,13 @@ pub struct Snapshot {
     /// Whether the attachments are wire-connected (Real bus) or parked
     /// (Simulated): the toolbar bus-mode switch reads this.
     pub real_bus: bool,
-    /// The user's trigger rules, judged on the bus; the frontend saves
+    /// The user's trigger rules, judged on the bus; the UI saves
     /// them with the project.
     pub triggers: Vec<crate::trigger::Trigger>,
     /// Recent trigger edges (runtime only, oldest first). The replay bar's
     /// previous/next navigation walks these; each also became one Write
     /// line.
     pub trigger_fires: Vec<crate::trigger::TriggerFire>,
-    /// Derived lanes whose expression could not be sampled, by definition
-    /// id. The editor shows the core's reason instead of leaving an empty
-    /// curve unexplained.
-    pub derived_errors: std::collections::BTreeMap<String, String>,
-    /// The file the recorder derived its last output from; the replay
-    /// start button falls back to it.
-    pub last_record: String,
-    /// Matching Ethernet PCAP written alongside the main recording (or the
-    /// main file itself when the recording format is PCAP).
-    pub last_eth_record: String,
     /// One entry per bus: identity, timing declarations and the shared
     /// (immutable) database. Static configuration as of this frame.
     pub channels: Vec<ChannelView>,
@@ -1167,7 +1113,7 @@ pub struct Snapshot {
     pub fr_tx: Vec<FrTxView>,
     /// The trace ring, published once per step that ingested frames and
     /// shared by Arc: cloning the snapshot copies a pointer, not 50k
-    /// frames. Read-only for the frontend.
+    /// frames. Read-only for the UI.
     pub trace: std::sync::Arc<crate::trace::TraceView>,
     /// FlexRay frames as of the last publish, oldest first -- the Trace
     /// window's FR section. Shared like `trace`.
@@ -1176,8 +1122,6 @@ pub struct Snapshot {
     pub eth_trace: std::sync::Arc<crate::eth::EthTraceView>,
     /// Decoded SOME/IP service events, oldest first.
     pub someip: Vec<crate::eth::someip::SomeIpEvent>,
-    /// Remote eventgroup subscriptions accepted by the local IL.
-    pub someip_subscriptions: Vec<SomeIpSubscriptionView>,
     /// Live Npcap device names by Ethernet bus.
     pub eth_attached: std::collections::BTreeMap<u8, String>,
     /// FR rows the ring trimmed from its head since the run began.
@@ -1195,13 +1139,13 @@ pub struct Snapshot {
     pub recorders: Vec<RecorderView>,
     /// One-shot text from the commands drained since the last publish;
     /// `None` on routine frame publishes. Status is news, not state: the
-    /// frontend surfaces it once and the next publish clears it.
+    /// UI surfaces it once and the next publish clears it.
     pub status: Option<String>,
 }
 
-/// The hand-off between core and frontend: the latest published snapshot
+/// The hand-off between core and UI: the latest published snapshot
 /// behind a mutex. The core overwrites it after every drain/step lap; the
-/// frontend `try_lock`s the newest copy out and keeps last frame's copy
+/// UI `try_lock`s the newest copy out and keeps last frame's copy
 /// when the writer is mid-publish -- reading the bus must never wait on
 /// the bus.
 pub(crate) type SnapshotMailbox = std::sync::Arc<std::sync::Mutex<std::sync::Arc<Snapshot>>>;
@@ -1226,7 +1170,7 @@ const _: () = {
 /// the same ids back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WebClusterIds {
+pub struct ClusterIdsView {
     pub next: u32,
     pub can: Vec<u32>,
     pub fr: std::collections::BTreeMap<u8, u32>,
@@ -1315,8 +1259,8 @@ pub struct ModelFrameView {
     pub signal_count: usize,
 }
 
-/// The frontend's view of one bus. The database travels as an `Arc` the
-/// bus and frontend share; loads are rare, reads are per-frame.
+/// The UI's view of one bus. The database travels as an `Arc` the
+/// bus and UI share; loads are rare, reads are per-frame.
 #[derive(Clone)]
 pub struct ChannelView {
     pub name: String,
@@ -1335,7 +1279,7 @@ pub struct ChannelView {
 impl ChannelView {
     /// The role declared for `node`; every node without an entry is
     /// `Absent` -- the restbus default. Mirrors `BusCore::role_in` so
-    /// frontend reads never touch live bus state.
+    /// UI reads never touch live bus state.
     pub fn role_of(&self, node: &str) -> NodeRole {
         self.node_roles
             .get(node)
@@ -1360,10 +1304,10 @@ impl std::fmt::Debug for ChannelView {
     }
 }
 
-/// One generator entry as the frontend sees it this frame. `muted` folds
-/// the replay-silencing decision in -- the frontend renders the chip, the
+/// One generator entry as the UI sees it this frame. `muted` folds
+/// the replay-silencing decision in -- the UI renders the chip, the
 /// bus owns the policy. The `sent_*` fields are computed by the bus so
-/// "what you see is what the wire sees" holds without the frontend
+/// "what you see is what the wire sees" holds without the UI
 /// touching the databases or the clock.
 #[derive(Clone, Debug)]
 pub struct TxView {
@@ -1390,7 +1334,7 @@ pub struct TxView {
     pub muted: bool,
 }
 
-/// One FlexRay generator entry as the frontend sees it. The twin of
+/// One FlexRay generator entry as the UI sees it. The twin of
 /// [`TxView`] without the CAN-only parts: a slot has no transmitter role to
 /// gate it, no FD flag, and its payload is however long the frame is.
 #[derive(Clone, Debug)]
@@ -1416,7 +1360,7 @@ pub struct FrTxView {
     pub undescribed: bool,
 }
 
-/// One subscribed signal as the frontend sees it this frame. The
+/// One subscribed signal as the UI sees it this frame. The
 /// run-internal sampler bookkeeping (`sum`/`n`/`last_sample_us`) stays
 /// on the bus; this is the display-facing projection.
 #[derive(Clone, Debug)]
@@ -1612,7 +1556,7 @@ fn hw_fd_note(fd_data_kbps: Option<u32>, fd_active: bool, fd_error: Option<&str>
 }
 
 /// The simulation half of the application: mode, generators, trace, the
-/// recorder and the observers. The frontend talks to it through commands
+/// recorder and the observers. The UI talks to it through commands
 /// and snapshots only.
 type ModelHandle = (
     crate::model::ClusterId,
@@ -1698,18 +1642,6 @@ struct SomeIpSubscription {
     ip: String,
     port: u16,
     ttl: u32,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SomeIpSubscriptionView {
-    pub bus: u8,
-    pub service: u16,
-    pub instance: u16,
-    pub eventgroup: u16,
-    pub ip: String,
-    pub port: u16,
-    pub ttl: u32,
 }
 
 /// A trigger stop waiting for its post-roll. The countdown is shared, but
@@ -1904,14 +1836,14 @@ pub struct BusCore {
     /// Per-flow Ethernet tallies behind the Messages window.
     pub(crate) eth_aggs: FastMap<crate::aggregate::EthFlowKey, crate::aggregate::EthAgg>,
     /// The parsed FlexRay descriptions, one per bus, when the project has
-    /// loaded them. Held here (not only in the frontend) so an arriving
+    /// loaded them. Held here (not only in the UI) so an arriving
     /// FlexRay frame can be decoded against *its own cluster's* description and
     /// folded into subscriptions for the Graphics / Data / State observers,
     /// exactly like a CAN frame's signals.
     pub(crate) fr_dbs: std::collections::BTreeMap<u8, Arc<crate::fr_db::FrDb>>,
     /// Source files per FlexRay bus, in bind order.
     pub(crate) fr_sources: std::collections::BTreeMap<u8, Vec<crate::model::ClusterSource>>,
-    /// Ethernet matrices, pushed from the frontend when ARXML files load.
+    /// Ethernet matrices, pushed from the UI when ARXML files load.
     pub(crate) eth_dbs: std::collections::BTreeMap<u8, Arc<crate::eth::db::EthDb>>,
     /// Source files per Ethernet bus, in bind order.
     pub(crate) eth_sources: std::collections::BTreeMap<u8, Vec<crate::model::ClusterSource>>,
@@ -1927,7 +1859,7 @@ pub struct BusCore {
     /// set by Play-for / Play-to, cleared by manual pause or a fresh run.
     pub(crate) replay_stop_at: Option<u64>,
     /// The last sampling/spec policy a normal step ran with, reused when a
-    /// step command invokes a step outside the frontend's tick.
+    /// step command invokes a step outside the UI's tick.
     last_stride_us: u64,
     last_tol_pct: u64,
     last_grace: u64,
@@ -1938,7 +1870,7 @@ pub struct BusCore {
     pub(crate) e2e_any: bool,
     /// Per-(bus, id) aggregates behind the Messages / Statistics views.
     pub(crate) aggs: FastMap<(crate::model::ClusterId, u32, bool), MessageAgg>,
-    /// Messages rows whose signal children the frontend has open.
+    /// Messages rows whose signal children the UI has open.
     pub(crate) expanded_messages: std::collections::HashSet<String>,
     /// Per-bus load / frame-rate / error rolling state, one entry per channel.
     pub(crate) bus_loads: Vec<crate::load::BusLoad>,
@@ -1989,7 +1921,7 @@ pub struct BusCore {
     /// stays open for `n` more frames, then closes.
     pub(crate) post_roll: Option<PostRoll>,
     /// The sampling stride currently applied to the signal caches, pushed by
-    /// the frontend's knob whenever the smallest open Graphics window changes.
+    /// the UI's knob whenever the smallest open Graphics window changes.
     pub(crate) applied_stride_us: u64,
     /// True while the measurement runs: the clock advances, generators
     /// emit, replay polls. A pause stops all of it in place.
@@ -2024,11 +1956,11 @@ pub struct BusCore {
     /// `aggs` and the loaded databases.
     pub(crate) spec: crate::spec::Spec,
     /// Commands processed so far; rides the snapshot so a threaded
-    /// frontend can tell whether the core has caught up with what it
+    /// UI can tell whether the core has caught up with what it
     /// sent. Never resets -- it is progress, not state.
     pub(crate) laps: u64,
     /// Simulation nodes: scripts that react to bus events and emit
-    /// frames. Runtime state lives here in the core; the frontend sees
+    /// frames. Runtime state lives here in the core; the UI sees
     /// [`NodeView`]s through the snapshot.
     pub(crate) nodes: Vec<crate::node::ScriptNode>,
     /// Host inputs reused between steps. Rebuilt only when the node set or a

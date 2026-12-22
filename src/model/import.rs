@@ -7,20 +7,6 @@ use super::*;
 use crate::eth::db::{EthDb, EthSignal};
 use crate::fr_db::FrDb;
 
-pub fn import_fibex(
-    text: &str,
-    cluster_name: &str,
-    cluster_id: ClusterId,
-    source: &ClusterSource,
-    ids: &mut ElementIds,
-) -> ImportOutcome {
-    let db = match FrDb::parse(text) {
-        Ok(db) => db,
-        Err(error) => return failure(format!("FIBEX parse error: {error}")),
-    };
-    import_fr_db(&db, cluster_name, cluster_id, source, ids)
-}
-
 /// Builds the unified model from an already-parsed FlexRay database. The bus
 /// core holds the parsed `FrDb`, so this is its entry.
 pub fn import_fr_db(
@@ -257,20 +243,6 @@ fn add_pdu_signals(
     }
 }
 
-pub fn import_eth_db(
-    text: &str,
-    cluster_name: &str,
-    cluster_id: ClusterId,
-    source: &ClusterSource,
-    ids: &mut ElementIds,
-) -> ImportOutcome {
-    let db = match EthDb::parse(text) {
-        Ok(db) => db,
-        Err(error) => return failure(format!("Ethernet database parse error: {error}")),
-    };
-    import_eth_db_obj(&db, cluster_name, cluster_id, source, ids)
-}
-
 /// Builds the unified model from an already-parsed Ethernet database.
 pub fn import_eth_db_obj(
     db: &EthDb,
@@ -482,12 +454,5 @@ fn add_eth_signals(
                 update_bit: None,
             },
         );
-    }
-}
-
-fn failure(message: String) -> ImportOutcome {
-    ImportOutcome {
-        comm: Comm::default(),
-        issues: vec![Issue::error(IssueKind::Other, message)],
     }
 }

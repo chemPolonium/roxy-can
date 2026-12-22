@@ -70,7 +70,7 @@ fn the_record_filter_limits_the_file_but_not_the_bus() {
     let mut app = App::headless();
     let path = std::env::temp_dir().join("roxy_can_record_filtered.asc");
     app.record_path_buf = path.to_string_lossy().to_string();
-    app.set_record_filter(crate::recorder::RecordFilter::can(vec![(0x100, false)]));
+    app.send(crate::bus::BusCommand::SetRecorderFilter { id: app.recorder.id, filter: crate::recorder::RecordFilter::can(vec![(0x100, false)]), text: String::new() });
     app.toggle_record();
     // motbus on CAN2: activate one entry whose id is NOT in the whitelist.
     app.add_tx(1, 0x999);
@@ -118,9 +118,13 @@ fn a_record_filter_can_keep_only_some_flexray_slots() {
     let mut app = App::headless();
     let path = std::env::temp_dir().join("roxy_can_record_fr_filtered.asc");
     app.record_path_buf = path.to_string_lossy().to_string();
-    app.set_record_filter(crate::recorder::RecordFilter {
-        can: vec![],
-        fr: vec![(0, 13)],
+    app.send(crate::bus::BusCommand::SetRecorderFilter {
+        id: app.recorder.id,
+        filter: crate::recorder::RecordFilter {
+            can: vec![],
+            fr: vec![(0, 13)],
+        },
+        text: String::new(),
     });
     app.toggle_record();
     let q0 = app.hw.attach_fr_mock(0, 5);
@@ -171,7 +175,7 @@ fn a_trigger_started_recording_follows_the_record_filter() {
     let mut app = App::headless();
     let path = std::env::temp_dir().join("roxy_can_trig_filtered.asc");
     app.record_path_buf = path.to_string_lossy().to_string();
-    app.set_record_filter(crate::recorder::RecordFilter::can(vec![(0x100, false)]));
+    app.send(crate::bus::BusCommand::SetRecorderFilter { id: app.recorder.id, filter: crate::recorder::RecordFilter::can(vec![(0x100, false)]), text: String::new() });
     app.toggle_record();
     app.triggers.push(Trigger::new(
         TriggerCond::IdPresent { ch: 0, id: 0x100 },
@@ -2759,29 +2763,6 @@ fn fast_generator_does_not_swallow_button_samples() {
     assert_eq!(values, [10.0, 42.0]);
 }
 
-#[test]
-fn clearing_an_observer_keeps_a_chart_owned_subscription() {
-    let mut app = App::headless();
-    app.new_values_window();
-    let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "A");
-    app.subscribe_signal(key.clone());
-    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
-    app.set_session_chart_keep([key.clone()]);
-    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
-    assert!(
-        app.subs.contains_key(&key),
-        "the chart still owns the subscription"
-    );
-
-    app.set_session_chart_keep(Vec::<SigKey>::new());
-    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
-    app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
-    assert!(
-        !app.subs.contains_key(&key),
-        "no chart lane and no observer left: prune unsubscribes"
-    );
-}
-
 /// A derived lane's subscription belongs to its definition, so removing the
 /// observer row (or a chart copy) must leave the lane sampling.
 #[test]
@@ -2796,7 +2777,6 @@ fn removing_a_derived_observer_row_keeps_its_lane_subscribed() {
     let key = SigKey::derived("d", "Sum");
     app.new_values_window();
     app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
-    app.set_session_chart_keep(Vec::<SigKey>::new());
     app.set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), false);
     assert!(
         app.subs.contains_key(&key),
@@ -2858,8 +2838,10 @@ fn an_unresolved_derived_reference_reaches_the_snapshot() {
         ..Default::default()
     }]);
     assert!(
-        app.snap.derived_errors.contains_key("d"),
-        "the core's reason rides the snapshot"
+        app.derived
+            .iter()
+            .any(|runtime| runtime.def.id == "d" && runtime.error.is_some()),
+        "the core keeps the reason beside the derived runtime"
     );
 }
 
@@ -3032,7 +3014,7 @@ fn aligned_signal_csv_writes_one_row_per_time_step() {
 
     let path =
         std::env::temp_dir().join(format!("roxy_aligned_signals_{}.csv", std::process::id()));
-    app.export_signals_csv(0, &path.to_string_lossy(), Some((from, to)));
+    app.export_signals_keys_csv(std::slice::from_ref(&key), &path.to_string_lossy(), Some((from, to)));
     let content = std::fs::read_to_string(&path).unwrap();
     let mut lines = content.lines();
     let header = lines.next().expect("header");
@@ -3055,67 +3037,6 @@ fn aligned_signal_csv_writes_one_row_per_time_step() {
         "the grid stops at the requested end"
     );
     std::fs::remove_file(&path).ok();
-}
-
-#[test]
-fn trace_export_honors_an_absolute_range() {
-    let mut app = App::headless();
-    for tx in &mut app.tx_list {
-        tx.active = true;
-        tx.cycle_us = 10_000;
-    }
-    open_all_gates(&mut app);
-    app.start_virtual();
-    for _ in 0..10 {
-        std::thread::sleep(std::time::Duration::from_millis(11));
-        app.update();
-    }
-    app.stop();
-    let mut times: Vec<u64> = app.snap.trace.iter().map(|frame| frame.t_us).collect();
-    times.sort_unstable();
-    assert!(times.len() >= 4, "the fixture produced frames");
-    let from = times[times.len() / 4];
-    let to = times[times.len() * 3 / 4];
-    assert!(from < to, "the test picks a real interval");
-
-    let path =
-        std::env::temp_dir().join(format!("roxy_can_range_export_{}.asc", std::process::id()));
-    app.export_trace_range(0, &path.to_string_lossy(), from, to);
-    let content = std::fs::read_to_string(&path).unwrap();
-    let frames = crate::log::asc::parse_asc(&content);
-    assert!(!frames.is_empty(), "the range still holds frames");
-    assert!(
-        frames
-            .iter()
-            .all(|frame| frame.t_us >= from && frame.t_us <= to),
-        "nothing outside the A/B cursors is exported"
-    );
-    std::fs::remove_file(&path).ok();
-}
-
-#[test]
-fn export_trace_writes_parseable_asc() {
-    let mut app = App::headless();
-    for tx in &mut app.tx_list {
-        tx.active = true;
-        tx.cycle_us = 10_000;
-    }
-    open_all_gates(&mut app);
-    app.start_virtual();
-    for _ in 0..6 {
-        std::thread::sleep(std::time::Duration::from_millis(11));
-        app.update();
-    }
-    let n = app.trace.len();
-    assert!(n > 0, "expected captured frames");
-    let path = std::env::temp_dir().join("roxy_can_export_test.asc");
-    let path_str = path.to_string_lossy().to_string();
-    app.export_trace(0, &path_str);
-    let content = std::fs::read_to_string(&path).unwrap();
-    let frames = crate::log::asc::parse_asc(&content);
-    assert_eq!(frames.len(), n, "exported frame count mismatch");
-    std::fs::remove_file(&path).ok();
-    app.stop();
 }
 
 /// A mixed log: one CAN frame and one FlexRay row per 2 ms step, the row a
@@ -3171,30 +3092,6 @@ fn replay_to_the_end(app: &mut App, path: &std::path::Path) {
     app.stop();
 }
 
-/// The trace export is not CAN-only: the FlexRay rows in the ring cross into
-/// the ASC file too, and the file stays in time order, so an exported mixed
-/// run is still a log rather than two logs glued together.
-#[test]
-fn the_trace_export_carries_flexray_rows() {
-    let mut app = App::headless();
-    let src = write_mixed_fr_asc("roxy_can_export_fr_in", 4, 13);
-    replay_to_the_end(&mut app, &src);
-    assert_eq!(app.snap.fr_trace.len(), 4, "the replay fed the FR ring");
-
-    let out = std::env::temp_dir().join("roxy_can_export_fr_out.asc");
-    app.export_trace(0, &out.to_string_lossy());
-    std::fs::remove_file(&src).ok();
-    let content = std::fs::read_to_string(&out).unwrap();
-    std::fs::remove_file(&out).ok();
-    let (can, fr) = crate::log::asc::parse_asc_full(&content);
-    assert_eq!(can.len(), 4, "the CAN side still crosses");
-    assert_eq!(fr.len(), 4, "so does FlexRay");
-    assert_eq!(fr[2].slot, 13);
-    assert_eq!(fr[2].payload, vec![0xF0, 2]);
-    assert_eq!(fr[2].t_us, 5_000);
-    assert_eq!(content.matches("Fr RMSG").count(), 4);
-}
-
 /// The Message Statistics table carries FlexRay slots with the same columns it
 /// computes for CAN -- count, the min/avg/max of the observed intervals and
 /// the share of the run -- and the same scope rule: pin the window to a CAN
@@ -3247,50 +3144,6 @@ fn the_statistics_window_lists_flexray_slots() {
             .all(|r| r.bus != "FR0"),
         "FlexRay leaves a CAN-bus window"
     );
-}
-
-/// The report carries its own premises -- which databases, the tolerance
-/// and grace in effect, how many messages declared a period -- plus every
-/// latched row. Without the header, the same table means something else
-/// at a different threshold setting and cannot be re-checked.
-#[test]
-fn the_spec_report_export_includes_its_premises_and_rows() {
-    let mut app = App::headless();
-    app.start_virtual();
-    app.tx_list.retain(|t| t.channel != 0);
-    receive(
-        &mut app,
-        1_000,
-        vec![rx_frame(1_000, 0x777, 8, FrameFlags::NONE)],
-    );
-    assert!(
-        app.spec
-            .rows
-            .contains_key(&(0, 0x777, false, crate::spec::Kind::Unknown))
-    );
-    app.spec_tol_pct = 5;
-    app.spec_grace = 4;
-
-    let path = std::env::temp_dir().join("roxy_can_spec_report.csv");
-    app.export_spec_csv(path.to_string_lossy().as_ref());
-    let content = std::fs::read_to_string(&path).unwrap();
-
-    assert!(
-        content.contains("# database,CAN1,builtin:sample.dbc"),
-        "which database each bus carried"
-    );
-    assert!(content.contains("# tolerance,+/-5%"));
-    assert!(content.contains("# grace,4x declared period"));
-    assert!(
-        content.contains("# periodic messages declared,"),
-        "how many messages had a period to break"
-    );
-    assert!(
-        content.contains("CAN1,777,not in database,Unknown id"),
-        "the latched row itself: {content}"
-    );
-    std::fs::remove_file(&path).ok();
-    app.stop();
 }
 
 #[test]

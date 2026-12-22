@@ -11,7 +11,7 @@ type ChunkList = Arc<Vec<Chunk>>;
 
 /// Signal samples, kept ascending by timestamp.
 ///
-/// Storage is chunked so that publishing a snapshot to the frontend never
+/// Storage is chunked so that publishing a snapshot to the UI never
 /// copies the whole buffer: sealed chunks are immutable and shared by
 /// `Arc` (a clone bumps refcounts), only the live tail is copied, and a
 /// tail that outgrows [`SEAL_POINTS`] is sealed by move -- zero point
@@ -113,9 +113,7 @@ impl Clone for SampleCache {
 }
 
 impl SampleCache {
-    /// Point count; the Data sparkline that read this is gone, but the
-    /// accessor belongs with the rest of the slice API and the web store uses
-    /// it to decide whether a first seed is cheap enough to do inline.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.total
     }
@@ -482,16 +480,7 @@ impl SampleCache {
         }
     }
 
-    /// A display series of at most `cap` points spanning the whole cache.
-    /// Each time bucket contributes its min and max in time order, so a
-    /// spike survives while the duration is preserved. The newest point is
-    /// always kept.
-    pub fn thin_points(&self, cap: usize) -> Vec<(u64, f64)> {
-        thin_iter(self.iter(), self.total, cap)
-    }
-
-    /// The same display thinning for one visible time range. The web range
-    /// query uses this so zooming asks the core for only the window it shows.
+    /// Display thinning for one visible time range.
     pub fn range_thin(&self, from_us: u64, to_us: u64, cap: usize) -> Vec<(u64, f64)> {
         let range = self.range(from_us, to_us);
         let total = range.len();
@@ -592,7 +581,7 @@ pub struct Subscription {
     /// Time of the last seen value change, whether or not it became a sample.
     pub(crate) last_change_us: u64,
     pub history: SampleCache,
-    /// The published view of `history`, shared with the frontend by Arc
+    /// The published view of `history`, shared with the UI by Arc
     /// and rebuilt only when sampling actually changed the cache -- the
     /// same discipline as the trace ring's `publish_trace`.
     /// Core-side only; the snapshot carries `published`.
@@ -623,7 +612,7 @@ impl Subscription {
             // Half a second of a constant value is a real settle, not the
             // flat top of a fast waveform. Resetting on a 100 Hz sine's
             // peak would inject two extra points every cycle and push the
-            // oldest part of a one-hour chart out of the web buffer.
+            // oldest part of a one-hour chart out of the display buffer.
             self.consecutive_changes = 0;
         }
         let immediate = changed && self.consecutive_changes <= 2;
@@ -809,7 +798,7 @@ impl SigKey {
         }
     }
 
-    /// The wire form the web API, CSV headers and derived sources use: the
+    /// The text form used by CSV headers, derived sources and references: the
     /// canonical `sig:` spelling carrying the cluster, never a bus index.
     pub fn text(&self) -> String {
         match self {
@@ -1264,49 +1253,15 @@ impl App {
         self.send(crate::bus::BusCommand::Subscribe { key });
     }
 
-    /// This frame's snapshot view of subscribed signal `key`. All frontend
+    /// This frame's snapshot view of subscribed signal `key`. All UI
     /// reads of subscription state go through here, never the live map.
     pub(crate) fn sub_view(&self, key: &SigKey) -> Option<&crate::bus::SubView> {
         self.snap.subs.iter().find(|s| &s.key == key)
     }
 
-    /// Thinned points for the visible range of one or more signals. The web
-    /// chart calls this on zoom/pan; it reads the live history, not the
-    /// already-thinned browser copy, so detail removed from the display cache
-    /// can come back when the window is small enough.
-    pub(crate) fn signal_range(
-        &self,
-        keys: &[SigKey],
-        from_us: u64,
-        to_us: u64,
-        max_points: usize,
-    ) -> Vec<(SigKey, Vec<(u64, f64)>)> {
-        keys.iter()
-            .filter_map(|key| {
-                // A derived key's text carries only its id; the live
-                // subscription also carries the display name, so match it by
-                // id before looking up the history.
-                let key = match key {
-                    SigKey::Derived { id, .. } => self
-                        .snap
-                        .subs
-                        .iter()
-                        .find(|sub| {
-                            matches!(&sub.key, SigKey::Derived { id: live, .. } if live == id)
-                        })
-                        .map(|sub| sub.key.clone())?,
-                    _ => key.clone(),
-                };
-                let sub = self.sub_view(&key)?;
-                let points = sub.history.range_thin(from_us, to_us, max_points);
-                Some((key, points))
-            })
-            .collect()
-    }
-
     /// Drops the subscription if no Graphics/Values window or State Tracker
     /// row references the signal anymore. The "still referenced" judgement
-    /// is frontend policy; the removal itself goes through the command so
+    /// is UI policy; the removal itself goes through the command so
     /// the bus owns its own map.
     pub fn prune_signal(&mut self, key: &SigKey) {
         // A derived lane's subscription is owned by its definition; the
@@ -1314,11 +1269,10 @@ impl App {
         if matches!(key, SigKey::Derived { .. }) {
             return;
         }
-        let in_use = self.session_chart_keep.contains(key)
-            || self
-                .graphics
-                .iter()
-                .any(|g| g.signals.iter().any(|s| &s.key == key))
+        let in_use = self
+            .graphics
+            .iter()
+            .any(|g| g.signals.iter().any(|s| &s.key == key))
             || self
                 .values_windows
                 .iter()

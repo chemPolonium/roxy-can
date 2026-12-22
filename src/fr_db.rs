@@ -557,7 +557,7 @@ impl FrDb {
     /// How many of `frame_ix`'s signals a payload of `bytes` bytes carries: the
     /// count [`Self::frame_values`] walks its children to produce, read off the
     /// precomputed end bits instead. A Trace rebuild asks this for every row of
-    /// the ring and keeps nothing but the answer (see [`crate::workspace::TraceRow::Fr`]).
+    /// the ring and keeps nothing but the answer.
     #[cfg(test)]
     pub(crate) fn child_count(&self, frame_ix: usize, bytes: usize) -> usize {
         let bits = (bytes * 8) as u32;
@@ -591,7 +591,7 @@ impl FrDb {
     /// carries. Formatting is deliberately the part left to the draw: the 217 000
     /// child rows of a full ring measure 56 ms to format against the 5.4 ms it
     /// takes to walk and read them out
-    /// ([`crate::headless_tests::perf_flexray_child_build_split`], `--release`),
+    /// (`--release`),
     /// and a table shows a few dozen at a time.
     #[cfg(test)]
     pub(crate) fn child_text(

@@ -427,7 +427,7 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
         if app.log_path != log {
             return Err(app.status.clone());
         }
-        // Set before `replay`, whose StartReplay carries the frontend's
+        // Set before `replay`, whose StartReplay carries the UI's
         // speed. (No --record by design: the core drops Record state on
         // replay starts, since recording a replay would only duplicate the
         // log.)

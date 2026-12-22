@@ -1,4 +1,4 @@
-//! Publishes runtime state to the frontend: nodes, loads, writes, panel actions.
+//! Publishes runtime state to the UI: nodes, loads, writes, panel actions.
 
 use super::*;
 
@@ -289,7 +289,6 @@ impl BusCore {
                 errored: n.errored(),
                 issue: n.issue().cloned(),
                 tests: n.tests.clone(),
-                panel_actions: n.panel_actions().to_vec(),
                 log: n.log_snapshot(),
             })
             .collect();

@@ -564,7 +564,6 @@ pub(super) struct ChartDrag {
 #[derive(Clone, Debug)]
 pub(super) struct Picker {
     pub(super) target: PickTarget,
-    pub(super) catalog: model::Catalog,
     pub(super) entries: Vec<PickerEntry>,
     pub(super) palette: CommandPaletteState,
     pub(super) layout: Option<PickerLayout>,
@@ -597,10 +596,8 @@ pub(super) struct PickerEntry {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PickerLayout {
     pub(super) rect: Rect,
-    pub(super) search: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
-    pub(super) rows: u16,
 }
 
 #[derive(Clone)]
@@ -629,7 +626,6 @@ pub(super) struct BusRemoveConfirm {
 
 #[derive(Clone, Debug)]
 pub(super) struct BusHwChoice {
-    pub(super) label: String,
     pub(super) action: BusHit,
 }
 
@@ -2528,7 +2524,6 @@ impl NativeApp {
             .collect();
         let picker = Picker {
             target,
-            catalog,
             entries,
             palette: CommandPaletteState::new(items),
             layout: None,
@@ -7694,7 +7689,7 @@ fn workspace_layout_key(layout: LayoutId) -> &'static str {
 
 fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
     let Some(state) = session
-        .web_workspace
+        .project_workspace
         .as_ref()
         .and_then(|workspace| workspace.get(WORKSPACE_STATE_KEY))
     else {
@@ -7791,14 +7786,14 @@ fn save_workspace_state(session: &mut crate::app::App, ui: &Ui) {
         state["panelPage"] = serde_json::Value::String(ui.panel_book.active_id.clone());
     }
     let mut workspace = session
-        .web_workspace
+        .project_workspace
         .clone()
         .unwrap_or_else(|| serde_json::json!({}));
     let Some(object) = workspace.as_object_mut() else {
         return;
     };
     object.insert(WORKSPACE_STATE_KEY.to_string(), state);
-    session.web_workspace = Some(workspace);
+    session.project_workspace = Some(workspace);
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -7830,7 +7825,7 @@ struct GraphicCursorState {
 
 fn load_graphic_state(session: &crate::app::App, ui: &mut Ui) {
     let Some(state) = session
-        .web_workspace
+        .project_workspace
         .as_ref()
         .and_then(|workspace| workspace.get(GRAPHIC_STATE_KEY))
         .and_then(|value| serde_json::from_value::<GraphicStateFile>(value.clone()).ok())
@@ -7900,7 +7895,7 @@ fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
         })
         .collect();
     let mut workspace = session
-        .web_workspace
+        .project_workspace
         .clone()
         .unwrap_or_else(|| serde_json::json!({}));
     let Some(object) = workspace.as_object_mut() else {
@@ -7914,12 +7909,12 @@ fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
             object.insert(GRAPHIC_STATE_KEY.to_string(), value);
         }
     }
-    session.web_workspace = Some(workspace);
+    session.project_workspace = Some(workspace);
 }
 
 fn load_filter_state(session: &crate::app::App, ui: &mut Ui) {
     let Some(state) = session
-        .web_workspace
+        .project_workspace
         .as_ref()
         .and_then(|workspace| workspace.get(FILTER_STATE_KEY))
     else {
@@ -7947,7 +7942,7 @@ fn load_filter_state(session: &crate::app::App, ui: &mut Ui) {
 
 fn save_filter_state(session: &mut crate::app::App, ui: &Ui) {
     let mut workspace = session
-        .web_workspace
+        .project_workspace
         .clone()
         .unwrap_or_else(|| serde_json::json!({}));
     let Some(object) = workspace.as_object_mut() else {
@@ -7977,7 +7972,7 @@ fn save_filter_state(session: &mut crate::app::App, ui: &Ui) {
             serde_json::json!({ "library": library, "panels": panels }),
         );
     }
-    session.web_workspace = Some(workspace);
+    session.project_workspace = Some(workspace);
 }
 
 fn read_reference_csv(
@@ -8355,16 +8350,6 @@ pub(super) fn fmt_num(value: f64) -> String {
         "0".to_string()
     } else {
         format!("{value}")
-    }
-}
-
-pub(super) fn next_bus_index(options: &[(u8, String)], current: u8) -> u8 {
-    if options.is_empty() {
-        return current;
-    }
-    match options.iter().position(|(index, _)| *index == current) {
-        Some(position) => options[(position + 1) % options.len()].0,
-        None => options[0].0,
     }
 }
 
@@ -8950,11 +8935,9 @@ mod tests {
             state.hardware_select.set_enabled(true);
             state.hardware_choices = vec![
                 BusHwChoice {
-                    label: "alpha".into(),
                     action: BusHit::Select(0),
                 },
                 BusHwChoice {
-                    label: "beta".into(),
                     action: BusHit::Select(1),
                 },
             ];
@@ -9906,7 +9889,7 @@ mod tests {
         native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, String::new()));
         let workspace = native
             .session
-            .web_workspace
+            .project_workspace
             .as_ref()
             .expect("native measurement persisted");
         assert!(
@@ -10928,7 +10911,7 @@ mod tests {
         );
         native.execute_filter_action(FilterAction::Close);
 
-        native.session.web_workspace = None;
+        native.session.project_workspace = None;
         save_filter_state(&mut native.session, &native.ui);
         let mut restored = Ui::new();
         load_filter_state(&native.session, &mut restored);
@@ -11086,12 +11069,12 @@ mod tests {
                 y_locks: HashMap::new(),
             },
         );
-        native.session.web_workspace = None;
+        native.session.project_workspace = None;
         save_graphic_state(&mut native.session, &native.ui);
         assert!(
             native
                 .session
-                .web_workspace
+                .project_workspace
                 .as_ref()
                 .and_then(|workspace| workspace.get(GRAPHIC_STATE_KEY))
                 .is_some()

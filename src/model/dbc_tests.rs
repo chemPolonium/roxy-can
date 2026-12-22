@@ -1,11 +1,22 @@
 use super::*;
 
+fn import_text(
+    text: &str,
+    cluster_name: &str,
+    cluster_id: ClusterId,
+    source: &ClusterSource,
+    ids: &mut ElementIds,
+) -> ImportOutcome {
+    let db = crate::dbc::load_dbc_str(text).expect("DBC parses");
+    import_symbol_table(&db, cluster_name, cluster_id, source, ids, 500, 2000)
+}
+
 fn import_sample() -> Comm {
     let mut ids = ElementIds::new();
     let source = ClusterSource::Dbc {
         path: "sample.dbc".to_string(),
     };
-    import_dbc(
+    import_text(
         crate::sample_data::MOTBUS_DBC,
         "CAN1",
         ClusterId(1),
@@ -68,7 +79,13 @@ fn imports_dbc_frames_signals_and_nodes() {
         .values()
         .find(|f| f.name == "GearBoxInfo")
         .unwrap();
-    assert_eq!(comm.sender_of_frame(gearbox.id).unwrap().name, "GearBox");
+    let sender = comm
+        .frame_relations
+        .iter()
+        .find(|relation| relation.frame == gearbox.id && relation.role == RelationRole::Sender)
+        .and_then(|relation| comm.ecus.get(&relation.ecu))
+        .expect("sender ECU");
+    assert_eq!(sender.name, "GearBox");
     assert!(
         comm.frame_relations
             .iter()
@@ -83,7 +100,7 @@ fn dbc_initial_value_is_converted_back_to_raw() {
         path: "inline.dbc".to_string(),
     };
     let text = "VERSION \"\"\nNS_ :\nBS_:\nBU_: ECU\nBO_ 300 Demo: 8 ECU\n SG_ Temp : 0|8@1+ (2,-40) [-40|215] \"degC\" ECU\nBA_DEF_ SG_ \"GenSigStartValue\" INT 0 0;\nBA_ \"GenSigStartValue\" SG_ 300 Temp 80;\n";
-    let outcome = import_dbc(text, "CAN1", ClusterId(1), &source, &mut ids);
+    let outcome = import_text(text, "CAN1", ClusterId(1), &source, &mut ids);
     let signal = outcome.comm.signals.values().next().unwrap();
     // GenSigStartValue is raw: 80 raw becomes 120 physical with (2,-40).
     assert_eq!(signal.initial_raw, Some(80.0));
@@ -97,7 +114,7 @@ fn dbc_multiplexed_signals_carry_their_selector_conditions() {
     let source = ClusterSource::Dbc {
         path: "mux.dbc".to_string(),
     };
-    let comm = import_dbc(TEXT, "CAN1", ClusterId(1), &source, &mut ids).comm;
+    let comm = import_text(TEXT, "CAN1", ClusterId(1), &source, &mut ids).comm;
     let mode = comm
         .signals
         .values()

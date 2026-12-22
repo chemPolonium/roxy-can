@@ -154,7 +154,7 @@ fn a_signal_crossing_fires_on_the_crossing_not_the_level() {
     let mut app = quiet_app();
     let base = std::env::temp_dir().join("roxy_can_trigger_cross.asc");
     // The recorder opens through the trigger action, so the core's record
-    // path must be set by command: the frontend draft alone would leave it
+    // path must be set by command: the UI draft alone would leave it
     // empty, and the derived CWD name collides with parallel tests.
     app.send(crate::bus::BusCommand::SetRecordPath(
         base.to_string_lossy().into_owned(),
@@ -531,7 +531,14 @@ fn an_error_frame_trigger_latches_once_per_run() {
 #[test]
 fn a_trigger_edit_flips_the_crossing_direction() {
     let mut app = quiet_app();
-    app.add_signal_trigger();
+    app.add_trigger_cond(TriggerCond::SignalCross {
+        ch: 0,
+        id: 0x100,
+        ext: false,
+        signal: "EngineSpeed".to_string(),
+        threshold: 0.0,
+        rising: true,
+    });
     assert!(matches!(
         &app.triggers[0].cond,
         TriggerCond::SignalCross { rising: true, .. }
@@ -644,7 +651,7 @@ fn a_cycle_timeout_trigger_fires_on_each_dropout() {
     std::fs::remove_file(&app.recorder.last_record).ok();
 }
 
-/// A frontend that owns its plots sets the stride directly; observer-window
+/// A UI that owns its plots sets the stride directly; observer-window
 /// zoom neither tightens nor coarsens it.
 #[test]
 fn a_plot_stride_override_ignores_the_graphics_windows() {
@@ -1516,39 +1523,6 @@ fn values_rows_hold_the_subscription_until_removed() {
     );
 }
 
-/// The web's row drag sends one move per drop: the row lands before the
-/// slot it was dropped on, and an oversized index clamps to the end.
-/// The project snapshot serialises the Vec order, so no extra bookkeeping
-/// is needed for the reorder to persist.
-#[test]
-fn values_rows_reorder_by_key() {
-    let mut app = App::headless();
-    app.new_values_window();
-    let a = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
-    let b = SigKey::can_in(crate::model::ClusterId(1), 0x200, false, "VehicleSpeed");
-    app.set_win_signal(PopupTarget::Values(0), a.clone(), true);
-    app.set_win_signal(PopupTarget::Values(0), b.clone(), true);
-
-    // Move b to slot 0: "to" is the post-removal index, so it lands first.
-    app.move_values_row(0, &b, 0);
-    assert_eq!(app.values_windows[0].rows[0].key, b);
-    assert_eq!(app.values_windows[0].rows[1].key, a);
-
-    // An unknown key is a no-op; an oversized index clamps to the end.
-    let missing = SigKey::can_in(crate::model::ClusterId(1), 0x777, false, "Nope");
-    app.move_values_row(0, &missing, 0);
-    app.move_values_row(0, &b, 99);
-    assert_eq!(app.values_windows[0].rows[0].key, a);
-    assert_eq!(app.values_windows[0].rows[1].key, b);
-
-    // Derived keys match by definition id: the wire form drops the name.
-    let d1 = SigKey::derived("d1", "Load");
-    app.set_win_signal(PopupTarget::Values(0), d1.clone(), true);
-    let wire = crate::observe::SigKey::from_text("derived:d1").expect("parses");
-    app.move_values_row(0, &wire, 0);
-    assert_eq!(app.values_windows[0].rows[0].key, d1);
-}
-
 #[test]
 fn sysvars_define_clamp_and_reset_on_run_start() {
     let mut app = App::headless();
@@ -2102,7 +2076,7 @@ fn a_project_load_problem_outlives_the_loaded_line() {
     std::fs::remove_file(&path).ok();
 }
 
-/// The frontend's own failures carry a reason the operator may need after the
+/// The UI's own failures carry a reason the operator may need after the
 /// bar has moved on -- an OS error, a parser message, the path it happened to.
 /// A refused project open is the case where there is nothing else on screen to
 /// explain why clicking the file did nothing.
@@ -2126,74 +2100,6 @@ fn a_refused_project_open_is_still_readable() {
         }),
         "the refusal outlives the one line on the bar"
     );
-}
-
-/// The Write export writes the ring as plain text in display order and
-/// shape, honouring the window's per-kind filter -- "what I see is what
-/// I save". An empty (or fully filtered) ring refuses rather than
-/// writing an empty file.
-#[test]
-fn the_write_export_honours_the_kind_filter() {
-    let mut app = App::headless();
-    app.send(crate::bus::BusCommand::AddNode {
-        name: "talker".to_string(),
-        channel: 0,
-        attached: None,
-    });
-    app.settle();
-    let id = app.snap.nodes[0].id;
-    app.send(crate::bus::BusCommand::SetNodeSource {
-        id,
-        source: "on timer 10 { print(\"beat\"); }".to_string(),
-    });
-    app.settle();
-    app.start_virtual();
-    app.settle();
-    for t in 1..=20 {
-        app.advance_clock(t * 1_000);
-        app.tick(t * 1_000);
-    }
-    assert!(app.snap.write.len() >= 2, "info and script lines exist");
-
-    // All kinds on: every line lands in the file.
-    let path = std::env::temp_dir().join("roxy_can_write_export_test.txt");
-    app.export_write_txt(&path.to_string_lossy());
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        content.lines().count(),
-        app.snap.write.len(),
-        "one line per ring entry"
-    );
-    assert!(
-        content
-            .lines()
-            .all(|l| l.starts_with('[') && l.contains("] ")),
-        "lines carry the wall stamp: {content:?}"
-    );
-
-    // Script prints off: they leave the file too.
-    app.write_filter[0] = false;
-    app.export_write_txt(&path.to_string_lossy());
-    let content = std::fs::read_to_string(&path).unwrap();
-    assert!(
-        !content.contains("beat"),
-        "the filtered kind is not exported: {content:?}"
-    );
-    assert!(!content.is_empty(), "the unfiltered kinds still land");
-
-    // Everything filtered off: refuse, keep the old file.
-    let stale = std::fs::read_to_string(&path).unwrap();
-    for slot in app.write_filter.iter_mut() {
-        *slot = false;
-    }
-    app.export_write_txt(&path.to_string_lossy());
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        stale,
-        "an empty export writes nothing"
-    );
-    std::fs::remove_file(&path).ok();
-    app.stop();
 }
 
 /// A script writing an undefined variable gets a warning in its log and
@@ -2847,11 +2753,6 @@ fn someip_messages_reach_the_service_event_ring() {
     assert_eq!((event.service, event.method), (0x1234, 0x8001));
     assert_eq!(event.message_type, 0x02);
     assert_eq!(event.session, 7);
-    assert!(
-        app.trigger_summary(0).starts_with("ETH0"),
-        "SOME/IP rule must name the Ethernet bus, got {}",
-        app.trigger_summary(0)
-    );
     assert_eq!(app.snap.markers, [10_000], "the service rule fired");
 }
 
@@ -3186,7 +3087,7 @@ fn an_empty_flexray_message_row_names_its_reason() {
         .map(|(slot, _, _)| slot);
     app.fr_buses.insert(0, std::sync::Arc::new(db));
     // The row's frame is resolved where the row is counted, so the core needs
-    // the description too -- a frontend-only copy used to be enough because the
+    // the description too -- a UI-only copy used to be enough because the
     // name was re-resolved at draw time.
     app.push_fr_db_to_core();
     let q0 = app.hw.attach_fr_mock(0, 5);
@@ -3601,51 +3502,5 @@ fn removing_a_bus_remaps_state_trackers() {
         app.state_trackers[0].color_slots.contains_key(&shifted),
         "the color memory stays on the same key"
     );
-}
-
-/// The memory-backed trace: frames the ring trimmed stay in RAM, and Export
-/// Trace replays the archive ahead of the hot ring -- the exported ASC covers
-/// the whole run, head included, without opening a temporary file.
-#[test]
-fn the_trace_export_includes_archived_head_frames() {
-    let mut app = App::headless();
-    app.set_trace_limit(1_000);
-    app.start_virtual();
-    app.settle();
-    let frames: Vec<CanFrame> = (0..1_200u64)
-        .map(|i| CanFrame {
-            t_us: i * 100,
-            channel: 0,
-            id: 0x300,
-            extended: false,
-            len: 1,
-            data: {
-                let mut d = [0u8; MAX_CAN_FD_LEN];
-                d[0] = (i % 256) as u8;
-                d
-            },
-            dir: Direction::Rx,
-            flags: FrameFlags::NONE,
-        })
-        .collect();
-    let last_t = 1_199 * 100;
-    receive(&mut app, last_t, frames);
-    app.settle();
-
-    // The hot ring is capped; the overflow sits in the archive.
-    let (dropped, _) = app.snap.trace.head_loss();
-    assert!(dropped >= 100, "the limit trimmed the head: {dropped}");
-    let archived_n = app.trace_archive_frames(u64::MAX).len();
-    assert!(archived_n >= 100, "the trim was archived, not lost");
-
-    let out = std::env::temp_dir().join("roxy_can_export_archived.asc");
-    app.export_trace(0, out.to_string_lossy().as_ref());
-    assert!(app.status.starts_with("exported"), "{}", app.status);
-    let text = std::fs::read_to_string(&out).unwrap();
-    let exported = crate::log::asc::parse_asc(&text);
-    assert_eq!(exported.len(), 1_200, "archive + hot ring = the whole run");
-    assert_eq!(exported[0].t_us, 0, "the head survived via the archive");
-    assert_eq!(exported[1_199].t_us, last_t, "the tail is the live ring");
-    std::fs::remove_file(&out).ok();
 }
 

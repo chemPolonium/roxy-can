@@ -2050,8 +2050,7 @@ fn draw_computed_tab(
         );
     }
     y += 2;
-    let browser_h = body.bottom().saturating_sub(y);
-    if browser_h < 2 {
+    if body.bottom().saturating_sub(y) < 2 {
         return;
     }
     view.print(

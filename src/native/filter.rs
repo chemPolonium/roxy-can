@@ -1,8 +1,8 @@
 //! Shared AND/OR/NOT filter tree for the observation panels.
 //!
-//! The grammar and evaluation match the former Web UI: numeric fields compare
-//! as numbers, text fields compare case-insensitively, blank rules and empty
-//! groups are ignored, and a pruned tree is always a group. Each panel maps
+//! The grammar and evaluation are shared by every observation panel: numeric
+//! fields compare as numbers, text fields compare case-insensitively, blank
+//! rules and empty groups are ignored, and a pruned tree is always a group. Each panel maps
 //! its own row projection onto the field names declared by its [`FilterScope`].
 
 use canvat::{ScrollState, TextInputState};
@@ -153,21 +153,6 @@ impl FilterGroup {
         }
         matches_parts(active.op, active.negate, &active.children, fields, &read)
     }
-
-    pub(super) fn summary(&self, fields: &[FilterFieldSpec]) -> String {
-        let active = self.prune();
-        if active.children.is_empty() {
-            return String::new();
-        }
-        let mut shown = 0usize;
-        describe_parts(
-            active.op,
-            active.negate,
-            &active.children,
-            fields,
-            &mut shown,
-        )
-    }
 }
 
 fn count_rules(node: &FilterNode) -> usize {
@@ -292,49 +277,6 @@ where
         !hit
     } else {
         hit
-    }
-}
-
-fn describe_parts(
-    op: FilterLogic,
-    negate: bool,
-    children: &[FilterNode],
-    fields: &[FilterFieldSpec],
-    shown: &mut usize,
-) -> String {
-    let mut parts = Vec::new();
-    for child in children {
-        match child {
-            FilterNode::Rule { field, op, value } => {
-                if *shown >= 4 {
-                    parts.push("…".to_string());
-                    break;
-                }
-                *shown += 1;
-                let label = fields
-                    .iter()
-                    .find(|spec| spec.key == field)
-                    .map(|spec| spec.label)
-                    .unwrap_or(field.as_str());
-                parts.push(format!("{label} {} {value}", op.label()));
-            }
-            FilterNode::Group {
-                op,
-                negate,
-                children,
-            } => {
-                parts.push(describe_parts(*op, *negate, children, fields, shown));
-            }
-        }
-    }
-    let joined = parts.join(match op {
-        FilterLogic::And => " AND ",
-        FilterLogic::Or => " OR ",
-    });
-    if negate {
-        format!("NOT ({joined})")
-    } else {
-        format!("({joined})")
     }
 }
 
@@ -530,8 +472,8 @@ pub(super) fn normalize_filter(value: &serde_json::Value, scope: FilterScope) ->
     let Some(entry) = value.as_object() else {
         return FilterGroup::default();
     };
-    // The Web root was a bare group object (`op`/`negate`/`children`); our
-    // persisted root omits `kind` too, while nested nodes always carry it.
+    // The persisted root omits `kind`, while nested nodes always carry it;
+    // a bare group object uses `op`/`negate`/`children`.
     let root = if entry.get("kind").and_then(|value| value.as_str()) == Some("rule") {
         return FilterGroup::default();
     } else if entry.get("kind").and_then(|value| value.as_str()) == Some("group")
@@ -1002,10 +944,6 @@ mod tests {
         assert_eq!(group.rule_count(), 1);
         let pruned = group.prune();
         assert_eq!(pruned.children.len(), 1);
-        assert_eq!(
-            group.summary(FilterScope::Message.fields()),
-            "((Name contains Engine))"
-        );
     }
 
     #[test]

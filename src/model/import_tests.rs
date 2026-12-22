@@ -1,4 +1,6 @@
 use super::*;
+use crate::eth::db::EthDb;
+use crate::fr_db::FrDb;
 
 #[test]
 fn fibex_imports_frames_and_signals() {
@@ -8,7 +10,8 @@ fn fibex_imports_frames_and_signals() {
     let source = ClusterSource::Fibex {
         path: "FlexRayFibexA.xml".to_string(),
     };
-    let outcome = import_fibex(&text, "FlexRayDemoA", ClusterId(4), &source, &mut ids);
+    let db = FrDb::parse(&text).expect("FIBEX parses");
+    let outcome = import_fr_db(&db, "FlexRayDemoA", ClusterId(4), &source, &mut ids);
     assert_eq!(outcome.comm.frames.len(), 6, "{:?}", outcome.issues);
     assert!(
         outcome
@@ -37,7 +40,8 @@ fn ethernet_database_imports_vlan_frame_and_signals() {
     let source = ClusterSource::Fibex {
         path: "EthSample.arxml".to_string(),
     };
-    let outcome = import_eth_db(&text, "EthCluster", ClusterId(5), &source, &mut ids);
+    let db = EthDb::parse(&text).expect("Ethernet database parses");
+    let outcome = import_eth_db_obj(&db, "EthCluster", ClusterId(5), &source, &mut ids);
     let frame = outcome.comm.frames.values().next().unwrap();
     assert_eq!(frame.name, "EthFrame");
     assert_eq!(frame.length, 22);
@@ -94,14 +98,19 @@ fn dbc_and_arxml_agree_on_the_same_message() {
     let dbc_source = ClusterSource::Dbc {
         path: "sample.dbc".to_string(),
     };
-    let dbc = import_dbc(
-        crate::sample_data::SAMPLE_DBC,
-        "CAN1",
-        ClusterId(1),
-        &dbc_source,
-        &mut dbc_ids,
-    )
-    .comm;
+    let dbc = {
+        let db = crate::dbc::load_dbc_str(crate::sample_data::SAMPLE_DBC).expect("DBC parses");
+        import_symbol_table(
+            &db,
+            "CAN1",
+            ClusterId(1),
+            &dbc_source,
+            &mut dbc_ids,
+            500,
+            2000,
+        )
+        .comm
+    };
     let mut arxml_ids = ElementIds::new();
     let arxml_source = ClusterSource::Arxml {
         path: "inline.arxml".to_string(),

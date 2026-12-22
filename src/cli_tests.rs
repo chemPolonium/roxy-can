@@ -459,7 +459,7 @@ fn a_project_simulates_headless_until_the_duration_stops_it() {
     let mut app = crate::app::App::headless();
     app.add_tx(0, 0x100);
     app.settle();
-    // Command-driven, so the core (not a stale frontend copy) holds the
+    // Command-driven, so the core (not a stale UI copy) holds the
     // activated entry the project save must record.
     app.send(crate::bus::BusCommand::SetEntryActive {
         ch: 0,

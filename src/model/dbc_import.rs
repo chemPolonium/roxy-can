@@ -5,29 +5,7 @@
 //! Frame/PDU/Signal. No decoding lives here.
 
 use super::*;
-use crate::dbc::{self, MessageInfo, SignalInfo, SymbolTable};
-
-pub fn import_dbc(
-    text: &str,
-    cluster_name: &str,
-    cluster_id: ClusterId,
-    source: &ClusterSource,
-    ids: &mut ElementIds,
-) -> ImportOutcome {
-    let db = match dbc::load_dbc_str(text) {
-        Ok(db) => db,
-        Err(error) => {
-            return ImportOutcome {
-                comm: Comm::default(),
-                issues: vec![Issue::error(
-                    IssueKind::Other,
-                    format!("DBC parse error: {error}"),
-                )],
-            };
-        }
-    };
-    import_symbol_table(&db, cluster_name, cluster_id, source, ids, 500, 2000)
-}
+use crate::dbc::{MessageInfo, SignalInfo, SymbolTable};
 
 /// A cluster with no frames yet: a CAN channel exists even before (or
 /// without) a database, and its name, bitrate and source paths still have to

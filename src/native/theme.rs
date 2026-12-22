@@ -115,17 +115,6 @@ pub(super) enum ColorSlot {
 }
 
 impl ColorSlot {
-    pub(super) const ALL: [ColorSlot; 8] = [
-        ColorSlot::Blue,
-        ColorSlot::Green,
-        ColorSlot::Amber,
-        ColorSlot::Red,
-        ColorSlot::Purple,
-        ColorSlot::Cyan,
-        ColorSlot::Magenta,
-        ColorSlot::Slate,
-    ];
-
     const fn index(self) -> usize {
         match self {
             ColorSlot::Blue => 0,
@@ -167,9 +156,6 @@ pub(super) enum Role {
     StatusError,
     StatusInfo,
     ActionPrimary,
-    ActionSecondary,
-    ActionDanger,
-    Link,
     Section,
     Tx,
     Rx,
@@ -227,9 +213,9 @@ pub(super) fn role_color(p: &Palette, role: Role) -> Color {
         Role::PanelSomeIp => slot_color(p, ColorSlot::Cyan),
         Role::StatusOk => p.success,
         Role::StatusWarning | Role::Tx => p.warning,
-        Role::StatusError | Role::ActionDanger => p.error,
-        Role::StatusInfo | Role::ActionSecondary | Role::Section => p.info,
-        Role::ActionPrimary | Role::Link => p.accent,
+        Role::StatusError => p.error,
+        Role::StatusInfo | Role::Section => p.info,
+        Role::ActionPrimary => p.accent,
         Role::Rx => p.success,
     }
 }
@@ -318,7 +304,17 @@ mod tests {
     fn semantic_roles_map_to_fixed_slots_and_theme_tokens() {
         let light = Theme::light().palette;
         let dark = Theme::dark().palette;
-        for (index, slot) in ColorSlot::ALL.into_iter().enumerate() {
+        let slots = [
+            ColorSlot::Blue,
+            ColorSlot::Green,
+            ColorSlot::Amber,
+            ColorSlot::Red,
+            ColorSlot::Purple,
+            ColorSlot::Cyan,
+            ColorSlot::Magenta,
+            ColorSlot::Slate,
+        ];
+        for (index, slot) in slots.into_iter().enumerate() {
             assert_eq!(slot_color(&light, slot), light.series[index]);
             assert_eq!(slot_color(&dark, slot), dark.series[index]);
         }

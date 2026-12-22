@@ -9,45 +9,51 @@
 - 默认简单、进阶折叠；新规则默认关闭，空配置不发送。
 - 禁用要说明原因，错误留在控件附近，不能只靠 toast。
 - 表格优先减列、加行详情，不靠横向滚动堆列。
-- 改功能必须同改 README/usage/TODO，并删除过时说法。
+- 改功能必须同改 `README.md`、`docs/usage.md`、`TODO.md`（涉及架构/脚本时同步
+  `docs/architecture.md` / `docs/script_language.md`），并删除过时说法，不保留“历史遗留”段落。
 
-## UI 只有 Web 一套
+## UI 只有 canvat 原生一套
 
-前端在 `web/`（Preact 10 + TypeScript + Vite），后端是 `src/web.rs` 的 axum
-宿主；Rust 核心（`bus` / `app` / `observe`）不依赖任何 UI 库。不要在 Rust 里
-再加桌面窗口或第二套界面。
+界面全部在 `src/native/`，基于独立的 `canvat` crate（当前固定 git rev 见
+`Cargo.toml`，Direct2D/DirectWrite 原生窗口）。Rust 核心（`bus` / `app` / `observe` /
+`config` / `project` 等）不依赖任何 UI 库，不读写窗口状态；不要在 Rust 里加第二套界面、
+浏览器壳、Web 宿主或 Node 前端。需要改 canvat 本体时在 canvat 仓库按其自身流程修改并
+升级依赖 rev，不要在本仓库内复制一份框架代码。
 
 - 固定外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad** 四种固定布局
-  （顶栏 ▦ Layout 菜单切换）；每个槽位一个面板，用页眉菜单选择或移动到另一个槽位。
-  Values / State / Trace / Messages / Graphic 可多实例；一个实例只在一个槽、
-  不浮动，可在 **Layout → Pages…** 新建、隐藏或删除。顶栏 **Standard / Panel** 切换操作页。不要做自由 dock、
-  任意嵌套分割或窗口管理器；布局切换与槽位分配都只是同一套固定外壳的预设。
-- 界面风格：窄边距、直角（状态灯等小指示器除外）、无装饰阴影/渐变；新增样式
-  复用 `web/src/minimal.css`，不要给组件再加圆角卡片。
-- Panel 操作页是固定画布（默认 1280×720）、8px 网格，不做缩放或流式重排；
-  控件坐标按格保存，拖动/缩放必须吸附网格。画幅尺寸也按格保存，缩小前
-  必须保证所有控件仍在画布内。全屏用应用内固定层，不调用浏览器原生
-  Fullscreen API，画布尺寸保持不变。控件类型有 Button（**On click** 二选一：
-  Send message / Script action；未配置时为 no-op，仿真控制只在顶部工具栏）、
-  Value（只读信号/派生/SysVar，可按升序上限分段染数字颜色）、
-  Bar（按 min/max 填充，复用同一套色段）、Lamp（源值达到阈值时点亮，
-  颜色可选）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar 或 DBC 信号，
-  按所属后端的量程夹取，可带脚本动作）。
-- 新控件先进入 `panelPage.ts` 的控件注册表（创建/字段/最小尺寸/补丁），
-  调色板（Edit 里的 **+ Add** 菜单）与属性栏由注册表生成，不要在 PagePanel
-  里加类型分支；绑定解析与可用性判断放 `panelBinding.ts` 的纯选择器，并补
-  单测。Edit 下属性栏常驻，未选中控件时显示 Panel/画幅属性，避免选区切换
-  导致画布横移。Panel 是多页面 book：页面名、画幅与控件按页保存。
-- 页面文件 `.rxpanel` 只在前端序列化（format + version + page，无控件 id），
-  Export 用 Blob 下载，Import 用 `FilePick` 在浏览器读文本并作为新页面追加。
-  导入必须严格校验：未知类型、越界、低于最小尺寸、重叠都报错且不改动现有
-  页面，不要静默丢弃或夹取。
-- Source/SysVar 这类带建议的输入用自绘 suggestion 下拉（fixed 锚定到输入框），
-  不要用原生 `<datalist>`：浏览器弹层的字号/主题不受页面 CSS 控制。
-- 大表手写固定行高虚拟化（`TraceTable.tsx`）；曲线用 canvas 手写抽稀，
-  不要引入表格/图表组件库。
-- 浏览器文件交换走 `/api/upload`、`/api/download` 与 per-user 数据目录；
-  不要给页面加任意主机路径读取接口。
+  （顶栏 Layout 菜单切换）；每个槽位一个面板，用页眉菜单选择或移动到另一个槽位。
+  Trace / Messages / Graphic / Values / State 可多实例；一个实例只在一个槽、不浮动，
+  可在 Layout → Pages… 新建、隐藏或删除。顶栏 Standard / Panel 切换操作页。不要做自由
+  dock、任意嵌套分割或窗口管理器。
+- 界面风格：窄边距、直角（状态灯等小指示器除外）、无装饰阴影/渐变；颜色统一走
+  `src/native/theme.rs` 的“固定色槽 `ColorSlot` → light/dark `ThemePalette` → 语义角色
+  `Role`”三层，控件只请求角色，不直接写 RGB/hex。新增样式复用 canvat `Theme` 与
+  `theme.rs` 的 `st` / `role_style` / `render_button` 等辅助。
+- 顶栏只保留 Project / Run / Layout / Setup / View / Help；工具条第 1 行是 Start/Stop、
+  Pause/Resume、Record、Mode 与实时统计，回放时第 2 行放回放控件与内嵌进度轨。界面内不在
+  按钮、菜单、状态栏、底部提示或弹窗里重复显示快捷键提示；完整快捷键表只在 Help（F1）。
+  会切换文案的按钮用 `theme::max_label_width` 预留固定宽度，点击时自身和相邻按钮不跳动。
+  所有弹窗用 Esc 键或可点击的 Esc 按钮关闭；选择型控件用下拉菜单，不点击轮换选项。
+- Panel 操作页是固定字符网格画布（默认 80×24 字符格，不是像素网格），不做缩放或流式
+  重排；控件 X/Y/W/H 直接按字符格保存，拖动/缩放按字符格取整并夹在画幅内。画幅超出可用
+  区域时按字符裁剪。全屏用应用内固定层，不调用浏览器/系统 Fullscreen API，画布尺寸保持
+  不变。控件类型有 Button（On click 二选一：Send message / Script action；未配置时为
+  no-op，仿真控制只在顶部工具栏）、Value（只读信号/派生/SysVar，可按升序上限分段染数字
+  颜色）、Bar（按 min/max 填充，复用同一套色段）、Lamp（源值达到阈值时点亮，颜色可选）、
+  Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar 或信号，按所属后端量程夹取，可带脚本
+  动作）。
+- Panel 是多页面 book：页面名、画幅与控件按页保存。新控件先进入 `src/native/panel.rs`
+  的控件注册/字段/最小尺寸/校验路径，调色板与属性栏由同一套数据生成，不要在绘制处按类型
+  复制分支；绑定解析与可用性判断放纯选择器并补单测。Edit 下属性栏常驻，未选中控件时显示
+  Panel/画幅属性，避免选区切换导致画布横移。`.rxpanel` 导入必须严格校验：未知类型、越界、
+  低于最小尺寸、重叠、非法动作都报错且不改动现有页面，不静默丢弃或夹取。
+- 大表用 canvat `TableState` 虚拟滚动（固定行高），曲线用 canvas/`View::vector` 手写
+  抽稀，不引入表格/图表组件库。展开信号子行用 `TableState::row_span_rect` 跨列显示，并按
+  消息组用弹性制表符对齐 `=`、值、单位、raw 与 label。自绘列表/弹窗统一走 canvat
+  `ScrollState` 等原语，滚轮步长与表格一致。
+- 弹窗草稿、选区、搜索框放 `Ui` 或各子模块（`scripts.rs` / `variables.rs` / `triggers.rs` /
+  `measurement.rs` / `replay.rs` / `panel.rs`）的本地状态；跨会话工程状态放 `App` 或
+  `config.rs` 的工程结构（UI 不透明状态放 `project_workspace` 的命名段）。
 
 ## 界面语言
 
@@ -57,30 +63,39 @@
   `中文：…` 的简短解释。不要把中文留在按钮、表头这类需要快速扫读的位置。
 - 格式化占位符、单位与已有快捷键不要顺手改。
 
-## 前端状态与命令：快照只读，写入集中
+## 状态与命令：快照只读，写入集中
 
-新面板和新控件按 `SignalPicker` / `BusesModal` 的形状写：
-
-- 弹窗/面板自己的草稿、选中、搜索框放在组件本地 state；跨会话的工程状态
-  放 `App` 或 core 快照，不要塞进前端全局单例。
-- 后端数据只读：组件通过 props 拿 `state`/`catalog`，不要直接改写；
-- 用户动作只产出 `Command`（定义在 `web/src/types.ts`），由 `app.tsx` 的
-  `run()` POST 到 `/api/command`；默认值、合法性、总线写入都留在 Rust；
-- 新增命令必须同时在 `WebCommand`、TypeScript `Command` 和 UI 调用点落地，
-  并至少补一条 Rust 无头测试走真实 core；
-- 表格/曲线更新要保持增量协议（`epoch/seq`、`signalsEpoch/since`），不要
-  每次轮询重发全量。
+- 后端数据只读：UI 只读 `App.snap`（或通过 `App`/`native::model` 的纯投影），不直接改核心状态。
+- 用户动作统一产出命令：核心写入经 `BusCommand` 到 `BusCore`（`src/bus/`），默认值、夹取、
+  合法性、总线/文件写入都留在核心；宿主只收集输入并派发命令。
+- 新增命令必须同时在 `bus.rs` 的 `BusCommand`、`src/bus/core_command.rs` 的处理、宿主调用点
+  落地，并至少补一条走真实 core 的无头测试（`headless_tests.rs` / `app_tests` / `bus::tests`）。
+- 快照更新保持增量/共享结构（分块 `Arc` 历史与 trace 环、`epoch/seq` 类计数），不要每帧
+  复制全量历史。UI 只把 `App::update()` 的结果画出来；跨帧缓存放 `Ui`，不修改快照。
+- 新增/修改面板数据流时同步 `src/native/model.rs` 的纯投影与 `src/native/filter.rs` 的字段
+  定义；筛选/搜索逻辑与绘制分离并补单测。
 
 ## 验证
 
-改 UI 要跑 `npm run build`、`cargo fmt --check`、`cargo clippy --all-targets`、
-`cargo test --all-targets`，并在 1280×800 与 1024×768 下检查主要标签页和
-弹窗没有横向溢出。验证用的服务、浏览器必须停掉，不要留后台进程。
+改代码要跑：
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test --all-targets
+```
+
+改原生界面还要跑离屏 `Buffer` 渲染测试（`cargo test` 已覆盖主要面板/弹窗），并在
+1280×800 与 1024×768 下检查主要标签页和弹窗没有横向溢出；验收用的服务/进程必须停掉，
+不要留后台进程。测试计时断言只做同机对照，缺测试数据的用例必须失败，不许跳过。
 
 ## 编译与发版
 
-- **给用户回复前必须先编译 release 版本**：跑 `npm run build` 和 `cargo build --release`（需要时一并跑完整验证和冒烟测试），不需要事先确认。
-- **没有用户明确确认，不要发布 release**：改版本号、提交 Release、建 tag、推 tag、创建 GitHub Release 都要先得到用户明确同意。确认前可以准备发布说明、版本号和验证结果，但不执行发布动作。
+- **给用户回复前必须先编译 release 版本**：跑 `cargo build --release`（需要时一并跑完整
+  验证和冒烟测试），不需要事先确认。
+- **没有用户明确确认，不要发布 release**：改版本号、提交 Release、建 tag、推 tag、创建
+  GitHub Release 都要先得到用户明确同意。确认前可以准备发布说明、版本号和验证结果，但不
+  执行发布动作。
 
 ## 提交与推送
 

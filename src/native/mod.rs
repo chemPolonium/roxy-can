@@ -4,8 +4,7 @@
 //! State / Statistics / Bus load / Spec / SOME/IP / Write), the Buses window,
 //! the Interactive Generator, Measurement Setup, Replay setup, Variables,
 //! Triggers, Scripts, the Panel operation page, and the primary
-//! transport/project actions live here. This is the only UI host; the Web host
-//! was removed.
+//! transport/project actions live here. This is the only UI host.
 
 mod app;
 pub(crate) mod chart;

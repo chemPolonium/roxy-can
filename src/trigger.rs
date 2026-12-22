@@ -180,7 +180,7 @@ pub enum TriggerAction {
 }
 
 impl TriggerAction {
-    /// Stable code shared with the web command and the project file.
+    /// Stable code shared with the UI command and the project file.
     pub fn kind(&self) -> &'static str {
         match self {
             TriggerAction::StartRecording => "start_recording",
@@ -219,33 +219,12 @@ impl TriggerAction {
     }
 }
 
-/// The kinds of rule the Triggers window's "+" buttons create. The window
-/// names the kind; the default condition (which bus, id, signal) is still
-/// chosen here, against the live snapshot, so the UI never guesses.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TriggerKind {
-    Signal,
-    Id,
-    ErrorFrame,
-    FrFrame,
-    FrSignal,
-    Timeout,
-    SysVar,
-    Derived,
-    Payload,
-    EthFlow,
-    FrTimeout,
-    E2e,
-    SomeIp,
-}
-
 /// Everything the Triggers window can ask for. The window draws read-only and
 /// returns these; [`App::apply_trigger_cmds`] is the one place that writes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TriggerCmd {
-    Add(TriggerKind),
     /// Append a rule with a fully-formed condition (the Trace/chart context
-    /// menus and the web seed command). Uses the default action.
+    /// menus). Uses the default action.
     AddCond(TriggerCond),
     Remove(usize),
     /// Clone rule `index` onto the end: condition, action and every limit.
@@ -518,21 +497,6 @@ impl App {
     pub(crate) fn apply_trigger_cmds(&mut self, cmds: Vec<TriggerCmd>) {
         for cmd in cmds {
             match cmd {
-                TriggerCmd::Add(kind) => match kind {
-                    TriggerKind::Signal => self.add_signal_trigger(),
-                    TriggerKind::Id => self.add_id_trigger(),
-                    TriggerKind::ErrorFrame => self.add_error_trigger(),
-                    TriggerKind::FrFrame => self.add_fr_trigger(),
-                    TriggerKind::FrSignal => self.add_fr_signal_trigger(),
-                    TriggerKind::Timeout => self.add_timeout_trigger(),
-                    TriggerKind::SysVar => self.add_sysvar_trigger(),
-                    TriggerKind::Derived => self.add_derived_trigger(),
-                    TriggerKind::Payload => self.add_payload_trigger(),
-                    TriggerKind::EthFlow => self.add_eth_flow_trigger(),
-                    TriggerKind::FrTimeout => self.add_fr_timeout_trigger(),
-                    TriggerKind::E2e => self.add_e2e_trigger(),
-                    TriggerKind::SomeIp => self.add_someip_trigger(),
-                },
                 TriggerCmd::AddCond(cond) => self.add_trigger_cond(cond),
                 TriggerCmd::Remove(index) => self.remove_trigger(index),
                 TriggerCmd::Duplicate(index) => {
@@ -596,193 +560,8 @@ impl App {
         }
     }
 
-    /// One-line description of trigger `i` for the list: bus name plus
-    /// the condition's own summary. Reads the snapshot: the rules live
-    /// on the bus, the window only shapes them.
-    pub fn trigger_summary(&self, i: usize) -> String {
-        match self.snap.triggers.get(i) {
-            Some(t) => {
-                // The bus spaces name differently: a FlexRay rule reads its
-                // 路's name (`FR1` until the user renames it), a CAN one keeps
-                // its channel name, and a derived lane has no bus at all.
-                let bus = match &t.cond {
-                    TriggerCond::DerivedSignal { .. } => "Derived".to_string(),
-                    TriggerCond::SomeIp { bus, .. } | TriggerCond::EthFlow { bus, .. } => {
-                        self.eth_bus_label(*bus)
-                    }
-                    _ => match t.cond.fr_bus() {
-                        Some(b) => self.fr_bus_name(b),
-                        None => self.channel_name(t.cond.can_bus().unwrap_or(0)),
-                    },
-                };
-                let text = match &t.cond {
-                    TriggerCond::DerivedSignal {
-                        id,
-                        threshold,
-                        rising,
-                    } => {
-                        let name = self
-                            .derived_defs
-                            .iter()
-                            .find(|def| &def.id == id)
-                            .map(|def| def.name.as_str())
-                            .unwrap_or(id);
-                        format!(
-                            "{name} {} {threshold} (derived)",
-                            if *rising { ">=" } else { "<=" }
-                        )
-                    }
-                    _ => t.cond.short(),
-                };
-                format!("{bus}  {text}")
-            }
-            None => String::new(),
-        }
-    }
-
-    pub fn add_signal_trigger(&mut self) {
-        // Default to the database's first message and signal so the row
-        // starts watching something real instead of a blind id.
-        let db = self.snap.channels.first().and_then(|c| c.dbc.as_deref());
-        let (id, ext) = db
-            .and_then(|db| db.order.first())
-            .copied()
-            .unwrap_or((0x100, false));
-        let signal = db
-            .and_then(|db| db.messages.get(&(id, ext)))
-            .and_then(|m| m.signals.first())
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| "Signal".to_string());
-        self.push_trigger(TriggerCond::SignalCross {
-            ch: 0,
-            id,
-            ext,
-            signal,
-            threshold: 0.0,
-            rising: true,
-        });
-    }
-
-    pub fn add_id_trigger(&mut self) {
-        self.push_trigger(TriggerCond::IdPresent { ch: 0, id: 0x100 });
-    }
-
-    /// The first FlexRay cluster's first slot that declares signals, with those
-    /// signal names, so a new FlexRay rule starts watching something a curve
-    /// could actually be drawn from. `(0, 1, [])` when no description is loaded
-    /// to ask -- the popup still lets the user type a slot.
-    fn fr_default_slot(&self) -> (u8, u16, Vec<String>) {
-        for (bus, cfg) in self.fr_buses.iter() {
-            if let Some((slot, _, names)) = cfg.slot_signals().into_iter().next() {
-                return (*bus, slot, names);
-            }
-        }
-        (0, 1, Vec::new())
-    }
-
-    pub fn add_fr_trigger(&mut self) {
-        let (bus, slot, _) = self.fr_default_slot();
-        self.push_trigger(TriggerCond::FrFramePresent { bus, slot });
-    }
-
-    pub fn add_fr_signal_trigger(&mut self) {
-        let (bus, slot, names) = self.fr_default_slot();
-        let signal = names
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "Signal".to_string());
-        self.push_trigger(TriggerCond::FrSignalCross {
-            bus,
-            slot,
-            signal,
-            threshold: 0.0,
-            rising: true,
-        });
-    }
-
-    pub fn add_error_trigger(&mut self) {
-        self.push_trigger(TriggerCond::ErrorFrame { ch: 0 });
-    }
-
-    pub fn add_timeout_trigger(&mut self) {
-        self.push_trigger(TriggerCond::CycleTimeout { ch: 0, id: 0x100 });
-    }
-
-    pub fn add_sysvar_trigger(&mut self) {
-        // Default to the first defined variable so the row starts
-        // watching something real instead of a blank key.
-        let key = self
-            .snap
-            .sysvars
-            .first()
-            .map(|v| format!("{}::{}", v.def.namespace, v.def.name))
-            .unwrap_or_default();
-        self.push_trigger(TriggerCond::SysVar {
-            key,
-            threshold: 0.0,
-            rising: true,
-        });
-    }
-
-    pub fn add_derived_trigger(&mut self) {
-        // A rule needs a lane to read; the Derived dialog is where one is
-        // created, so an empty project gets an explanation instead of a rule
-        // that can never fire.
-        let Some(def) = self.derived_defs.first() else {
-            self.status = "add a derived channel before watching one".to_string();
-            return;
-        };
-        self.push_trigger(TriggerCond::DerivedSignal {
-            id: def.id.clone(),
-            threshold: 0.0,
-            rising: true,
-        });
-    }
-
-    pub fn add_payload_trigger(&mut self) {
-        self.push_trigger(TriggerCond::PayloadMatch {
-            ch: 0,
-            id: 0x100,
-            ext: false,
-            offset: 0,
-            mask: 0xFF,
-            value: 0,
-        });
-    }
-
-    pub fn add_eth_flow_trigger(&mut self) {
-        self.push_trigger(TriggerCond::EthFlow {
-            bus: 0,
-            ethertype: crate::eth::EthFrame::SESSION_ETHERTYPE,
-            vlan: None,
-        });
-    }
-
-    pub fn add_fr_timeout_trigger(&mut self) {
-        let (bus, slot, _) = self.fr_default_slot();
-        self.push_trigger(TriggerCond::FrTimeout { bus, slot });
-    }
-
-    pub fn add_e2e_trigger(&mut self) {
-        self.push_trigger(TriggerCond::E2eIssue {
-            ch: 0,
-            id: 0x100,
-            ext: false,
-        });
-    }
-
-    pub fn add_someip_trigger(&mut self) {
-        self.push_trigger(TriggerCond::SomeIp {
-            bus: 0,
-            service: 0x1234,
-            method: None,
-            message_type: None,
-        });
-    }
-
     /// Adds a rule with a condition the caller already chose (Trace/chart
-    /// context menus, web seed commands). The default action is recording,
-    /// like the "+" buttons; the editor changes it.
+    /// context menus). The default action is recording; the editor changes it.
     pub fn add_trigger_cond(&mut self, cond: TriggerCond) {
         self.push_trigger(cond);
     }

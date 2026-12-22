@@ -2,7 +2,7 @@
 //!
 //! A plan is built once after import and then used per frame: the hot path
 //! never walks the model tree. Container and multiplexed PDUs are expanded
-//! here too, so their versioned cache is the only thing Phase 6 has to touch.
+//! here too; the plan carries the version it was built for.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use crate::fast_hash::FastMap;
 /// One immutable plan set for a communication model.
 #[derive(Clone, Debug, Default)]
 pub struct PlanCache {
-    pub version: u32,
     plans: BTreeMap<FrameId, Arc<DecodePlan>>,
     /// Address -> frame id for CAN frames. The per-frame decode path runs on
     /// every arrival, so it must not walk the whole frame table to find the
@@ -62,7 +61,6 @@ impl PlanCache {
         }
         (
             Self {
-                version,
                 plans,
                 by_can_id,
                 by_fr_slot,

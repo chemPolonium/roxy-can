@@ -752,12 +752,12 @@ pub struct ProjectSettings {
     /// filters and connected state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recorders: Vec<crate::recorder::RecorderSpec>,
-    /// Frontend workspace (tabs, cursors, column widths, splitters). Opaque
-    /// to the core so the web shell can evolve without a schema bump.
+    /// Native UI workspace (layout, panel state, filters, chart views).
+    /// Opaque to the core so the shell can evolve without a schema bump.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<serde_json::Value>,
     /// Panel pages referenced by this project, in the `.rxpanel` export
-    /// format. The shell merges them into its book when the project opens.
+    /// format. The native shell merges them into its book when the project opens.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panel_pages: Vec<serde_json::Value>,
     /// Derived channels: expression, unit and State bands. The core owns
@@ -1227,7 +1227,7 @@ impl ProjectSettings {
                 tolerance_percent: app.spec_tol_pct,
                 grace_cycles: app.spec_grace,
             },
-            workspace: app.web_workspace.clone(),
+            workspace: app.project_workspace.clone(),
             panel_pages: app.panel_pages.clone(),
             recorders: app
                 .snap
@@ -1258,7 +1258,7 @@ impl ProjectSettings {
     /// returns.
     pub fn apply(self, app: &mut App) -> Vec<String> {
         let mut problems = Vec::new();
-        app.web_workspace = self.workspace;
+        app.project_workspace = self.workspace;
         app.panel_pages = self.panel_pages;
         if !self.recorders.is_empty() {
             app.send(crate::bus::BusCommand::RestoreRecorders {
@@ -1287,16 +1287,6 @@ impl ProjectSettings {
                 time_to: w.time_to,
                 filters_open: w.filters_open,
                 fr_expand: w.fr_expand,
-                #[cfg(test)]
-                rows: std::collections::VecDeque::new(),
-                #[cfg(test)]
-                rows_build: None,
-                #[cfg(test)]
-                rows_sorted: false,
-                #[cfg(test)]
-                shown_t_us: u64::MAX,
-                #[cfg(test)]
-                shown_count: 0,
             })
             .collect();
         app.msg_windows = self
@@ -1370,7 +1360,7 @@ impl ProjectSettings {
         app.values_windows = if self.values_windows.is_empty() {
             // Pre-Values projects: turn the first Data window into the Values
             // window and merge the old Monitor rows into it. Additional Data
-            // windows become extra (hidden on the web) Values windows.
+            // windows become extra (hidden) Values windows.
             let mut windows: Vec<ValuesWindow> = self
                 .data_windows
                 .into_iter()
@@ -2286,7 +2276,7 @@ mod tests {
     }
 
     /// Derived definitions and the observer rows that read them belong to
-    /// the project now, not to the browser's workspace blob.
+    /// the project now, not to the UI workspace blob.
     #[test]
     fn derived_definitions_and_rows_round_trip_with_the_project() {
         let mut app = App::headless();
@@ -2493,13 +2483,6 @@ mod tests {
             w.filters_open && w.fr_expand,
             "and the rows that hold them are open"
         );
-        let flt = w.filter_lens();
-        assert_eq!(
-            (flt.from_s, flt.to_s),
-            (Some(1.0), Some(2.5)),
-            "and they still filter"
-        );
-
         // A file omitting these keys reads with their defaults.
         let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
         for w in doc["traceWindows"].as_array_mut().unwrap() {

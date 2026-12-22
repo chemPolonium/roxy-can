@@ -16,11 +16,6 @@ pub const TRACE_LIMIT: usize = 50_000;
 pub(crate) const HISTORY_BUDGET_BYTES: usize = 1_000_000_000;
 pub(crate) const HISTORY_POINT_BUDGET: usize =
     HISTORY_BUDGET_BYTES / std::mem::size_of::<(u64, f64)>();
-/// The user-facing memory setting stays inside a range where the point
-/// budget is meaningful: below 64 MB a long run loses too much, above 64 GB
-/// the process is almost certainly out of memory first.
-pub(crate) const HISTORY_BUDGET_MIN_BYTES: u64 = 64_000_000;
-pub(crate) const HISTORY_BUDGET_MAX_BYTES: u64 = 64_000_000_000;
 pub(crate) const SAMPLE_INTERVAL_US: u64 = 10_000;
 /// Live sampling aims for this many points across the smallest open
 /// Graphics window, then clamps into `[MIN_STRIDE_US .. SAMPLE_INTERVAL_US]`:
@@ -28,10 +23,6 @@ pub(crate) const SAMPLE_INTERVAL_US: u64 = 10_000;
 /// every update), while a wide window keeps the 10 ms / 100 Hz resolution.
 pub(crate) const STRIDE_POINTS_PER_WINDOW: u64 = 200;
 pub(crate) const MIN_STRIDE_US: u64 = 1_000;
-/// Row cache cap of one Trace window (R1 virtual scrolling): the newest
-/// matching frames the clipper draws from.
-#[cfg(test)]
-pub(crate) const MAX_CACHED_ROWS: usize = 200_000;
 /// Synthetic id prefix for derived signals: `emit_value` streams are
 /// keyed `(ch, EMITTED_ID_BASE | node_id, false, name)`. The prefix sits
 /// far above every real identifier (max 0x1FFFFFFF), so a derived stream
@@ -54,8 +45,6 @@ pub use crate::observe::{
 #[cfg(test)]
 pub use crate::workspace::PopupTarget;
 pub use crate::workspace::{MsgWin, SigScope, StatsWin, TraceWin};
-#[cfg(test)]
-pub use crate::workspace::{RowsBuild, TraceFilter, TraceRow};
 
 /// "{:.2}" milliseconds, the Min/Avg/Max cell format shared by the snapshot
 /// builders below.
@@ -165,10 +154,10 @@ pub struct App {
     /// Command pipe to the core: `send` pushes here; the receiving end
     /// is the core thread's inbox (or the manual lane's).
     inbox_tx: std::sync::mpsc::Sender<crate::bus::BusCommand>,
-    /// Where the core publishes snapshots and the frontend picks them up,
+    /// Where the core publishes snapshots and the UI picks them up,
     /// never by waiting.
     mail: crate::bus::SnapshotMailbox,
-    /// The stepping policy the frontend keeps retuning; the core thread
+    /// The stepping policy the UI keeps retuning; the core thread
     /// reads it every lap. (Manual drives pass the same numbers straight
     /// into their lap.)
     knobs: std::sync::Arc<crate::core_loop::BusKnobs>,
@@ -200,31 +189,22 @@ pub struct App {
     /// Path of the currently open .rxproj project; None = untitled workspace.
     pub project_path: Option<PathBuf>,
     pub recent_projects: Vec<String>,
-    /// Frontend workspace embedded in the project: tabs, cursors, column
-    /// layout and splitters. Opaque to the core.
-    pub web_workspace: Option<serde_json::Value>,
+    /// UI workspace embedded in the project: layout, panel state, filters
+    /// and chart views. Opaque to the core.
+    pub project_workspace: Option<serde_json::Value>,
     /// Panel pages stored in the project file, in `.rxpanel` format. The
     /// shell merges them into its page book when it adopts the project.
     pub panel_pages: Vec<serde_json::Value>,
-    /// Bumped whenever a project is loaded so the web shell knows to adopt
-    /// the file's workspace exactly once.
-    pub workspace_rev: u64,
     /// Offline reference run decoded from another log, shown behind the live
     /// chart; session state, not part of the project.
     pub reference: Option<crate::reference::ReferenceRun>,
     pub reference_rev: u64,
     /// Derived-channel definitions. The project file stores this list and the
-    /// core samples the curves; the web modal reads it back from the snapshot.
+    /// core samples the curves; the UI modal reads it back from the snapshot.
     pub derived_defs: Vec<crate::derived::DerivedDef>,
     /// Project-owned reusable BandSets. Targets reference these by id.
     pub band_sets: Vec<crate::band::BandSet>,
-    /// Chart lanes the web shell keeps subscribed even though they are not in
-    /// the first Graphics window (session-only Signals picks). Refreshed
-    /// from the session selection just before an observer drops a row, so a
-    /// Values/State clear never unmounts a live chart lane. Session
-    /// state: the project's Graphics rows are what persist real picks.
-    pub(crate) session_chart_keep: std::collections::HashSet<crate::observe::SigKey>,
-    /// Message rows whose signal children the web Messages table has open.
+    /// Message rows whose signal children the Messages table has open.
     /// Session state: only open rows pay for signal decoding in the state
     /// snapshot, so an idle Messages view adds no per-poll work.
     pub expanded_messages: std::collections::HashSet<String>,
@@ -242,8 +222,6 @@ pub struct App {
     pub replay_fast: bool,
     /// Replay plays only the log unless this is explicitly enabled.
     pub replay_generators: bool,
-    /// Which Write categories the text export carries.
-    pub write_filter: [bool; 4],
     /// How far an observed period may stray from the declared one, in percent.
     pub spec_tol_pct: u64,
     /// How many declared periods of silence count as a dropped message.
@@ -291,7 +269,7 @@ pub struct App {
     /// The capture payload never does; this is the project-level convention
     /// that makes the two lengths comparable.
     pub eth_length_includes_header: bool,
-    /// The record file's stem as the input box shows it -- frontend
+    /// The record file's stem as the input box shows it -- UI
     /// draft state; the recorder receives a copy via `SetRecordPath`
     /// when recording arms.
     pub record_path_buf: String,
@@ -325,7 +303,7 @@ pub struct App {
     pub msg_windows: Vec<MsgWin>,
     pub stats_windows: Vec<StatsWin>,
     pub graphics: Vec<GraphicsWindow>,
-    /// Sampling stride the web plot asks for itself, ignoring the observer
+    /// Sampling stride the plot asks for itself, ignoring the observer
     /// windows' zoom so fine curves need no config mutation.
     pub(crate) plot_stride_us: Option<u64>,
     pub values_windows: Vec<ValuesWindow>,
@@ -448,14 +426,12 @@ impl App {
             replay_scan: Vec::new(),
             project_path: None,
             recent_projects: Vec::new(),
-            web_workspace: None,
+            project_workspace: None,
             panel_pages: Vec::new(),
-            workspace_rev: 0,
             reference: None,
             reference_rev: 0,
             derived_defs: Vec::new(),
             band_sets: Vec::new(),
-            session_chart_keep: std::collections::HashSet::new(),
             expanded_messages: std::collections::HashSet::new(),
             pnp_signature,
             last_pnp_poll: Instant::now(),
@@ -463,7 +439,6 @@ impl App {
             replay_speed: 1.0,
             replay_fast: false,
             replay_generators: false,
-            write_filter: [true; 4],
             spec_tol_pct: TOLERANCE_PERCENT,
             spec_grace: GRACE_CYCLES,
             // The record draft: a file name, shown as-is in the toolbar
@@ -559,7 +534,7 @@ impl App {
         Self::headless_with(Self::build_core())
     }
 
-    /// A manual drive with no buses at all. The web shell starts here until
+    /// A manual drive with no buses at all. The native shell starts here until
     /// the user opens a project or generates the file-based sample.
     pub fn blank() -> Self {
         Self::headless_with(crate::bus::BusCore::new(Vec::new()))
@@ -584,7 +559,7 @@ impl App {
         self.t0.elapsed().as_micros() as u64
     }
 
-    /// Frontend side of the mailbox: pick up the newest snapshot without
+    /// UI side of the mailbox: pick up the newest snapshot without
     /// ever waiting. If the writer holds the mailbox this frame, last
     /// frame's copy renders -- one frame of staleness beats a blocked UI.
     /// Re-surfacing a snapshot's status is guarded by pointer identity, so
@@ -692,7 +667,7 @@ impl App {
         }
     }
 
-    /// The frontend's post office to the bus. On the manual drive the
+    /// The UI's post office to the bus. On the manual drive the
     /// push is followed by the core's wake-up work, so callers act on the
     /// post-command bus immediately; on the threaded drive the push is
     /// the whole story, and callers see the effect one published snapshot
@@ -795,17 +770,8 @@ impl App {
         self.send(crate::bus::BusCommand::RecomputeDerived);
     }
 
-    /// Replaces the session chart keep set. The web shell calls this from the
-    /// selection store immediately before an observer removes a row.
-    pub(crate) fn set_session_chart_keep(
-        &mut self,
-        keys: impl IntoIterator<Item = crate::observe::SigKey>,
-    ) {
-        self.session_chart_keep = keys.into_iter().collect();
-    }
-
-    /// Opens or closes one Messages row's signal children. The web layer
-    /// owns the expansion UI; the core only decides what to include.
+    /// Opens or closes one Messages row's signal children; the core decides
+    /// what the snapshot includes.
     pub fn set_message_expanded(&mut self, key: &str, on: bool) {
         if on {
             self.expanded_messages.insert(key.to_string());
@@ -869,7 +835,7 @@ impl App {
     }
 
     pub fn start_virtual(&mut self) {
-        // The wall-clock anchors are frontend state (`now_us` reads `t0`);
+        // The wall-clock anchors are UI state (`now_us` reads `t0`);
         // everything the reset blanks on the bus itself is `reset_run`.
         self.t0 = Instant::now();
         self.last_tick_us = 0;
@@ -1271,7 +1237,7 @@ impl App {
     }
 
     /// Changes replay speed; takes effect immediately if a replay is
-    /// running. The remembered choice is frontend state -- the combo
+    /// running. The remembered choice is UI state -- the combo
     /// displays it and a fresh replay starts at it -- while the applied
     /// rate belongs to the bus's source.
     pub fn set_replay_speed(&mut self, speed: f64) {
@@ -1302,19 +1268,6 @@ impl App {
             ));
         } else {
             self.start_selected();
-        }
-    }
-
-    /// Trimmed Trace frames retained in memory for export, up to the point a
-    /// published view has already seen. The threaded drive has no direct core
-    /// access from this shell; the manual web/CLI drive owns the archive.
-    pub(crate) fn trace_archive_frames(
-        &self,
-        through_dropped: u64,
-    ) -> Vec<crate::can::frame::CanFrame> {
-        match &self.drive {
-            CoreDrive::Manual(lane) => lane.core.trace.archive_frames(through_dropped),
-            CoreDrive::Threaded => Vec::new(),
         }
     }
 
@@ -1560,18 +1513,6 @@ impl App {
                 .frame_ix()
                 .filter(|&i| db.frame_index(i).is_some())
         })
-    }
-
-    /// Does this row's own cluster description account for the arrival -- that
-    /// is, does it schedule a frame for this slot *in this cycle phase*? The
-    /// "仅 DBC" gate asks this rather than "is it a FlexRay row": a described
-    /// cluster's frame is described by a database exactly as a DBC message is,
-    /// and the two failure kinds stay distinct -- no description on the bus
-    /// gives no frame for any row, a description that does not schedule this
-    /// phase gives none for this one.
-    pub fn fr_row_described(&self, row: &crate::trace::FrRow) -> bool {
-        self.fr_db(row.bus)
-            .is_some_and(|db| db.frame_ix_at(row.slot, row.cycle, row.ab).is_some())
     }
 
     /// The cluster description loaded for one FlexRay bus. `None` means the
@@ -1950,259 +1891,6 @@ impl App {
         win.text_header = format!("{} messages", win.text_rows.len());
     }
 
-    /// Refreshes Trace window `i`'s filtered row cache on the text gate.
-    ///
-    /// A steady run only *prepends*: when the filter, the expansion setting, the
-    /// cluster/matrix descriptions and all three rings are unchanged since the
-    /// last build and no column sort has reordered the cache, the walk covers
-    /// just the rows that arrived after the build point. Walking the whole ring
-    /// every gate tick cost 7 ms on a 50 000-row FlexRay replay and 70 ms with the
-    /// FR signal expansion on (measured, `--release`, see
-    /// [`crate::headless_tests::perf_flexray_readouts_under_load`]) against a 10
-    /// Hz text gate.
-    ///
-    /// Anything else -- an edited filter, a sorted column, a description swapped
-    /// onto a FlexRay bus, a cleared or restarted run -- drops the cache and
-    /// walks the whole revealed ring once, exactly as before. Expanding FlexRay
-    /// rows into their decoded signals costs that walk the count of child rows
-    /// per frame row, nothing else: the children are not entries of this list
-    /// (see [`TraceRow::Fr`]).
-    #[cfg(test)]
-    pub(crate) fn sync_trace_rows(&mut self, i: usize) {
-        if !self.text_fresh {
-            return;
-        }
-        let newest = self
-            .snap
-            .trace
-            .last()
-            .map(|f| f.t_us)
-            .into_iter()
-            .chain(self.snap.fr_trace.last().map(|r| r.t_us))
-            .chain(self.snap.eth_trace.last().map(|f| f.t_us))
-            .max()
-            .unwrap_or(u64::MAX);
-        let (can_len, fr_len, eth_len) = (
-            self.snap.trace.len(),
-            self.snap.fr_trace.len(),
-            self.snap.eth_trace.len(),
-        );
-        // The point a new walk starts above: the newest row of any ring at
-        // the last build. A CAN-empty run never advances `newest`, which is
-        // why the FlexRay and Ethernet rings count here too.
-        let top = self
-            .snap
-            .trace
-            .last()
-            .map(|f| f.t_us)
-            .unwrap_or(0)
-            .max(self.snap.fr_trace.last().map(|r| r.t_us).unwrap_or(0))
-            .max(self.snap.eth_trace.last().map(|f| f.t_us).unwrap_or(0));
-        self.trace_windows[i].shown_t_us = newest;
-        self.trace_windows[i].shown_count = can_len;
-        let flt = self.trace_windows[i].filter_lens();
-        let fr_expand = self.trace_windows[i].fr_expand;
-        let eth_len_includes_header = self.eth_length_includes_header;
-        // Which description each FlexRay bus resolved its rows against: an
-        // expanded child row is an index into it, so a swap means a rebuild.
-        let fr_dbs: Vec<(u8, usize)> = self
-            .fr_buses
-            .iter()
-            .map(|(b, c)| (*b, std::sync::Arc::as_ptr(c) as usize))
-            .collect();
-        // And the same swap check for the Ethernet matrices behind names and
-        // decoded signal conditions.
-        let eth_dbs: Vec<(u8, usize)> = self
-            .eth_buses
-            .iter()
-            .map(|(b, c)| (*b, std::sync::Arc::as_ptr(c) as usize))
-            .collect();
-        let since = match (
-            &self.trace_windows[i].rows_build,
-            self.trace_windows[i].rows_sorted,
-        ) {
-            (Some(b), false)
-                if b.extends_to(
-                    &flt,
-                    fr_expand,
-                    can_len,
-                    fr_len,
-                    eth_len,
-                    top,
-                    &fr_dbs,
-                    &eth_dbs,
-                    eth_len_includes_header,
-                ) =>
-            {
-                Some(b.through())
-            }
-            _ => None,
-        };
-        let mut rows = std::mem::take(&mut self.trace_windows[i].rows);
-        if since.is_none() {
-            // Keep the allocation; only the contents are stale.
-            rows.clear();
-        }
-        self.walk_rows(i, &flt, fr_expand, since, &mut rows);
-        let w = &mut self.trace_windows[i];
-        w.rows_build = Some(RowsBuild::new(
-            &flt,
-            fr_expand,
-            top,
-            can_len,
-            fr_len,
-            eth_len,
-            &fr_dbs,
-            &eth_dbs,
-            eth_len_includes_header,
-        ));
-        // The walk produced this list; the cache is it, in the same order.
-        w.rows_sorted = false;
-        w.shown_count = rows.len();
-        w.rows = rows;
-    }
-
-    /// Merges the three rings into the window's row list, newest first,
-    /// CANoe's Trace shape: walk the newest-first lists taking whichever frame
-    /// is the more recent, so the merge is linear in the kept rows. `since`
-    /// bounds the walk to rows strictly newer than that timestamp (see
-    /// [`App::sync_trace_rows`]); the result is prepended to `rows` in that
-    /// case, and becomes the whole list otherwise.
-    #[cfg(test)]
-    fn walk_rows(
-        &self,
-        i: usize,
-        flt: &TraceFilter,
-        fr_expand: bool,
-        since: Option<u64>,
-        rows: &mut std::collections::VecDeque<TraceRow>,
-    ) {
-        // All lists newest first, cut at the window's reveal watermark and at
-        // `since`, so an extending walk looks at the rows that arrived since
-        // the last build and nothing else. `since` is that build's newest
-        // timestamp; a full walk has no lower bound.
-        let above = |t_us: u64| match since {
-            Some(t) => t_us > t,
-            None => true,
-        };
-        let can: Vec<_> = self
-            .trace_revealed(&self.trace_windows[i])
-            .take_while(|f| above(f.t_us))
-            .filter(|f| self.trace_match_lens(flt, f))
-            .collect();
-        let fr: Vec<_> = self
-            .snap
-            .fr_trace
-            .iter()
-            .rev()
-            .take_while(|r| above(r.t_us))
-            .filter(|r| self.trace_fr_match(flt, r))
-            .collect();
-        let eth: Vec<_> = self
-            .snap
-            .eth_trace
-            .iter_rev()
-            .take_while(|f| above(f.t_us))
-            .filter(|f| self.trace_eth_match(flt, f))
-            .collect();
-        let mut merged: Vec<TraceRow> = Vec::with_capacity(1_024);
-        let (mut ci, mut fi, mut ei) = (0usize, 0usize, 0usize);
-        while merged.len() < MAX_CACHED_ROWS {
-            let tc = can.get(ci).map(|f| f.t_us);
-            let tf = fr.get(fi).map(|r| r.t_us);
-            let te = eth.get(ei).map(|f| f.t_us);
-            let Some(top) = tc.into_iter().chain(tf).chain(te).max() else {
-                break;
-            };
-            // Ties keep the historical CAN-first, then-FlexRay order, with
-            // Ethernet last; all three are ordered streams either way.
-            if tc == Some(top) {
-                merged.push(TraceRow::Can(*can[ci]));
-                ci += 1;
-                continue;
-            }
-            if tf == Some(top) {
-                let row = (*fr[fi]).clone();
-                fi += 1;
-                // A FlexRay frame row expands into its decoded signal child
-                // rows, the CANoe trace shape, when the window asks and that
-                // bus's description database is loaded. Only the count of them
-                // travels in the list -- see [`TraceRow::Fr`].
-                let kids = if fr_expand {
-                    self.fr_child_count(&row)
-                } else {
-                    0
-                };
-                merged.push(TraceRow::Fr(row, kids));
-                continue;
-            }
-            merged.push(TraceRow::Eth((*eth[ei]).clone()));
-            ei += 1;
-        }
-        if since.is_some() {
-            // Newest first on both sides: prepend the fresh batch by walking it
-            // back to front, so the older cached rows stay where they are.
-            for r in merged.into_iter().rev() {
-                rows.push_front(r);
-            }
-            if rows.len() > MAX_CACHED_ROWS {
-                rows.truncate(MAX_CACHED_ROWS);
-            }
-        } else {
-            rows.extend(merged);
-        }
-    }
-
-    /// How many decoded signal child rows one FlexRay frame row owns: the
-    /// signals of the frame its slot and cycle resolve to that this payload
-    /// actually carries. Zero when the bus has no description, or its schedule
-    /// has no frame in this slot at this cycle.
-    #[cfg(test)]
-    fn fr_child_count(&self, row: &crate::trace::FrRow) -> u32 {
-        let Some(db) = self.fr_db(row.bus) else {
-            return 0;
-        };
-        let Some(frame_ix) = db.frame_ix_at(row.slot, row.cycle, row.ab) else {
-            return 0;
-        };
-        db.child_count(frame_ix, row.payload.len()) as u32
-    }
-
-    /// The `(signal, value)` pair of child `ordinal` under one FlexRay frame
-    /// row, decoded from that row's own payload as it is drawn.
-    ///
-    /// The same walk as [`Self::fr_child_count`], so an ordinal the list
-    /// reserved a table row for is one this resolves -- until the description
-    /// behind the count is swapped out, which is the case `RowsBuild::fr_dbs`
-    /// rebuilds the cache over instead of letting the rows print blank.
-    #[cfg(test)]
-    pub(crate) fn fr_child_cell(
-        &self,
-        row: &crate::trace::FrRow,
-        ordinal: u32,
-    ) -> Option<(String, String)> {
-        let db = self.fr_db(row.bus)?;
-        let frame_ix = db.frame_ix_at(row.slot, row.cycle, row.ab)?;
-        let (child_ix, raw, phys) = db
-            .frame_values(frame_ix, &row.payload)
-            .nth(ordinal as usize)?;
-        db.child_text(frame_ix, child_ix, raw, phys)
-    }
-
-    /// Trace window `w`'s revealed frames, newest first: the whole buffer
-    /// minus the not-yet-revealed tail beyond the watermark.
-    #[cfg(test)]
-    pub(crate) fn trace_revealed<'a>(
-        &'a self,
-        w: &'a TraceWin,
-    ) -> impl Iterator<Item = &'a CanFrame> {
-        self.snap
-            .trace
-            .iter()
-            .rev()
-            .skip_while(|f| f.t_us > w.shown_t_us)
-    }
-
     /// Refreshes the status bar's throttled counters line. The state, the REC
     /// marker and the replay position beside it stay live on purpose: they
     /// change rarely or must track the replay position.
@@ -2212,7 +1900,7 @@ impl App {
             return;
         }
         // Counters come from the snapshot, the f/s figure is the
-        // frontend's own EMA.
+        // UI's own EMA.
         self.status_counters = format!(
             "| frames: {:>8}  | {:7.0} f/s  | trace: {:>6}  | signals: {:>4}",
             self.snap.frame_counter, self.frame_rate, self.snap.trace_len, self.snap.sub_count
@@ -2249,7 +1937,7 @@ impl App {
     }
 
     /// Polls work the manual core owes even when no measurement step runs.
-    /// The web Analyze button starts a background replay index while the bus
+    /// The Analyze action starts a background replay index while the bus
     /// is stopped; its result must not wait for the next Start.
     pub(crate) fn poll_background(&mut self) {
         if let CoreDrive::Manual(lane) = &mut self.drive
@@ -2262,7 +1950,7 @@ impl App {
     pub fn update(&mut self) {
         self.poll_background();
         self.watch_hardware_hotplug();
-        // The text-throttle gate only feeds the headless tests; the web DTOs
+        // The text-throttle gate only feeds the headless tests; the UI DTOs
         // read live values.
         #[cfg(test)]
         {
@@ -2273,12 +1961,12 @@ impl App {
                 self.last_text_refresh = std::time::Instant::now();
             }
         }
-        // The frontend's stepping policy, retuned every frame; the core
+        // The UI's stepping policy, retuned every frame; the core
         // thread reads the knobs on each of its laps.
         self.knobs
             .set(self.wanted_stride_us(), self.spec_tol_pct, self.spec_grace);
         // One mailbox read per frame, before anything can early-return:
-        // every frontend read of the bus goes through the snapshot, so the
+        // every UI read of the bus goes through the snapshot, so the
         // rendering code cannot tell a hand-cranked bus from the threaded
         // one.
         self.read_snapshot();
@@ -2328,7 +2016,7 @@ impl App {
     /// of its choosing; the generator reads `sim_t_us`, which `update` maintains.
     /// This is one lap of the loop body -- drain the inbox, step the bus,
     /// publish -- hand-cranked on the manual drive; the threaded core runs
-    /// the same shape on its own thread. What stays frontend-side is
+    /// the same shape on its own thread. What stays UI-side is
     /// policy only: the sampling stride, the spec check, and the status
     /// line.
     pub fn tick(&mut self, now_us: u64) {

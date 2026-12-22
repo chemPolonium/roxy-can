@@ -601,26 +601,12 @@ fn someip_catalog_is_adopted_as_comm_services() {
     let cluster = *runtime.comm.clusters.keys().next().unwrap();
     let service = runtime
         .comm
-        .service(cluster, 0x1234)
+        .services
+        .iter()
+        .find(|service| service.cluster == cluster && service.id.0 == 0x1234)
         .expect("service became a Comm entity");
     assert_eq!(service.name, "SpeedService");
     assert_eq!(service.events[0].id, 0x8001);
-}
-
-#[test]
-fn comm_resolves_dbc_node_to_ecu_identity() {
-    let mut comm = crate::model::Comm::default();
-    comm.ecus.insert(
-        crate::model::EcuId(7),
-        crate::model::Ecu {
-            id: crate::model::EcuId(7),
-            name: "Gateway".to_string(),
-            description: String::new(),
-            mac: None,
-        },
-    );
-    assert_eq!(comm.ecu_for_node("gateway"), Some(crate::model::EcuId(7)));
-    assert_eq!(comm.ecu_for_node("missing"), None);
 }
 
 #[test]
@@ -822,7 +808,7 @@ fn fr_rows_ingest_publish_and_stamp() {
     // A clear resets both ring and view.
     core.fr_trace.clear();
     core.publish_trace();
-    assert!(core.snapshot().fr_trace.is_empty());
+    assert_eq!(core.snapshot().fr_trace.len(), 0);
 }
 
 /// The FR ring shares the trace limit: rows past it trim head-first
@@ -876,7 +862,7 @@ fn fr_watch_attach_failures_leave_no_partial_state() {
 /// The watch configures itself from the database pushed with `SetFrDbs`, so
 /// a request for a bus with no description of its own -- or after the one
 /// the core held was cleared -- is refused without a driver call.
-/// Description *validity* (a DBC is no cluster spec) is now the frontend's
+/// Description *validity* (a DBC is no cluster spec) is now the UI's
 /// gate: `FrDb::parse` there rejects it before anything reaches the bus.
 #[test]
 fn fr_watch_requires_a_description_the_core_holds() {
@@ -1052,41 +1038,6 @@ fn node_inputs_refresh_incrementally_between_steps() {
             .signals
             .contains_key(&(0x100, "EngineSpeed".to_string())),
         "clearing the aggregates rebuilds an empty input map"
-    );
-}
-
-#[test]
-fn the_history_budget_can_be_raised_and_is_clamped() {
-    let mut core = BusCore::new(Vec::new());
-    let mut status = String::new();
-    core.handle(
-        BusCommand::SetHistoryBudget {
-            bytes: 2_000_000_000,
-        },
-        &mut status,
-    );
-    assert_eq!(
-        core.history_point_budget,
-        2_000_000_000 / std::mem::size_of::<(u64, f64)>(),
-        "two gigabytes are shared as the point budget"
-    );
-    assert!(status.contains("2 GB"), "{status}");
-
-    core.handle(BusCommand::SetHistoryBudget { bytes: 1 }, &mut status);
-    assert_eq!(
-        core.history_point_budget,
-        (crate::app::HISTORY_BUDGET_MIN_BYTES as usize) / std::mem::size_of::<(u64, f64)>(),
-        "small requests are clamped up to the minimum"
-    );
-
-    core.handle(
-        BusCommand::SetHistoryBudget { bytes: u64::MAX },
-        &mut status,
-    );
-    assert_eq!(
-        core.history_point_budget,
-        (crate::app::HISTORY_BUDGET_MAX_BYTES as usize) / std::mem::size_of::<(u64, f64)>(),
-        "huge requests are clamped down to the maximum"
     );
 }
 

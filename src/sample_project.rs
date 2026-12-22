@@ -479,13 +479,6 @@ mod tests {
         app.start_virtual();
         assert!(
             app.snap.nodes[0]
-                .panel_actions
-                .iter()
-                .any(|name| name == "Beacon"),
-            "the script's Panel action is declared once the node runs"
-        );
-        assert!(
-            app.snap.nodes[0]
                 .log
                 .iter()
                 .all(|line| !line.starts_with("[check]")),
@@ -497,7 +490,7 @@ mod tests {
             app.advance_clock(now);
             app.tick(now);
         }
-        assert!(!app.snap.trace.is_empty(), "the sample produces frames");
+        assert!(app.snap.trace.len() > 0, "the sample produces frames");
 
         let reopened = write_sample_project(&dir).expect("existing sample reopens");
         assert_eq!(reopened, project, "the same sample is reused");

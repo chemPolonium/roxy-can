@@ -495,8 +495,8 @@ fn update_bit_gates_decoding_and_is_set_by_encoding() {
 
 // ---- advanced-feature performance ----
 //
-// Phase 6 wants a number for each advanced structure, not just a passing
-// test. Run with:
+// Advanced-feature performance probes want a number for each structure, not
+// just a passing test. Run with:
 // `cargo test --release perf_advanced_feature_paths -- --ignored --nocapture`
 
 fn measure(label: &str, iterations: u32, mut run: impl FnMut()) {

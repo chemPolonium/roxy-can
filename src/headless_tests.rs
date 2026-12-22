@@ -1,7 +1,7 @@
-//! Headless integration tests (主线阶段 2 验收): the whole application --
-//! commands in, snapshot out -- runs a complete measurement and export
-//! without any UI. These tests drive `advance_clock` + `tick` directly with a
-//! synthetic clock, so they never touch the web host or the real wall clock.
+//! Headless integration tests: the whole application -- commands in, snapshot
+//! out -- runs a complete measurement and export without any UI. These tests
+//! drive `advance_clock` + `tick` directly with a synthetic clock, so they never
+//! touch the native window loop or the real wall clock.
 
 use crate::app::{App, Mode, NodeRole};
 use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
@@ -296,7 +296,7 @@ fn the_threaded_core_serves_frames_on_its_own_thread() {
 
 /// Script nodes on the THREADED drive: the node runtime runs inside the
 /// core thread, so prints and sends must cross the snapshot boundary back
-/// to the frontend. Same shape as the headless test, live clock.
+/// to the UI. Same shape as the headless test, live clock.
 #[test]
 fn the_threaded_core_runs_script_nodes() {
     let mut app = App::new();
@@ -360,7 +360,7 @@ fn the_threaded_core_runs_script_nodes() {
     app.stop();
 }
 
-/// Panel actions cross the web command -> bus command -> node handler path
+/// Panel actions cross the UI command -> bus command -> node handler path
 /// on the threaded drive; the handler's send joins the normal trace walk.
 #[test]
 fn the_threaded_core_runs_panel_actions() {
@@ -561,7 +561,7 @@ fn script_frame_instances_send_flexray_and_ethernet() {
     let eth = app
         .snap
         .eth_trace
-        .iter()
+        .iter_rev()
         .find(|row| row.bus == 0)
         .expect("the Ethernet frame instance reached the trace");
     let eth_db = std::sync::Arc::clone(app.eth_buses.get(&0).expect("matrix"));
@@ -969,7 +969,14 @@ fn the_threaded_core_restores_a_saved_project_at_startup() {
     let mut saved = App::headless();
     saved.set_can_name_for_test(0, "Powertrain");
     saved.refresh_snapshot();
-    saved.add_signal_trigger();
+    saved.add_trigger_cond(crate::trigger::TriggerCond::SignalCross {
+        ch: 0,
+        id: 0x100,
+        ext: false,
+        signal: "EngineSpeed".to_string(),
+        threshold: 0.0,
+        rising: true,
+    });
     let path = std::env::temp_dir().join("roxy_can_threaded_restore.rxproj");
     assert!(
         saved.save_project(Some(path.clone())),
@@ -1092,7 +1099,7 @@ fn the_threaded_core_records_to_the_dated_file() {
     app.stop();
     app.settle();
 
-    let actual = app.snap.last_record.clone();
+    let actual = app.snap.recorders[0].last_record.clone();
     assert!(
         actual.contains("roxy_can_threaded_record"),
         "the draft stem must reach the recorder through SetRecordPath: {actual}"
@@ -1105,7 +1112,7 @@ fn the_threaded_core_records_to_the_dated_file() {
     std::fs::remove_file(&actual).ok();
 }
 
-/// 阶段 4 验收探针：满载下"发布一帧快照"要花多久。Not a pass/fail
+/// 满载下"发布一帧快照"要花多久的性能探针。Not a pass/fail
 /// test -- run it explicitly and read the numbers:
 ///
 /// `cargo test --release perf_snapshot_publish_under_load -- --ignored --nocapture`
@@ -1236,283 +1243,6 @@ fn perf_snapshot_publish_under_load() {
         "worst-case ratio vs old design    : {:8.1}x cheaper",
         old_publish_us / dirty_lap_us.max(0.001)
     );
-}
-
-/// The same kind of probe on the FlexRay side: what one refresh of the Trace /
-/// Messages / Statistics readouts costs with a full FlexRay ring behind it.
-/// Not a pass/fail test -- run it and read the numbers:
-///
-/// `cargo test --release perf_flexray_readouts_under_load -- --ignored --nocapture`
-///
-/// The load is the generated two-cluster recording
-/// replayed the way the screen replays it (60 072 frames over 50.6 s, both
-/// cluster descriptions loaded), so the ring sits at its cap like a long run
-/// would. Each Trace shape is timed twice: the refresh that rebuilds the row
-/// cache from scratch, and the ones after it -- which is what a running replay
-/// pays per gate tick. Measured here (`--release`, 10 Hz text gate):
-///
-/// ```text
-///                    rebuild   steady
-/// frames only         6.2 ms    1.4 us
-/// FR signals expanded 7.9 ms    2.0 us
-/// filter just edited  5.8 ms    1.9 us
-/// ```
-///
-/// Four changes sit behind those numbers, each measured against the one before
-/// it. Before the row cache could extend itself, every column was the rebuild
-/// figure at 7 ms / 70 ms per refresh -- a FlexRay replay with the signal
-/// expansion open spent most of every 100 ms gate re-walking the ring. Then the
-/// expanded rebuild came down from 51 ms to 20 ms when a child row stopped
-/// carrying formatted text and started carrying its value: that text alone
-/// measures 56 ms for the ring's 216 000 child rows
-/// ([`crate::headless_tests::perf_flexray_child_build_split`]), for a table that
-/// draws a few dozen rows at a time. And from 20 ms to 7.9 ms once the child
-/// rows stopped being entries of the list at all: a frame row now carries the
-/// *count* of its children -- a binary search over the description's
-/// precomputed signal end bits -- and the draw resolves an ordinal against the
-/// frame row it belongs to.
-///
-/// The expanded view therefore costs 1.7 ms more than the collapsed one on a
-/// ring at its cap, and the list holds 50 000 entries either way. It did not:
-/// `MAX_CACHED_ROWS` counted child rows too, so an expanded Trace silently
-/// dropped older frames than the collapsed one showed.
-#[test]
-#[ignore = "measurement probe"]
-fn perf_flexray_readouts_under_load() {
-    use std::time::Instant;
-    let blf = std::path::Path::new(crate::test_assets::logging_blf_two());
-    let arxml = crate::test_assets::path("FlexRaySample.arxml");
-    let fibex = crate::test_assets::path("FlexRayFibexA.xml");
-    if !blf.exists()
-        || !std::path::Path::new(arxml).exists()
-        || !std::path::Path::new(fibex).exists()
-    {
-        eprintln!("assets absent -- skipped");
-        return;
-    }
-    let mut app = App::headless();
-    assert_eq!(app.load_cluster_description(arxml, Some(0)), Some(0));
-    assert_eq!(app.load_cluster_description(fibex, Some(1)), Some(1));
-    // Drive it the way the screen does: a replay of the real two-cluster
-    // recording, one millisecond per core lap. Feeding `ingest_fr_row` by hand
-    // would leave the published ring view behind, and the readouts read that
-    // view.
-    app.log_path = blf.to_string_lossy().to_string();
-    app.add_to_replay_queue(app.log_path.clone()).unwrap();
-    app.replay();
-    let t0 = Instant::now();
-    let mut now = 0u64;
-    for _ in 0..52_000 {
-        now += 1_000;
-        step(&mut app, now);
-    }
-    let replay_ms = t0.elapsed().as_millis() as f64;
-    let (fed, ring, aggs) = (
-        app.snap.frame_counter as usize,
-        app.snap.fr_trace.len(),
-        app.snap.fr_aggs.len(),
-    );
-    const ROUNDS: f64 = 40.0;
-
-    // The first refresh after the ring stopped growing walks everything; the
-    // ones behind it are the steady state a running replay actually lives in,
-    // so they are timed apart -- their difference is what the incremental
-    // cache buys.
-    let timed = |app: &mut App, f: fn(&mut App)| -> (f64, f64) {
-        app.text_fresh = true;
-        let t0 = Instant::now();
-        f(app);
-        let first = t0.elapsed().as_micros() as f64;
-        let t1 = Instant::now();
-        for _ in 1..ROUNDS as u32 {
-            app.text_fresh = true;
-            f(app);
-        }
-        (first, t1.elapsed().as_micros() as f64 / (ROUNDS - 1.0))
-    };
-    let (trace_first, trace_plain) = timed(&mut app, |a| a.sync_trace_rows(0));
-    let n_plain = app.trace_windows[0].rows.len();
-    app.trace_windows[0].fr_expand = true;
-    let (expand_first, trace_expand) = timed(&mut app, |a| a.sync_trace_rows(0));
-    let n_expand = app.trace_windows[0].rows.len();
-    app.trace_windows[0].fr_expand = false;
-    app.trace_windows[0].filter = "zz-nothing-matches".to_string();
-    // A filter edit is a rebuild by design: the first number is that walk over
-    // the whole ring, the second the steady state behind it.
-    let (trace_filter_first, trace_none) = timed(&mut app, |a| a.sync_trace_rows(0));
-    app.trace_windows[0].filter = String::new();
-
-    let (_, msgs) = timed(&mut app, |a| a.sync_msg_text(0));
-    let n_msgs = app.msg_windows[0].text_rows.len();
-    let (_, stats) = timed(&mut app, |a| a.sync_stats_text(0));
-    let n_stats = app.stats_windows[0].text_rows.len();
-
-    eprintln!();
-    eprintln!(
-        "=== FlexRay readouts under load ({fed} frames replayed in {replay_ms:.0} ms of wall clock, ring {ring} rows, {aggs} slot tallies) ==="
-    );
-    eprintln!(
-        "first refresh rebuilds the cache; the rest is what a running replay pays per gate tick ({} Hz):",
-        app.text_rate_hz
-    );
-    eprintln!(
-        "Trace, frames only   : {trace_first:9.1} us first | {trace_plain:8.1} us  ({} rows cached)",
-        n_plain
-    );
-    eprintln!(
-        "Trace, FR signals on : {expand_first:9.1} us first | {trace_expand:8.1} us  ({n_expand} rows cached)"
-    );
-    eprintln!(
-        "Trace, filter edited : {trace_filter_first:9.1} us first | {trace_none:8.1} us  (nothing matched)"
-    );
-    eprintln!("Messages             :   (rebuild n/a)  | {msgs:8.1} us  ({n_msgs} rows)");
-    eprintln!("Statistics           :   (rebuild n/a)  | {stats:8.1} us  ({n_stats} rows)");
-}
-
-/// Where an expanded Trace rebuild's time goes, so the fix can be aimed rather
-/// than guessed: resolving which frame each row carries, reading the signal
-/// values out of the payloads, building the cache rows, and formatting the
-/// values as text. Not a pass/fail test -- run it and read the numbers:
-///
-/// `cargo test --release perf_flexray_child_build_split -- --ignored --nocapture`
-///
-/// Every round folds something out of the values it read into a printed sink.
-/// Without that, LLVM deletes the arithmetic and the line reports the cost of
-/// the loop counter alone -- which is how one run of this probe claimed the
-/// whole walk cost 4 ns a row. Measured here (`--release`, 50 000-row ring,
-/// 216 661 child rows, 88 B per cached row):
-///
-/// ```text
-/// resolve frames:     0.9 ms   which frame each row carries
-/// read values    :    4.2 ms   every signal's bits and physical value
-/// build rows     :    5.2 ms   the 50 000 cache rows, each with its child count
-/// format text    :   56.4 ms   the value text nobody had asked to see
-/// ```
-///
-/// The first three are roughly what an expanded rebuild pays now (7.9 ms,
-/// against the 51 ms all four used to cost, and 6.2 ms for a collapsed one --
-/// see [`crate::headless_tests::perf_flexray_readouts_under_load`]). The last is
-/// left to the rows actually drawn, and "read values" with it: the list keeps a
-/// count per frame row, not the values, so a rebuild walks the description's
-/// precomputed signal end bits rather than the ring's payloads.
-#[test]
-#[ignore = "measurement probe"]
-fn perf_flexray_child_build_split() {
-    use crate::workspace::TraceRow;
-    use std::cell::Cell;
-    use std::time::Instant;
-    let blf = std::path::Path::new(crate::test_assets::logging_blf_two());
-    let arxml = crate::test_assets::path("FlexRaySample.arxml");
-    let fibex = crate::test_assets::path("FlexRayFibexA.xml");
-    if !blf.exists() {
-        eprintln!("assets absent -- skipped");
-        return;
-    }
-    let mut app = App::headless();
-    app.load_cluster_description(arxml, Some(0));
-    app.load_cluster_description(fibex, Some(1));
-    app.log_path = blf.to_string_lossy().to_string();
-    app.add_to_replay_queue(app.log_path.clone()).unwrap();
-    app.replay();
-    let mut now = 0u64;
-    for _ in 0..52_000 {
-        now += 1_000;
-        step(&mut app, now);
-    }
-    let ring: Vec<_> = app.snap.fr_trace.iter().collect();
-    eprintln!("ring {} rows", ring.len());
-    let sink = Cell::new(0u64);
-    let kids = Cell::new(0usize);
-    let frames = Cell::new(0usize);
-    let rounds = |f: &mut dyn FnMut()| -> f64 {
-        let t = Instant::now();
-        f();
-        t.elapsed().as_micros() as f64
-    };
-    let resolve = rounds(&mut || {
-        let (mut acc, mut n) = (0u64, 0usize);
-        for r in &ring {
-            let d = app.fr_db(r.bus).unwrap();
-            if let Some(ix) = d.frame_ix_at(r.slot, r.cycle, r.ab) {
-                acc += ix as u64;
-                n += 1;
-            }
-        }
-        sink.set(acc);
-        frames.set(n);
-    });
-    // What the deferred walk costs: the same frame lookups plus every signal's
-    // bits read out of its payload, no text.
-    let values = rounds(&mut || {
-        let (mut acc, mut n) = (0u64, 0usize);
-        for r in &ring {
-            let d = app.fr_db(r.bus).unwrap();
-            let Some(ix) = d.frame_ix_at(r.slot, r.cycle, r.ab) else {
-                continue;
-            };
-            for (child_ix, raw, phys) in d.frame_values(ix, &r.payload) {
-                acc += raw ^ phys.to_bits() ^ child_ix as u64;
-                n += 1;
-            }
-        }
-        sink.set(acc);
-        kids.set(n);
-    });
-    // The same walk, with each frame turned into one cache row carrying its
-    // child count -- what the rebuild pays for the row list now.
-    let mut rows: Vec<TraceRow> = Vec::with_capacity(60_000);
-    let build = rounds(&mut || {
-        rows.clear();
-        let mut acc = 0u64;
-        for r in &ring {
-            let d = app.fr_db(r.bus).unwrap();
-            let kids = match d.frame_ix_at(r.slot, r.cycle, r.ab) {
-                Some(ix) => d.frame_values(ix, &r.payload).count() as u32,
-                None => 0,
-            };
-            acc += kids as u64;
-            rows.push(TraceRow::Fr((**r).clone(), kids));
-        }
-        sink.set(acc);
-        kids.set(rows.iter().map(|r| r.kids() as usize).sum());
-    });
-    // The text, which is what the rebuild used to do for all of them.
-    let decode = rounds(&mut || {
-        let mut acc = 0u64;
-        for r in &ring {
-            let d = app.fr_db(r.bus).unwrap();
-            if let Some(ix) = d.frame_ix_at(r.slot, r.cycle, r.ab) {
-                for (name, text) in d.decode(ix, &r.payload) {
-                    acc += (name.len() + text.len()) as u64;
-                }
-            }
-        }
-        sink.set(acc);
-    });
-    eprintln!(
-        "resolve frames: {resolve:9.1} us ({} of {} rows)",
-        frames.get(),
-        ring.len()
-    );
-    eprintln!(
-        "read values   : {values:9.1} us ({} child rows)",
-        kids.get()
-    );
-    eprintln!(
-        "build rows    : {build:9.1} us ({} cache rows, {} table rows, {} B each)",
-        ring.len(),
-        kids.get(),
-        std::mem::size_of::<TraceRow>()
-    );
-    eprintln!(
-        "format text   : {decode:9.1} us ({} child rows)",
-        kids.get()
-    );
-    eprintln!(
-        "sink (kept so nothing above is optimised out): {}",
-        sink.get()
-    );
-    app.stop();
 }
 
 /// The Bus Statistics window reads its rollups from the snapshot like every
@@ -2254,13 +1984,13 @@ fn perf_replay_reading_throughput() {
         app.replay();
         let start = std::time::Instant::now();
         if wall == 1 {
-            // The web host's finite-replay cadence: one update per 5 ms lap.
+            // The native host's finite-replay cadence: one update per 5 ms lap.
             while app.snap.measuring && start.elapsed().as_secs() < 120 {
                 app.update();
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         } else if wall == 2 {
-            // The web host's Fast cadence: yield between updates.
+            // The native host's Fast cadence: yield between updates.
             while app.snap.measuring && start.elapsed().as_secs() < 120 {
                 app.update();
                 std::thread::yield_now();

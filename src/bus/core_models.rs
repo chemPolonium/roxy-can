@@ -687,7 +687,7 @@ impl BusCore {
 
     /// Loads every bus's declared database in one go. This is bootstrap
     /// work, run before the first publish (and before the core thread
-    /// ever starts), not a command: there is no frontend yet to receive
+    /// ever starts), not a command: there is no UI yet to receive
     /// the status lines.
     pub(crate) fn bootstrap_dbcs(&mut self) {
         for ch in 0..self.can_count() {
@@ -698,7 +698,7 @@ impl BusCore {
 
     /// Pre-populates the generator with one entry per message the loaded
     /// databases declare. Bootstrap work, like [`Self::bootstrap_dbcs`]:
-    /// it runs before the first publish, so a threaded frontend's very
+    /// it runs before the first publish, so a threaded UI's very
     /// first snapshot already shows the full send table.
     pub(crate) fn populate_generator(&mut self) {
         let ids: Vec<(u8, u32)> = (0..self.can_count())
@@ -717,7 +717,7 @@ impl BusCore {
     }
 
     /// Removes bus `ch` and remaps every bus-side, channel-indexed
-    /// reference one step down. Window state is the frontend's to remap.
+    /// reference one step down. Window state is the UI's to remap.
     pub(super) fn remove_channel(&mut self, ch: usize, status: &mut String) {
         if self.can_count() <= 1 {
             *status = "at least one bus is required".to_string();

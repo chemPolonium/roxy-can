@@ -670,7 +670,7 @@ impl BusCore {
     }
 
     /// Adds the FlexRay generator entry `(bus, slot)` for `node`, unless it
-    /// exists. The caller -- the frontend, which owns the cluster names -- has
+    /// exists. The caller -- the UI, which owns the cluster names -- has
     /// already resolved which ECU the description declares as the frame's
     /// sender, because that is the question the Network tree groups by. Name,
     /// payload length and period come from the description when this bus has one

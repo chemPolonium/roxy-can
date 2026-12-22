@@ -25,17 +25,6 @@ pub enum LogBusKind {
     Eth,
 }
 
-impl LogBusKind {
-    pub fn parse(word: &str) -> Option<Self> {
-        match word.to_ascii_lowercase().as_str() {
-            "can" => Some(LogBusKind::Can),
-            "fr" | "flexray" => Some(LogBusKind::Fr),
-            "eth" | "ethernet" => Some(LogBusKind::Eth),
-            _ => None,
-        }
-    }
-}
-
 /// 文件通道的落点。没有表项时按文件编号落回本工程的同一路；表项可以
 /// 改指一个 cluster，或明确不回放。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

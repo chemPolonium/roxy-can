@@ -149,7 +149,7 @@ impl BusCore {
     /// before Start; the current replay applies it immediately when it is the
     /// same file.
     /// Returns true when a background scan result was consumed, so an idle
-    /// frontend can publish the new analysis without running a measurement
+    /// UI can publish the new analysis without running a measurement
     /// step.
     pub(crate) fn poll_replay_scan(&mut self) -> bool {
         let mut changed = false;

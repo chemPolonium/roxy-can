@@ -1,11 +1,11 @@
-//! Read-only views and snapshots handed to the web layer.
+//! Read-only views and snapshots handed to the native UI.
 
 use super::*;
 
 impl BusCore {
-    /// One frame-shaped read of the bus for the frontend.
-    pub(super) fn cluster_ids_view(&self) -> WebClusterIds {
-        WebClusterIds {
+    /// One frame-shaped read of the bus for the UI.
+    pub(super) fn cluster_ids_view(&self) -> ClusterIdsView {
+        ClusterIdsView {
             next: self.cluster_ids.next(),
             can: self.can_cluster_ids.iter().map(|id| id.0).collect(),
             fr: self
@@ -244,19 +244,6 @@ impl BusCore {
             fr_trace: Arc::clone(&self.published_fr),
             eth_trace: Arc::clone(&self.published_eth),
             someip: self.someip_events.iter().cloned().collect(),
-            someip_subscriptions: self
-                .someip_subscriptions
-                .iter()
-                .map(|subscription| SomeIpSubscriptionView {
-                    bus: subscription.bus,
-                    service: subscription.service,
-                    instance: subscription.instance,
-                    eventgroup: subscription.eventgroup,
-                    ip: subscription.ip.clone(),
-                    port: subscription.port,
-                    ttl: subscription.ttl,
-                })
-                .collect(),
             eth_attached: self
                 .eth_dbs
                 .keys()
@@ -302,7 +289,6 @@ impl BusCore {
             eth_model_frames: self.eth_model_frames_view(),
             expanded_signals: self.expanded_signals_view(),
             laps: self.laps,
-            hw_refresh: self.hw.refresh_seq,
             bus_counter: self.bus_counter,
             sim_t_us: self.sim_t_us,
             spec: self.spec.clone(),
@@ -339,16 +325,6 @@ impl BusCore {
             real_bus: self.hw.live,
             triggers: self.triggers.clone(),
             trigger_fires: self.trigger_fires.iter().cloned().collect(),
-            derived_errors: self
-                .derived
-                .iter()
-                .filter_map(|runtime| {
-                    runtime
-                        .error
-                        .clone()
-                        .map(|error| (runtime.def.id.clone(), error))
-                })
-                .collect(),
             recorders: self
                 .recorders()
                 .map(|recorder| RecorderView {
@@ -358,13 +334,10 @@ impl BusCore {
                     recording: recorder.recording,
                     record_path: recorder.record_path.clone(),
                     last_record: recorder.last_record.clone(),
-                    last_eth_record: recorder.last_eth_record.clone(),
                     filter: recorder.filter.clone(),
                     filter_text: recorder.filter_text.clone(),
                 })
                 .collect(),
-            last_record: self.recorder.last_record.clone(),
-            last_eth_record: self.recorder.last_eth_record.clone(),
             channels: (0..self.can_count())
                 .map(|index| {
                     let (bitrate_kbps, fd_data_kbps) = self.can_bitrates(index);

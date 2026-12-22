@@ -43,7 +43,7 @@ pub enum OnKind {
     Start,
     /// Measurement stop, once: manual Stop or the end of a replay.
     Stop,
-    /// A Panel button or other web control dispatched this named action.
+    /// A Panel button or other control dispatched this named action.
     /// The optional second argument names a local that receives the
     /// numeric value the control sent (`nil` when it sent none).
     PanelAction { name: String, arg: Option<String> },

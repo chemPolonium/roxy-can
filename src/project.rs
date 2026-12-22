@@ -1061,12 +1061,9 @@ impl App {
         let recent_dbc = std::mem::take(&mut self.recent_dbc);
         let recent_log = std::mem::take(&mut self.recent_log);
         let recent_projects = std::mem::take(&mut self.recent_projects);
-        // Revisions must keep increasing across a reset, or the browser would
-        // not notice that the new project's workspace arrived.
-        let workspace_rev = self.workspace_rev;
-        // Rebuild on the same drive the workspace was on: the web host's
-        // reset replaces the core thread (the old one exits with its dropped
-        // sender), tests rebuild their hand-cranked core.
+        // Rebuild on the same drive the workspace was on: a threaded reset
+        // replaces the core thread (the old one exits with its dropped sender),
+        // tests rebuild their hand-cranked core.
         let threaded = matches!(self.drive, crate::app::CoreDrive::Threaded);
         *self = if threaded {
             App::new()
@@ -1076,7 +1073,6 @@ impl App {
         self.recent_dbc = recent_dbc;
         self.recent_log = recent_log;
         self.recent_projects = recent_projects;
-        self.workspace_rev = workspace_rev;
     }
 
     pub fn push_recent_project(&mut self, path: String) {
@@ -1086,8 +1082,8 @@ impl App {
     /// Serializable snapshot of the workspace configuration, used to tell
     /// whether anything changed since the last load/save/reset.
     pub(crate) fn config_snapshot(&self) -> String {
-        // The web workspace is saved but never marks a project dirty: moving
-        // a panel or a cursor is not a semantic change to the bench setup.
+        // The UI workspace blob is saved but never marks a project dirty:
+        // moving a panel or a cursor is not a semantic change to the bench setup.
         let mut project = ProjectV2::from_app(self, None);
         project.settings.workspace = None;
         serde_json::to_string(&project).unwrap_or_default()
@@ -1103,7 +1099,7 @@ impl App {
     }
 
     /// Saves the workspace as a .rxproj file. `None` is refused because the
-    /// host file browser supplies the target path.
+    /// native file dialog supplies the target path.
     /// Returns true when a file was written.
     pub fn save_project(&mut self, path: Option<PathBuf>) -> bool {
         let path = match path {
@@ -1171,7 +1167,6 @@ impl App {
             let mut project = project;
             project.resolve_paths(path.parent());
             let problems = project.apply(self);
-            self.workspace_rev = self.workspace_rev.wrapping_add(1);
             self.project_path = Some(path.to_path_buf());
             self.retarget_record_draft();
             self.baseline = self.config_snapshot();
@@ -1201,7 +1196,6 @@ impl App {
     #[cfg(test)]
     pub fn new_project(&mut self) {
         self.reset_to_defaults();
-        self.workspace_rev = self.workspace_rev.wrapping_add(1);
         // The bus half of "empty" is a command; wait for it to land so
         // the baseline below describes the emptied workspace.
         self.send(crate::bus::BusCommand::ClearDatabases);

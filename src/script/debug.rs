@@ -1,8 +1,8 @@
-//! A tiny line debugger shared by the script VM and the web front end.
+//! A tiny line debugger shared by the script VM and the native Scripts window.
 //!
-//! The core thread parks inside the VM while paused; the HTTP thread talks
-//! to this control directly, so Continue/Step do not need the command queue
-//! (which the parked core cannot service).
+//! The core thread parks inside the VM while paused; the UI talks to this
+//! control directly, so Continue/Step do not need the command queue (which the
+//! parked core cannot service).
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,8 +35,8 @@ pub struct DebugView {
     pub note: Option<String>,
 }
 
-/// A paused browser is expected to keep polling; if it disappears we let the
-/// core continue rather than parking the whole measurement forever.
+/// A paused UI is expected to keep polling; if it disappears we let the core
+/// continue rather than parking the whole measurement forever.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Inner {
@@ -209,7 +209,7 @@ impl DebugControl {
         hit
     }
 
-    /// Stops the VM before `line` until the browser continues, steps or
+    /// Stops the VM before `line` until the UI continues, steps or
     /// stops. The caller keeps its frames and stack intact while blocked.
     fn wait_paused(&self, mut view: DebugView) {
         let mut inner = self.lock();
@@ -234,7 +234,7 @@ impl DebugControl {
                 inner.paused = false;
                 inner.view_ready = false;
                 inner.view.paused = false;
-                inner.view.note = Some("debugger timed out (no browser poll)".to_string());
+                inner.view.note = Some("debugger timed out (UI stopped polling)".to_string());
                 self.active.store(false, Ordering::Release);
                 self.target.store(0, Ordering::Release);
                 break;

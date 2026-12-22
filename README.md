@@ -1,6 +1,6 @@
 # roxy-can
 
-基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不需要浏览器，也不再提供 Web 宿主。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
+基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
 ![赞美洛琪希](Roxy.jpg)
 
@@ -153,9 +153,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-Web 宿主与 Preact 前端已移除；剩余主面板能力（SOME/IP Services / Availability / Database
-标签与字段编辑、Spec 容差/宽限编辑、Write 分类过滤 / 导出 / 0x 跳转等）仍按
-[TODO.md](TODO.md) 推进。
+剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑、Spec
+容差/宽限编辑、Write 分类过滤 / 导出 / 0x 跳转等）按 [TODO.md](TODO.md) 推进。
 
 ## 构建与运行
 

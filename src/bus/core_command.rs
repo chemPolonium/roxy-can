@@ -143,7 +143,7 @@ impl BusCore {
         }
     }
 
-    /// Executes one command from the frontend. Status text an action
+    /// Executes one command from the UI. Status text an action
     /// produces goes into `status` -- the bus has no display of its own.
     /// Every command bumps the lap counter so a caller can see progress
     /// through the snapshot.
@@ -163,22 +163,6 @@ impl BusCore {
                 // A manual pause/resume abandons a pending play-to target.
                 self.replay_stop_at = None;
                 self.source.set_poll_limit(None);
-            }
-            BusCommand::SetHistoryBudget { bytes } => {
-                let bytes = bytes.clamp(
-                    crate::app::HISTORY_BUDGET_MIN_BYTES,
-                    crate::app::HISTORY_BUDGET_MAX_BYTES,
-                );
-                let points = usize::try_from(bytes).unwrap_or(usize::MAX)
-                    / std::mem::size_of::<(u64, f64)>();
-                self.history_point_budget = points.max(1);
-                self.enforce_history_budget();
-                let text = if bytes % 1_000_000_000 == 0 {
-                    format!("{} GB", bytes / 1_000_000_000)
-                } else {
-                    format!("{} MB", bytes / 1_000_000)
-                };
-                *status = format!("history budget: {text}");
             }
             BusCommand::ReplayPlayTo { target_us } => self.replay_play_to(target_us, status),
             BusCommand::ReplayPlayFor { duration_us } => self.replay_play_for(duration_us, status),
@@ -1001,7 +985,6 @@ impl BusCore {
             BusCommand::LoadDbc { ch, paths } => self.load_dbc(ch, paths, status),
             BusCommand::SetBusCounter(n) => self.bus_counter = n,
             BusCommand::SetRecordPath(path) => self.recorder.record_path = path,
-            BusCommand::SetRecordFilter { filter } => self.recorder.filter = filter,
             BusCommand::AddRecorder { name } => {
                 if self.extra_recorders.len() < 8 {
                     self.recorder_counter += 1;
@@ -1231,7 +1214,7 @@ impl BusCore {
             } => match channel_index {
                 Some(idx) => {
                     // The description is configured from the database the
-                    // frontend parsed for *this* bus and pushed with
+                    // UI parsed for *this* bus and pushed with
                     // `SetFrDbs`; re-reading the file here parsed it a second
                     // time.
                     match self.fr_dbs.get(&bus) {

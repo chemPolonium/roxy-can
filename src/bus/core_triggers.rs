@@ -6,7 +6,7 @@ impl BusCore {
     /// Folds one accepted frame into every bus-side consumer: the trace
     /// ring, the run counter, the per-bus load rollups, the per-message
     /// aggregates and the subscribed-signal caches. `stride` is the sampling
-    /// period the frontend currently wants for signal history; everything
+    /// period the UI currently wants for signal history; everything
     /// else this touches is the bus's own state.
     pub(crate) fn ingest(&mut self, f: CanFrame, stride: u64) {
         self.ingest_inner(f, stride);
@@ -521,7 +521,7 @@ impl BusCore {
     /// been seen once (the Missing verdict takes the same stance), and
     /// the level clears when traffic resumes, so every new dropout is a
     /// fresh edge. `grace` is the spec's missed-cycles tolerance, a
-    /// frontend setting the bus does not own.
+    /// UI setting the bus does not own.
     pub(crate) fn eval_timeout_triggers(&mut self, now_us: u64, grace: u64, status: &mut String) {
         if self.triggers.is_empty() {
             return;

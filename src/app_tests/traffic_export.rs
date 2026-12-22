@@ -1,364 +1,4 @@
-#[test]
-fn csv_exports_match_window_state() {
-    let mut app = App::headless();
-    let db = app.channel_dbc(0).expect("sample DBC loaded");
-    let id = db.order[0].0;
-    let sig = db.messages[&(id, false)].signals[0].name.clone();
-    let key = SigKey::can_in(crate::model::ClusterId(1), id, false, sig);
-    app.subscribe(key.clone());
-    app.graphics[0].signals.push(GfxSignal {
-        key: key.clone(),
-        visible: true,
-        y_mode: YMode::Auto,
-    });
-    if app.values_windows.is_empty() {
-        app.new_values_window();
-    }
-    app.values_windows[0].rows.push(crate::app::ValueRow {
-        key: key.clone(),
-        label: key.name().to_string(),
-        ..Default::default()
-    });
-    for tx in &mut app.tx_list {
-        tx.active = true;
-        tx.cycle_us = 10_000;
-    }
-    open_all_gates(&mut app);
-    app.start_virtual();
-    for _ in 0..8 {
-        std::thread::sleep(std::time::Duration::from_millis(11));
-        app.update();
-    }
-    let dir = std::env::temp_dir();
-    let stats = dir.join("roxy_stats_test.csv");
-    app.export_stats_csv(0, &stats.to_string_lossy());
-    let s = std::fs::read_to_string(&stats).unwrap();
-    assert!(s.lines().count() > 1, "stats should have data rows");
 
-    let msgs = dir.join("roxy_msgs_test.csv");
-    app.export_messages_csv(0, &msgs.to_string_lossy());
-    let m = std::fs::read_to_string(&msgs).unwrap();
-    assert!(m.lines().count() > 1, "messages should have data rows");
-
-    let gfx = dir.join("roxy_gfx_test.csv");
-    app.export_graphics_csv(0, &gfx.to_string_lossy());
-    let g = std::fs::read_to_string(&gfx).unwrap();
-    assert!(g.contains(key.name()), "graphics history names the signal");
-
-    let data = dir.join("roxy_data_test.csv");
-    app.export_values_csv(0, &data.to_string_lossy());
-    let d = std::fs::read_to_string(&data).unwrap();
-    assert!(d.contains(key.name()), "data snapshot names the signal");
-
-    for p in [&stats, &msgs, &gfx, &data] {
-        std::fs::remove_file(p).ok();
-    }
-    app.stop();
-}
-
-#[test]
-fn trace_filter_matches_by_name_id_and_direction() {
-    let app = App::headless();
-    let rx = CanFrame {
-        t_us: 0,
-        channel: 0,
-        id: 0x100,
-        extended: false,
-        len: 8,
-        data: [0; MAX_CAN_FD_LEN],
-        dir: Direction::Rx,
-        flags: FrameFlags::NONE,
-    };
-    let tx = CanFrame {
-        id: 0x320,
-        dir: Direction::Tx,
-        ..rx
-    };
-    let rx_ch1 = CanFrame { channel: 1, ..rx };
-    let unknown = CanFrame { id: 0x777, ..rx };
-    let mut w = app.trace_windows[0].clone();
-    assert!(app.trace_match(&w, &rx));
-    assert!(app.trace_match(&w, &unknown));
-
-    w.filter = "eng".to_string();
-    assert!(app.trace_match(&w, &rx), "name match is case-insensitive");
-    assert!(!app.trace_match(&w, &unknown));
-
-    w.filter = "77".to_string();
-    assert!(app.trace_match(&w, &unknown), "hex id substring");
-    assert!(!app.trace_match(&w, &rx));
-
-    w.filter.clear();
-    w.dir = 1;
-    assert!(app.trace_match(&w, &rx));
-    assert!(!app.trace_match(&w, &tx), "Rx-only filter drops Tx frames");
-
-    w.dir = 0;
-    w.dbc_only = true;
-    assert!(app.trace_match(&w, &rx));
-    assert!(!app.trace_match(&w, &unknown), "DBC-only drops unknown IDs");
-
-    w.dbc_only = false;
-    w.scope = SigScope::Bus(0);
-    assert!(app.trace_match(&w, &rx), "Bus scope passes its own bus");
-    assert!(!app.trace_match(&w, &rx_ch1), "Bus scope drops other buses");
-
-    w.scope = SigScope::Manual;
-    w.manual
-        .insert(crate::workspace::Pick::Can { ch: 0, id: 0x320 });
-    assert!(
-        !app.trace_match(&w, &rx),
-        "Manual selection drops unselected IDs"
-    );
-    assert!(
-        app.trace_match(&w, &tx),
-        "Manual selection passes the chosen ID"
-    );
-    w.manual.clear();
-    assert!(
-        !app.trace_match(&w, &tx),
-        "empty Manual selection passes nothing"
-    );
-    w.scope = SigScope::All;
-    assert!(app.trace_match(&w, &rx), "All scope passes everything");
-}
-
-/// `slot:13` is the address the plain text cannot express: a `13` search also
-/// matches slot 113, slot 130 and any frame name holding those digits. The two
-/// numbering spaces stay apart -- an id names no slot and a slot names no CAN
-/// frame -- because translating between them is exactly the confusion the
-/// filters exist to avoid.
-#[test]
-fn the_trace_filter_takes_an_exact_slot_or_id() {
-    let app = quiet_app();
-    let row = |slot: u16| crate::trace::FrRow {
-        bus: 0,
-        t_us: 1_000,
-        ab: 0,
-        slot,
-        cycle: 0,
-        payload: vec![1],
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    };
-    let mk = |app: &App, filter: &str| {
-        let mut w = app.trace_windows[0].clone();
-        w.filter = filter.to_string();
-        w.filter_lens()
-    };
-    let flt = mk(&app, "13");
-    assert!(app.trace_fr_match(&flt, &row(13)));
-    assert!(
-        app.trace_fr_match(&flt, &row(113)),
-        "the substring search is still a substring search"
-    );
-    let flt = mk(&app, "slot:13");
-    assert!(app.trace_fr_match(&flt, &row(13)), "slot 13 stays");
-    assert!(!app.trace_fr_match(&flt, &row(113)), "slot 113 leaves");
-    assert!(!app.trace_fr_match(&flt, &row(130)), "and so does slot 130");
-    let can = frame_at(1_000, 0x13, 8, Direction::Rx);
-    assert!(
-        !app.trace_match_lens(&flt, &can),
-        "a slot is not a CAN id, so the CAN rows leave"
-    );
-
-    let flt = mk(&app, "id:13");
-    assert!(app.trace_match_lens(&flt, &can));
-    assert!(
-        !app.trace_fr_match(&flt, &row(13)),
-        "and an id is not a slot, so the FlexRay rows leave"
-    );
-    // The frame class is part of a CAN address here, as it is in the ID column.
-    let mut ext = frame_at(2_000, 0x13, 8, Direction::Rx);
-    ext.extended = true;
-    assert!(
-        !app.trace_match_lens(&flt, &ext),
-        "id:13 means the standard frame"
-    );
-    let flt = mk(&app, "id:13x");
-    assert!(
-        app.trace_match_lens(&flt, &ext),
-        "id:13x means the extended one"
-    );
-    assert!(!app.trace_match_lens(&flt, &can));
-    // A signal really can be named `Slot`, and `Slot=3` must stay the value
-    // condition it has always been -- which is why the exact form uses a colon.
-    let flt = mk(&app, "Slot=3");
-    assert_eq!(
-        flt.exact, None,
-        "an `=` text is a condition, not an address"
-    );
-    assert!(!flt.value_conds.is_empty());
-    // A half-typed address falls back to the substring search it would have
-    // been: the table goes empty and the box still shows exactly what was
-    // typed. The alternative -- ignoring a filter that looks armed -- would
-    // hide the reason instead of stating it.
-    for typo in ["id:", "id:XYZ", "slot:", "slot:70000"] {
-        let flt = mk(&app, typo);
-        assert_eq!(flt.exact, None, "{typo} is not an address");
-        assert_eq!(
-            flt.query.as_deref(),
-            Some(typo.to_ascii_uppercase().as_str()),
-            "{typo} stays the text search it was"
-        );
-    }
-}
-
-/// The other half of the same defect: a closed 筛选 row keeps filtering with
-/// nothing on screen to say so. The toggle now carries the count and names the
-/// conditions on hover, so the report is built from what actually filters --
-/// text that fails to parse hides nothing and must not be counted.
-#[test]
-fn a_closed_filter_row_names_the_conditions_still_working() {
-    let mut app = App::headless();
-    let w = &mut app.trace_windows[0];
-    assert!(
-        w.hidden_conds().is_empty(),
-        "an untouched window hides nothing"
-    );
-    // Filled in but not filtering: unparseable payload text, an unparsable
-    // second, a frame kind left on Any.
-    w.payload = "zz".to_string();
-    w.time_from = "abc".to_string();
-    assert!(
-        w.hidden_conds().is_empty(),
-        "text that does not filter is not reported as filtering: {:?}",
-        w.hidden_conds()
-    );
-    w.payload = "11 22".to_string();
-    w.time_from = "1.0".to_string();
-    w.flags_kind = 1;
-    w.dbc_only = true;
-    assert_eq!(
-        w.hidden_conds(),
-        ["payload", "frame kind", "DBC only", "time range"],
-        "every condition that is working while the row is closed"
-    );
-    // The main row's own controls are always visible, so they never join the
-    // list -- and neither does the FR expansion, which adds rows.
-    w.filter = "Motor".to_string();
-    w.dir = 1;
-    w.fr_expand = true;
-    assert_eq!(
-        w.hidden_conds(),
-        ["payload", "frame kind", "DBC only", "time range"],
-        "visible controls and row-expansion are not conditions in disguise"
-    );
-}
-
-/// `CarSpeed>60` is not a CAN-only question. A FlexRay row is filtered by the
-/// value its own frame carries -- the same physical number the curve plots and
-/// the expanded child row prints -- and a row nothing can decode leaves the
-/// table rather than sitting in it unexplained.
-#[test]
-fn a_flexray_row_is_filtered_by_the_value_its_frame_carries() {
-    let mut app = App::headless();
-    let arxml = crate::test_assets::path("FlexRaySample.arxml");
-    assert!(
-        app.load_cluster_description(arxml, Some(0)).is_some(),
-        "the bundled description loads"
-    );
-    // The first signal the description really decodes, with the value an
-    // all-zero payload reads as -- the number the row itself would print.
-    let (slot, cycle, ab, name, phys, payload) = {
-        let db = app.fr_db(0).expect("loaded above");
-        let mut found = None;
-        for ix in 0..db.frames.len() {
-            let Some(f) = db.frame_index(ix) else {
-                continue;
-            };
-            let bytes = vec![0u8; (f.length as usize).max(1)];
-            if let Some(sig) = db.decode_signals(ix, &bytes).into_iter().next() {
-                // The filter compares the value the *model* decodes, so a
-                // signal whose model transform disagrees with the legacy
-                // table would make this assertion read the wrong number.
-                // Both decoders must agree before the row becomes the probe.
-                let candidate = crate::trace::FrRow {
-                    bus: 0,
-                    t_us: 1_000,
-                    ab: 2,
-                    slot: f.triggering.slot_id as u16,
-                    cycle: f.triggering.base_cycle as u8,
-                    payload: bytes.clone(),
-                    header_crc: 0,
-                    flags: 0,
-                    name: None,
-                };
-                let agrees = app
-                    .model_fr_all_values(&candidate, ix)
-                    .and_then(|values| values.into_iter().find(|value| value.name == sig.name))
-                    .is_some_and(|value| (value.phys - sig.phys).abs() < 1e-9);
-                if agrees {
-                    found = Some((
-                        f.triggering.slot_id as u16,
-                        f.triggering.base_cycle as u8,
-                        2u8,
-                        sig.name,
-                        sig.phys,
-                        bytes,
-                    ));
-                    break;
-                }
-            }
-        }
-        found.expect("the bundled description decodes at least one signal")
-    };
-    let row = crate::trace::FrRow {
-        bus: 0,
-        t_us: 1_000,
-        ab,
-        slot,
-        cycle,
-        // The payload the value was read out of: a narrower one would drop the
-        // signal for running out of bytes, which is a different rule.
-        payload,
-        header_crc: 0,
-        flags: 0,
-        name: None,
-    };
-    let mk = |app: &App, filter: &str| {
-        let mut w = app.trace_windows[0].clone();
-        w.filter = filter.to_string();
-        w.filter_lens()
-    };
-    let probe = |app: &App, filter: &str| app.trace_fr_match(&mk(app, filter), &row);
-
-    assert!(
-        probe(&app, &format!("{name}>{}", phys - 1.0)),
-        "the row's own value clears a lower bound"
-    );
-    assert!(
-        !probe(&app, &format!("{name}>{}", phys)),
-        "and does not clear itself: `>` is strict"
-    );
-    assert!(probe(&app, &format!("{name}>={}", phys)));
-    assert!(
-        probe(&app, &format!("{name}=={phys}")),
-        "the compared number is the decoded one, printed or not"
-    );
-    assert!(
-        !probe(&app, "NoSuchSignal>0"),
-        "a signal this frame does not carry drops the row rather than passing it"
-    );
-
-    // A row on a bus with no description cannot be read at all, so a value
-    // condition has no opinion to keep it for.
-    let bare = crate::trace::FrRow {
-        bus: 7,
-        ..row.clone()
-    };
-    assert!(
-        !app.trace_fr_match(&mk(&app, &format!("{name}>-1e18")), &bare),
-        "undescribed: no decoding, no match"
-    );
-    // ...while the same row is still visible under a filter that asks nothing of
-    // its values -- the condition, not the missing file, is what hides it.
-    assert!(
-        app.trace_fr_match(&mk(&app, ""), &bare),
-        "no condition: it shows"
-    );
-}
 
 #[test]
 fn channels_can_be_added_removed_and_renamed() {
@@ -757,8 +397,8 @@ fn a_jittered_100_hz_signal_keeps_its_nine_ms_frames() {
 }
 
 /// A 100 Hz signal whose value changes on every frame must keep every frame
-/// for an hour at the 100 Hz core stride. The web display then thins its own
-/// copy; the core history is what a zoomed range query reads back.
+/// for an hour at the 100 Hz core stride. The display thins its own copy;
+/// the core history is what a zoomed range query reads back.
 #[test]
 fn a_100_hz_changing_signal_keeps_every_frame_for_an_hour() {
     let mut sub = blank_sub();
@@ -812,7 +452,7 @@ fn thinning_a_long_series_keeps_its_span_and_edges() {
     let mut c = SampleCache::default();
     let points: Vec<(u64, f64)> = (0..10_000u64).map(|i| (i * 10, i as f64)).collect();
     c.merge(&points, 1);
-    let out = c.thin_points(1_000);
+    let out = c.range_thin(0, points.last().unwrap().0, 1_000);
     assert!(out.len() <= 1_000, "the cap is respected: {}", out.len());
     assert_eq!(out.first().unwrap().0, 0, "the first sample survives");
     assert_eq!(
@@ -835,7 +475,7 @@ fn thinning_a_slightly_over_budget_series_keeps_its_head() {
     let cap = 600usize;
     let points: Vec<(u64, f64)> = (0..1_400u64).map(|i| (i * 10_000, 5.0)).collect();
     c.merge(&points, 1);
-    let out = c.thin_points(cap);
+    let out = c.range_thin(0, points.last().unwrap().0, cap);
     assert!(out.len() <= cap, "the cap is respected: {}", out.len());
     assert_eq!(out.first().unwrap().0, 0, "the oldest point is not skipped");
     assert_eq!(
@@ -867,8 +507,13 @@ fn a_range_query_reads_only_the_visible_window() {
     }
     app.tick(10_000_000);
     app.refresh_snapshot();
-    let series = app.signal_range(&[key], 2_000_000, 4_000_000, 100);
-    let points = &series[0].1;
+    let sub = app
+        .snap
+        .subs
+        .iter()
+        .find(|sub| sub.key == key)
+        .expect("snapshot carries the subscription");
+    let points = sub.history.range_thin(2_000_000, 4_000_000, 100);
     assert!(points.len() <= 100, "the query cap is respected");
     assert!(points.len() > 1, "the visible window has samples");
     assert!(points[0].0 >= 2_000_000, "nothing before the window");
@@ -1474,7 +1119,7 @@ fn project_round_trips_through_an_rxproj_file() {
 }
 
 #[test]
-fn the_web_workspace_round_trips_without_dirtying_the_project() {
+fn the_project_workspace_round_trips_without_dirtying_the_project() {
     let mut app = App::headless();
     app.mark_clean();
     let workspace = serde_json::json!({
@@ -1485,29 +1130,23 @@ fn the_web_workspace_round_trips_without_dirtying_the_project() {
         "traceColumns": { "widths": { "name": 150 }, "hidden": ["bus"] },
         "layout": { "main": 0.5, "right": 0.6 }
     });
-    app.web_workspace = Some(workspace.clone());
+    app.project_workspace = Some(workspace.clone());
     assert!(
         !app.is_dirty(),
         "moving panels or cursors is not a semantic workspace change"
     );
 
     let path =
-        std::env::temp_dir().join(format!("roxy_web_workspace_{}.rxproj", std::process::id()));
+        std::env::temp_dir().join(format!("roxy_project_workspace_{}.rxproj", std::process::id()));
     assert!(app.save_project(Some(path.clone())), "save writes the file");
-    let rev = app.workspace_rev;
 
     let mut restored = App::headless();
     restored.open_project_path(&path);
-    assert_eq!(restored.web_workspace, Some(workspace));
-    assert!(restored.workspace_rev > rev, "loading bumps the revision");
+    assert_eq!(restored.project_workspace, Some(workspace));
     assert!(!restored.is_dirty(), "the loaded file is clean");
 
     restored.new_project();
-    assert_eq!(restored.web_workspace, None);
-    assert!(
-        restored.workspace_rev > rev + 1,
-        "a new project also resets the revision"
-    );
+    assert_eq!(restored.project_workspace, None);
     std::fs::remove_file(&path).ok();
 }
 
@@ -2903,45 +2542,6 @@ fn simulate_all_activates_every_dbc_node() {
     app.settle();
     let any_gate = app.snap.tx.iter().any(|t| t.channel == 0 && t.gate_open);
     assert!(!any_gate, "stop-all closes every gate on the bus");
-}
-
-/// The State Tracker CSV export mirrors what the bands draw: one row per
-/// state segment per visible signal over the window's live span.
-#[test]
-fn the_state_csv_writes_one_row_per_state_segment() {
-    let mut app = App::headless();
-    app.tx_list.retain(|t| t.channel != 0);
-    app.new_state_window();
-    let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
-    app.subscribe(key.clone());
-    app.state_trackers[0]
-        .signals
-        .push(crate::observe::GfxSignal {
-            key: key.clone(),
-            visible: true,
-            y_mode: YMode::Auto,
-        });
-    app.start_virtual();
-    // 1000 rpm then 8000 rpm: two clearly distinct states.
-    receive(&mut app, 10_000, vec![rpm_frame(10_000, 1000.0)]);
-    // 70 ms later: beyond the subscription stride, so the second state is
-    // actually sampled into the history.
-    receive(&mut app, 80_000, vec![rpm_frame(80_000, 8000.0)]);
-    // Push the clock past the last frame so the 8000 band has width at
-    // export time.
-    receive(&mut app, 100_000, vec![]);
-    let path = std::env::temp_dir().join("roxy_can_state_export.csv");
-    app.export_state_csv(0, &path.to_string_lossy());
-    let content = std::fs::read_to_string(&path).unwrap();
-    let rows: Vec<&str> = content.lines().skip(1).collect();
-    assert!(
-        rows.len() >= 2,
-        "two rpm states must appear as at least two rows: {content}"
-    );
-    assert!(content.contains("1000"), "{content}");
-    assert!(content.contains("8000"), "{content}");
-    std::fs::remove_file(&path).ok();
-    app.stop();
 }
 
 fn rx_frame(t_us: u64, id: u32, len: u8, flags: FrameFlags) -> CanFrame {

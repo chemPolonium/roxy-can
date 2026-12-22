@@ -1,5 +1,5 @@
 //! Derived channels: one expression over other signals, sampled on the bus
-//! timeline by the core. The grammar matches the web editor: numbers,
+//! timeline by the core. The expression grammar covers numbers,
 //! `[signal]` / `[Bus:signal]` references, `+ - * /`, comparisons, and
 //! `abs` / `sqrt` / `min` / `max`.
 use serde::{Deserialize, Serialize};
@@ -475,8 +475,7 @@ pub fn parse(source: &str) -> Result<Expr, String> {
     Ok(expr)
 }
 
-/// Rounds half away from zero, matching the browser evaluator. `f64::round`
-/// and JavaScript's `Math.round` disagree for negative halves.
+/// Rounds half away from zero for derived expressions.
 fn round_half_away(value: f64) -> f64 {
     if value >= 0.0 {
         (value + 0.5).floor()
@@ -771,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn arithmetic_and_operators_use_the_web_grammar() {
+    fn arithmetic_and_operators_follow_the_grammar() {
         assert_eq!(run("[A] + 2 * [B]", &[("A", 1.0), ("B", 3.0)]), Some(7.0));
         assert_eq!(run("-[A] / 4", &[("A", 10.0)]), Some(-2.5));
         assert_eq!(run("[A] > 1.5", &[("A", 2.0)]), Some(1.0));
@@ -791,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn stateless_math_functions_match_the_web_grammar() {
+    fn stateless_math_functions_match_the_grammar() {
         assert_eq!(run("clamp([A], 0, 10)", &[("A", 42.0)]), Some(10.0));
         assert_eq!(run("clamp([A], 0, 10)", &[("A", -3.0)]), Some(0.0));
         assert_eq!(run("round([A])", &[("A", 2.5)]), Some(3.0));

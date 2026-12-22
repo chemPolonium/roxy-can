@@ -385,8 +385,8 @@ impl BusCore {
     /// through triggers / recorder / ingest, sample the load rollups, check
     /// the databases' promises, sweep timeout triggers, and settle a
     /// finished replay. Returns true when a replay finished this step.
-    /// `stride` is the frontend's requested sampling period for signal
-    /// history; `tol_pct` and `grace` its spec tolerances -- frontend
+    /// `stride` is the UI's requested sampling period for signal
+    /// history; `tol_pct` and `grace` its spec tolerances -- UI
     /// policy the bus applies but does not own. Status messages from
     /// trigger actions or the finish go into `status` (last write wins;
     /// the status bar has one line).
@@ -403,7 +403,7 @@ impl BusCore {
         if self.trace_paused {
             return false;
         }
-        // Remember the frontend's policy for step commands that run a step
+        // Remember the UI's policy for step commands that run a step
         // outside the normal tick.
         self.last_stride_us = stride;
         self.last_tol_pct = tol_pct;
@@ -1103,7 +1103,7 @@ impl BusCore {
     /// frames into one aggregate per `(bus, id)`. Sweeping the aggregates turns a
     /// step of two hundred frames into one verdict each instead of two hundred
     /// latch writes, and it cannot read an aggregate mid-update the way a check
-    /// inside that loop would. `tol_pct` and `grace` are the frontend's
+    /// inside that loop would. `tol_pct` and `grace` are the UI's
     /// configured tolerances.
     pub(crate) fn check_spec(&mut self, tol_pct: u64, grace: u64) {
         let now = self.sim_t_us;

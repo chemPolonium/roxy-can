@@ -1,7 +1,3 @@
-// 核心层保留了一些 Web 宿主移除后暂时未被原生界面调用的能力（reference、
-// state 分段、高级过滤、导出等），迁移完全收口前先不逐项删除。
-#![allow(dead_code)]
-
 mod aggregate;
 mod app;
 mod band;
@@ -23,9 +19,6 @@ mod generator;
 mod hw;
 mod load;
 mod log;
-// The unified model is frozen in Phase 1; the Phase 2 importer and the Phase
-// 4 runtime switch are its first consumers.
-#[allow(dead_code)]
 mod model;
 mod native;
 mod node;
@@ -46,7 +39,7 @@ mod trace;
 mod trigger;
 mod workspace;
 
-/// 主线阶段 2 验收：不开 UI 跑完整仿真 + 录制 + 导出。
+/// 无头集成测试：不开 UI 跑完整仿真 + 录制 + 导出。
 #[cfg(test)]
 #[path = "headless_tests.rs"]
 mod headless_tests;

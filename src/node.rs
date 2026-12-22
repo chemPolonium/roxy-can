@@ -73,7 +73,7 @@ pub struct ScriptNode {
     pending_lines: Vec<String>,
 }
 
-/// A positioned compile or runtime failure, mirrored to the web editor.
+/// A positioned compile or runtime failure, mirrored to the Scripts editor.
 #[derive(Clone, Debug)]
 pub struct ScriptIssue {
     pub line: u32,

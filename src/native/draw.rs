@@ -3503,10 +3503,8 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
     picker.layout = Some(PickerLayout {
         rect,
-        search,
         close: close_rect,
         list,
-        rows,
     });
     let _ = app;
 }
@@ -3725,7 +3723,6 @@ fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) 
                     }
                     labels.push(label.clone());
                     choices.push(BusHwChoice {
-                        label,
                         action: BusHit::AttachCan {
                             driver: channel.driver.clone(),
                             index: channel.index,
@@ -3755,7 +3752,6 @@ fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) 
                     }
                     labels.push(label.clone());
                     choices.push(BusHwChoice {
-                        label,
                         action: BusHit::AttachFr(channel.index),
                     });
                 }
@@ -3779,7 +3775,6 @@ fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) 
                     }
                     labels.push(label.clone());
                     choices.push(BusHwChoice {
-                        label,
                         action: BusHit::AttachEth(channel.device.clone()),
                     });
                 }

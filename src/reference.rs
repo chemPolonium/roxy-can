@@ -1,7 +1,7 @@
 //! Offline reference runs: a log decoded with the current CAN, FlexRay and
 //! Ethernet descriptions and kept beside the live workspace. Only
-//! chart-selected signals are sampled; the browser draws them behind the live
-//! curves.
+//! chart-selected signals are sampled; the Graphic panel draws them behind the
+//! live curves.
 use std::path::Path;
 
 use serde::Serialize;

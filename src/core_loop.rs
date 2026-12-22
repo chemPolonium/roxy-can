@@ -51,9 +51,9 @@ impl Drop for WaitResolution {
     }
 }
 
-/// The frontend's continuously-tuned stepping policy, handed to the core
+/// The UI's continuously-tuned stepping policy, handed to the core
 /// thread through atomics rather than commands: these are knobs, not
-/// events -- the frontend writes them every frame, the core reads them
+/// events -- the UI writes them every frame, the core reads them
 /// every lap, and a command per drag-frame would flood the inbox.
 #[derive(Default)]
 pub struct BusKnobs {
@@ -165,7 +165,7 @@ impl CoreLoop {
 }
 
 /// The core thread: wait for the next command or bus deadline, lap,
-/// publish. Exits when every sender is gone (the frontend dropped). The
+/// publish. Exits when every sender is gone (the UI dropped). The
 /// clock is the thread's own -- a fresh run (`StartVirtual`) re-anchors
 /// it, which is what keeps sim time and wall time in step.
 ///
@@ -224,7 +224,7 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                             Err(RecvTimeoutError::Disconnected) => break,
                         }
                     }
-                    // Truly idle: block until the frontend sends a command.
+                    // Truly idle: block until the UI sends a command.
                     None => match lane.inbox.recv() {
                         Ok(cmd) => Some(cmd),
                         Err(_) => break,
@@ -299,7 +299,7 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                         last_publish = Instant::now();
                     }
                 } else if any {
-                    // A stopped bus still owes the frontend its answers:
+                    // A stopped bus still owes the UI its answers:
                     // command results ride the next published snapshot.
                     lane.publish();
                     last_publish = Instant::now();

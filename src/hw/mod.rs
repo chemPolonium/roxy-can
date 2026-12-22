@@ -312,7 +312,7 @@ impl MockFrPort {
 #[derive(Debug)]
 pub struct Hardware {
     /// Incremented when the Vector driver is reopened for a hardware
-    /// refresh; the frontend watches it to drop its cached dropdown list
+    /// refresh; the UI watches it to drop its cached dropdown list
     /// only after the reset has actually run.
     pub refresh_seq: u64,
     /// Bus index → attachment. One adapter per bus.
@@ -508,9 +508,9 @@ impl Hardware {
     }
 
     /// Attaches the FlexRay watch from the cluster description the
-    /// frontend already parsed. Reading and parsing the file again here doubled
+    /// UI already parsed. Reading and parsing the file again here doubled
     /// the load cost of a big FIBEX -- and `read_to_string` refused the
-    /// GBK-encoded exports the frontend's tolerant read accepts, so the watch
+    /// GBK-encoded exports the UI's tolerant read accepts, so the watch
     /// could not be opened at all for those.
     pub fn attach_fr(
         &mut self,
