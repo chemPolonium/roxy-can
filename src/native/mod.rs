@@ -729,7 +729,7 @@ mod tests {
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Canvas 1280"), "{out}");
+        assert!(out.contains("Canvas 80×24 chars"), "{out}");
         assert!(out.contains("Button"), "{out}");
     }
 }

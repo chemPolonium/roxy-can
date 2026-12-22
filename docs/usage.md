@@ -171,13 +171,15 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 - 顶栏：`Panel · 当前页/总页数 页名 [EDIT]`，按钮 Standard、Prev、Next、+ Page、Copy、Name、
   Delete、Edit/Run、Export、Import；Edit 下额外显示控件类型循环按钮与 Add。
-- 画布：固定字符格画布，默认 160×90 格（1280×720 px），控件位置与尺寸以格保存并吸附；窗口
-  较小时画布按比例缩进可用区域。每页有自己的画幅与控件；`+ Page` 新建空页，`Copy` 复制当前
-  页，`Name` 在底栏编辑页名，`Delete` 至少保留一页。
+- 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
+  绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
+  裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Copy` 复制当前页，`Name`
+  在底栏编辑页名，`Delete` 至少保留一页。
 - **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
-  取消选中；点击并拖动控件移动，拖右下角减号形手柄（◢）缩放，位置/尺寸按格取整并夹在画幅
-  与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar / Gauge /
-  Lamp / Toggle / Setpoint，最小默认尺寸按类型固定。
+  取消选中；点击并拖动控件移动，拖右下角减号形手柄（◢）缩放，位置/尺寸按字符格取整并夹在
+  画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar /
+  Gauge / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，默认尺寸为 Button 12×1 /
+  Value 18×2 / Bar 20×2 / Gauge 16×3 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
 - 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits；Lamp 加 Source /
   Threshold / Color；Bar / Gauge 加 Source / Min / Max / Digits；Toggle 加 Sysvar（`ns::name`）；
   Setpoint 加 Target（SysVar 或 Signal 循环）、Sysvar、Source、Digits、Step、Action；

@@ -76,10 +76,11 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.10.4 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
-- **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
-  160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /
+- **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符网格画布，默认
+  80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1 即 5 字符宽、1 字符高）；
+  多页面 book。顶栏 Standard / Prev / Next / + Page /
   Copy / Name / Delete / Edit(Run) / Export / Import。Edit 下选择控件类型并 Add，画布上拖动
-  移动、拖右下角缩放（按格吸附），右侧 inspector 编辑属性并 Duplicate / Delete。控件有
+  移动、拖右下角缩放（按字符格吸附），右侧 inspector 编辑属性并 Duplicate / Delete。控件有
   Button（On click 二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、
   Bar / Gauge（min/max 填充）、Lamp（源值达到阈值点亮，颜色槽位可编辑）、Toggle（写 SysVar

@@ -13,24 +13,24 @@ use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 
-pub(super) const PAGE_GRID: u16 = 8;
-pub(super) const PAGE_WIDTH: u16 = 160;
-pub(super) const PAGE_HEIGHT: u16 = 90;
-pub(super) const PAGE_MIN_W: u16 = 40;
-pub(super) const PAGE_MIN_H: u16 = 20;
+pub(super) const PAGE_WIDTH: u16 = 80;
+pub(super) const PAGE_HEIGHT: u16 = 24;
+pub(super) const PAGE_MIN_W: u16 = 20;
+pub(super) const PAGE_MIN_H: u16 = 5;
 pub(super) const PAGE_MAX_W: u16 = 400;
 pub(super) const PAGE_MAX_H: u16 = 300;
 const PANEL_FILE_FORMAT: &str = "roxy-can.panel-page";
 const PANEL_FILE_VERSION: u64 = 1;
 
+/// Widget size units are character cells: min width/height and default size.
 const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 7] = [
-    ("button", "Button", 8, 3, 20, 6),
-    ("value", "Value", 12, 4, 16, 6),
-    ("bar", "Bar", 14, 4, 20, 7),
-    ("gauge", "Gauge", 12, 8, 18, 11),
-    ("lamp", "Lamp", 10, 3, 14, 4),
-    ("toggle", "Toggle", 12, 4, 16, 5),
-    ("setpoint", "Setpoint", 14, 5, 18, 6),
+    ("button", "Button", 5, 1, 12, 1),
+    ("value", "Value", 5, 1, 18, 2),
+    ("bar", "Bar", 5, 1, 20, 2),
+    ("gauge", "Gauge", 5, 1, 16, 3),
+    ("lamp", "Lamp", 5, 1, 12, 1),
+    ("toggle", "Toggle", 5, 1, 14, 1),
+    ("setpoint", "Setpoint", 5, 1, 16, 1),
 ];
 
 fn kind_spec(kind: &str) -> Option<(&'static str, &'static str, u16, u16, u16, u16)> {
@@ -285,11 +285,7 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
         || height > i64::from(PAGE_MAX_H)
     {
         return Err(format!(
-            "Canvas must be {}–{} wide and {}–{} tall in 8px steps",
-            PAGE_MIN_W * PAGE_GRID,
-            PAGE_MAX_W * PAGE_GRID,
-            PAGE_MIN_H * PAGE_GRID,
-            PAGE_MAX_H * PAGE_GRID
+            "Canvas must be {PAGE_MIN_W}–{PAGE_MAX_W} wide and {PAGE_MIN_H}–{PAGE_MAX_H} tall in character cells"
         ));
     }
     let width = width as u16;
@@ -334,9 +330,7 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
         }
         if x < 0 || y < 0 || x + w > i64::from(width) || y + h > i64::from(height) {
             return Err(format!(
-                "{where_text}: outside the {} × {} canvas",
-                u32::from(width) * u32::from(PAGE_GRID),
-                u32::from(height) * u32::from(PAGE_GRID)
+                "{where_text}: outside the {width} × {height} character canvas"
             ));
         }
         if kind_code == "button" {
@@ -531,25 +525,14 @@ fn resolve_source(app: &Session, source: &str) -> (Option<f64>, String) {
         .unwrap_or((None, String::new()))
 }
 
-fn widget_rect(
-    widget: &serde_json::Map<String, serde_json::Value>,
-    canvas: Rect,
-    page: &PanelPage,
-) -> Rect {
-    let x = u32::from(widget_u16(widget, "x", 0));
-    let y = u32::from(widget_u16(widget, "y", 0));
-    let w = u32::from(widget_u16(widget, "w", 1));
-    let h = u32::from(widget_u16(widget, "h", 1));
-    let left = canvas.x + (x * u32::from(canvas.w) / u32::from(page.width)) as u16;
-    let top = canvas.y + (y * u32::from(canvas.h) / u32::from(page.height)) as u16;
-    let right = canvas.x + ((x + w) * u32::from(canvas.w) / u32::from(page.width)) as u16;
-    let bottom = canvas.y + ((y + h) * u32::from(canvas.h) / u32::from(page.height)) as u16;
-    Rect::new(
-        left,
-        top,
-        right.saturating_sub(left).max(1),
-        bottom.saturating_sub(top).max(1),
-    )
+/// Widget geometry is stored in character cells and rendered 1:1 relative to
+/// the page canvas top-left corner.
+fn widget_rect(widget: &serde_json::Map<String, serde_json::Value>, canvas: Rect) -> Rect {
+    let x = widget_u16(widget, "x", 0);
+    let y = widget_u16(widget, "y", 0);
+    let w = widget_u16(widget, "w", 1).max(1);
+    let h = widget_u16(widget, "h", 1).max(1);
+    Rect::new(canvas.x.saturating_add(x), canvas.y.saturating_add(y), w, h)
 }
 
 impl NativeApp {
@@ -901,14 +884,8 @@ impl NativeApp {
                         self.ui.panel_drag = None;
                         return;
                     };
-                    let dx_cells = i32::from(m.x) - i32::from(drag.start_x);
-                    let dy_cells = i32::from(m.y) - i32::from(drag.start_y);
-                    let dx = (f64::from(dx_cells) * f64::from(page.width)
-                        / f64::from(canvas.w.max(1)))
-                    .round() as i32;
-                    let dy = (f64::from(dy_cells) * f64::from(page.height)
-                        / f64::from(canvas.h.max(1)))
-                    .round() as i32;
+                    let dx = i32::from(m.x) - i32::from(drag.start_x);
+                    let dy = i32::from(m.y) - i32::from(drag.start_y);
                     let kind = self
                         .panel_selected_widget()
                         .map(|widget| widget_str(&widget, "kind").to_string())
@@ -953,7 +930,7 @@ impl NativeApp {
             if self.ui.panel_edit && canvas.contains(m.x, m.y) {
                 let target = self.ui.panel_book.active().and_then(|page| {
                     page.widgets.iter().rev().find_map(|widget| {
-                        let rect = widget_rect(widget, canvas, page);
+                        let rect = widget_rect(widget, canvas);
                         if !rect.contains(m.x, m.y) {
                             return None;
                         }
@@ -1000,7 +977,7 @@ impl NativeApp {
                     if !self.ui.panel_edit && canvas.contains(m.x, m.y) {
                         let widget_id = self.ui.panel_book.active().and_then(|page| {
                             page.widgets.iter().find_map(|widget| {
-                                let rect = widget_rect(widget, canvas, page);
+                                let rect = widget_rect(widget, canvas);
                                 rect.contains(m.x, m.y)
                                     .then(|| widget_str(widget, "id").to_string())
                             })
@@ -2083,19 +2060,13 @@ pub(super) fn draw_panel_shell(
             );
         }
 
-        let inspector_h = if ui.panel_edit && ui.panel_selected.is_some() {
-            area.h.saturating_sub(3).min(8)
-        } else {
-            0
-        };
+        let has_inspector = ui.panel_edit && ui.panel_selected.is_some();
         let notice_y = area.bottom().saturating_sub(1);
         let canvas_rect = Rect::new(
             area.x,
             toolbar_y + 1,
             area.w,
-            area.bottom()
-                .saturating_sub(toolbar_y + 2)
-                .saturating_sub(inspector_h),
+            area.bottom().saturating_sub(toolbar_y + 2),
         );
         ui.panel_canvas = Some(canvas_rect);
         view.fill_bg(canvas_rect, p.background);
@@ -2109,15 +2080,20 @@ pub(super) fn draw_panel_shell(
         if inner.is_empty() {
             return;
         }
-        // Right gutter for inspector when selected; the canvas keeps its
-        // aspect ratio inside the inner area.
-        let canvas_w = if inspector_h > 0 {
+        // Right gutter for the inspector; the character-cell canvas keeps
+        // its 1:1 page size inside the remaining area.
+        let canvas_w = if has_inspector {
             let side_w = 34.min(inner.w / 3);
             inner.w.saturating_sub(side_w + 1)
         } else {
             inner.w
         };
-        let canvas = Rect::new(inner.x, inner.y, canvas_w, inner.h);
+        let canvas = Rect::new(
+            inner.x,
+            inner.y,
+            page.width.min(canvas_w),
+            page.height.min(inner.h),
+        );
         view.fill_bg(canvas, p.panel);
         view.outline(canvas, Line::thin(p.border_soft));
         if page.widgets.is_empty() {
@@ -2134,7 +2110,7 @@ pub(super) fn draw_panel_shell(
             );
         }
         for widget in &page.widgets {
-            let rect = widget_rect(widget, canvas, &page);
+            let rect = widget_rect(widget, canvas).intersect(canvas);
             if rect.w < 1 || rect.h < 1 {
                 continue;
             }
@@ -2260,15 +2236,21 @@ pub(super) fn draw_panel_shell(
                         format_value(value, digits),
                         unit
                     );
-                    view.print(
-                        rect.x + 1,
-                        rect.y,
-                        &TableState::clip_text(&head, rect.w.saturating_sub(2)),
-                        text_style,
-                    );
-                    let track_y = rect.y + rect.h.saturating_sub(2);
                     let track_w = rect.w.saturating_sub(2);
+                    if rect.h >= 2 {
+                        view.print(
+                            rect.x + 1,
+                            rect.y,
+                            &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                    }
                     if track_w > 0 {
+                        let track_y = if rect.h >= 2 {
+                            rect.y + rect.h - 1
+                        } else {
+                            rect.y
+                        };
                         BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
                             .inset(0.28)
                             .draw_progress(
@@ -2282,21 +2264,23 @@ pub(super) fn draw_panel_shell(
                 "gauge" => {
                     let (value, unit) = resolve_source(app, widget_str(widget, "source"));
                     let digits = widget_u16(widget, "digits", 1);
-                    let head = if label.is_empty() {
-                        "Gauge".to_string()
-                    } else {
-                        label.to_string()
-                    };
-                    view.print(
-                        rect.x + 1,
-                        rect.y,
-                        &TableState::clip_text(&head, rect.w.saturating_sub(2)),
-                        text_style,
-                    );
                     let value_text = format!("{} {}", format_value(value, digits), unit);
+                    if rect.h >= 2 {
+                        let head = if label.is_empty() {
+                            "Gauge".to_string()
+                        } else {
+                            label.to_string()
+                        };
+                        view.print(
+                            rect.x + 1,
+                            rect.y,
+                            &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                    }
                     view.print(
                         rect.x + 1,
-                        rect.y + rect.h / 2,
+                        rect.y + if rect.h >= 2 { rect.h / 2 } else { 0 },
                         &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
                         Style::new()
                             .fg(p.accent)
@@ -2413,7 +2397,7 @@ pub(super) fn draw_panel_shell(
         }
 
         // Edit inspector.
-        if inspector_h > 0 {
+        if has_inspector {
             let side_x = inner.x + inner.w.saturating_sub(34.min(inner.w / 3));
             let side = Rect::new(
                 side_x,
@@ -2552,11 +2536,8 @@ pub(super) fn draw_panel_shell(
                     .to_string()
             } else {
                 format!(
-                    " Canvas {}×{} px ({}×{} cells) · click buttons, toggles and setpoints to operate.",
-                    u32::from(page.width) * u32::from(PAGE_GRID),
-                    u32::from(page.height) * u32::from(PAGE_GRID),
-                    page.width,
-                    page.height
+                    " Canvas {}×{} chars · click buttons, toggles and setpoints to operate.",
+                    page.width, page.height
                 )
             };
             view.print(
@@ -2620,7 +2601,7 @@ mod tests {
         serde_json::json!({
             "format": PANEL_FILE_FORMAT,
             "version": 1,
-            "page": {"name": "Imported", "width": 160, "height": 90, "widgets": widgets}
+            "page": {"name": "Imported", "width": 80, "height": 24, "widgets": widgets}
         })
     }
 
@@ -2650,7 +2631,7 @@ mod tests {
                 .contains("unknown type")
         );
         let outside = page_file(serde_json::json!([
-            {"kind":"value","x":150,"y":0,"w":16,"h":6}
+            {"kind":"value","x":70,"y":0,"w":16,"h":6}
         ]));
         assert!(
             parse_import_page(&outside, 0)
@@ -2664,8 +2645,8 @@ mod tests {
         let page = PanelPage {
             id: "page1".into(),
             name: "Main".into(),
-            width: 160,
-            height: 90,
+            width: 80,
+            height: 24,
             widgets: vec![serde_json::json!({
                 "id":"button1","kind":"button","label":"Go","action":"none","x":1,"y":2,"w":20,"h":6
             })
@@ -2678,5 +2659,34 @@ mod tests {
         let back = parse_import_page(&value, 0).expect("round trip");
         assert_eq!(back.widgets.len(), 1);
         assert_eq!(widget_id(&back.widgets[0]), "button1");
+    }
+
+    #[test]
+    fn widget_dimensions_are_character_cells() {
+        let page = PanelPage {
+            id: "page1".into(),
+            name: "Cells".into(),
+            width: 80,
+            height: 24,
+            widgets: vec![
+                serde_json::json!({
+                    "id": "button1",
+                    "kind": "button",
+                    "label": "Go",
+                    "action": "none",
+                    "x": 3,
+                    "y": 4,
+                    "w": 5,
+                    "h": 1
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ],
+        };
+        let value = export_page_value(&page);
+        let back = parse_import_page(&value, 0).expect("5x1 character widget round-trips");
+        let rect = widget_rect(&back.widgets[0], Rect::new(10, 5, 80, 24));
+        assert_eq!(rect, Rect::new(13, 9, 5, 1));
     }
 }

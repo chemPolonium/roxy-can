@@ -7681,11 +7681,6 @@ mod tests {
         // 4. Panel operation page in edit mode with a selected value widget.
         native.ui.maximized_slot = None;
         native.ui.shell_mode = ShellMode::Panel;
-        if let Some(page) = native.ui.panel_book.active_mut() {
-            // Keep the demo page readable at the README's 1280×792 capture.
-            page.width = 48;
-            page.height = 20;
-        }
         native.execute_panel_action(PanelShellAction::EditToggle);
         let selected = native
             .ui
@@ -9176,8 +9171,8 @@ mod tests {
             .push(crate::native::panel::PanelPage {
                 id: "page2".into(),
                 name: "Bench".into(),
-                width: 160,
-                height: 90,
+                width: 80,
+                height: 24,
                 widgets: Vec::new(),
             });
         native.ui.panel_book.active_id = "page2".into();

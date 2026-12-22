@@ -307,8 +307,8 @@ fn seed_sample_panel(app: &mut App) {
         "version": 1,
         "page": {
             "name": "Overview",
-            "width": 160,
-            "height": 90,
+            "width": 80,
+            "height": 24,
             "widgets": [
                 {
                     "kind": "value",
@@ -316,7 +316,7 @@ fn seed_sample_panel(app: &mut App) {
                     "source": speed,
                     "digits": 0,
                     "labelSet": SAMPLE_SCRIPT_BAND_SET,
-                    "x": 2, "y": 2, "w": 18, "h": 6
+                    "x": 2, "y": 2, "w": 18, "h": 2
                 },
                 {
                     "kind": "bar",
@@ -325,7 +325,7 @@ fn seed_sample_panel(app: &mut App) {
                     "min": 0,
                     "max": 300,
                     "digits": 1,
-                    "x": 24, "y": 2, "w": 20, "h": 7
+                    "x": 22, "y": 2, "w": 24, "h": 2
                 },
                 {
                     "kind": "lamp",
@@ -333,14 +333,14 @@ fn seed_sample_panel(app: &mut App) {
                     "source": brake,
                     "threshold": 20,
                     "color": 2,
-                    "x": 2, "y": 10, "w": 14, "h": 4
+                    "x": 2, "y": 5, "w": 12, "h": 1
                 },
                 {
                     "kind": "button",
                     "label": "Beacon",
                     "action": "script",
                     "script": "Beacon",
-                    "x": 24, "y": 11, "w": 16, "h": 5
+                    "x": 16, "y": 5, "w": 10, "h": 1
                 }
             ]
         }
