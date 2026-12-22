@@ -8736,7 +8736,7 @@ mod tests {
         let file_text = file.to_string_lossy().into_owned();
         native.execute_replay_action(ReplayAction::Pick(file_text.clone()));
         assert_eq!(native.session.log_path, file_text);
-        native.execute_replay_action(ReplayAction::QueueAddSelected);
+        native.execute_replay_action(ReplayAction::QueueAddFile);
         assert_eq!(native.session.replay_queue, vec![file_text.clone()]);
         native.execute_replay_action(ReplayAction::QueueAddAll);
         assert_eq!(
@@ -8788,6 +8788,68 @@ mod tests {
             true,
         ));
         assert!(native.session.replay_folders.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_double_click_recording_adds_it_to_the_queue() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let dir =
+            std::env::temp_dir().join(format!("roxy_replay_double_click_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("double.asc");
+        std::fs::write(
+            &file,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n",
+        )
+        .expect("temp asc");
+        let file_text = file.to_string_lossy().into_owned();
+        native.apply_replay_folder(dir.to_string_lossy().into_owned());
+        native.open_replay_setup_modal();
+        native.ui.hits.push((
+            Rect::new(0, 0, 20, 1),
+            Hit::Replay(ReplayAction::Pick(file_text.clone())),
+        ));
+        native.ui.overlay_hit_start = 0;
+        let click = |clicks| MouseEvent {
+            x: 1,
+            y: 0,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+
+        native.handle_replay_mouse(click(1));
+        assert_eq!(native.session.log_path, file_text);
+        assert!(
+            native.session.replay_queue.is_empty(),
+            "single click only previews the recording"
+        );
+
+        native.handle_replay_mouse(click(2));
+        assert_eq!(native.session.replay_queue, vec![file_text.clone()]);
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::ReplaySetup(state)) if state.error.is_empty())
+        );
+
+        native.handle_replay_mouse(click(2));
+        assert_eq!(
+            native.session.replay_queue.len(),
+            1,
+            "double-clicking a queued recording does not duplicate it"
+        );
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::ReplaySetup(state)) if state.error.is_empty())
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9348,10 +9410,19 @@ mod tests {
             state.sources_rect = Some(Rect::new(0, 0, 20, 10));
             state.sources_scroll.set_len(20);
             state.sources_scroll.set_viewport(5);
+            state.recordings_rect = Some(Rect::new(0, 12, 20, 10));
+            state.recordings_scroll.set_len(20);
+            state.recordings_scroll.set_viewport(5);
         }
         native.handle_replay_mouse(mouse(1, 1, MouseKind::ScrollDown));
         assert!(
             matches!(&native.ui.modal, Some(Modal::ReplaySetup(state)) if state.sources_scroll.offset() == 3)
+        );
+        native.handle_replay_mouse(mouse(1, 13, MouseKind::ScrollDown));
+        assert!(
+            matches!(&native.ui.modal, Some(Modal::ReplaySetup(state))
+                if state.recordings_scroll.offset() == 3 && state.sources_scroll.offset() == 3),
+            "wheel over recordings scrolls recordings, not sources"
         );
 
         native.ui.modal = None;

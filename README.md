@@ -63,9 +63,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   并随工程保存。
 - **Replay setup**（`Setup → Replay setup`，也可从回放条 **Replay setup** 打开）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
-  完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Selected / Recording / Folder / Modified /
-  Size，点选只选择录制用于 Analyze/Channel map 预览，不直接决定播放）、**Playback queue**
-  （`+ Selected` / `+ All` / `Clear`，逐项 `↑` / `↓` / `×` 排序删除；Start 只播放这个有序队列，
+  完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**
+  （File / Source 编号 / Modified / Size，来自上面来源的录制文件，长列表带滚动条；单击当前行高亮
+  用于 Analyze/Channel map 预览，双击直接加入 Playback queue，不直接决定播放）、**Playback queue**
+  （`+ File` / `+ All` / `Clear`，逐项 `↑` / `↓` / `×` 排序删除；Start 只播放这个有序队列，
   队列为空时拒绝启动并提示添加录制，每项显示当前播放指针，随工程保存）、
   Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行循环
   As-is / 工程总线 / No replay，立即生效并随工程保存）。

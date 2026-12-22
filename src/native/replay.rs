@@ -23,7 +23,7 @@ pub(super) enum ReplayAction {
     Analyze,
     RemoveSource(String, bool),
     Pick(String),
-    QueueAddSelected,
+    QueueAddFile,
     QueueAddAll,
     QueueClear,
     QueueMoveUp(usize),
@@ -329,14 +329,22 @@ impl NativeApp {
     pub(super) fn handle_replay_mouse(&mut self, m: MouseEvent) {
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
-                if let Some(rect) = state.sources_rect {
+                if let Some(rect) = state.sources_rect
+                    && rect.contains(m.x, m.y)
+                {
                     state.sources_scroll.handle_mouse(rect, m);
-                } else if let Some(rect) = state.channels_rect {
-                    state.channels_scroll.handle_mouse(rect, m);
-                } else if let Some(rect) = state.recordings_rect {
+                } else if let Some(rect) = state.recordings_rect
+                    && rect.contains(m.x, m.y)
+                {
                     state.recordings_scroll.handle_mouse(rect, m);
-                } else if let Some(rect) = state.queue_rect {
+                } else if let Some(rect) = state.queue_rect
+                    && rect.contains(m.x, m.y)
+                {
                     state.queue_scroll.handle_mouse(rect, m);
+                } else if let Some(rect) = state.channels_rect
+                    && rect.contains(m.x, m.y)
+                {
+                    state.channels_scroll.handle_mouse(rect, m);
                 }
             }
             return;
@@ -353,7 +361,35 @@ impl NativeApp {
             if button == MouseButton::Left
                 && let Some(Hit::Replay(action)) = hit
             {
-                self.execute_replay_action(action);
+                match action {
+                    ReplayAction::Pick(path) if m.clicks >= 2 => {
+                        self.execute_replay_action(ReplayAction::Pick(path.clone()));
+                        let loaded = same_path(&self.session.log_path, &path)
+                            && !self.session.status.contains("failed");
+                        if loaded
+                            && !self
+                                .session
+                                .replay_queue
+                                .iter()
+                                .any(|queued| same_path(queued, &path))
+                        {
+                            let result = self.session.add_to_replay_queue(path.clone());
+                            match result {
+                                Ok(()) => {
+                                    self.finish_replay_queue_action(Ok(()));
+                                    let name = Path::new(&path)
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or(path);
+                                    self.session.status =
+                                        format!("added to playback queue · {name}");
+                                }
+                                Err(error) => self.replay_error(error),
+                            }
+                        }
+                    }
+                    action => self.execute_replay_action(action),
+                }
             }
         }
     }
@@ -452,7 +488,7 @@ impl NativeApp {
                     }
                 }
             }
-            ReplayAction::QueueAddSelected => {
+            ReplayAction::QueueAddFile => {
                 let path = self.session.log_path.clone();
                 let result = self.session.add_to_replay_queue(path);
                 self.finish_replay_queue_action(result.map(|_| ()));
@@ -832,12 +868,21 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             let entries: Vec<(String, String, bool)> = app
                 .replay_folders
                 .iter()
-                .map(|folder| (folder.clone(), format!(" Folder  {folder}"), true))
-                .chain(
-                    app.replay_files
-                        .iter()
-                        .map(|file| (file.clone(), format!(" File    {file}"), false)),
-                )
+                .enumerate()
+                .map(|(index, folder)| {
+                    (
+                        folder.clone(),
+                        format!("{:>2}  Folder  {folder}", index + 1),
+                        true,
+                    )
+                })
+                .chain(app.replay_files.iter().enumerate().map(|(index, file)| {
+                    (
+                        file.clone(),
+                        format!("{:>2}  File    {file}", folder_count + index + 1),
+                        false,
+                    )
+                }))
                 .collect();
             let visible = state.sources_scroll.visible_range();
             for (slot, index) in visible.enumerate() {
@@ -877,8 +922,19 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         }
         y += source_rows + 1;
 
+        // Recording files discovered from the numbered sources above.
+        let files_title = format!("Recording files ({})", app.replay_scan.len());
+        view.print(body.x, y, &files_title, st(p.muted));
+        let hint = "double-click adds to queue";
+        let hint_w = text_width(hint) as u16;
+        let title_w = text_width(&files_title) as u16;
+        if body.w >= title_w + hint_w + 2 {
+            view.print(body.right().saturating_sub(hint_w), y, hint, st(p.dim));
+        }
+        y += 1;
+
         // Reserve rows for recordings, the ordered playback queue,
-        // generators/active summary and the channel map.
+        // generators/summary and the channel map.
         let avail = body.bottom().saturating_sub(y);
         let queue_rows = if avail >= 24 { 3u16 } else { 2u16 };
         let queue_h = 1 + queue_rows;
@@ -888,31 +944,31 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let rec_h = base.saturating_sub(map_h).max(2);
         let rec = Rect::new(body.x, y, body.w, rec_h);
         state.recordings_rect = Some(rec);
-        let marker_w = 8u16;
+        let marker_w = 2u16;
+        let source_w = 6u16;
         let size_w = 9u16;
         let modified_w = 16u16;
-        let folder_w = (body.w / 3).clamp(12, 28);
         let name_w = body
             .w
-            .saturating_sub(marker_w + size_w + modified_w + folder_w + 4);
+            .saturating_sub(marker_w + source_w + size_w + modified_w + 4);
         let name_x = rec.x + marker_w + 1;
-        let folder_x = name_x + name_w + 1;
-        let modified_x = folder_x + folder_w + 1;
+        let source_x = name_x + name_w + 1;
+        let modified_x = source_x + source_w + 1;
         let size_x = modified_x + modified_w + 1;
         view.print(
             rec.x,
             y,
             &TableState::clip_text(
                 &format!(
-                    "{:<marker_w$} {:<name_w$} {:<folder_w$} {:<modified_w$} {:>size_w$}",
-                    "Selected",
-                    "Recording",
-                    "Folder",
+                    "{:>marker_w$} {:<name_w$} {:>source_w$} {:<modified_w$} {:>size_w$}",
+                    "",
+                    "File",
+                    "Source",
                     "Modified",
                     "Size",
                     marker_w = marker_w as usize,
                     name_w = name_w as usize,
-                    folder_w = folder_w as usize,
+                    source_w = source_w as usize,
                     modified_w = modified_w as usize,
                     size_w = size_w as usize,
                 ),
@@ -929,7 +985,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             view.print(
                 rows_area.x,
                 rows_area.y,
-                "No recordings found — add a folder or file, then Refresh.",
+                "No recording files — add a file or folder source, then Refresh.",
                 st(p.dim),
             );
         } else {
@@ -945,7 +1001,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 }
                 let style = if active { bold } else { st(p.text) };
                 view.print(
-                    rows_area.x + 2,
+                    rows_area.x + 1,
                     ry,
                     if active { "●" } else { " " },
                     if active {
@@ -961,9 +1017,12 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                     style,
                 );
                 view.print(
-                    folder_x,
+                    source_x,
                     ry,
-                    &TableState::clip_text(&file.folder, folder_w),
+                    &TableState::clip_text(
+                        &format!("{:>source_w$}", file.source, source_w = source_w as usize),
+                        source_w,
+                    ),
                     st(p.muted),
                 );
                 view.print(
@@ -1010,7 +1069,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         for (label, action) in [
             ("Clear", ReplayAction::QueueClear),
             ("+ All", ReplayAction::QueueAddAll),
-            ("+ Selected", ReplayAction::QueueAddSelected),
+            ("+ File", ReplayAction::QueueAddFile),
         ] {
             let w = (text_width(label) + 2) as u16;
             if qrx < w {
@@ -1047,7 +1106,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 queue_area.x,
                 queue_area.y,
                 &TableState::clip_text(
-                    " No queued recordings — pick a Selected row and press + Selected, or add all listed files.",
+                    " No queued recordings — double-click a file, pick one and press + File, or press + All.",
                     queue_area.w.saturating_sub(1),
                 ),
                 st(p.dim),
@@ -1171,7 +1230,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             }
             y += 1;
         }
-        // Selected recording summary (preview / analysis target, not playback).
+        // Preview/analyze target, not playback source.
         if y < body.bottom() {
             let log_name = Path::new(&app.log_path)
                 .file_name()
@@ -1195,13 +1254,13 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             };
             let text = if let Some(analysis) = analysis {
                 format!(
-                    "Selected: {log_name} · {}{queue_note}",
+                    "Preview: {log_name} · {}{queue_note}",
                     analysis_line(analysis)
                 )
             } else if log_name.is_empty() {
-                "No selected recording — click a recording to inspect it.".to_string()
+                "No preview file — click a recording file to inspect it.".to_string()
             } else {
-                format!("Selected: {log_name}{queue_note}")
+                format!("Preview: {log_name}{queue_note}")
             };
             view.print(
                 body.x,
@@ -1345,7 +1404,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 rect.x + 2,
                 rect.bottom().saturating_sub(1),
                 &TableState::clip_text(
-                    "Selected only previews/analyzes a file; Start plays the ordered playback queue (add recordings to play).",
+                    "Click a file to preview/analyze it; double-click adds it to the playback queue. Start plays the queue.",
                     rect.w.saturating_sub(4),
                 ),
                 st(p.dim),

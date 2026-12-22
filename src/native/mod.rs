@@ -545,10 +545,31 @@ mod tests {
             assert!(out.contains("Add file"), "{out}");
             assert!(out.contains("Add folder"), "{out}");
             assert!(out.contains("Playback queue"), "{out}");
+            assert!(out.contains("Recording files"), "{out}");
+            assert!(out.contains("Source"), "{out}");
             assert!(out.contains("Analyze"), "{out}");
             assert!(out.contains("Run generators during replay"), "{out}");
             assert!(out.contains("Channel map"), "{out}");
+            assert!(!out.contains("Selected"), "{out}");
         }
+        native.session.replay_scan = (0..40)
+            .map(|index| crate::app::ReplaySourceFile {
+                path: format!("C:/logs/recording_{index:02}.asc"),
+                name: format!("recording_{index:02}.asc"),
+                source: 1,
+                size: 1024,
+                modified_ms: 0,
+            })
+            .collect();
+        let _buffer = render(&mut native, 112, 32);
+        assert!(
+            matches!(
+                &native.ui.modal,
+                Some(super::app::Modal::ReplaySetup(state)) if state.recordings_scroll.can_scroll()
+            ),
+            "long recording lists get a scroll viewport"
+        );
+        native.session.replay_scan.clear();
         let mut snap = (*native.session.snap).clone();
         snap.replay_analyzing = true;
         snap.replay_progress = Some(0.42);

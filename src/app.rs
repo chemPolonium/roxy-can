@@ -122,7 +122,8 @@ pub enum Mode {
 pub struct ReplaySourceFile {
     pub path: String,
     pub name: String,
-    pub folder: String,
+    /// 1-based number of the saved source (folder or file) this came from.
+    pub source: usize,
     pub size: u64,
     pub modified_ms: u64,
 }
@@ -142,13 +143,6 @@ fn is_replay_log(path: &std::path::Path) -> bool {
                 "asc" | "blf" | "pcap" | "pcapng"
             )
         })
-}
-
-fn direct_folder(path: &str) -> String {
-    std::path::Path::new(path)
-        .parent()
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// Which generator row a test helper is addressing.
@@ -201,7 +195,7 @@ pub struct App {
     pub replay_queue_pos: usize,
     replay_queue_pending: bool,
     replay_queue_start_laps: u64,
-    /// Last scan of the sources plus the current/recent logs, newest first.
+    /// Last scan of the saved replay sources (folders/files), newest first.
     pub replay_scan: Vec<ReplaySourceFile>,
     /// Path of the currently open .rxproj project; None = untitled workspace.
     pub project_path: Option<PathBuf>,
@@ -1134,12 +1128,13 @@ impl App {
         self.refresh_replay_sources();
     }
 
-    /// Rebuilds the Replay page list from the saved folders/files, the current
-    /// log and the recent-log list. Only the first two persist.
+    /// Rebuilds the recording-file list from the saved replay folders and
+    /// files. Every entry carries the 1-based number of the source that
+    /// produced it.
     pub fn refresh_replay_sources(&mut self) {
         let mut seen = std::collections::HashSet::new();
         let mut out: Vec<ReplaySourceFile> = Vec::new();
-        let mut add = |path: &str, folder: &str| {
+        let mut add = |path: &str, source: usize| {
             let key = path_key(path);
             if key.is_empty() || !seen.insert(key) {
                 return;
@@ -1155,7 +1150,7 @@ impl App {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.to_string()),
-                folder: folder.to_string(),
+                source,
                 size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
                 modified_ms: meta
                     .and_then(|m| m.modified().ok())
@@ -1164,23 +1159,17 @@ impl App {
                     .unwrap_or(0),
             });
         };
-        for folder in &self.replay_folders {
+        for (index, folder) in self.replay_folders.iter().enumerate() {
             let Ok(entries) = std::fs::read_dir(folder) else {
                 continue;
             };
             for entry in entries.flatten() {
-                add(&entry.path().to_string_lossy(), folder);
+                add(&entry.path().to_string_lossy(), index + 1);
             }
         }
-        for file in &self.replay_files {
-            let folder = direct_folder(file);
-            add(file, &folder);
-        }
-        for file in self.recent_log.iter().rev().chain([&self.log_path]) {
-            if !file.is_empty() {
-                let folder = direct_folder(file);
-                add(file, &folder);
-            }
+        let folder_count = self.replay_folders.len();
+        for (index, file) in self.replay_files.iter().enumerate() {
+            add(file, folder_count + index + 1);
         }
         out.sort_by(|a, b| {
             b.modified_ms

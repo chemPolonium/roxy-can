@@ -3375,7 +3375,9 @@ fn an_ethernet_signal_drives_a_dotted_script_read() {
 
 #[test]
 fn replay_folders_scan_asc_and_blf_files() {
-    let dir = std::env::temp_dir().join(format!("roxy-replay-sources-{}", std::process::id()));
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("roxy-replay-sources-{pid}"));
+    let direct = std::env::temp_dir().join(format!("roxy-replay-direct-{pid}.asc"));
     std::fs::create_dir_all(&dir).unwrap();
     let white = dir.join("white.asc");
     let blue = dir.join("blue.blf");
@@ -3383,6 +3385,7 @@ fn replay_folders_scan_asc_and_blf_files() {
     std::fs::write(&white, b"").unwrap();
     std::fs::write(&blue, b"").unwrap();
     std::fs::write(&text, b"").unwrap();
+    std::fs::write(&direct, b"").unwrap();
 
     let mut app = App::headless();
     let count = app
@@ -3392,19 +3395,46 @@ fn replay_folders_scan_asc_and_blf_files() {
     let names: Vec<&str> = app.replay_scan.iter().map(|f| f.name.as_str()).collect();
     assert!(names.contains(&"white.asc"));
     assert!(names.contains(&"blue.blf"));
+    assert!(
+        app.replay_scan.iter().all(|file| file.source == 1),
+        "folder recordings carry source number 1"
+    );
     assert_eq!(
         app.replay_folders.len(),
         1,
         "folder source persists in config"
     );
 
+    app.add_replay_file(direct.to_string_lossy().into_owned())
+        .expect("file source");
+    let direct_entry = app
+        .replay_scan
+        .iter()
+        .find(|file| file.path == direct.to_string_lossy())
+        .expect("direct file listed");
+    assert_eq!(
+        direct_entry.source, 2,
+        "a direct file is the second numbered source"
+    );
+
     app.remove_replay_source(&dir.to_string_lossy(), true);
     assert!(app.replay_folders.is_empty());
+    assert_eq!(
+        app.replay_scan.len(),
+        1,
+        "removing the folder source clears only its files"
+    );
+    assert_eq!(
+        app.replay_scan[0].source, 1,
+        "renumbering follows the remaining source"
+    );
+    app.remove_replay_source(&direct.to_string_lossy(), false);
     assert!(
         app.replay_scan.is_empty(),
-        "removing the source clears its files"
+        "removing the last source clears its files"
     );
     std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_file(&direct).ok();
 }
 
 /// Analyze starts a background index while the bus is stopped. The idle web
