@@ -1467,10 +1467,10 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 hits.push((row_rect, Hit::Scripts(ScriptsAction::Select(node.id))));
             }
             if state.list_scroll.can_scroll() {
-                state.list_scroll.draw_scrollbar_chars(
+                state.list_scroll.draw_scrollbar(
                     view,
                     Rect::new(list.right() - 1, list.y, 1, list.h),
-                    Style::new().fg(p.border_soft),
+                    Style::new().fg(p.border_soft).bg(p.table_bg),
                     Style::new().fg(p.dim),
                 );
             }

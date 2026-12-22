@@ -25,6 +25,7 @@ use super::filter::{
 use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
 use super::panel::{PanelBook, PanelDrag, PanelInput, PanelShellAction, ShellMode};
+use super::replay::{ReplayAction, ReplayBarAction, ReplayModal};
 use super::scripts::{ScriptsAction, ScriptsModal};
 use super::theme::{self, UiTheme};
 use super::triggers::{TriggersAction, TriggersModal};
@@ -314,6 +315,7 @@ pub(super) enum MenuAction {
     Buses,
     Generator,
     Measurement,
+    ReplaySetup,
     Scripts,
     Variables,
     Triggers,
@@ -460,6 +462,8 @@ pub(super) enum Hit {
     Variables(VariablesAction),
     Triggers(TriggersAction),
     Measure(MeasureAction),
+    Replay(ReplayAction),
+    ReplayBar(ReplayBarAction),
     Panel(PanelShellAction),
     Filter(FilterAction),
     CloseModal,
@@ -807,6 +811,7 @@ pub(super) enum Modal {
     Variables(Box<VariablesModal>),
     Triggers(Box<TriggersModal>),
     Measurement(Box<MeasurementModal>),
+    ReplaySetup(Box<ReplayModal>),
     Filter(Box<FilterModal>),
     ReferenceOffset {
         input: TextInputState,
@@ -845,6 +850,11 @@ pub(super) struct Ui {
     pub(super) panel_filters: HashMap<PanelKey, FilterGroup>,
     pub(super) filter_library: Vec<SavedFilter>,
     pub(super) next_filter_id: u64,
+    pub(super) replay_play_for_us: u64,
+    pub(super) replay_to: TextInputState,
+    pub(super) replay_to_active: bool,
+    pub(super) replay_to_error: String,
+    pub(super) replay_track: Option<(Rect, u64, u64)>,
     pub(super) rate_series: VecDeque<RatePoint>,
     pub(super) rate_window: VecDeque<(Instant, u64)>,
     pub(super) last_rate_push: Instant,
@@ -905,6 +915,11 @@ impl Ui {
             panel_filters: HashMap::new(),
             filter_library: Vec::new(),
             next_filter_id: 1,
+            replay_play_for_us: 1_000_000,
+            replay_to: TextInputState::new(),
+            replay_to_active: false,
+            replay_to_error: String::new(),
+            replay_track: None,
             rate_series: VecDeque::with_capacity(121),
             rate_window: VecDeque::new(),
             last_rate_push: Instant::now() - Duration::from_secs(1),
@@ -962,6 +977,11 @@ impl Ui {
         self.maximized_slot = None;
         self.panel_filters.clear();
         self.filter_library.clear();
+        self.replay_play_for_us = 1_000_000;
+        self.replay_to = TextInputState::new();
+        self.replay_to_active = false;
+        self.replay_to_error.clear();
+        self.replay_track = None;
         self.rate_series.clear();
         self.rate_window.clear();
         self.fps = 0.0;
@@ -1542,6 +1562,10 @@ impl NativeApp {
                     MenuItem::action("Measurement setup…"),
                     Some(MenuAction::Measurement),
                 );
+                push(
+                    MenuItem::action("Replay setup…"),
+                    Some(MenuAction::ReplaySetup),
+                );
                 push(MenuItem::action("Scripts…"), Some(MenuAction::Scripts));
                 push(MenuItem::action("Variables…"), Some(MenuAction::Variables));
                 push(MenuItem::action("Triggers…"), Some(MenuAction::Triggers));
@@ -1802,6 +1826,7 @@ impl NativeApp {
                     MeasureTab::Recorders,
                 ))));
             }
+            MenuAction::ReplaySetup => self.open_replay_setup_modal(),
             MenuAction::Scripts => {
                 self.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
             }
@@ -4600,6 +4625,21 @@ impl NativeApp {
             }
             return;
         }
+        if self.ui.replay_to_active {
+            match ev.key {
+                Key::Esc | Key::Tab => self.ui.replay_to_active = false,
+                Key::Enter => {
+                    self.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
+                }
+                _ => {
+                    let ticks = self.ui.ticks;
+                    if self.ui.replay_to.handle_key(ev, ticks) {
+                        self.ui.replay_to_error.clear();
+                    }
+                }
+            }
+            return;
+        }
         // Global shortcuts.
         if ev.ctrl && !ev.alt {
             if ev.is_ctrl('o') {
@@ -4755,6 +4795,9 @@ impl NativeApp {
             }
             Some(Modal::Measurement(_)) => {
                 self.handle_measurement_key(ev);
+            }
+            Some(Modal::ReplaySetup(_)) => {
+                self.handle_replay_key(ev);
             }
             Some(Modal::Filter(_)) => {
                 self.handle_filter_key(ev);
@@ -4989,6 +5032,7 @@ impl NativeApp {
         }
         if matches!(m.kind, MouseKind::Down(_)) {
             self.blur_active_input();
+            self.ui.replay_to_active = false;
         }
         // Chart cursor/pan drags keep receiving events outside the plot.
         if self.handle_chart_drag(m) {
@@ -5297,6 +5341,11 @@ impl NativeApp {
             Hit::PanelFilter { key } => {
                 if button == MouseButton::Left {
                     self.open_filter_modal(key);
+                }
+            }
+            Hit::ReplayBar(action) => {
+                if button == MouseButton::Left {
+                    self.handle_replay_bar_action(action, m.fx());
                 }
             }
             Hit::Search { key } => {
@@ -6208,6 +6257,10 @@ impl NativeApp {
             self.handle_measurement_mouse(m);
             return;
         }
+        if matches!(self.ui.modal, Some(Modal::ReplaySetup(_))) {
+            self.handle_replay_mouse(m);
+            return;
+        }
         if matches!(self.ui.modal, Some(Modal::Filter(_)))
             && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && let Some(Modal::Filter(modal)) = self.ui.modal.as_mut()
@@ -6361,6 +6414,9 @@ impl NativeApp {
                 Some(Hit::Filter(action)) if button == MouseButton::Left => {
                     self.execute_filter_action(action);
                 }
+                Some(Hit::Replay(action)) if button == MouseButton::Left => {
+                    self.execute_replay_action(action);
+                }
                 Some(Hit::CloseModal) if button == MouseButton::Left => {
                     self.ui.modal = None;
                 }
@@ -6435,7 +6491,10 @@ impl NativeApp {
 
 impl CanvatApp for NativeApp {
     fn update(&mut self, ctx: &mut Context, event: Event) {
-        self.ui.ticks = self.ui.ticks.wrapping_add(1).max(ctx.ticks);
+        // Blink phases advance only with real window ticks. Advancing them on
+        // every input event made the Scripts editor caret strobe at mouse-move
+        // frequency.
+        self.ui.ticks = self.ui.ticks.max(ctx.ticks);
         self.ui.window_handle = ctx.raw_window_handle();
         let refresh_info = match &event {
             Event::Tick
@@ -6519,6 +6578,14 @@ impl CanvatApp for NativeApp {
                 {
                     input.insert(&text);
                     error.clear();
+                } else if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+                    if state.folder_active {
+                        state.folder_input.insert(&text);
+                        state.error.clear();
+                    }
+                } else if self.ui.replay_to_active {
+                    self.ui.replay_to.insert(&text);
+                    self.ui.replay_to_error.clear();
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     input.insert(&text);
                 }
@@ -6602,6 +6669,18 @@ impl CanvatApp for NativeApp {
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
+                    }
+                } else if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+                    if state.folder_active {
+                        match text {
+                            Some(text) => state.folder_input.set_composition(text),
+                            None => state.folder_input.clear_composition(),
+                        }
+                    }
+                } else if self.ui.replay_to_active {
+                    match text {
+                        Some(text) => self.ui.replay_to.set_composition(text),
+                        None => self.ui.replay_to.clear_composition(),
                     }
                 } else if let Some((_, input)) = self.ui.panel_input.as_mut() {
                     match text {
@@ -8531,43 +8610,163 @@ mod tests {
             &native.ui.modal,
             Some(Modal::Measurement(state)) if state.filters.is_empty()
         ));
+    }
 
-        native.execute_measure_action(MeasureAction::Tab(MeasureTab::Replay));
-        native.execute_measure_action(MeasureAction::ReplayGenerators(true));
-        assert!(native.session.replay_generators);
-        native.execute_measure_action(MeasureAction::ReplaySpeed(2.0, false));
-        assert_eq!(native.session.replay_speed, 2.0);
-        assert!(!native.session.replay_fast);
-        native.execute_measure_action(MeasureAction::ReplaySpeed(1.0, true));
-        assert!(native.session.replay_fast);
-        let dir = std::env::temp_dir().join(format!("roxy_measure_files_{}", std::process::id()));
+    #[test]
+    fn replay_setup_modal_manages_sources_generators_and_analyze() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_replay_setup_modal();
+        native.execute_replay_action(ReplayAction::Analyze);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if state.error.contains("select a recording")
+        ));
+
+        let dir = std::env::temp_dir().join(format!("roxy_replay_setup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let file = dir.join("sample.asc");
-        std::fs::write(&file, "").expect("temp asc");
-        native
-            .session
-            .add_replay_file(file.to_string_lossy().into_owned())
-            .expect("add replay file");
+        std::fs::write(
+            &file,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n",
+        )
+        .expect("temp asc");
+        native.execute_replay_action(ReplayAction::FocusFolder);
+        if let Some(Modal::ReplaySetup(state)) = native.ui.modal.as_mut() {
+            state.folder_input.set_text(dir.to_string_lossy());
+        }
+        native.execute_replay_action(ReplayAction::AddFolder);
         assert!(
             native
                 .session
-                .replay_files
+                .replay_folders
                 .iter()
-                .any(|path| path.ends_with("sample.asc"))
+                .any(|path| path == &dir.to_string_lossy())
         );
-        native.session.refresh_replay_sources();
         assert!(
             native
                 .session
                 .replay_scan
                 .iter()
-                .any(|file| file.name == "sample.asc")
+                .any(|entry| entry.name == "sample.asc")
         );
-        native.execute_measure_action(MeasureAction::ReplayRemoveSource(
-            file.to_string_lossy().into_owned(),
-            false,
+        let file_text = file.to_string_lossy().into_owned();
+        native.execute_replay_action(ReplayAction::Pick(file_text.clone()));
+        assert_eq!(native.session.log_path, file_text);
+        assert!(
+            !native.session.snap.measuring,
+            "picking only parks the source"
+        );
+        assert!(
+            native.session.snap.replay_census_can.is_empty(),
+            "the parked recording is not replayed yet"
+        );
+        native.execute_replay_action(ReplayAction::ToggleGenerators(true));
+        assert!(native.session.replay_generators);
+        native.execute_replay_action(ReplayAction::Analyze);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if state.error.is_empty()
         ));
-        assert!(native.session.replay_files.is_empty());
+        let Some(analysis) = native.session.snap.replay_analysis.clone() else {
+            panic!("small recording analyzed inline");
+        };
+        assert_eq!(analysis.frames, 1);
+        assert_eq!(analysis.can, vec![(0, 1)]);
+        native.execute_replay_action(ReplayAction::MapCycle(
+            crate::replay_map::LogBusKind::Can,
+            0,
+        ));
+        assert_eq!(
+            native
+                .session
+                .snap
+                .replay_map
+                .configured(crate::replay_map::LogBusKind::Can),
+            vec![(
+                0,
+                Some(crate::model::ClusterId(
+                    native.session.snap.cluster_ids.can[0]
+                ))
+            )]
+        );
+        native.execute_replay_action(ReplayAction::RemoveSource(
+            dir.to_string_lossy().to_string(),
+            true,
+        ));
+        assert!(native.session.replay_folders.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_bar_play_for_to_and_track_use_the_core() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let dir = std::env::temp_dir().join(format!("roxy_replay_bar_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("bar.asc");
+        std::fs::write(
+            &file,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n1.000000 1 101 Rx d 2 CC DD\n",
+        )
+        .expect("temp asc");
+        native.open_recording_path(&file, false);
+        assert!(!native.session.snap.measuring);
+        native.handle_replay_bar_action(ReplayBarAction::CyclePlayFor, 0.0);
+        assert_eq!(native.ui.replay_play_for_us, 5_000_000);
+        native.handle_replay_bar_action(ReplayBarAction::PlayFor, 0.0);
+        assert!(native.session.snap.measuring, "Play for starts Replay");
+        assert!(
+            native.session.status.contains("replaying for 5.000s"),
+            "{}",
+            native.session.status
+        );
+
+        native.handle_replay_bar_action(ReplayBarAction::FocusTo, 0.0);
+        native.ui.replay_to.set_text("not-a-time");
+        native.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
+        assert!(native.ui.replay_to_error.contains("finite"));
+        assert!(native.ui.replay_to_active);
+
+        native.ui.replay_to.set_text("0.500");
+        native.handle_replay_bar_action(ReplayBarAction::PlayTo, 0.0);
+        assert!(native.ui.replay_to_error.is_empty());
+        assert!(
+            native.session.status.contains("replaying to 0.500s")
+                || native.session.status.contains("behind"),
+            "{}",
+            native.session.status
+        );
+
+        native.ui.replay_track = Some((Rect::new(10, 4, 100, 1), 0, 2_000_000));
+        native.handle_replay_bar_action(ReplayBarAction::TrackSeek, 60.0);
+        assert!(
+            native.session.status.contains("replaying to")
+                || native.session.status.contains("behind"),
+            "{}",
+            native.session.status
+        );
+        native.session.stop();
+        let before = native
+            .ui
+            .chart_views
+            .get(&native.session.graphics[0].id)
+            .and_then(|view| view.end_s);
+        native.handle_replay_bar_action(ReplayBarAction::TrackSeek, 10.0);
+        assert!(
+            !native.session.snap.measuring,
+            "stopped track click only views"
+        );
+        let after = native
+            .ui
+            .chart_views
+            .get(&native.session.graphics[0].id)
+            .and_then(|view| view.end_s);
+        assert_ne!(before, after);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

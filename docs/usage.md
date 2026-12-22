@@ -51,7 +51,7 @@
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
   的 Panel 页。
 - **Open recording…** / `Ctrl+R`：选 ASC / BLF / PCAP / PCAPNG 后切到 Replay 并立即播放；也可
-  在 Measurement Setup → Replay 添加录制，那里选 Active 只装载并停在起点，再点 ▶ 开始。
+  在 **Setup → Replay setup…** 添加录制，那里点 Active 只装载并停在起点，再点 ▶ 开始。
 
 ## 运行模式与测量状态
 
@@ -91,19 +91,31 @@
 
 ## Measurement Setup
 
-`Setup → Measurement setup…` 三个标签：
+`Setup → Measurement setup…` 两个标签：
 
 - **Recorders**：列表 + 详情；`+ New Recorder`、选中的模块可改名、改文件路径、编辑自身
   Input filter、连接/断开（Enable/Disable）、Start/Stop、删除（至少保留一个）、循环分配命名
   Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter 的 Recorder；禁用 Filter 会停用
   这些 Recorder。录制过滤和 Filter 文本随工程保存。
-- **Replay**：来源列表与扫描结果、`Add file` / `Add folder` / `Refresh` / `Analyze`、选录制、
-  Run generators during replay、速度倍率与 Fast、Channel map 逐行循环选择目标总线（No replay
-  与各总线）。Channel map 改动立即生效并随工程保存。
 - **Pages & filters**：`+ New Filter` 新建命名 Filter；每行可改名称与 CAN id / FR slot 文本、
   切换启用、删除。下方列出当前布局各槽位：Prev / Next 切换面板实例，Disconnect/Connect 切换
   显式断开，Filter 按钮循环选择命名 Filter（包含已禁用的 Filter，禁用时槽位同时显示
   `(off)` 并断开）。Input filter 与断开状态保存在工程 `workspace` 的 `nativeMeasurement` 段。
+
+## Replay setup
+
+`Setup → Replay setup…`（回放条的 **Channels** 也打开这个窗口）：
+
+- **Sources**：`Add file…` 用文件对话框选录制；`Add folder` 在 Folder 输入框填目录路径后点
+  按钮；`Refresh` 重新扫描；`Analyze` 对当前选中的录制后台读取，按钮和进度条显示百分比，
+  完成后在 Active 摘要显示时长、帧数以及 CAN / FlexRay / Ethernet 通道数。已保存的文件夹和
+  文件来源逐行列出并可 `×` 移除，随工程保存。
+- **Recordings**：Active / Recording / Folder / Modified / Size 列表；点选一行把该录制设为
+  回放源并停在起点（不自动开始；再从回放条或工具条 ▶ 开始）。`Run generators during replay`
+  默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持静音。加载/校验错误留在弹窗底栏。
+- **Channel map**：按当前/已保存的来源列出通道编号、帧数与落点；点击目标按钮在
+  As-is（按日志编号）/ 各工程总线 / No replay 之间循环。标题显示已路由数量、未回放帧数与
+  录制中不存在的保存行。映射改动立即发送核心并随工程保存。
 
 ## Variables
 
@@ -267,9 +279,14 @@ roxy-can -h                               完整帮助
   不跳帧不伪造时间。大文件 Fast 按批推进，Trace 环满后旧帧进入内存归档（最多 100 万帧），
   不写磁盘临时文件。
 - **Play for / To** 从当前播放头向前的目标播放并自动暂停；目标在播放头之前会被拒绝。停止
-  状态下点按钮会先自动 Start。
+  状态下点按钮会先自动 Start。回放条的 **For** 在 10 ms–60 s 预设间循环，**Play** 按当前
+  预设播放；**To** 输入绝对秒数后按 **Go** 或 Enter，非法输入在控件旁提示。
+- **Replay bar**（有回放源或 Replay 模式时显示）：**Channels** 打开 Replay setup（有通道不
+  回放时标出数量）、**Speed / Fast**、上一/下一触发（只移动图表视图，播放继续）、Play for /
+  To 控件、录制文件名，以及总时长进度轨。进度轨用 `BarStyle` 画填充与触发标记：正在回放时
+  点击播放头前方会播放到该时刻并暂停，点击后方只移动图表视图；未回放时点击只移动视图。
 - **Analyze** 手动触发后台分析，完成后给出录制末尾时间、帧数与各协议通道行，并即时填充
-  Channel map；Analyze 按钮显示读取进度。
+  Channel map；Analyze 按钮与弹窗进度条显示读取进度。
 - **Run generators during replay**：日志时基上注入发生器条目，与日志重叠的条目静音；未分析
   的日志在 Start 时后台补扫，完成前发生器暂停。回放期间不写录制文件。
 - **通道映射**：文件内通道编号经 Channel map 指到本工程总线；未映上的 CAN 通道不进入 Trace
@@ -307,6 +324,6 @@ roxy-can -h                               完整帮助
 - 只写当前格式，新增字段带默认值；打开旧工程时旧 Data/Monitor 合并到 Values、旧 Bands 引用
   清空后可重选。
 - 恢复不发送：生成器条目与仿真节点恢复后静默，回放块默认停用（CLI 无头仿真是例外）；但
-  Measurement 的 Replay 源与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
+  Replay setup 的来源、Channel map 与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
   窗口布局、槽位分配、Panel book、Measurement filters/disconnect 保存在工程 workspace。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。

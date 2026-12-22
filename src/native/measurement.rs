@@ -1,5 +1,5 @@
-//! Measurement Setup window: recorders, replay setup/channel map and page
-//! connections/input filters.
+//! Measurement Setup window: recorders, page/filter assignments and shared
+//! named filters/input filters.
 
 use canvat::{
     Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style, TableState,
@@ -9,8 +9,7 @@ use canvat::{
 use super::app::{Hit, Modal, NativeApp, PanelKey, PanelRef, Ui};
 use super::theme::{Palette, st};
 use crate::app::App as Session;
-use crate::bus::{BusCommand, ReplayAnalysisView};
-use crate::replay_map::{LogBusKind, ReplayMap, ReplayTarget};
+use crate::bus::BusCommand;
 
 pub(super) const FILTER_FORMAT_KEY: &str = "nativeMeasurement";
 
@@ -243,7 +242,6 @@ pub(super) fn signal_filter_target(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MeasureTab {
     Recorders,
-    Replay,
     Pages,
 }
 
@@ -252,7 +250,6 @@ pub(super) enum MeasureInput {
     RecorderName(u32),
     RecorderPath(u32),
     RecorderFilter(u32),
-    ReplayFolder,
     FilterName(String),
     FilterText(String),
 }
@@ -269,15 +266,6 @@ pub(super) enum MeasureAction {
     RecorderEnable(u32, bool),
     RecorderDelete(u32),
     RecorderCycleFilter(u32),
-    ReplayAddFile,
-    ReplayAddFolder,
-    ReplayRefresh,
-    ReplayAnalyze,
-    ReplayRemoveSource(String, bool),
-    ReplayPick(String),
-    ReplayGenerators(bool),
-    ReplaySpeed(f64, bool),
-    ReplayMapCycle(usize),
     SlotPrev(usize),
     SlotNext(usize),
     SlotDisconnect(usize),
@@ -294,8 +282,6 @@ pub(super) struct MeasurementModal {
     pub input: Option<(MeasureInput, TextInputState)>,
     pub error: String,
     pub list_scroll: ScrollState,
-    pub rec_scroll: ScrollState,
-    pub map_scroll: ScrollState,
     pub filters: Vec<NativeFilter>,
 }
 
@@ -309,8 +295,6 @@ impl MeasurementModal {
             input: None,
             error: String::new(),
             list_scroll: ScrollState::new(),
-            rec_scroll: ScrollState::new(),
-            map_scroll: ScrollState::new(),
             filters: ui.filters.clone(),
         }
     }
@@ -408,149 +392,6 @@ pub(super) fn parse_panel_key(text: &str) -> Option<PanelKey> {
     Some(PanelKey { kind, id })
 }
 
-fn kind_title(kind: LogBusKind) -> &'static str {
-    match kind {
-        LogBusKind::Can => "CAN",
-        LogBusKind::Fr => "FlexRay",
-        LogBusKind::Eth => "Ethernet",
-    }
-}
-
-fn cluster_of(session: &Session, kind: LogBusKind, bus: u8) -> Option<u32> {
-    match kind {
-        LogBusKind::Can => session.snap.cluster_ids.can.get(bus as usize).copied(),
-        LogBusKind::Fr => session.snap.cluster_ids.fr.get(&bus).copied(),
-        LogBusKind::Eth => session.snap.cluster_ids.eth.get(&bus).copied(),
-    }
-}
-
-fn bus_of_cluster(session: &Session, kind: LogBusKind, cluster: u32) -> Option<u8> {
-    match kind {
-        LogBusKind::Can => session
-            .snap
-            .cluster_ids
-            .can
-            .iter()
-            .position(|id| *id == cluster)
-            .map(|index| index as u8),
-        LogBusKind::Fr => session
-            .snap
-            .cluster_ids
-            .fr
-            .iter()
-            .find(|(_, id)| **id == cluster)
-            .map(|(bus, _)| *bus),
-        LogBusKind::Eth => session
-            .snap
-            .cluster_ids
-            .eth
-            .iter()
-            .find(|(_, id)| **id == cluster)
-            .map(|(bus, _)| *bus),
-    }
-}
-
-fn replay_target_bus(session: &Session, map: &ReplayMap, kind: LogBusKind, raw: u8) -> Option<u8> {
-    let cluster = match map.target(kind, raw) {
-        ReplayTarget::Same => cluster_of(session, kind, raw),
-        ReplayTarget::Drop => None,
-        ReplayTarget::Cluster(cluster) => Some(cluster.0),
-    }?;
-    bus_of_cluster(session, kind, cluster)
-}
-
-fn bus_choices(session: &Session, kind: LogBusKind) -> Vec<(u8, String)> {
-    let mut out = Vec::new();
-    match kind {
-        LogBusKind::Can => {
-            for (index, channel) in session.snap.channels.iter().enumerate() {
-                out.push((index as u8, channel.name.clone()));
-            }
-        }
-        LogBusKind::Fr => {
-            for bus in session.fr_buses.keys() {
-                out.push((*bus, session.fr_bus_name(*bus)));
-            }
-        }
-        LogBusKind::Eth => {
-            for bus in session.eth_buses.keys() {
-                out.push((*bus, session.eth_bus_label(*bus)));
-            }
-        }
-    }
-    out
-}
-
-fn bus_display(session: &Session, kind: LogBusKind, index: u8) -> String {
-    match kind {
-        LogBusKind::Can => session
-            .snap
-            .channels
-            .get(index as usize)
-            .map(|channel| channel.name.clone())
-            .unwrap_or_else(|| format!("CAN{}", index + 1)),
-        LogBusKind::Fr => session.fr_bus_name(index),
-        LogBusKind::Eth => session.eth_bus_label(index),
-    }
-}
-
-struct ReplayRowView {
-    kind: LogBusKind,
-    raw: u8,
-    count: u64,
-    target: Option<u8>,
-    configured: bool,
-}
-
-fn replay_rows(session: &Session) -> Vec<ReplayRowView> {
-    let analysis = session
-        .snap
-        .replay_analysis
-        .as_ref()
-        .filter(|analysis| analysis.path == session.log_path);
-    let collect = |kind: LogBusKind, census: &[(u8, u64)], analysis: Option<&[(u8, u64)]>| {
-        let mut rows: std::collections::BTreeMap<u8, u64> = census.iter().copied().collect();
-        if let Some(analysis) = analysis {
-            for &(raw, count) in analysis {
-                let entry = rows.entry(raw).or_insert(0);
-                *entry = (*entry).max(count);
-            }
-        }
-        for (raw, _) in session.snap.replay_map.configured(kind) {
-            rows.entry(raw).or_insert(0);
-        }
-        rows.into_iter()
-            .map(|(raw, count)| ReplayRowView {
-                kind,
-                raw,
-                count,
-                target: replay_target_bus(session, &session.snap.replay_map, kind, raw),
-                configured: !matches!(
-                    session.snap.replay_map.target(kind, raw),
-                    ReplayTarget::Same
-                ),
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut rows = Vec::new();
-    rows.extend(collect(
-        LogBusKind::Can,
-        &session.snap.replay_census_can,
-        analysis.map(|a| a.can.as_slice()),
-    ));
-    rows.extend(collect(
-        LogBusKind::Fr,
-        &session.snap.replay_census_fr,
-        analysis.map(|a| a.fr.as_slice()),
-    ));
-    rows.extend(collect(
-        LogBusKind::Eth,
-        &session.snap.replay_census_eth,
-        analysis.map(|a| a.eth.as_slice()),
-    ));
-    rows
-}
-
 fn default_modal_tab(tab: MeasureTab) -> MeasureTab {
     tab
 }
@@ -593,7 +434,6 @@ impl NativeApp {
                 MeasureTab::Recorders => {
                     (&mut state.list_scroll, self.session.snap.recorders.len())
                 }
-                MeasureTab::Replay => (&mut state.map_scroll, replay_rows(&self.session).len()),
                 MeasureTab::Pages => (
                     &mut state.list_scroll,
                     self.ui.slots[self.ui.layout.index()].len(),
@@ -639,7 +479,6 @@ impl NativeApp {
                 .iter()
                 .find(|recorder| recorder.id == *id)
                 .map(|recorder| recorder.filter_text.clone()),
-            MeasureInput::ReplayFolder => Some(String::new()),
             MeasureInput::FilterName(id) => match &self.ui.modal {
                 Some(Modal::Measurement(state)) => state
                     .filters
@@ -702,21 +541,6 @@ impl NativeApp {
                     filter: parse_record_filter(&text),
                     text,
                 });
-            }
-            MeasureInput::ReplayFolder => {
-                let folder = text.trim().to_string();
-                if folder.is_empty() {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "folder path must not be empty".into();
-                    }
-                    return false;
-                }
-                if let Err(error) = self.session.add_replay_folder(folder) {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = error;
-                    }
-                    return false;
-                }
             }
             MeasureInput::FilterName(id) => {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
@@ -882,133 +706,6 @@ impl NativeApp {
                 }
                 self.persist_measurement();
             }
-            MeasureAction::ReplayAddFile => {
-                let filters = [
-                    (
-                        "Recordings (*.asc *.blf *.pcap *.pcapng)",
-                        "*.asc;*.blf;*.pcap;*.pcapng",
-                    ),
-                    ("ASC (*.asc)", "*.asc"),
-                    ("BLF (*.blf)", "*.blf"),
-                    ("PCAP (*.pcap *.pcapng)", "*.pcap;*.pcapng"),
-                ];
-                let Some(path) = NativeApp::pick_open_path_owner(
-                    self.ui.window_handle,
-                    "Add replay recording",
-                    filters.to_vec(),
-                ) else {
-                    return;
-                };
-                if let Err(error) = self
-                    .session
-                    .add_replay_file(path.to_string_lossy().into_owned())
-                    && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
-                {
-                    state.error = error;
-                }
-            }
-            MeasureAction::ReplayAddFolder => {
-                self.start_measure_input(MeasureInput::ReplayFolder);
-            }
-            MeasureAction::ReplayRefresh => {
-                self.session.refresh_replay_sources();
-            }
-            MeasureAction::ReplayAnalyze => {
-                if self.session.log_path.trim().is_empty() {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "select a recording first".into();
-                    }
-                    return;
-                }
-                if self.session.snap.replay_analyzing {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "the selected recording is being analyzed".into();
-                    }
-                    return;
-                }
-                self.session.send(BusCommand::AnalyzeReplay {
-                    path: self.session.log_path.clone(),
-                });
-            }
-            MeasureAction::ReplayRemoveSource(path, folder) => {
-                self.session.remove_replay_source(&path, folder);
-            }
-            MeasureAction::ReplayPick(path) => {
-                self.open_recording_path(std::path::Path::new(&path), false);
-            }
-            MeasureAction::ReplayGenerators(on) => {
-                if self.session.snap.measuring
-                    && self.session.snap.run_mode == crate::app::Mode::Replay
-                {
-                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                        state.error = "stop the replay before changing generator injection".into();
-                    }
-                    return;
-                }
-                self.session.replay_generators = on;
-                self.session.send(BusCommand::SetReplayGenerators { on });
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.error.clear();
-                }
-            }
-            MeasureAction::ReplaySpeed(speed, fast) => {
-                if fast {
-                    self.session.set_replay_fast(true);
-                } else if speed.is_finite() && speed > 0.0 {
-                    self.session.set_replay_speed(speed);
-                }
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.error.clear();
-                }
-            }
-            MeasureAction::ReplayMapCycle(index) => {
-                let rows = replay_rows(&self.session);
-                let Some(row) = rows.get(index) else {
-                    return;
-                };
-                let kind = row.kind;
-                let choices = bus_choices(&self.session, kind);
-                let mut map = self.session.snap.replay_map.clone();
-                let current = map.target(kind, row.raw);
-                enum Choice {
-                    Same,
-                    Bus(u8),
-                    Drop,
-                }
-                let mut list: Vec<Choice> = vec![Choice::Same];
-                list.extend(choices.iter().map(|(bus, _)| Choice::Bus(*bus)));
-                list.push(Choice::Drop);
-                let position = list
-                    .iter()
-                    .position(|choice| match (choice, current) {
-                        (Choice::Same, ReplayTarget::Same) => true,
-                        (Choice::Drop, ReplayTarget::Drop) => true,
-                        (Choice::Bus(bus), ReplayTarget::Cluster(cluster)) => {
-                            cluster_of(&self.session, kind, *bus) == Some(cluster.0)
-                        }
-                        _ => false,
-                    })
-                    .unwrap_or(0);
-                match &list[(position + 1) % list.len()] {
-                    Choice::Same => map.forget(kind, row.raw),
-                    Choice::Drop => map.set(kind, row.raw, None),
-                    Choice::Bus(bus) => {
-                        let Some(cluster) = cluster_of(&self.session, kind, *bus) else {
-                            if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                                state.error = format!(
-                                    "replay target bus {bus} has no cluster in this project"
-                                );
-                            }
-                            return;
-                        };
-                        map.set(kind, row.raw, Some(crate::model::ClusterId(cluster)));
-                    }
-                }
-                self.session.send(BusCommand::SetReplayMap(map));
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.error.clear();
-                }
-            }
             MeasureAction::SlotPrev(slot) | MeasureAction::SlotNext(slot) => {
                 let layout = self.ui.layout;
                 if slot >= layout.slot_count() {
@@ -1157,15 +854,6 @@ impl NativeApp {
                     MeasureTab::Recorders => {
                         (&mut state.list_scroll, self.session.snap.recorders.len())
                     }
-                    MeasureTab::Replay => {
-                        if self.ui.modal_detail.is_some_and(|r| r.contains(m.x, m.y))
-                            || self.ui.modal_list.is_some_and(|r| r.contains(m.x, m.y))
-                        {
-                            (&mut state.map_scroll, replay_rows(&self.session).len())
-                        } else {
-                            (&mut state.rec_scroll, self.session.replay_scan.len())
-                        }
-                    }
                     MeasureTab::Pages => (
                         &mut state.list_scroll,
                         self.ui.slots[self.ui.layout.index()].len(),
@@ -1291,15 +979,13 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     let window_filters = ui.window_filters.clone();
     let window_disconnected = ui.window_disconnected.clone();
     let title = format!(
-        " Measurement Setup  ·  {} recorder{} · {} recording{} ",
+        " Measurement Setup  ·  {} recorder{} ",
         app.snap.recorders.len(),
         if app.snap.recorders.len() == 1 {
             ""
         } else {
             "s"
-        },
-        app.replay_scan.len(),
-        if app.replay_scan.len() == 1 { "" } else { "s" }
+        }
     );
     view.print(rect.x + 1, rect.y, &title, bold);
     let close_x = rect.right().saturating_sub(8);
@@ -1322,7 +1008,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
         );
         let tabs = [
             ("Recorders", MeasureTab::Recorders),
-            ("Replay", MeasureTab::Replay),
             ("Pages & filters", MeasureTab::Pages),
         ];
         let mut tx = rect.x + 1;
@@ -1367,18 +1052,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     &mut detail_rect_out,
                 );
             }
-            MeasureTab::Replay => {
-                draw_replay_tab(
-                    app,
-                    state,
-                    view,
-                    body,
-                    p,
-                    ticks,
-                    &mut hits,
-                    &mut list_rect_out,
-                );
-            }
             MeasureTab::Pages => {
                 draw_pages_tab(
                     app,
@@ -1414,9 +1087,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     match state.tab {
                         MeasureTab::Recorders => {
                             "Each recorder has its own filter and file; Start/Stop and Connect/Disconnect apply only to it."
-                        }
-                        MeasureTab::Replay => {
-                            "Folders are saved with the project; Refresh rescans them. The checked recording is the Replay source."
                         }
                         MeasureTab::Pages => {
                             "Input filters and Disconnect apply to the visible panel instances; saved with the project."
@@ -1529,10 +1199,10 @@ fn draw_recorders_tab(
     if recorders.is_empty() {
         view.print(list.x + 1, list.y, "No recorders.", st(p.dim));
     } else if state.list_scroll.can_scroll() {
-        state.list_scroll.draw_scrollbar_chars(
+        state.list_scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -1684,398 +1354,6 @@ fn draw_recorders_tab(
         ),
         st(p.dim),
     );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_replay_tab(
-    app: &Session,
-    state: &mut MeasurementModal,
-    view: &mut View<'_>,
-    body: Rect,
-    p: &Palette,
-    ticks: u64,
-    hits: &mut Vec<(Rect, Hit)>,
-    list_rect_out: &mut Option<Rect>,
-) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
-    let mut y = body.y;
-    let mut bx = body.x;
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 10, 1),
-        "Add file…",
-        primary,
-        MeasureAction::ReplayAddFile,
-        true,
-    );
-    bx += 11;
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 8, 1),
-        "Refresh",
-        btn,
-        MeasureAction::ReplayRefresh,
-        true,
-    );
-    bx += 9;
-    let analyzing = app.snap.replay_analyzing;
-    let analyze_label = if analyzing { "Analyzing…" } else { "Analyze" };
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 11, 1),
-        analyze_label,
-        btn,
-        MeasureAction::ReplayAnalyze,
-        !app.log_path.is_empty() && !analyzing,
-    );
-    bx += 12;
-    view.print(body.right().saturating_sub(28).max(bx), y, "", st(p.dim));
-    y += 1;
-    view.print(body.x, y, "Folder", st(p.muted));
-    let folder_rect = Rect::new(body.x + 7, y, body.w.saturating_sub(18), 1);
-    let folder_display = match &state.input {
-        Some((MeasureInput::ReplayFolder, input)) => input.text().to_string(),
-        _ => String::new(),
-    };
-    draw_m_field(
-        view,
-        folder_rect,
-        state,
-        MeasureInput::ReplayFolder,
-        if folder_display.is_empty() {
-            "path to a recordings folder"
-        } else {
-            &folder_display
-        },
-        folder_display.is_empty(),
-        p,
-        ticks,
-        hits,
-    );
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(body.right().saturating_sub(9), y, 9, 1),
-        "Add folder",
-        btn,
-        MeasureAction::ReplayAddFolder,
-        true,
-    );
-    y += 1;
-
-    // Saved folders and files.
-    let mut source_lines = 0u16;
-    if app.replay_folders.is_empty() && app.replay_files.is_empty() {
-        view.print(
-            body.x,
-            y,
-            "No saved sources. Add a folder to keep it with the project.",
-            st(p.dim),
-        );
-        y += 1;
-    } else {
-        for folder in &app.replay_folders {
-            if source_lines >= 2 {
-                break;
-            }
-            let text = format!(" Folder  {folder}");
-            view.print(
-                body.x,
-                y,
-                &TableState::clip_text(&text, body.w.saturating_sub(5)),
-                st(p.text),
-            );
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(body.right().saturating_sub(3), y, 3, 1),
-                "×",
-                btn,
-                MeasureAction::ReplayRemoveSource(folder.clone(), true),
-                true,
-            );
-            y += 1;
-            source_lines += 1;
-        }
-        for file in &app.replay_files {
-            if source_lines >= 2 {
-                break;
-            }
-            let name = std::path::Path::new(file)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| file.clone());
-            let text = format!(" File    {name}");
-            view.print(
-                body.x,
-                y,
-                &TableState::clip_text(&text, body.w.saturating_sub(5)),
-                st(p.text),
-            );
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(body.right().saturating_sub(3), y, 3, 1),
-                "×",
-                btn,
-                MeasureAction::ReplayRemoveSource(file.clone(), false),
-                true,
-            );
-            y += 1;
-            source_lines += 1;
-        }
-    }
-    y += 1;
-
-    // Recordings list.
-    let rec_h = 5u16.min(body.bottom().saturating_sub(y + 4));
-    let rec_list = Rect::new(body.x, y, body.w, rec_h.max(2));
-    view.print(
-        rec_list.x,
-        rec_list.y,
-        &format!("Recordings ({})", app.replay_scan.len()),
-        st(p.muted),
-    );
-    let rows_rect = Rect::new(
-        rec_list.x,
-        rec_list.y + 1,
-        rec_list.w,
-        rec_list.h.saturating_sub(1),
-    );
-    state.rec_scroll.set_len(app.replay_scan.len());
-    state.rec_scroll.set_viewport(rows_rect.h);
-    let offset = state.rec_scroll.offset();
-    let visible = state.rec_scroll.visible_range();
-    if app.replay_scan.is_empty() {
-        view.print(
-            rows_rect.x,
-            rows_rect.y,
-            "No recordings found — add a folder or refresh.",
-            st(p.dim),
-        );
-    } else {
-        for (index, file) in app
-            .replay_scan
-            .iter()
-            .enumerate()
-            .skip(visible.start)
-            .take(visible.len())
-        {
-            let ry = rows_rect.y + (index - offset) as u16;
-            if ry >= rows_rect.bottom() {
-                break;
-            }
-            let active = !app.log_path.is_empty()
-                && std::path::Path::new(&app.log_path).file_name()
-                    == std::path::Path::new(&file.path).file_name();
-            if active {
-                view.fill_bg(Rect::new(rows_rect.x, ry, rows_rect.w, 1), p.row_sel);
-            }
-            let marker = if active { "●" } else { " " };
-            let text = format!("{marker} {}  ·  {}", file.name, file.path);
-            view.print(
-                rows_rect.x,
-                ry,
-                &TableState::clip_text(&text, rows_rect.w),
-                if active { bold } else { st(p.text) },
-            );
-            hits.push((
-                Rect::new(rows_rect.x, ry, rows_rect.w, 1),
-                Hit::Measure(MeasureAction::ReplayPick(file.path.clone())),
-            ));
-        }
-    }
-    y = rec_list.bottom() + 1;
-
-    // Replay generators and speed.
-    if y < body.bottom() {
-        let gen_label = format!(
-            "[{}] Run generators during replay",
-            if app.replay_generators { "x" } else { " " }
-        );
-        let gen_w = (text_width(&gen_label) + 2) as u16;
-        draw_m_button(
-            hits,
-            view,
-            Rect::new(body.x, y, gen_w.min(body.w / 2), 1),
-            &gen_label,
-            if app.replay_generators { primary } else { btn },
-            MeasureAction::ReplayGenerators(!app.replay_generators),
-            !(app.snap.measuring && app.snap.run_mode == crate::app::Mode::Replay),
-        );
-        let mut sx = body.x + gen_w + 2;
-        for (label, speed, fast) in [
-            ("0.5x", 0.5, false),
-            ("1x", 1.0, false),
-            ("2x", 2.0, false),
-            ("4x", 4.0, false),
-            ("Fast", 1.0, true),
-        ] {
-            let active = if fast {
-                app.replay_fast
-            } else {
-                !app.replay_fast && (app.replay_speed - speed).abs() < 1e-6
-            };
-            let w = (text_width(label) + 2) as u16;
-            if sx + w > body.right() {
-                break;
-            }
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(sx, y, w, 1),
-                label,
-                if active { primary } else { accent },
-                MeasureAction::ReplaySpeed(speed, fast),
-                true,
-            );
-            sx += w + 1;
-        }
-        y += 1;
-    }
-    if y < body.bottom() {
-        let log_name = std::path::Path::new(&app.log_path)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let analysis_line = app
-            .snap
-            .replay_analysis
-            .as_ref()
-            .filter(|analysis| {
-                !app.log_path.is_empty()
-                    && std::path::Path::new(&analysis.path).file_name()
-                        == std::path::Path::new(&app.log_path).file_name()
-            })
-            .map(analysis_line);
-        let text = if let Some(analysis) = analysis_line {
-            format!("Active: {log_name} · {}", analysis)
-        } else if log_name.is_empty() {
-            "No active recording — pick one in the list above.".to_string()
-        } else {
-            format!("Active: {log_name} · Start plays it")
-        };
-        view.print(
-            body.x,
-            y,
-            &TableState::clip_text(&text, body.w),
-            if app.snap.measuring {
-                st(p.accent)
-            } else {
-                st(p.muted)
-            },
-        );
-        y += 1;
-    }
-    y += 1;
-
-    // Channel map.
-    let rows = replay_rows(app);
-    let map_rect = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
-    *list_rect_out = Some(map_rect);
-    view.print(
-        map_rect.x,
-        map_rect.y,
-        &format!("Channel map · {} channel(s)", rows.len()),
-        st(p.muted),
-    );
-    if map_rect.h >= 2 {
-        let list = Rect::new(
-            map_rect.x,
-            map_rect.y + 1,
-            map_rect.w,
-            map_rect.h.saturating_sub(1),
-        );
-        state.map_scroll.set_len(rows.len());
-        state.map_scroll.set_viewport(list.h);
-        let offset = state.map_scroll.offset();
-        let visible = state.map_scroll.visible_range();
-        for (index, row) in rows
-            .iter()
-            .enumerate()
-            .skip(visible.start)
-            .take(visible.len())
-        {
-            let ry = list.y + (index - offset) as u16;
-            if ry >= list.bottom() {
-                break;
-            }
-            let channel = match row.kind {
-                LogBusKind::Can => format!("Channel {}", row.raw + 1),
-                LogBusKind::Fr | LogBusKind::Eth => format!("#{}", row.raw),
-            };
-            let landing = if let Some(bus) = row.target {
-                bus_display(app, row.kind, bus)
-            } else {
-                "not replayed".to_string()
-            };
-            let configured = if row.configured { " (saved)" } else { "" };
-            let text = format!(
-                " {} · {} · {} frames{configured}",
-                kind_title(row.kind),
-                channel,
-                row.count
-            );
-            view.print(
-                list.x,
-                ry,
-                &TableState::clip_text(&text, list.w.saturating_sub(24)),
-                st(p.text),
-            );
-            let label = format!("{landing} ▾");
-            let target_w = 22u16.min(list.w / 3).max(10);
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(
-                    list.x + list.w.saturating_sub(target_w + 4),
-                    ry,
-                    target_w,
-                    1,
-                ),
-                &label,
-                btn,
-                MeasureAction::ReplayMapCycle(index),
-                true,
-            );
-        }
-        if rows.is_empty() {
-            view.print(
-                list.x,
-                list.y,
-                "Pick a recording above; the channel numbers it carries are listed here.",
-                st(p.dim),
-            );
-        }
-        if state.map_scroll.can_scroll() {
-            state.map_scroll.draw_scrollbar_chars(
-                view,
-                Rect::new(list.right() - 1, list.y, 1, list.h),
-                Style::new().fg(p.border_soft),
-                Style::new().fg(p.dim),
-            );
-        }
-    }
-}
-
-fn analysis_line(analysis: &ReplayAnalysisView) -> String {
-    let duration = analysis
-        .duration_us
-        .map(|us| format!("{:.2} s", us as f64 / 1e6))
-        .unwrap_or_else(|| "duration unknown".into());
-    format!(
-        "{duration} · {} frames · {} CAN / {} FR / {} ETH channels",
-        analysis.frames,
-        analysis.can.len(),
-        analysis.fr.len(),
-        analysis.eth.len()
-    )
 }
 
 #[allow(clippy::too_many_arguments)]

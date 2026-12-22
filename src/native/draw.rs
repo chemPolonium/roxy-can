@@ -5,9 +5,9 @@
 //! exact layout without recomputing nested split rectangles.
 
 use canvat::{
-    Align, BigTextOptions, Color, Fill, Line, Rect, SortState, SplitLayout, SplitStyle, Stroke,
-    Style, TableColumn, TableState, TextInputOptions, TextInputState, VAlign, View, text_width,
-    wrap_text,
+    Align, BarOrientation, BarStyle, BigTextOptions, Color, Fill, Line, Rect, SortState,
+    SplitLayout, SplitStyle, Stroke, Style, TableColumn, TableState, TextInputOptions,
+    TextInputState, VAlign, View, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -33,7 +33,8 @@ use super::model::{
     self, CatalogSignal, MessageRow, SomeIpRow, SpecRowView, StatsRow, TraceRow, ValueCard,
     WriteRow,
 };
-use super::theme::{self, Palette, palette, popup_style, st, table_style};
+use super::replay::ReplayBarAction;
+use super::theme::{Palette, palette, popup_style, st, table_style};
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
     match row.kind {
@@ -88,7 +89,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     }
 
     let replay_bar = show_replay_bar(app);
-    let rows_top = if replay_bar { 4 } else { 3 };
+    let replay_track = replay_bar && replay_timeline(app).is_some();
+    let rows_top = 3 + u16::from(replay_bar) + u16::from(replay_track);
     let workspace_y = rows_top;
     let status_y = h.saturating_sub(1);
     let workspace_h = status_y.saturating_sub(workspace_y);
@@ -113,7 +115,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     draw_toolbar(app, ui, view, 1, w, &p);
     draw_stats_bar(app, ui, view, 2, w, &p);
     if replay_bar {
-        draw_replay_bar(app, ui, view, 3, w, &p);
+        draw_replay_bar(app, ui, view, 3, w, &p, replay_track);
     }
 
     let geometry = compute_dock(ui.layout, &ui.splits, workspace);
@@ -411,20 +413,63 @@ fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u1
     }
 }
 
-fn draw_replay_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
+fn replay_timeline(app: &Session) -> Option<(u64, u64)> {
+    if let Some((pos, dur)) = app.snap.replay
+        && dur > 0
+    {
+        return Some((pos.min(dur), dur));
+    }
+    let analysis = app.snap.replay_analysis.as_ref()?;
+    if !super::replay::same_path(&analysis.path, &app.log_path) {
+        return None;
+    }
+    analysis
+        .duration_us
+        .filter(|dur| *dur > 0)
+        .map(|dur| (0, dur))
+}
+
+fn fmt_play_for(us: u64) -> String {
+    if us >= 1_000_000 && us.is_multiple_of(1_000_000) {
+        format!("{} s", us / 1_000_000)
+    } else if us >= 1_000_000 {
+        format!("{:.1} s", us as f64 / 1e6)
+    } else {
+        format!("{:.0} ms", us as f64 / 1e3)
+    }
+}
+
+fn draw_replay_bar(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    y: u16,
+    w: u16,
+    p: &Palette,
+    show_track: bool,
+) {
     let rect = Rect::new(0, y, w, 1);
     view.fill_bg(rect, p.panel_alt);
+    ui.replay_track = None;
     let mut x = 1u16;
     let tag = " Replay ";
     let tw = text_width(tag);
     view.print(x, y, tag, Style::new().fg(p.accent).bg(p.accent_bg).bold());
     x += tw + 1;
+    let timeline = replay_timeline(app);
+    let rows = super::replay::replay_rows(app);
+    let dropped_channels = rows
+        .iter()
+        .filter(|row| row.count > 0 && row.target.is_none())
+        .count();
     let text = match (app.snap.replay, app.snap.replay_analysis.as_ref()) {
         (Some((pos, dur)), _) => format!("{:.3} s / {:.3} s", pos as f64 / 1e6, dur as f64 / 1e6),
-        (None, Some(analysis)) => analysis
-            .duration_us
-            .map(|dur| format!("0.000 s / {:.3} s", dur as f64 / 1e6))
-            .unwrap_or_else(|| "no position".to_string()),
+        (None, Some(analysis)) if super::replay::same_path(&analysis.path, &app.log_path) => {
+            analysis
+                .duration_us
+                .map(|dur| format!("0.000 s / {:.3} s", dur as f64 / 1e6))
+                .unwrap_or_else(|| "no position".to_string())
+        }
         _ if app.replay_scan_active() => "analyzing…".to_string(),
         _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
         _ => "no recording".to_string(),
@@ -432,7 +477,52 @@ fn draw_replay_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
     let tw = text_width(&text).min(w.saturating_sub(x + 20));
     if tw > 0 {
         view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));
-        x += tw + 2;
+        x += tw + 1;
+    }
+    let put =
+        |ui: &mut Ui, view: &mut View<'_>, x: &mut u16, label: &str, style: Style, hit: Hit| {
+            let width = (text_width(label) + 1) as u16;
+            if *x + width >= w {
+                return;
+            }
+            let button_rect = Rect::new(*x, y, width, 1);
+            draw_button(ui, view, button_rect, label, style, Some(hit));
+            *x += width + 1;
+        };
+    let btn = Style::new().fg(p.text).bg(p.btn_bg);
+    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg).bold();
+    let channels_label = if dropped_channels == 0 {
+        "Channels".to_string()
+    } else if w >= 124 {
+        format!("Channels · {dropped_channels} not replayed")
+    } else {
+        format!("Channels ({dropped_channels} drop)")
+    };
+    put(
+        ui,
+        view,
+        &mut x,
+        &channels_label,
+        btn,
+        Hit::ReplayBar(ReplayBarAction::Setup),
+    );
+    if !app.snap.markers.is_empty() {
+        put(
+            ui,
+            view,
+            &mut x,
+            "◀",
+            btn,
+            Hit::ReplayBar(ReplayBarAction::PrevTrigger),
+        );
+        put(
+            ui,
+            view,
+            &mut x,
+            "▶",
+            btn,
+            Hit::ReplayBar(ReplayBarAction::NextTrigger),
+        );
     }
     let fast = app.replay_fast;
     let speed_label = if fast {
@@ -442,14 +532,14 @@ fn draw_replay_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
     };
     let width = (text_width(&speed_label) + 1) as u16;
     if x + width < w {
-        let rect = Rect::new(x, y, width, 1);
+        let speed_rect = Rect::new(x, y, width, 1);
         draw_button(
             ui,
             view,
-            rect,
+            speed_rect,
             &speed_label,
-            Style::new().fg(p.text).bg(p.btn_bg),
-            Some(Hit::TopMenuAt(1, rect)),
+            btn,
+            Some(Hit::TopMenuAt(1, speed_rect)),
         );
         x += width + 1;
     }
@@ -462,25 +552,130 @@ fn draw_replay_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
             Rect::new(x, y, width, 1),
             fast_label,
             if fast {
-                Style::new().fg(p.bright).bg(theme::palette().accent).bold()
+                Style::new().fg(p.bright).bg(p.accent).bold()
             } else {
-                Style::new().fg(p.text).bg(p.btn_bg)
+                btn
             },
             Some(Hit::Toolbar(MenuAction::ReplaySpeed(1.0, !fast))),
         );
         x += width + 1;
     }
-    let log = std::path::Path::new(&app.log_path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if !log.is_empty() && x + 6 < w {
-        let info = match &app.log_info {
-            Some(info) if !info.is_empty() => format!("{log} [{info}]"),
-            _ => log,
-        };
-        let avail = w.saturating_sub(x + 1);
-        view.print(x, y, &TableState::clip_text(&info, avail), st(p.muted));
+    let play_for_label = format!("For {} ▾", fmt_play_for(ui.replay_play_for_us));
+    put(
+        ui,
+        view,
+        &mut x,
+        &play_for_label,
+        btn,
+        Hit::ReplayBar(ReplayBarAction::CyclePlayFor),
+    );
+    let play_label = format!("Play {}", fmt_play_for(ui.replay_play_for_us));
+    put(
+        ui,
+        view,
+        &mut x,
+        &play_label,
+        accent_btn,
+        Hit::ReplayBar(ReplayBarAction::PlayFor),
+    );
+    if x + 13 < w {
+        view.print(x, y, "To", st(p.muted));
+        x += 3;
+        let input_rect = Rect::new(x, y, 9.min(w.saturating_sub(x + 5)), 1);
+        if input_rect.w > 0 {
+            let options = TextInputOptions::default()
+                .styles(
+                    Style::new().fg(p.text),
+                    Style::new().fg(p.bright).bg(p.accent_bg),
+                    Style::new().fg(p.dim),
+                    Style::new().fg(p.bright).bg(p.accent),
+                )
+                .placeholder("sec")
+                .background(Style::new().fg(p.text).bg(p.input_bg))
+                .show_cursor(ui.replay_to_active);
+            if ui.replay_to_active {
+                ui.replay_to.render(view, input_rect, ui.ticks, &options);
+            } else {
+                let raw = ui.replay_to.text();
+                let shown = if raw.is_empty() {
+                    "[sec]".to_string()
+                } else {
+                    format!("[{raw}]")
+                };
+                view.print(
+                    input_rect.x,
+                    input_rect.y,
+                    &TableState::clip_text(&shown, input_rect.w),
+                    Style::new()
+                        .fg(if raw.is_empty() { p.dim } else { p.text })
+                        .bg(p.input_bg),
+                );
+            }
+            ui.hits
+                .push((input_rect, Hit::ReplayBar(ReplayBarAction::FocusTo)));
+            x += input_rect.w + 1;
+            if x + 3 < w {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(x, y, 3, 1),
+                    "Go",
+                    btn,
+                    Some(Hit::ReplayBar(ReplayBarAction::PlayTo)),
+                );
+                x += 4;
+            }
+        }
+    }
+    if !ui.replay_to_error.is_empty() && x + 6 < w {
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&ui.replay_to_error, w.saturating_sub(x + 1)),
+            Style::new().fg(p.error),
+        );
+    } else {
+        let log = std::path::Path::new(&app.log_path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !log.is_empty() && x + 6 < w {
+            let info = match &app.log_info {
+                Some(info) if !info.is_empty() => format!("{log} [{info}]"),
+                _ => log,
+            };
+            let avail = w.saturating_sub(x + 1);
+            view.print(x, y, &TableState::clip_text(&info, avail), st(p.muted));
+        }
+    }
+    if show_track && let Some((pos, dur)) = timeline {
+        let track_y = y + 1;
+        view.fill_bg(Rect::new(0, track_y, w, 1), p.panel_alt);
+        let track_rect = Rect::new(1, track_y, w.saturating_sub(2), 1);
+        if track_rect.w > 2 {
+            let lane = track_rect.w as f32;
+            let mut segments = vec![canvat::BarSegment::new(
+                0.0,
+                (pos as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane,
+                Fill::new(p.accent),
+            )];
+            for &marker in &app.snap.markers {
+                if marker <= dur {
+                    let at = (marker as f64 / dur as f64).clamp(0.0, 1.0) as f32 * lane;
+                    segments.push(canvat::BarSegment::new(
+                        (at - 0.08).max(0.0),
+                        0.16,
+                        Fill::new(p.warn).alpha(0.85),
+                    ));
+                }
+            }
+            BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
+                .inset(0.28)
+                .draw_segments(view, track_rect, BarOrientation::Horizontal, &segments);
+            ui.hits
+                .push((track_rect, Hit::ReplayBar(ReplayBarAction::TrackSeek)));
+            ui.replay_track = Some((track_rect, pos, dur));
+        }
     }
 }
 
@@ -1584,10 +1779,10 @@ fn draw_values_panel(
         }
     }
     if can_scroll && let Some(scroll) = ui.scrolls.get(&key) {
-        scroll.draw_scrollbar_chars(
+        scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -1688,20 +1883,13 @@ fn draw_value_bar(view: &mut View<'_>, rect: Rect, card: &ValueCard, color: Colo
     if rect.is_empty() {
         return;
     }
-    view.fill_bg(rect, p.border_soft);
-    let frac = card.frac.clamp(0.0, 1.0);
-    let filled = ((frac * rect.w as f64).round() as u16).min(rect.w);
-    if filled > 0 {
-        view.fill_bg(Rect::new(rect.x, rect.y, filled, 1), color);
-    }
+    let frac = card.frac.clamp(0.0, 1.0) as f32;
+    BarStyle::new(Fill::new(p.border_soft), Fill::new(color))
+        .inset(0.28)
+        .draw_progress(view, rect, BarOrientation::Horizontal, frac);
     let text = format!("{:.0}%", frac * 100.0);
     if usize::from(rect.w) > text.len() + 2 {
-        view.print(
-            rect.x + 1,
-            rect.y,
-            &text,
-            Style::new().fg(p.bright).bg(p.table_bg),
-        );
+        view.print(rect.x + 1, rect.y, &text, Style::new().fg(p.bright).bold());
     }
 }
 
@@ -1837,10 +2025,10 @@ fn draw_state_panel(
         }
     }
     if scroll.can_scroll() {
-        scroll.draw_scrollbar_chars(
+        scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -2780,10 +2968,10 @@ fn draw_cursor_analysis(
         );
     }
     if scroll.can_scroll() {
-        scroll.draw_scrollbar_chars(
+        scroll.draw_scrollbar(
             view,
             Rect::new(body.right() - 1, body.y, 1, body.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.panel),
             Style::new().fg(p.dim),
         );
     }
@@ -3085,10 +3273,10 @@ fn draw_write_panel(
         view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
     }
     if scroll.can_scroll() && viewport_h > 0 {
-        scroll.draw_scrollbar_chars(
+        scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -3121,10 +3309,10 @@ fn draw_scrollable_lines(
         view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
     }
     if scroll.can_scroll() {
-        scroll.draw_scrollbar_chars(
+        scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -3277,6 +3465,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::Unsaved { .. }) => 7,
         Some(Modal::Filter(_)) => 8,
         Some(Modal::ReferenceOffset { .. }) => 9,
+        Some(Modal::ReplaySetup(_)) => 10,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -3290,7 +3479,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         6 => super::measurement::draw_measurement_modal(app, ui, view, p),
         7 => draw_unsaved_modal(app, ui, view, p),
         8 => draw_filter_modal(ui, view, p),
-        _ => draw_reference_offset_modal(app, ui, view, p),
+        9 => draw_reference_offset_modal(app, ui, view, p),
+        _ => super::replay::draw_replay_modal(app, ui, view, p),
     }
 }
 
@@ -3533,10 +3723,10 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         }
     }
     if list_can_scroll && let Some(Modal::Buses(state)) = ui.modal.as_ref() {
-        state.scroll.draw_scrollbar_chars(
+        state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -3989,10 +4179,10 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         }
     }
     if detail_can_scroll && let Some(Modal::Buses(state)) = ui.modal.as_ref() {
-        state.detail_scroll.draw_scrollbar_chars(
+        state.detail_scroll.draw_scrollbar(
             view,
             Rect::new(detail.right().saturating_sub(1), detail.y, 1, detail.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.panel),
             Style::new().fg(p.dim),
         );
     }
@@ -4340,10 +4530,10 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         }
     }
     if list_can_scroll && let Some(Modal::Generator(state)) = ui.modal.as_ref() {
-        state.scroll.draw_scrollbar_chars(
+        state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.table_bg),
             Style::new().fg(p.dim),
         );
     }
@@ -4508,10 +4698,10 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         );
     }
     if can_scroll && let Some(Modal::Generator(state)) = ui.modal.as_ref() {
-        state.detail_scroll.draw_scrollbar_chars(
+        state.detail_scroll.draw_scrollbar(
             view,
             Rect::new(body.right().saturating_sub(1), body.y, 1, body.h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.panel),
             Style::new().fg(p.dim),
         );
     }
@@ -4643,7 +4833,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 }
             }
             if can_scroll {
-                picker.scroll.draw_scrollbar_chars(
+                picker.scroll.draw_scrollbar(
                     view,
                     Rect::new(
                         popup_list.right().saturating_sub(1),
@@ -4651,7 +4841,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                         1,
                         popup_list.h,
                     ),
-                    Style::new().fg(p.border_soft),
+                    Style::new().fg(p.border_soft).bg(p.popup_bg),
                     Style::new().fg(p.dim),
                 );
             }
@@ -5797,10 +5987,10 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         y += 1;
     }
     if modal.scroll.can_scroll() && tree_h > 0 {
-        modal.scroll.draw_scrollbar_chars(
+        modal.scroll.draw_scrollbar(
             view,
             Rect::new(right_x + right_w, tree_y, 1, tree_h),
-            Style::new().fg(p.border_soft),
+            Style::new().fg(p.border_soft).bg(p.panel),
             Style::new().fg(p.dim),
         );
     }

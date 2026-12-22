@@ -5,7 +5,8 @@
 ## canvat 原生后续
 
 原生迁移主链路已完成并移除 Web 宿主：Standard 主面板、Buses、Generator、Measurement Setup
-（Recorders / Replay / Pages & filters）、Variables、Triggers、Scripts（canvat 代码编辑器 +
+（Recorders / Pages & filters）、Replay setup（来源 / 录制 / Analyze / 通道映射）、回放条
+（Play for / To / 触发跳转 / 总时长矢量进度轨）、Variables、Triggers、Scripts（canvat 代码编辑器 +
 `.rxcan` 适配器 + 调试/测试/检查）、Panel 操作页、样例工程提取与 `--web` / axum / Preact 删除
 都已完成。剩余增强按实际影响排序：
 
@@ -29,11 +30,12 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-**canvat 框架需求**：canvat v0.8.0 已落地 BigText LRU（512 项）、通用代码编辑器核心、
+**canvat 框架需求**：canvat v0.9.0 已落地 BigText LRU（512 项）、通用代码编辑器核心、
 `TableStyle` 交替行条纹（`row_style` / `row_alt_style` + `TableState::render_rows`）、
-离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` / `save_buffer_png`）与像素文字层
-（`TextLayer`）；后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器设计见
-`docs/canvat_code_editor_proposal.md`。
+离屏 `Buffer` 渲染 / PNG 导出（`render_buffer` / `save_buffer_png`）、像素文字层
+（`TextLayer`）与统一像素矢量条 `BarStyle` / `BarSegment` / `ScrollbarStyle`（进度条、多段
+时间轴与滚动条共用）；后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`，代码编辑器
+设计见 `docs/canvat_code_editor_proposal.md`。
 
 ## 能力缺口
 
@@ -51,6 +53,8 @@
 
 ## 零散
 
+- Replay setup 的 `Add folder` 仍是文本路径输入 + 按钮，尚未接系统文件夹选择器；`Add file…`
+  已使用原生文件对话框。
 - 系统变量的真正字符串值；Bands 已支持数值区段，数值仍是运行时类型。
 - 同一槽两个占用帧声明同名信号时曲线会合并；守卫测试常驻，真实描述触发后再改持久格式。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。

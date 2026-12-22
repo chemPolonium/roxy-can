@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use canvat::{
-    Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style, TableState,
-    TextInputOptions, TextInputState, View, text_width,
+    BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect,
+    ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
 use super::app::{Hit, NativeApp, Ui};
@@ -2286,21 +2286,14 @@ pub(super) fn draw_panel_shell(
                     let track_y = rect.y + rect.h.saturating_sub(2);
                     let track_w = rect.w.saturating_sub(2);
                     if track_w > 0 {
-                        view.print(
-                            rect.x + 1,
-                            track_y,
-                            &"░".repeat(track_w as usize),
-                            st(p.dim),
-                        );
-                        let fill = (f32::from(track_w) * ratio as f32).round() as u16;
-                        if fill > 0 {
-                            view.print(
-                                rect.x + 1,
-                                track_y,
-                                &"█".repeat(fill as usize),
-                                Style::new().fg(p.accent),
+                        BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
+                            .inset(0.28)
+                            .draw_progress(
+                                view,
+                                Rect::new(rect.x + 1, track_y, track_w, 1),
+                                BarOrientation::Horizontal,
+                                ratio as f32,
                             );
-                        }
                     }
                 }
                 "gauge" => {
@@ -2335,17 +2328,15 @@ pub(super) fn draw_panel_shell(
                         .unwrap_or(0.0);
                     let track_w = rect.w.saturating_sub(2);
                     if track_w > 0 && rect.h >= 3 {
-                        let fill = (f32::from(track_w) * ratio as f32).round() as u16;
                         let y = rect.y + rect.h - 1;
-                        view.print(rect.x + 1, y, &"─".repeat(track_w as usize), st(p.dim));
-                        if fill > 0 {
-                            view.print(
-                                rect.x + 1,
-                                y,
-                                &"━".repeat(fill as usize),
-                                Style::new().fg(p.accent),
+                        BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
+                            .inset(0.28)
+                            .draw_progress(
+                                view,
+                                Rect::new(rect.x + 1, y, track_w, 1),
+                                BarOrientation::Horizontal,
+                                ratio as f32,
                             );
-                        }
                     }
                 }
                 "toggle" => {

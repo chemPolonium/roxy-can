@@ -36,7 +36,9 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
-  （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。
+  （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
+  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.9.0 `BarStyle` 像素矢量条；
+  列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
   CAN/FlexRay/Ethernet 硬件通道、ETH live port 与 `FRAME-LENGTH` 开关、Bus mode
@@ -47,12 +49,16 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   发送槽添加 FlexRay 条目；Replay blocks 可新增、复制、编辑、启停、移除（名称、总线、节点
   过滤、hex id 过滤、ASC/BLF 日志），校验与加载失败就地显示。
 - **Measurement Setup**（`Setup → Measurement setup…`）：Recorders 页管理多个独立录制模块
-  （名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名 Filter）；Replay 页管理
-  回放源 / 文件夹、Refresh、Analyze、选录制、Replay 生成器、倍速/Fast 与 Channel map；
+  （名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名 Filter）；
   Pages & filters 页管理可复用命名 Filter（CAN id / FR slot 文本，如 `100, CAN1:3F4x, FR0:13`）、
   将 Filter 分配到 Recorder 或当前布局的观测面板、切换/断开面板。禁用 Filter 会断开已分配的
   Recorder 与面板；Input filter 会实际过滤 Trace/Messages 帧与 Graphic/Values/State 信号，
   并随工程保存。
+- **Replay setup**（`Setup → Replay setup…`，也可从回放条 **Channels** 打开）：管理回放源与
+  录制——`Add file…` / `Add folder` / `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
+  完成后显示时长/帧数/CAN·FR·ETH 通道数）、录制列表（Active / Recording / Folder / Modified /
+  Size，点选只装载并停在起点）、Run generators during replay（测量中禁用，日志已有的 ID 静音）
+  与 Channel map（按录制通道逐行循环 As-is / 工程总线 / No replay，立即生效并随工程保存）。
 - **Variables**（`Setup → Variables…`）：System Variables 增删改、校验、实时值编辑与 BandSet
   绑定；Band sets 增删改与区段编辑；Computed channels 表达式编辑、引用插入、Recompute 与删除。
 - **Triggers**（`Setup → Triggers…`）：规则列表、添加条件类型、全部条件/动作/限制编辑、
@@ -61,7 +67,7 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.8.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.9.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
   160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /
@@ -99,11 +105,12 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **系统变量**：命名空间变量（初值 / 界限 / BandSet / 单位 / 备注），脚本读写，发布为可观测
   流，每次测量开始复位初值。
 - **录制与回放**：读写 Vector ASC / BLF（含 FlexRay 与 Ethernet 对象），PCAP/PCAPNG 回放；
-  多 Recorder 独立运行；命名 Input filter 可分配到 Recorder 与观测面板；Replay 支持倍速、
-  Fast、Play for / To、Analyze、Channel map 与 Run generators during replay；`--convert`
-  支持纯流式转码。
+  多 Recorder 独立运行；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
+  Analyze、生成器注入与 Channel map；回放条提供 Channels、Speed/Fast、上一/下一触发、Play for
+  预设与 Play、To + Go 以及带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
+  图表视图；停止时 Play for / Go 自动开始 Replay）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
-  信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源、Panel 页与布局存一个
+  信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源与通道映射、Panel 页与布局存一个
   JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在打开工程或退出前
   询问 Save / Discard / Cancel。Project 菜单保留最近 8 个工程（机器本地
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
@@ -138,7 +145,7 @@ cargo test
    DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet 和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 顶栏 **Run** 选择 Simulation / Replay 后点 **▶ Start**；回放可直接 **Open recording…**
-   （选完即播），或先在 **Setup → Measurement setup…** 选录制再点 ▶。
+   （选完即播），或先在 **Setup → Replay setup…** 选录制再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
    在 **Setup → Generator…** 里逐条打开发送的报文、调数值与激励。
 4. 要录制时在 **Setup → Measurement setup… → Recorders** 给 Recorder 选文件与 Input filter，

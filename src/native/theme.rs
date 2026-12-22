@@ -228,7 +228,7 @@ pub fn table_style() -> TableStyle {
         row_alt_style: Style::new().fg(p.text).bg(p.table_alt),
         selected_row_style: Style::new().fg(p.bright).bg(p.row_sel),
         selected_cell_style: Style::new().fg(p.bright).bold().underline(),
-        scrollbar_track_style: Style::new().fg(p.border_soft),
+        scrollbar_track_style: Style::new().fg(p.border_soft).bg(p.table_bg),
         scrollbar_thumb_style: Style::new().fg(p.dim),
     }
 }

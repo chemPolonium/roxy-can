@@ -2,9 +2,10 @@
 //!
 //! The main observation panels (Trace / Messages / Rate / Graphic / Values /
 //! State / Statistics / Bus load / Spec / SOME/IP / Write), the Buses window,
-//! the Interactive Generator, Measurement Setup, Variables, Triggers,
-//! Scripts, the Panel operation page, and the primary transport/project
-//! actions live here. This is the only UI host; the Web host was removed.
+//! the Interactive Generator, Measurement Setup, Replay setup, Variables,
+//! Triggers, Scripts, the Panel operation page, and the primary
+//! transport/project actions live here. This is the only UI host; the Web host
+//! was removed.
 
 mod app;
 pub(crate) mod chart;
@@ -13,6 +14,7 @@ mod filter;
 mod measurement;
 mod model;
 mod panel;
+mod replay;
 mod scripts;
 mod scripts_language;
 mod theme;
@@ -172,6 +174,14 @@ mod tests {
             "the sample generator feeds the row"
         );
         assert!(values.rows[0].value_text != "-");
+        if let Some(row) = native
+            .session
+            .values_windows
+            .get_mut(0)
+            .and_then(|window| window.rows.first_mut())
+        {
+            row.bar = crate::observe::ValueBar::Range;
+        }
         let states = super::model::state_view(&native.session, 0);
         assert_eq!(states.rows.len(), 1);
         assert!(!states.rows[0].bands.is_empty());
@@ -198,6 +208,10 @@ mod tests {
                         .iter()
                         .any(|layer| !layer.text().is_empty()),
                     "Values uses the big-text layer for live numbers"
+                );
+                assert!(
+                    !buffer.vectors().is_empty(),
+                    "Values Bar uses the vector BarStyle progress bar"
                 );
             }
         }
@@ -452,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn measurement_modal_renders_recorders_replay_and_pages() {
+    fn measurement_modal_renders_recorders_and_pages() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -469,15 +483,6 @@ mod tests {
         assert!(out.contains("New Recorder"), "{out}");
         assert!(out.contains("Disconnect"), "{out}");
         native.execute_measure_action(super::measurement::MeasureAction::Tab(
-            super::measurement::MeasureTab::Replay,
-        ));
-        let buffer = render(&mut native, 112, 40);
-        let out = text(&buffer, 112, 40);
-        assert!(out.contains("Add file"), "{out}");
-        assert!(out.contains("Analyze"), "{out}");
-        assert!(out.contains("Run generators during replay"), "{out}");
-        assert!(out.contains("Channel map"), "{out}");
-        native.execute_measure_action(super::measurement::MeasureAction::Tab(
             super::measurement::MeasureTab::Pages,
         ));
         native.execute_measure_action(super::measurement::MeasureAction::FilterAdd);
@@ -491,8 +496,74 @@ mod tests {
         let buffer = render(&mut native, 112, 32);
         let out = text(&buffer, 112, 32);
         assert!(out.contains("Connect"), "{out}");
-        let out = text(&buffer, 112, 32);
-        assert!(out.contains("Connect"), "{out}");
+    }
+
+    #[test]
+    fn replay_setup_modal_renders_sources_recordings_and_channel_map() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_replay_setup_modal();
+        for (w, h) in [(140u16, 40u16), (112, 32)] {
+            let buffer = render(&mut native, w, h);
+            let out = text(&buffer, w, h);
+            assert!(out.contains("Replay setup"), "{out}");
+            assert!(out.contains("Add file"), "{out}");
+            assert!(out.contains("Add folder"), "{out}");
+            assert!(out.contains("Analyze"), "{out}");
+            assert!(out.contains("Run generators during replay"), "{out}");
+            assert!(out.contains("Channel map"), "{out}");
+        }
+        let mut snap = (*native.session.snap).clone();
+        snap.replay_analyzing = true;
+        snap.replay_progress = Some(0.42);
+        snap.measuring = true;
+        native.session.snap = std::sync::Arc::new(snap);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Analyzing… 42%"), "{out}");
+        assert!(
+            !buffer.vectors().is_empty(),
+            "Analyze progress uses the BarStyle vector bar"
+        );
+    }
+
+    #[test]
+    fn replay_bar_renders_controls_and_vector_timeline() {
+        let dir = std::env::temp_dir().join(format!("roxy_replay_bar_ui_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("bar.asc");
+        std::fs::write(
+            &file,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n1.000000 1 101 Rx d 2 CC DD\n",
+        )
+        .expect("temp asc");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_recording_path(&file, false);
+        native.session.send(crate::bus::BusCommand::AnalyzeReplay {
+            path: native.session.log_path.clone(),
+        });
+        assert!(
+            native.session.snap.replay_analysis.is_some(),
+            "the small loss is analyzed inline"
+        );
+        for (w, h) in [(140u16, 40u16), (112, 32)] {
+            let buffer = render(&mut native, w, h);
+            let out = text(&buffer, w, h);
+            assert!(out.contains("Replay"), "{out}");
+            assert!(out.contains("Channels"), "{out}");
+            assert!(out.contains("Play 1 s"), "{out}");
+            assert!(out.contains("To"), "{out}");
+            assert!(out.contains("Go"), "{out}");
+            assert!(
+                !buffer.vectors().is_empty(),
+                "the Replay timeline uses BarStyle segments at {w}x{h}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

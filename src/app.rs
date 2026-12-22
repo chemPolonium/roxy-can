@@ -115,7 +115,7 @@ pub enum Mode {
     Replay,
 }
 
-/// One file offered by the Replay page: a direct file, a folder scan hit, the
+/// One file offered by Replay setup: a direct file, a folder scan hit, the
 /// current log or a recent log. `folder` is the source folder shown in the
 /// table; direct/recent files fall back to their own directory.
 #[derive(Clone, Debug, PartialEq)]
@@ -865,7 +865,7 @@ impl App {
             Mode::Virtual => self.start_virtual(),
             Mode::Replay => {
                 if !self.can_replay() {
-                    self.status = "choose a recording in Setup → Replay first".to_string();
+                    self.status = "choose a recording in Setup → Replay setup first".to_string();
                 }
                 // Start expressed the intent to run, so begin playback as
                 // soon as a log is actually available.
