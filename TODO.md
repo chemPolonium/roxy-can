@@ -18,7 +18,7 @@
    容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。Graphic 的多游标/缩放平移/智能轴/Reference
    offset 与叠加/共享 AND/OR/NOT filter 树与命名筛选库/最大化 A/B 读数统计与区间 CSV/PNG 导出，
    以及表格 canvat 交替行条纹均已完成（见 `README.md` 与 `docs/usage.md`）。
-3. **Panel 深层绑定**：已有 7 类控件、Edit/Run、画布按格拖动缩放、严格 `.rxpanel` 导入导出；
+3. **Panel 深层绑定**：已有 7 类控件、Edit/Operate、画布按格拖动缩放、严格 `.rxpanel` 导入导出；
    尚未接入每个 Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、
    已知 CAN/FR/ETH 帧的物理值编码（当前 Send message 填 hex / 目标地址）、面板内多重撤销/重做
    与剪贴板快捷键。**Gauge 控件计划弃用**：不再扩展，也不加入 canvat；后续清理时移除控件注册

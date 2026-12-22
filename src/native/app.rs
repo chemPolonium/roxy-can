@@ -314,7 +314,7 @@ pub(super) enum MenuAction {
     ResetPanels,
     ResetLayouts,
     ToggleTheme,
-    TogglePanel,
+    SetShellMode(ShellMode),
     Buses,
     Generator,
     Measurement,
@@ -1674,6 +1674,20 @@ impl NativeApp {
                 );
             }
             4 => {
+                push(MenuItem::section("Workspace"), None);
+                let standard = self.ui.shell_mode == ShellMode::Standard;
+                push(
+                    MenuItem::action(format!(
+                        "{}Standard workspace",
+                        if standard { "● " } else { "  " }
+                    )),
+                    Some(MenuAction::SetShellMode(ShellMode::Standard)),
+                );
+                push(
+                    MenuItem::action(format!("{}Panel page", if standard { "  " } else { "● " })),
+                    Some(MenuAction::SetShellMode(ShellMode::Panel)),
+                );
+                push(MenuItem::separator(), None);
                 let theme_label = match theme::active_theme() {
                     UiTheme::Light => "Theme: Light",
                     UiTheme::Dark => "Theme: Dark",
@@ -1681,14 +1695,6 @@ impl NativeApp {
                 push(
                     MenuItem::action(format!("{theme_label}  (Ctrl+T)")),
                     Some(MenuAction::ToggleTheme),
-                );
-                push(
-                    MenuItem::action(if self.ui.shell_mode == ShellMode::Panel {
-                        "Standard workspace"
-                    } else {
-                        "Panel operation page"
-                    }),
-                    Some(MenuAction::TogglePanel),
                 );
             }
             _ => {
@@ -1893,16 +1899,8 @@ impl NativeApp {
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
             }
-            MenuAction::TogglePanel => {
-                self.ui.shell_mode = match self.ui.shell_mode {
-                    ShellMode::Standard => ShellMode::Panel,
-                    ShellMode::Panel => ShellMode::Standard,
-                };
-                self.ui.panel_edit = false;
-                self.ui.panel_selected = None;
-                self.ui.panel_input = None;
-                self.ui.panel_drag = None;
-                self.ui.maximized_slot = None;
+            MenuAction::SetShellMode(mode) => {
+                self.set_shell_mode(mode);
             }
             MenuAction::Buses => {
                 self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
@@ -8932,7 +8930,7 @@ mod tests {
             .expect("sysvar")
             .value;
         assert_eq!(value, 0.0);
-        native.execute_panel_action(PanelShellAction::SwitchStandard);
+        native.set_shell_mode(ShellMode::Standard);
         assert_eq!(native.ui.shell_mode, ShellMode::Standard);
     }
 
@@ -8989,6 +8987,30 @@ mod tests {
                     .any(|item| item.is_section() && item.label() == Some(heading))
             );
         }
+
+        let (view, _) = native.build_top_menu(4);
+        assert!(
+            view.iter()
+                .any(|item| item.is_section() && item.label() == Some("Workspace"))
+        );
+        assert!(view.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label == "● Standard workspace")
+        }));
+        assert!(
+            view.iter()
+                .any(|item| { item.label().is_some_and(|label| label == "  Panel page") })
+        );
+        native.ui.shell_mode = ShellMode::Panel;
+        let (view, _) = native.build_top_menu(4);
+        assert!(view.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label == "  Standard workspace")
+        }));
+        assert!(
+            view.iter()
+                .any(|item| { item.label().is_some_and(|label| label == "● Panel page") })
+        );
     }
 
     #[test]

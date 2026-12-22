@@ -167,14 +167,16 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Panel 操作页
 
-`View → Panel operation page` 进入，`View` 菜单或 Panel 顶栏 **Standard** 切回。Panel 是多页面 book：
+工作区切换只在 **View → Workspace** 中：**Standard workspace** / **Panel page** 两个单选项显示
+当前所在页，进入 Panel 后不再在顶栏重复放 Standard 按钮。Panel 是多页面 book：
 
-- 顶栏：`Panel · 当前页/总页数 页名 [EDIT]`，按钮 Standard、Prev、Next、+ Page、Copy、Name、
-  Delete、Edit/Run、Export、Import；Edit 下额外显示控件类型循环按钮与 Add。
+- 顶栏：`Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；按键按用途分组：Prev / Next / + Page /
+  Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
+  控件类型循环按钮与 Add。这里没有名为 Run 的模式，避免与顶栏测量用的 Run 菜单混淆。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
-  裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Copy` 复制当前页，`Name`
-  在底栏编辑页名，`Delete` 至少保留一页。
+  裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
+  `Rename` 在底栏编辑页名，`Delete` 至少保留一页。
 - **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
   取消选中；点击并拖动控件移动，拖右下角减号形手柄（◢）缩放，位置/尺寸按字符格取整并夹在
   画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar /
@@ -186,13 +188,13 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   Button 加 Action（none / script / send 循环），script 显示 Script / Argument，send 显示
   Protocol（CAN / FR / ETH / SOME/IP 循环）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
   SOME/IP service hex）与 Data hex。
-- **Run 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
+- **Operate 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
   （可带 Argument），send 发一条对应协议报文（Invalid 配置或数据 hex 非法时在底栏提示）；
   Toggle 翻转 SysVar 0/1；Setpoint 在底栏显示文本输入（Enter apply · Esc cancel），按目标写
   SysVar 或信号，并按 Action 触发同名脚本动作。Value / Bar / Gauge / Lamp 只读显示实时信号、
   派生通道或 SysVar；未绑定/缺失源显示占位。
-- **文件**：Export 保存当前页为 `.rxpanel`（`format: roxy-can.panel-page`, `version: 1`，不写
-  控件 id）；Import 严格校验格式/版本、画幅范围、控件类型、最小尺寸、越界、非法动作与重叠，
+- **文件**：Export… 保存当前页为 `.rxpanel`（`format: roxy-can.panel-page`, `version: 1`，不写
+  控件 id）；Import… 严格校验格式/版本、画幅范围、控件类型、最小尺寸、越界、非法动作与重叠，
   通过后作为新页面追加并自动去重名称；任何失败在底栏显示原因且不改动现有页面。页面随工程文件
   保存，打开工程时整体替换页面 book。
 

@@ -536,6 +536,18 @@ fn widget_rect(widget: &serde_json::Map<String, serde_json::Value>, canvas: Rect
 }
 
 impl NativeApp {
+    pub(super) fn set_shell_mode(&mut self, mode: ShellMode) {
+        if self.ui.shell_mode == mode {
+            return;
+        }
+        self.ui.shell_mode = mode;
+        self.ui.panel_edit = false;
+        self.ui.panel_selected = None;
+        self.ui.panel_input = None;
+        self.ui.panel_drag = None;
+        self.ui.maximized_slot = None;
+    }
+
     pub(super) fn handle_panel_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
         if self.ui.panel_input.is_some() {
@@ -1001,11 +1013,6 @@ impl NativeApp {
         }
         self.ui.panel_notice.clear();
         match action {
-            PanelShellAction::SwitchStandard => {
-                self.ui.shell_mode = ShellMode::Standard;
-                self.ui.panel_edit = false;
-                self.ui.panel_selected = None;
-            }
             PanelShellAction::EditToggle => {
                 self.ui.panel_edit = !self.ui.panel_edit;
                 self.ui.panel_selected = None;
@@ -1747,7 +1754,6 @@ fn send_widget_frame(
 
 #[derive(Clone, Debug)]
 pub(super) enum PanelShellAction {
-    SwitchStandard,
     EditToggle,
     PagePrev,
     PageNext,
@@ -1963,6 +1969,30 @@ pub(super) fn draw_panel_shell(
             return;
         };
         let toolbar_y = area.y;
+        let mode_label = if ui.panel_edit { "Operate" } else { "Edit" };
+        // Top row: title/status on the left, mode and file actions on the right.
+        let mut rx = area.right().saturating_sub(1);
+        for (label, action, style) in [
+            ("Import…", PanelShellAction::Import, btn),
+            ("Export…", PanelShellAction::Export, btn),
+            (mode_label, PanelShellAction::EditToggle, primary),
+        ] {
+            let w = text_width(label) + 2;
+            if rx < w {
+                break;
+            }
+            rx = rx.saturating_sub(w);
+            draw_p_action_button(
+                &mut hits,
+                view,
+                Rect::new(rx, toolbar_y, w, 1),
+                label,
+                style,
+                action,
+                true,
+            );
+            rx = rx.saturating_sub(1);
+        }
         let header = format!(
             " Panel  ·  {}/{}  {}{} ",
             ui.panel_book
@@ -1973,100 +2003,77 @@ pub(super) fn draw_panel_shell(
                 + 1,
             ui.panel_book.pages.len(),
             page.name,
-            if ui.panel_edit { "  [EDIT]" } else { "" }
-        );
-        view.print(
-            area.x + 1,
-            toolbar_y,
-            &TableState::clip_text(&header, 34),
-            bold,
-        );
-        let mut bx = area.x + 36;
-        let buttons: Vec<(String, PanelShellAction, Style, bool)> = vec![
-            (
-                "Standard".into(),
-                PanelShellAction::SwitchStandard,
-                btn,
-                true,
-            ),
-            (
-                "Prev".into(),
-                PanelShellAction::PagePrev,
-                btn,
-                ui.panel_book.pages.len() > 1,
-            ),
-            (
-                "Next".into(),
-                PanelShellAction::PageNext,
-                btn,
-                ui.panel_book.pages.len() > 1,
-            ),
-            ("+ Page".into(), PanelShellAction::PageNew, btn, true),
-            ("Copy".into(), PanelShellAction::PageDuplicate, btn, true),
-            ("Name".into(), PanelShellAction::RenamePage, btn, true),
-            (
-                "Delete".into(),
-                PanelShellAction::PageDelete,
-                danger,
-                ui.panel_book.pages.len() > 1,
-            ),
-            (
-                if ui.panel_edit { "Run" } else { "Edit" }.into(),
-                PanelShellAction::EditToggle,
-                primary,
-                true,
-            ),
-            ("Export".into(), PanelShellAction::Export, btn, true),
-            ("Import".into(), PanelShellAction::Import, btn, true),
-        ];
-        for (label, action, style, enabled) in buttons {
-            let w = text_width(&label) + 2;
-            if bx + w > area.right() {
-                break;
+            if ui.panel_edit {
+                "  [EDIT]"
+            } else {
+                "  [OPERATE]"
             }
-            draw_p_action_button(
-                &mut hits,
-                view,
-                Rect::new(bx, toolbar_y, w, 1),
-                &label,
-                style,
-                action,
-                enabled,
+        );
+        let header_w = rx.saturating_sub(area.x + 2);
+        if header_w > 0 {
+            view.print(
+                area.x + 1,
+                toolbar_y,
+                &TableState::clip_text(&header, header_w),
+                bold,
             );
-            bx += w + 1;
         }
-        if ui.panel_edit && bx + 18 < area.right() {
+
+        // Second row: page operations and (in Edit mode) add-control tools.
+        let page_y = toolbar_y + 1;
+        let mut bx = area.x + 1;
+        let mut place =
+            |bx: &mut u16, label: &str, action: PanelShellAction, style: Style, enabled: bool| {
+                let w = text_width(label) + 2;
+                if *bx + w > area.right() {
+                    return;
+                }
+                draw_p_action_button(
+                    &mut hits,
+                    view,
+                    Rect::new(*bx, page_y, w, 1),
+                    label,
+                    style,
+                    action,
+                    enabled,
+                );
+                *bx += w + 1;
+            };
+        let multi_page = ui.panel_book.pages.len() > 1;
+        place(&mut bx, "Prev", PanelShellAction::PagePrev, btn, multi_page);
+        place(&mut bx, "Next", PanelShellAction::PageNext, btn, multi_page);
+        place(&mut bx, "+ Page", PanelShellAction::PageNew, btn, true);
+        place(
+            &mut bx,
+            "Duplicate",
+            PanelShellAction::PageDuplicate,
+            btn,
+            true,
+        );
+        place(&mut bx, "Rename", PanelShellAction::RenamePage, btn, true);
+        place(
+            &mut bx,
+            "Delete",
+            PanelShellAction::PageDelete,
+            danger,
+            multi_page,
+        );
+        if ui.panel_edit {
+            bx += 1;
             let kind = WIDGET_KINDS[ui.panel_add_kind].1;
             let label = format!("{kind} ▾");
-            let w = text_width(&label) + 2;
-            draw_p_action_button(
-                &mut hits,
-                view,
-                Rect::new(bx, toolbar_y, w, 1),
-                &label,
-                btn,
-                PanelShellAction::AddKindCycle,
-                true,
-            );
-            bx += w + 1;
-            draw_p_action_button(
-                &mut hits,
-                view,
-                Rect::new(bx, toolbar_y, 5, 1),
-                "Add",
-                accent,
-                PanelShellAction::AddWidget,
-                true,
-            );
+            place(&mut bx, &label, PanelShellAction::AddKindCycle, btn, true);
+            place(&mut bx, "Add", PanelShellAction::AddWidget, accent, true);
         }
+        let _ = bx;
 
         let has_inspector = ui.panel_edit && ui.panel_selected.is_some();
         let notice_y = area.bottom().saturating_sub(1);
         let canvas_rect = Rect::new(
             area.x,
-            toolbar_y + 1,
+            toolbar_y + 2,
             area.w,
-            area.bottom().saturating_sub(toolbar_y + 2),
+            area.bottom().saturating_sub(toolbar_y + 3),
         );
         ui.panel_canvas = Some(canvas_rect);
         view.fill_bg(canvas_rect, p.background);

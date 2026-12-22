@@ -715,7 +715,9 @@ mod tests {
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Panel"), "{out}");
         assert!(out.contains("Overview"), "{out}");
+        assert!(out.contains("[OPERATE]"), "{out}");
         assert!(out.contains("Edit"), "{out}");
+        assert!(!out.contains("Standard"), "{out}");
         assert!(out.contains("Empty panel page"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         native.execute_panel_action(super::panel::PanelShellAction::AddWidget);
@@ -726,6 +728,8 @@ mod tests {
         assert!(out.contains("inspector"), "{out}");
         assert!(out.contains("Label"), "{out}");
         assert!(out.contains("Value"), "{out}");
+        assert!(out.contains("Operate"), "{out}");
+        assert!(out.contains("[EDIT]"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);

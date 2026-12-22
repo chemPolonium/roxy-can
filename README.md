@@ -76,16 +76,17 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.10.4 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
-- **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符网格画布，默认
-  80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1 即 5 字符宽、1 字符高）；
-  多页面 book。顶栏 Standard / Prev / Next / + Page /
-  Copy / Name / Delete / Edit(Run) / Export / Import。Edit 下选择控件类型并 Add，画布上拖动
-  移动、拖右下角缩放（按字符格吸附），右侧 inspector 编辑属性并 Duplicate / Delete。控件有
+- **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
+  固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
+  即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
+  Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；
+  Edit 下额外出现控件类型循环按钮与 Add。画布上拖动移动、拖右下角缩放（按字符格吸附），
+  右侧 inspector 编辑属性并 Duplicate / Delete。控件有
   Button（On click 二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、
   Bar / Gauge（min/max 填充）、Lamp（源值达到阈值点亮，颜色槽位可编辑）、Toggle（写 SysVar
   0/1）与 Setpoint（写 SysVar 或信号并携带参数触发同名脚本动作）。页面以
-  `roxy-can.panel-page` v1 存进工程；Export / Import `.rxpanel` 严格校验格式、版本、画幅、
+  `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、
   控件类型与最小尺寸、越界、未知动作以及重叠，导入失败不改动现有页面。
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX
   描述；删除总线时观测器、过滤器与生成器条目自动重映射。
