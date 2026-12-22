@@ -54,10 +54,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     #[cfg(windows)]
     {
         let native = app::NativeApp::with_args(args)?;
-        let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.ico");
+        // build.rs embeds roxy-can.ico as resource id 1; loading from the
+        // compile-time manifest path would fail on every other machine.
         let config = canvat::WindowConfig::new(TITLE, app::DEFAULT_W, app::DEFAULT_H)
             .min_size(96, 26)
-            .icon_path(icon)
+            .icon_resource(1)
             .state_path(window_state_path())
             .background(theme::palette().background)
             .tick_rate(UI_TICK);

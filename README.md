@@ -174,7 +174,9 @@ cargo test
 ```
 
 `cargo build --release` 产出的 exe 可单独拷走运行：默认直接打开原生窗口，窗口位置/大小写入
-`%LOCALAPPDATA%\roxy-can\window.state`。
+`%LOCALAPPDATA%\roxy-can\window.state`。窗口图标作为 PE 资源嵌入 exe，不依赖源码目录或外部 `.ico`；
+Direct2D / DirectWrite 等系统 DLL 由 Windows 10/11 自带。Kvaser / Vector / Npcap 驱动 DLL 只在
+使用对应实时硬件时需要，缺失时在对应硬件页面报错，不影响程序启动。
 
 ## 上手
 
