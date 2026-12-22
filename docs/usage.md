@@ -327,5 +327,6 @@ roxy-can -h                               完整帮助
   清空后可重选。
 - 恢复不发送：生成器条目与仿真节点恢复后静默，回放块默认停用（CLI 无头仿真是例外）；但
   Replay setup 的来源、Channel map 与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
-  窗口布局、槽位分配、Panel book、Measurement filters/disconnect 保存在工程 workspace。
+  窗口布局、槽位分配、分隔条比例、当前 Panel 页、Panel book 与 Measurement
+  filters/disconnect 保存在工程 workspace（`nativeWorkspace` / `nativeMeasurement` 等段）。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。

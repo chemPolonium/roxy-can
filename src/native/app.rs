@@ -36,7 +36,8 @@ pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
 pub(super) const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) enum PanelKind {
     Trace,
     Messages,
@@ -94,7 +95,7 @@ impl PanelKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct PanelRef {
     pub(super) kind: PanelKind,
     /// Stable instance id for multi-instance panels; 0 for singletons.
@@ -113,7 +114,8 @@ pub(super) struct PanelKey {
     pub(super) id: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) enum LayoutId {
     Focus,
     Split,
@@ -1169,13 +1171,13 @@ impl NativeApp {
         self.ui.reset_after_project_change();
         super::measurement::load_measurement_state(&self.session, &mut self.ui);
         super::panel::load_panel_book(&self.session, &mut self.ui);
+        if reset_layout_panels {
+            reset_slots(&mut self.ui, &self.session, LayoutId::MainSide);
+            self.ui.splits = DockSplits::new();
+        }
+        load_workspace_state(&self.session, &mut self.ui);
         load_graphic_state(&self.session, &mut self.ui);
         load_filter_state(&self.session, &mut self.ui);
-        if reset_layout_panels {
-            for layout in LayoutId::ALL {
-                self.ui.slots[layout.index()] = default_panels(&self.session, layout);
-            }
-        }
         self.session.mark_clean();
     }
 
@@ -1220,6 +1222,7 @@ impl NativeApp {
             return false;
         };
         super::measurement::save_measurement_state(&mut self.session, &self.ui);
+        save_workspace_state(&mut self.session, &self.ui);
         save_graphic_state(&mut self.session, &self.ui);
         save_filter_state(&mut self.session, &self.ui);
         let saved = self.session.save_project(Some(path));
@@ -6798,8 +6801,127 @@ fn save_recent_projects(path: &Path, projects: &[String]) {
     }
 }
 
+const WORKSPACE_STATE_KEY: &str = "nativeWorkspace";
 const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
 const FILTER_STATE_KEY: &str = "nativeFilters";
+
+fn workspace_layout_key(layout: LayoutId) -> &'static str {
+    match layout {
+        LayoutId::Focus => "focus",
+        LayoutId::Split => "split",
+        LayoutId::MainSide => "mainSide",
+        LayoutId::Quad => "quad",
+    }
+}
+
+fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
+    let Some(state) = session
+        .web_workspace
+        .as_ref()
+        .and_then(|workspace| workspace.get(WORKSPACE_STATE_KEY))
+    else {
+        return;
+    };
+    if let Some(layout) = state
+        .get("layout")
+        .and_then(|value| serde_json::from_value::<LayoutId>(value.clone()).ok())
+    {
+        ui.layout = layout;
+    }
+    if let Some(slots) = state.get("slots").and_then(|value| value.as_object()) {
+        for layout in LayoutId::ALL {
+            let Some(raw) = slots.get(workspace_layout_key(layout)) else {
+                continue;
+            };
+            let Ok(saved) = serde_json::from_value::<Vec<PanelRef>>(raw.clone()) else {
+                continue;
+            };
+            let mut resolved = default_panels(session, layout);
+            for (slot, saved) in saved.into_iter().take(layout.slot_count()).enumerate() {
+                resolved[slot] = resolve_workspace_panel(session, saved);
+            }
+            ui.slots[layout.index()] = resolved;
+        }
+    }
+    if let Some(splits) = state.get("splits").and_then(|value| value.as_object()) {
+        for (key, which) in [
+            ("splitX", DockSplit::SplitX),
+            ("mainX", DockSplit::MainX),
+            ("mainY", DockSplit::MainY),
+            ("quadY", DockSplit::QuadY),
+            ("quadLeft", DockSplit::QuadLeftX),
+            ("quadRight", DockSplit::QuadRightX),
+        ] {
+            let Some(size) = splits
+                .get(key)
+                .and_then(|value| value.as_u64())
+                .and_then(|size| u16::try_from(size).ok())
+                .filter(|size| *size > 0)
+            else {
+                continue;
+            };
+            ui.splits.get_mut(which).set_size(size);
+        }
+    }
+    if let Some(page) = state.get("panelPage").and_then(|value| value.as_str())
+        && ui
+            .panel_book
+            .pages
+            .iter()
+            .any(|candidate| candidate.id == page)
+    {
+        ui.panel_book.active_id = page.to_string();
+        ui.panel_selected = None;
+    }
+}
+
+fn resolve_workspace_panel(app: &crate::app::App, saved: PanelRef) -> PanelRef {
+    if saved.kind.is_multi() {
+        if instance_index(app, saved.kind, saved.id).is_some() {
+            saved
+        } else {
+            first_ref(app, saved.kind)
+        }
+    } else {
+        PanelRef::singleton(saved.kind)
+    }
+}
+
+fn save_workspace_state(session: &mut crate::app::App, ui: &Ui) {
+    let slot_list = |layout: LayoutId| -> Vec<PanelRef> {
+        ui.slots[layout.index()][..layout.slot_count()].to_vec()
+    };
+    let splits = &ui.splits;
+    let mut state = serde_json::json!({
+        "layout": ui.layout,
+        "slots": {
+            "focus": slot_list(LayoutId::Focus),
+            "split": slot_list(LayoutId::Split),
+            "mainSide": slot_list(LayoutId::MainSide),
+            "quad": slot_list(LayoutId::Quad),
+        },
+        "splits": {
+            "splitX": splits.split_x.size(),
+            "mainX": splits.main_x.size(),
+            "mainY": splits.main_y.size(),
+            "quadY": splits.quad_y.size(),
+            "quadLeft": splits.quad_left.size(),
+            "quadRight": splits.quad_right.size(),
+        },
+    });
+    if !ui.panel_book.active_id.is_empty() {
+        state["panelPage"] = serde_json::Value::String(ui.panel_book.active_id.clone());
+    }
+    let mut workspace = session
+        .web_workspace
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(object) = workspace.as_object_mut() else {
+        return;
+    };
+    object.insert(WORKSPACE_STATE_KEY.to_string(), state);
+    session.web_workspace = Some(workspace);
+}
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct GraphicStateFile {
@@ -8979,6 +9101,80 @@ mod tests {
         assert!(!app.session.graphics.is_empty());
         assert!(!app.session.values_windows.is_empty());
         assert!(!app.session.state_trackers.is_empty());
+    }
+
+    #[test]
+    fn workspace_layout_round_trips_through_project_file() {
+        let dir = std::env::temp_dir().join(format!("roxy_workspace_state_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = dir.join("layout.rxproj");
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.new_trace_window();
+        let trace_id = native
+            .session
+            .trace_windows
+            .last()
+            .expect("second trace window")
+            .id;
+        let graphic = first_ref(&native.session, PanelKind::Graphic);
+        let trace_ref = PanelRef {
+            kind: PanelKind::Trace,
+            id: trace_id,
+        };
+        native.ui.layout = LayoutId::Quad;
+        native.ui.slots[LayoutId::Quad.index()] = [
+            trace_ref,
+            graphic,
+            first_ref(&native.session, PanelKind::Values),
+            PanelRef::singleton(PanelKind::Bus),
+        ];
+        native.ui.slots[LayoutId::Focus.index()][0] = graphic;
+        native.ui.slots[LayoutId::Split.index()][0] = trace_ref;
+        native.ui.splits.split_x.set_size(55);
+        native.ui.splits.main_x.set_size(70);
+        native.ui.splits.main_y.set_size(12);
+        native.ui.splits.quad_y.set_size(22);
+        native.ui.splits.quad_left.set_size(60);
+        native.ui.splits.quad_right.set_size(72);
+        native
+            .ui
+            .panel_book
+            .pages
+            .push(crate::native::panel::PanelPage {
+                id: "page2".into(),
+                name: "Bench".into(),
+                width: 160,
+                height: 90,
+                widgets: Vec::new(),
+            });
+        native.ui.panel_book.active_id = "page2".into();
+        crate::native::panel::save_panel_book(&mut native.session, &native.ui);
+        save_workspace_state(&mut native.session, &native.ui);
+        assert!(native.session.save_project(Some(project.clone())));
+
+        let mut reopened = NativeApp::new();
+        reopened.open_project_path(&project);
+        assert_eq!(reopened.ui.layout, LayoutId::Quad);
+        assert_eq!(reopened.ui.slots[LayoutId::Quad.index()][0], trace_ref);
+        assert_eq!(reopened.ui.slots[LayoutId::Quad.index()][1], graphic);
+        assert_eq!(
+            reopened.ui.slots[LayoutId::Quad.index()][3],
+            PanelRef::singleton(PanelKind::Bus)
+        );
+        assert_eq!(reopened.ui.slots[LayoutId::Focus.index()][0], graphic);
+        assert_eq!(reopened.ui.slots[LayoutId::Split.index()][0], trace_ref);
+        assert_eq!(reopened.ui.splits.split_x.size(), 55);
+        assert_eq!(reopened.ui.splits.main_x.size(), 70);
+        assert_eq!(reopened.ui.splits.main_y.size(), 12);
+        assert_eq!(reopened.ui.splits.quad_y.size(), 22);
+        assert_eq!(reopened.ui.splits.quad_left.size(), 60);
+        assert_eq!(reopened.ui.splits.quad_right.size(), 72);
+        assert_eq!(reopened.ui.panel_book.active_id, "page2");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
