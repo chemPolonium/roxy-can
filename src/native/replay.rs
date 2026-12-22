@@ -9,7 +9,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
-use super::theme::{Palette, st};
+use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
 use crate::replay_map::{LogBusKind, ReplayMap, ReplayTarget};
@@ -761,7 +761,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 app.replay_scan.len(),
                 if app.replay_scan.len() == 1 { "" } else { "s" }
             ),
-            bold,
+            role_style(p, Role::ModalReplay),
         );
         let close_x = rect.right().saturating_sub(8);
         draw_r_button(

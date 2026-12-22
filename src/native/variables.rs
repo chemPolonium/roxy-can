@@ -7,7 +7,7 @@ use canvat::{
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::model;
-use super::theme::{Palette, st};
+use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::band::{Band, BandSet};
 use crate::bus::{BusCommand, SysVarDef};
@@ -1265,7 +1265,12 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
         app.snap.sysvars.len(),
         app.derived_defs.len()
     );
-    view.print(rect.x + 1, rect.y, &title, bold);
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        role_style(p, Role::ModalVariables),
+    );
     let close_x = rect.right().saturating_sub(8);
     draw_var_button(
         &mut ui.hits,

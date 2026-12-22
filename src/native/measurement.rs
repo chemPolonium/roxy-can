@@ -7,7 +7,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelRef, Ui};
-use super::theme::{Palette, st};
+use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 
@@ -963,7 +963,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
-    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let recorder_filter_map = ui.recorder_filters.clone();
     let layout = ui.layout;
@@ -979,7 +978,12 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             "s"
         }
     );
-    view.print(rect.x + 1, rect.y, &title, bold);
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        role_style(p, Role::ModalMeasurement),
+    );
     let close_x = rect.right().saturating_sub(8);
 
     let (hits, list_rect, detail_rect) = {

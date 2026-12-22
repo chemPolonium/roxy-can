@@ -35,7 +35,8 @@ use super::model::{
 };
 use super::replay::ReplayBarAction;
 use super::theme::{
-    Palette, bus_color, dialog_style, menu_bar_style, palette, popup_style, st, table_style,
+    Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, menu_bar_style, palette,
+    panel_role, popup_style, role_color, role_fill_style, role_style, st, table_style,
 };
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -236,9 +237,10 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
     let paused = app.snap.trace_paused;
     let mut x = 1u16;
     let normal = Style::new().fg(p.text).bg(p.button);
-    let accent = Style::new().fg(p.background).bg(p.accent).bold();
+    let start = role_fill_style(p, Role::StatusOk);
+    let stop = role_fill_style(p, Role::StatusWarning);
     let warning = Style::new().fg(p.warning).bg(p.button).bold();
-    let danger = Style::new().fg(p.background).bg(p.error).bold();
+    let danger = role_fill_style(p, Role::StatusError);
 
     let put = |ui: &mut Ui,
                view: &mut View<'_>,
@@ -255,11 +257,11 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
         *x += width + 1;
     };
     if measuring {
-        put(ui, view, &mut x, "■ Stop", accent, &|_| {
+        put(ui, view, &mut x, "■ Stop", stop, &|_| {
             Hit::Toolbar(MenuAction::Stop)
         });
     } else {
-        put(ui, view, &mut x, "▶ Start (F5)", accent, &|_| {
+        put(ui, view, &mut x, "▶ Start (F5)", start, &|_| {
             Hit::Toolbar(MenuAction::Start)
         });
     }
@@ -324,9 +326,21 @@ fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u1
         0.0
     };
     let items: [(&str, String, Color); 6] = [
-        ("Frames", snap.frame_counter.to_string(), p.text),
-        ("Frame rate", format!("{fps:.0} f/s"), p.text),
-        ("Trace ring", trace_len.to_string(), p.text),
+        (
+            "Frames",
+            snap.frame_counter.to_string(),
+            role_color(p, Role::StatusInfo),
+        ),
+        (
+            "Frame rate",
+            format!("{fps:.0} f/s"),
+            role_color(p, Role::StatusOk),
+        ),
+        (
+            "Trace ring",
+            trace_len.to_string(),
+            role_color(p, Role::ActionPrimary),
+        ),
         (
             "Sim time",
             format!("{:.2} s", snap.sim_t_us as f64 / 1e6),
@@ -335,9 +349,23 @@ fn draw_stats_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u1
         (
             "Record",
             recording.to_string(),
-            if snap.recording { p.error } else { p.text },
+            if snap.recording {
+                role_color(p, Role::StatusError)
+            } else {
+                p.text
+            },
         ),
-        ("Bus mode", bus_mode, p.text),
+        (
+            "Bus mode",
+            bus_mode,
+            if snap.mode == crate::app::Mode::Replay {
+                role_color(p, Role::StatusInfo)
+            } else if snap.real_bus {
+                role_color(p, Role::StatusWarning)
+            } else {
+                p.text
+            },
+        ),
     ];
     let mut x = 1u16;
     for (label, value, color) in items {
@@ -815,7 +843,12 @@ fn draw_panel(
         &title_text,
         occupied.saturating_sub(slot_rect.x).min(slot_rect.w),
     );
-    view.print(slot_rect.x, slot_rect.y, &title_clip, st(p.strong).bold());
+    view.print(
+        slot_rect.x,
+        slot_rect.y,
+        &title_clip,
+        role_style(p, panel_role(pref.kind)),
+    );
     ui.hits.push((
         Rect::new(
             slot_rect.x,
@@ -1206,7 +1239,10 @@ fn draw_trace_panel(
         };
         match col {
             0 => (format!("{:.6}", r.t_us as f64 / 1e6), st(p.muted)),
-            1 => (r.bus_name.clone(), st(p.text)),
+            1 => (
+                r.bus_name.clone(),
+                Style::new().fg(bus_kind_color(p, r.kind)),
+            ),
             2 => {
                 let tag = if r.kind == "can" {
                     if r.fd {
@@ -1222,7 +1258,10 @@ fn draw_trace_panel(
             3 => (r.name.clone(), st(p.text)),
             4 => (
                 r.dir.to_string(),
-                st(if r.dir == "Tx" { p.warning } else { p.accent }),
+                st(role_color(
+                    p,
+                    if r.dir == "Tx" { Role::Tx } else { Role::Rx },
+                )),
             ),
             5 => (r.len.to_string(), st(p.text)),
             _ => (r.data.clone(), st(p.muted)),
@@ -1383,7 +1422,10 @@ fn draw_messages_panel(
         }
         let msg = &rows[entry.msg];
         match col {
-            0 => (msg.bus_name.clone(), st(p.muted)),
+            0 => (
+                msg.bus_name.clone(),
+                Style::new().fg(bus_kind_color(p, msg.kind)),
+            ),
             1 => (msg.addr.clone(), Style::new().fg(p.text).bold()),
             2 => {
                 let marker = if msg.signal_count == 0 {
@@ -1625,10 +1667,16 @@ fn draw_someip_panel(
         };
         match col {
             0 => (format!("{:.6}", r.t_us as f64 / 1e6), st(p.muted)),
-            1 => (format!("ETH{}", r.bus), st(p.text)),
+            1 => (
+                format!("ETH{}", r.bus),
+                Style::new().fg(bus_kind_color(p, "ethernet")),
+            ),
             2 => (
                 r.dir.to_string(),
-                st(if r.dir == "Tx" { p.warning } else { p.accent }),
+                st(role_color(
+                    p,
+                    if r.dir == "Tx" { Role::Tx } else { Role::Rx },
+                )),
             ),
             3 => (
                 format!("0x{:04X}", r.service),
@@ -2816,12 +2864,7 @@ fn draw_cursor_analysis(
             },
         )
     };
-    view.print(
-        rect.x + 1,
-        rect.y,
-        title,
-        Style::new().fg(p.strong).bg(p.panel).bold(),
-    );
+    view.print(rect.x + 1, rect.y, title, role_style(p, Role::PanelGraphic));
     let title_w = text_width(title) as u16;
     let mut export_w = 0u16;
     if paired {
@@ -3354,12 +3397,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let title = format!(" Add signal to {} ", picker.target.title());
-    view.print(
-        rect.x + 1,
-        rect.y,
-        &title,
-        Style::new().fg(p.strong).bg(p.panel).bold(),
-    );
+    view.print(rect.x + 1, rect.y, &title, role_style(p, Role::Section));
     let close_rect = Rect::new(rect.right().saturating_sub(6), rect.y, 5, 1);
     super::theme::render_button(
         view,
@@ -3526,12 +3564,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(
-        rect.x + 1,
-        rect.y,
-        " Help ",
-        Style::new().fg(p.strong).bg(p.panel).bold(),
-    );
+    view.print(rect.x + 1, rect.y, " Help ", role_style(p, Role::ModalHelp));
     let close_w = 5u16;
     draw_button(
         ui,
@@ -3781,7 +3814,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         rect.x + 1,
         rect.y,
         " Buses ",
-        Style::new().fg(p.strong).bg(p.panel).bold(),
+        role_style(p, Role::ModalBuses),
     );
     let summary = format!(
         "{} bus{} · {attached} attached",
@@ -3801,24 +3834,28 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
 
     // Toolbar row.
     let toolbar_y = rect.y + 1;
-    let toolbar_buttons: [(&str, BusHit); 4] = [
-        ("+ CAN", BusHit::AddCan),
-        ("+ FR", BusHit::AddFr),
-        ("+ ETH", BusHit::AddEth),
-        ("Probe hardware", BusHit::RefreshHardware),
+    let toolbar_buttons: [(&str, BusHit, Option<Role>); 4] = [
+        ("+ CAN", BusHit::AddCan, Some(Role::BusCan)),
+        ("+ FR", BusHit::AddFr, Some(Role::BusFlexRay)),
+        ("+ ETH", BusHit::AddEth, Some(Role::BusEthernet)),
+        ("Probe hardware", BusHit::RefreshHardware, None),
     ];
     let mut bx = rect.x + 1;
-    for (label, action) in toolbar_buttons {
+    for (label, action, role) in toolbar_buttons {
         let bw = (text_width(label) + 2) as u16;
         if bx + bw > rect.right().saturating_sub(1) {
             break;
         }
+        let style = match role {
+            Some(role) => Style::new().fg(role_color(p, role)).bg(p.button).bold(),
+            None => Style::new().fg(p.text).bg(p.button),
+        };
         draw_button(
             ui,
             view,
             Rect::new(bx, toolbar_y, bw, 1),
             label,
-            Style::new().fg(p.text).bg(p.button),
+            style,
             Some(Hit::Bus(action)),
         );
         bx += bw + 1;
@@ -3886,11 +3923,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 view.fill_bg(row_rect, p.selection_row);
             }
             let dot = if bus.attached() { "●" } else { "○" };
+            let kind_color = bus_kind_color(p, bus.kind);
             view.print(
                 list.x,
                 y,
                 dot,
-                Style::new().fg(if bus.attached() { p.accent } else { p.dim }),
+                Style::new().fg(if bus.attached() { kind_color } else { p.dim }),
             );
             let text = if bus.label == bus.name {
                 format!(" {}", bus.label)
@@ -3902,9 +3940,9 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 y,
                 &TableState::clip_text(&text, row_rect.w.saturating_sub(1)),
                 if index == selected {
-                    Style::new().fg(p.strong).bold()
+                    Style::new().fg(kind_color).bold()
                 } else {
-                    st(p.text)
+                    Style::new().fg(kind_color)
                 },
             );
             ui.hits.push((row_rect, Hit::Bus(BusHit::Select(index))));
@@ -3925,10 +3963,14 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     }
     let detail_width = detail.w.saturating_sub(3);
     let mut lines: Vec<BusDetailLine> = Vec::new();
-    let accent = Style::new().fg(p.accent).bold();
+    let section_color = selected_bus
+        .as_ref()
+        .map(|bus| bus_kind_color(p, bus.kind))
+        .unwrap_or(p.accent);
+    let section = Style::new().fg(section_color).bold();
     let danger = Style::new().fg(p.error).bold();
     let push_header = |lines: &mut Vec<BusDetailLine>, text: String| {
-        lines.push(BusDetailLine::plain(text, accent));
+        lines.push(BusDetailLine::plain(text, section));
     };
     if let Some(bus) = &selected_bus {
         let header = if bus.label == bus.name {
@@ -3949,7 +3991,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         };
         lines.push(BusDetailLine::plain(
             header,
-            Style::new().fg(p.strong).bold(),
+            role_style(p, bus_role(bus.kind)),
         ));
         let editing_name = matches!(
             &ui.modal,
@@ -5046,7 +5088,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         rect.x + 1,
         rect.y,
         title,
-        Style::new().fg(p.strong).bg(p.panel).bold(),
+        role_style(p, Role::ModalGenerator),
     );
     let close_label = " Esc ";
     let close_w = text_width(close_label) as u16;
@@ -6415,12 +6457,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let title = format!(" Filter — {} ", modal.scope.label());
-    view.print(
-        rect.x + 1,
-        rect.y,
-        &title,
-        Style::new().fg(p.strong).bg(p.panel).bold(),
-    );
+    view.print(rect.x + 1, rect.y, &title, role_style(p, Role::ModalFilter));
     view.print(
         rect.x + 2,
         rect.y + 1,
@@ -6801,7 +6838,7 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         rect.x + 1,
         rect.y,
         " Reference offset ",
-        Style::new().fg(p.strong).bg(p.panel).bold(),
+        role_style(p, Role::Section),
     );
     let source = app
         .reference

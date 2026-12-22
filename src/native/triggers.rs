@@ -7,7 +7,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
-use super::theme::{Palette, st};
+use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
 
@@ -2041,7 +2041,12 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
     let accent = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let title = format!(" Triggers  ·  {} rules ", app.snap.triggers.len());
-    view.print(rect.x + 1, rect.y, &title, bold);
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        role_style(p, Role::ModalTriggers),
+    );
     let close_x = rect.right().saturating_sub(8);
 
     let (hits, list_rect, form_rect) = {

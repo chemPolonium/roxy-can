@@ -10,6 +10,8 @@ use canvat::{
 };
 use std::cell::Cell;
 
+use super::app::PanelKind;
+
 thread_local! {
     static ACTIVE: Cell<u8> = const { Cell::new(1) };
 }
@@ -96,11 +98,163 @@ pub fn menu_bar_style() -> ControlStyle {
     }
 }
 
-/// Pick a stable CAN/FlexRay/Ethernet bus series color from the framework
-/// palette.
+/// Fixed, theme-mapped color slots. UI code should normally use [`Role`]
+/// instead of selecting a slot directly; the slots keep the number of hues
+/// small and let light/dark themes map them to readable RGB values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColorSlot {
+    Blue,
+    Green,
+    Amber,
+    Red,
+    Purple,
+    Cyan,
+    Magenta,
+    Slate,
+}
+
+impl ColorSlot {
+    pub(super) const ALL: [ColorSlot; 8] = [
+        ColorSlot::Blue,
+        ColorSlot::Green,
+        ColorSlot::Amber,
+        ColorSlot::Red,
+        ColorSlot::Purple,
+        ColorSlot::Cyan,
+        ColorSlot::Magenta,
+        ColorSlot::Slate,
+    ];
+
+    const fn index(self) -> usize {
+        match self {
+            ColorSlot::Blue => 0,
+            ColorSlot::Green => 1,
+            ColorSlot::Amber => 2,
+            ColorSlot::Red => 3,
+            ColorSlot::Purple => 4,
+            ColorSlot::Cyan => 5,
+            ColorSlot::Magenta => 6,
+            ColorSlot::Slate => 7,
+        }
+    }
+}
+
+pub(super) fn slot_color(p: &Palette, slot: ColorSlot) -> Color {
+    p.series[slot.index() % p.series.len()]
+}
+
+/// Semantic UI roles. Controls and panels ask for a role, never a raw color;
+/// the role maps to a fixed slot or a semantic palette token per theme.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    PanelTrace,
+    PanelMessages,
+    PanelRate,
+    PanelGraphic,
+    PanelValues,
+    PanelState,
+    PanelStatistics,
+    PanelBus,
+    PanelSpec,
+    PanelSomeIp,
+    PanelWrite,
+    BusCan,
+    BusFlexRay,
+    BusEthernet,
+    StatusOk,
+    StatusWarning,
+    StatusError,
+    StatusInfo,
+    ActionPrimary,
+    ActionSecondary,
+    ActionDanger,
+    Link,
+    Section,
+    Tx,
+    Rx,
+    ModalBuses,
+    ModalGenerator,
+    ModalScripts,
+    ModalVariables,
+    ModalTriggers,
+    ModalMeasurement,
+    ModalReplay,
+    ModalFilter,
+    ModalHelp,
+}
+
+pub(super) fn panel_role(kind: PanelKind) -> Role {
+    match kind {
+        PanelKind::Trace => Role::PanelTrace,
+        PanelKind::Messages => Role::PanelMessages,
+        PanelKind::Rate => Role::PanelRate,
+        PanelKind::Graphic => Role::PanelGraphic,
+        PanelKind::Values => Role::PanelValues,
+        PanelKind::State => Role::PanelState,
+        PanelKind::Statistics => Role::PanelStatistics,
+        PanelKind::Bus => Role::PanelBus,
+        PanelKind::Spec => Role::PanelSpec,
+        PanelKind::SomeIp => Role::PanelSomeIp,
+        PanelKind::Write => Role::PanelWrite,
+    }
+}
+
+pub(super) fn bus_role(kind: &str) -> Role {
+    match kind {
+        "can" => Role::BusCan,
+        "flexray" | "fr" => Role::BusFlexRay,
+        _ => Role::BusEthernet,
+    }
+}
+
+pub(super) fn role_color(p: &Palette, role: Role) -> Color {
+    match role {
+        Role::PanelTrace | Role::BusCan | Role::ModalBuses => slot_color(p, ColorSlot::Blue),
+        Role::PanelMessages | Role::ModalMeasurement => slot_color(p, ColorSlot::Green),
+        Role::PanelRate | Role::ModalGenerator => slot_color(p, ColorSlot::Amber),
+        Role::PanelGraphic | Role::BusFlexRay | Role::ModalScripts => {
+            slot_color(p, ColorSlot::Purple)
+        }
+        Role::PanelValues | Role::BusEthernet | Role::ModalVariables | Role::ModalFilter => {
+            slot_color(p, ColorSlot::Cyan)
+        }
+        Role::PanelState | Role::ModalReplay => slot_color(p, ColorSlot::Magenta),
+        Role::PanelStatistics | Role::PanelWrite | Role::ModalTriggers => {
+            slot_color(p, ColorSlot::Red)
+        }
+        Role::PanelBus | Role::PanelSpec | Role::ModalHelp => slot_color(p, ColorSlot::Slate),
+        Role::PanelSomeIp => slot_color(p, ColorSlot::Cyan),
+        Role::StatusOk => p.success,
+        Role::StatusWarning | Role::Tx => p.warning,
+        Role::StatusError | Role::ActionDanger => p.error,
+        Role::StatusInfo | Role::ActionSecondary | Role::Section => p.info,
+        Role::ActionPrimary | Role::Link => p.accent,
+        Role::Rx => p.success,
+    }
+}
+
+pub(super) fn role_style(p: &Palette, role: Role) -> Style {
+    Style::new().fg(role_color(p, role)).bold()
+}
+
+pub(super) fn role_fill_style(p: &Palette, role: Role) -> Style {
+    Style::new().fg(p.background).bg(role_color(p, role)).bold()
+}
+
+pub(super) fn bus_kind_color(p: &Palette, kind: &str) -> Color {
+    role_color(p, bus_role(kind))
+}
+
+/// Pick a stable per-instance series color for charts/lists that show
+/// several buses of the same kind side by side.
 pub(super) fn bus_color(p: &Palette, index: usize) -> Color {
-    const SLOTS: [usize; 4] = [1, 2, 4, 3];
-    p.series[SLOTS[index % SLOTS.len()] % p.series.len()]
+    const SLOTS: [ColorSlot; 4] = [
+        ColorSlot::Green,
+        ColorSlot::Amber,
+        ColorSlot::Purple,
+        ColorSlot::Red,
+    ];
+    slot_color(p, SLOTS[index % SLOTS.len()])
 }
 
 /// Shared immediate-mode button rendering through canvat's `ButtonState` and
@@ -147,5 +301,41 @@ mod tests {
         assert_eq!(palette(), &t.palette);
         assert_ne!(t.palette.button, t.palette.panel);
         assert_ne!(t.palette.button, t.palette.table_row);
+    }
+
+    #[test]
+    fn semantic_roles_map_to_fixed_slots_and_theme_tokens() {
+        let light = Theme::light().palette;
+        let dark = Theme::dark().palette;
+        for (index, slot) in ColorSlot::ALL.into_iter().enumerate() {
+            assert_eq!(slot_color(&light, slot), light.series[index]);
+            assert_eq!(slot_color(&dark, slot), dark.series[index]);
+        }
+        // Bus kinds are distinct and stable across themes.
+        assert_ne!(
+            bus_kind_color(&light, "can"),
+            bus_kind_color(&light, "flexray")
+        );
+        assert_ne!(
+            bus_kind_color(&light, "flexray"),
+            bus_kind_color(&light, "ethernet")
+        );
+        assert_eq!(bus_role("can"), Role::BusCan);
+        assert_eq!(bus_role("fr"), Role::BusFlexRay);
+        assert_eq!(bus_role("eth"), Role::BusEthernet);
+        // Panel roles cover all panel kinds and keep the main panels distinct.
+        let roles: Vec<Role> = PanelKind::ALL.into_iter().map(panel_role).collect();
+        assert_eq!(roles.len(), PanelKind::ALL.len());
+        assert_ne!(roles[0], roles[1]);
+        assert_ne!(roles[1], roles[2]);
+        // Status roles use semantic palette tokens rather than series slots.
+        assert_eq!(role_color(&light, Role::StatusOk), light.success);
+        assert_eq!(role_color(&dark, Role::StatusWarning), dark.warning);
+        assert_eq!(role_color(&light, Role::StatusError), light.error);
+        assert_eq!(role_color(&dark, Role::StatusInfo), dark.info);
+        // Role styles keep the requested foreground and bold emphasis.
+        let style = role_style(&light, Role::PanelGraphic);
+        assert_eq!(style.fg, role_color(&light, Role::PanelGraphic));
+        assert!(style.mods.contains(canvat::Mods::BOLD));
     }
 }
