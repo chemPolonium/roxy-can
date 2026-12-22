@@ -40,7 +40,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace 页眉只有 Clear；Messages 页眉
-  Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度对齐，单位不随位数跳动。暂停是整场仿真暂停（工具条
+  Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   Pause/Resume、Run 菜单或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标点击/拖拽、平移/滚轮缩放/Fit/Live/Hold、Overlay/Stacked 独立 Y 轴与

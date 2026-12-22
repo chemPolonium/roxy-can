@@ -1273,6 +1273,14 @@ fn trace_cell_text(row: &TraceRow, col: usize) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SignalRowLayout {
+    name_w: usize,
+    value_w: usize,
+    unit_w: usize,
+    raw_w: usize,
+}
+
 fn draw_messages_panel(
     app: &Session,
     ui: &mut Ui,
@@ -1308,18 +1316,58 @@ fn draw_messages_panel(
     );
     let display: Vec<MessageDisplay> = message_display_rows(app, &rows);
     let row_count = display.len();
+    let mut span_layouts = vec![None; display.len()];
+    let mut cursor = 0usize;
+    while cursor < display.len() {
+        let Some(child) = display[cursor].child else {
+            cursor += 1;
+            continue;
+        };
+        let _ = child;
+        let msg = display[cursor].msg;
+        let start = cursor;
+        let mut name_w = 1usize;
+        let mut value_w = 1usize;
+        let mut unit_w = 0usize;
+        let mut raw_w = 1usize;
+        while cursor < display.len()
+            && display[cursor].msg == msg
+            && let Some(child) = display[cursor].child
+        {
+            if let Some(signal) = rows.get(msg).and_then(|row| row.signals.get(child)) {
+                name_w = name_w.max(usize::from(text_width(&signal.name)));
+                value_w = value_w.max(usize::from(text_width(&signal.value)));
+                unit_w = unit_w.max(usize::from(text_width(&signal.unit)));
+                raw_w = raw_w.max(signal.raw.to_string().len());
+            }
+            cursor += 1;
+        }
+        let layout = SignalRowLayout {
+            name_w,
+            value_w,
+            unit_w,
+            raw_w,
+        };
+        for slot in &mut span_layouts[start..cursor] {
+            *slot = Some(layout);
+        }
+    }
     let span_row = |row: usize| -> Option<(String, Style)> {
         let entry = display.get(row)?;
         let child = entry.child?;
         let signal = rows.get(entry.msg)?.signals.get(child)?;
-        let unit = if signal.unit.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", signal.unit)
-        };
+        let layout = span_layouts.get(row).copied().flatten()?;
+        let raw = signal.raw.to_string();
         let mut line = format!(
-            "  ↳ {} = {}{}  raw {}",
-            signal.name, signal.value, unit, signal.raw
+            "  ↳ {:name_w$} = {:>value_w$} {:unit_w$}  raw {:>raw_w$}",
+            signal.name,
+            signal.value,
+            signal.unit,
+            raw,
+            name_w = layout.name_w,
+            value_w = layout.value_w,
+            unit_w = layout.unit_w,
+            raw_w = layout.raw_w,
         );
         if let Some(label) = signal
             .label

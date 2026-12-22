@@ -175,13 +175,22 @@ mod tests {
             }],
             expanded_signals: std::collections::BTreeMap::from([(
                 key,
-                vec![crate::bus::ExpandedSignal {
-                    name: "EngineSpeed".into(),
-                    value: "4000".into(),
-                    raw: 4000,
-                    unit: "rpm".into(),
-                    label: Some("engine speed label".into()),
-                }],
+                vec![
+                    crate::bus::ExpandedSignal {
+                        name: "EngineSpeed".into(),
+                        value: "4000.00".into(),
+                        raw: 16000,
+                        unit: "rpm".into(),
+                        label: Some("engine speed label".into()),
+                    },
+                    crate::bus::ExpandedSignal {
+                        name: "TPS".into(),
+                        value: "  50.0".into(),
+                        raw: 200,
+                        unit: "%".into(),
+                        label: Some("throttle".into()),
+                    },
+                ],
             )]),
             measuring: true,
             ..Default::default()
@@ -192,8 +201,29 @@ mod tests {
         let buffer = render(&mut native, 64, 16);
         let out = text(&buffer, 64, 16);
         assert!(
-            out.contains("↳ EngineSpeed = 4000 rpm  raw 4000  · engine speed label"),
+            out.contains("↳ EngineSpeed = 4000.00 rpm  raw 16000  · engine speed label"),
             "expanded signal row spans the full table width: {out}"
+        );
+        let signal_lines: Vec<&str> = out.lines().filter(|line| line.contains("↳")).collect();
+        assert_eq!(signal_lines.len(), 2, "{out}");
+        let equals: Vec<usize> = signal_lines
+            .iter()
+            .map(|line| line.find('=').expect("equals column"))
+            .collect();
+        assert_eq!(equals[0], equals[1], "equals signs align: {out}");
+        let units: Vec<usize> = signal_lines
+            .iter()
+            .map(|line| {
+                line.find("rpm")
+                    .or_else(|| line.find('%'))
+                    .expect("unit column")
+            })
+            .collect();
+        assert_eq!(units[0], units[1], "units align: {out}");
+        assert_eq!(
+            signal_lines[0].find("raw"),
+            signal_lines[1].find("raw"),
+            "raw keyword aligns: {out}"
         );
     }
 

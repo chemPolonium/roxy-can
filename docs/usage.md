@@ -245,7 +245,8 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
   弹窗列表、Panel inspector 与信号选择器同样按 3 行滚动；行选择与复制（`Ctrl+C`）按当前表；
   Trace 页眉只有 Clear；Messages 页眉 Expand / Collapse / Clear，可一键展开或
   收起全部已解码信号行；展开的信号子行跨整行显示 `信号 = 值 单位  raw  label`，不按列宽截断；
-  数值按信号声明的 min/max 与 factor 精度固定宽度右对齐，后面的单位列不会随数字位数变化而左右跳动。
+  数值按信号声明的 min/max 与 factor 精度固定宽度右对齐，同一消息的展开子行再按弹性制表符列对齐
+  `=`、值、单位、raw 与 label（不同展开消息各自成组），后面的单位列不会随数字位数变化而左右跳动。
   整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
