@@ -905,7 +905,7 @@ fn draw_m_button(
     } else {
         Style::new()
             .fg(super::theme::palette().dim)
-            .bg(super::theme::palette().btn_bg)
+            .bg(super::theme::palette().button)
     };
     view.fill_char(rect, ' ', style);
     let text = TableState::clip_text(label, rect.w);
@@ -937,11 +937,11 @@ fn draw_m_field(
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
-            .background(Style::new().fg(p.text).bg(p.input_bg));
+            .background(Style::new().fg(p.text).bg(p.input));
         input.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Measure(MeasureAction::StartInput(key))));
         return;
@@ -952,7 +952,7 @@ fn draw_m_field(
         &TableState::clip_text(&format!("[{display}]"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input_bg),
+            .bg(p.input),
     );
     hits.push((rect, Hit::Measure(MeasureAction::StartInput(key))));
 }
@@ -969,9 +969,9 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let recorder_filter_map = ui.recorder_filters.clone();
     let layout = ui.layout;
@@ -1117,10 +1117,10 @@ fn draw_recorders_tab(
     list_rect_out: &mut Option<Rect>,
     detail_rect_out: &mut Option<Rect>,
 ) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     draw_m_button(
         hits,
         view,
@@ -1141,7 +1141,7 @@ fn draw_recorders_tab(
     );
     *list_rect_out = Some(list);
     *detail_rect_out = Some(detail);
-    view.fill_bg(list, p.table_bg);
+    view.fill_bg(list, p.table_row);
     view.vline(list.right(), list.y, list.h, Line::thin(p.border_soft));
     let recorders = &app.snap.recorders;
     state.list_scroll.set_len(recorders.len());
@@ -1169,7 +1169,7 @@ fn draw_recorders_tab(
         }
         let rect = Rect::new(list.x, y, list.w, 1);
         if state.selected_recorder == Some(recorder.id) {
-            view.fill_bg(rect, p.row_sel);
+            view.fill_bg(rect, p.selection_row);
         }
         let state_text = if !recorder.enabled {
             "off"
@@ -1202,7 +1202,7 @@ fn draw_recorders_tab(
         state.list_scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -1371,11 +1371,11 @@ fn draw_pages_tab(
     hits: &mut Vec<(Rect, Hit)>,
     list_rect_out: &mut Option<Rect>,
 ) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let accent = Style::new().fg(p.accent).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let mut y = body.y;
     draw_m_button(
         hits,
@@ -1402,7 +1402,7 @@ fn draw_pages_tab(
             let ry = y + index as u16;
             let selected = state.selected_filter.as_deref() == Some(filter.id.as_str());
             if selected {
-                view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.row_sel);
+                view.fill_bg(Rect::new(body.x, ry, body.w, 1), p.selection_row);
             }
             draw_m_button(
                 hits,

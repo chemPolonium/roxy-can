@@ -13,7 +13,9 @@
 截图来自原生 canvat 窗口，使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是
 Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与区间
 读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
-深/浅主题。截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
+深/浅主题。主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗与
+图表/状态色共用同一套语义 token，roxy-can 只选择 light/dark 预设并做总线/收发等领域映射。
+截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
 `cargo test generate_readme_screenshots -- --ignored` 重新生成。
 
 完整操作语义见 [docs/usage.md](docs/usage.md)，产品定位与体验准则见 [docs/product.md](docs/product.md)，脚本语言见 [docs/script_language.md](docs/script_language.md)。
@@ -37,7 +39,7 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹）。Values 的 Range/Bands 进度条、
-  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.9.0 `BarStyle` 像素矢量条；
+  Panel Bar/Gauge、回放进度轨与 Analyze 读取进度均用 canvat 0.10.0 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`。
 - **Buses 完整窗口**（`Buses…`）：选择总线后编辑 CAN 费率、CAN/FR 改名、添加/移除
   DBC/ARXML/FIBEX 描述（ARXML 多 cluster 可选）、切换 CAN 节点模拟、Attach/Detach
@@ -67,7 +69,7 @@ Help 菜单与 Start / Pause / Record 工具条；Focus / Split / Main + side / 
 - **Scripts**（`Setup → Scripts…`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.9.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.10.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 操作页**（`View → Panel operation page`，也可从菜单切换）：固定字符格画布，默认
   160×90 格 = 1280×720 px，8 格网格对齐；多页面 book。顶栏 Standard / Prev / Next / + Page /

@@ -1929,11 +1929,11 @@ fn draw_trig_field(
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
-            .background(Style::new().fg(p.text).bg(p.input_bg));
+            .background(Style::new().fg(p.text).bg(p.input));
         input.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Triggers(TriggersAction::StartInput(key))));
         return;
@@ -1944,7 +1944,7 @@ fn draw_trig_field(
         &TableState::clip_text(&format!("[{display}]"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input_bg),
+            .bg(p.input),
     );
     hits.push((rect, Hit::Triggers(TriggersAction::StartInput(key))));
 }
@@ -1961,11 +1961,11 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let accent = Style::new().fg(p.accent).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let title = format!(" Triggers  ·  {} rules ", app.snap.triggers.len());
     view.print(rect.x + 1, rect.y, &title, bold);
     let close_x = rect.right().saturating_sub(8);
@@ -2057,7 +2057,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             list_h.min(body_bottom.saturating_sub(body_top)),
         );
         let list_rect_out = Some(list);
-        view.fill_bg(list, p.table_bg);
+        view.fill_bg(list, p.table_row);
         state.list_scroll.set_len(app.snap.triggers.len());
         state.list_scroll.set_viewport(list.h.saturating_sub(1));
         let offset = state.list_scroll.offset();
@@ -2098,7 +2098,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                     .as_ref()
                     .is_some_and(|draft| draft.index == Some(index))
                 {
-                    view.fill_bg(Rect::new(list.x, ry, list.w, 1), p.row_sel);
+                    view.fill_bg(Rect::new(list.x, ry, list.w, 1), p.selection_row);
                 }
                 draw_trig_button(
                     &mut hits,
@@ -2179,7 +2179,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             state.list_scroll.draw_scrollbar(
                 view,
                 Rect::new(list.right() - 1, list.y + 1, 1, list.h.saturating_sub(1)),
-                Style::new().fg(p.border_soft).bg(p.table_bg),
+                Style::new().fg(p.border_soft).bg(p.table_row),
                 Style::new().fg(p.dim),
             );
         }

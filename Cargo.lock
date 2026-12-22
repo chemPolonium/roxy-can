@@ -71,9 +71,8 @@ dependencies = [
 
 [[package]]
 name = "canvat"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d32294cdc64acaa8a738c104045cf33c8075430c89dbe3b937aa9937e913b61c"
+version = "0.10.0"
+source = "git+https://github.com/chemPolonium/canvat?rev=fe257adcd7a250a03b7ca01a0e8ff7600515f7a9#fe257adcd7a250a03b7ca01a0e8ff7600515f7a9"
 dependencies = [
  "image",
  "windows",

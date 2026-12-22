@@ -1938,7 +1938,7 @@ fn draw_p_action_button(
     } else {
         Style::new()
             .fg(super::theme::palette().dim)
-            .bg(super::theme::palette().btn_bg)
+            .bg(super::theme::palette().button)
     };
     view.fill_char(rect, ' ', style);
     let text = TableState::clip_text(label, rect.w);
@@ -1970,11 +1970,11 @@ fn draw_p_field(
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
-            .background(Style::new().fg(p.text).bg(p.input_bg));
+            .background(Style::new().fg(p.text).bg(p.input));
         state.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
         return;
@@ -1985,7 +1985,7 @@ fn draw_p_field(
         &TableState::clip_text(&format!("[{display}]"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input_bg),
+            .bg(p.input),
     );
     hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
 }
@@ -1998,11 +1998,11 @@ pub(super) fn draw_panel_shell(
     p: &Palette,
 ) {
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let accent = Style::new().fg(p.accent).bg(p.button);
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
 
     let hits = {
@@ -2123,7 +2123,7 @@ pub(super) fn draw_panel_shell(
                 .saturating_sub(inspector_h),
         );
         ui.panel_canvas = Some(canvas_rect);
-        view.fill_bg(canvas_rect, p.bg);
+        view.fill_bg(canvas_rect, p.background);
         view.outline(canvas_rect, Line::thin(p.border));
         let inner = Rect::new(
             canvas_rect.x + 1,
@@ -2168,14 +2168,14 @@ pub(super) fn draw_panel_shell(
             let label = widget_str(widget, "label");
             let selected = ui.panel_selected.as_deref() == Some(id);
             let base = if selected {
-                Style::new().fg(p.bright).bg(p.row_sel).bold()
+                Style::new().fg(p.strong).bg(p.selection_row).bold()
             } else {
                 Style::new().fg(p.text).bg(p.panel_alt)
             };
             view.fill_char(rect, ' ', base);
             view.outline(rect, Line::thin(if selected { p.accent } else { p.border }));
             let text_style = if selected {
-                Style::new().fg(p.bright).bg(p.row_sel).bold()
+                Style::new().fg(p.strong).bg(p.selection_row).bold()
             } else {
                 st(p.text)
             };
@@ -2222,7 +2222,11 @@ pub(super) fn draw_panel_shell(
                             &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
                             Style::new()
                                 .fg(p.accent)
-                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bg(if selected {
+                                    p.selection_row
+                                } else {
+                                    p.panel_alt
+                                })
                                 .bold(),
                         );
                     } else {
@@ -2255,7 +2259,11 @@ pub(super) fn draw_panel_shell(
                         if lit {
                             Style::new()
                                 .fg(color)
-                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bg(if selected {
+                                    p.selection_row
+                                } else {
+                                    p.panel_alt
+                                })
                                 .bold()
                         } else {
                             text_style
@@ -2317,7 +2325,11 @@ pub(super) fn draw_panel_shell(
                         &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
                         Style::new()
                             .fg(p.accent)
-                            .bg(if selected { p.row_sel } else { p.panel_alt })
+                            .bg(if selected {
+                                p.selection_row
+                            } else {
+                                p.panel_alt
+                            })
                             .bold(),
                     );
                     let min = widget_f64(widget, "min", 0.0);
@@ -2369,7 +2381,11 @@ pub(super) fn draw_panel_shell(
                         if on {
                             Style::new()
                                 .fg(p.accent)
-                                .bg(if selected { p.row_sel } else { p.panel_alt })
+                                .bg(if selected {
+                                    p.selection_row
+                                } else {
+                                    p.panel_alt
+                                })
                                 .bold()
                         } else {
                             text_style
@@ -2586,7 +2602,7 @@ pub(super) fn draw_panel_shell(
 }
 
 fn palette_color(p: &Palette, slot: u16) -> canvat::Color {
-    p.monitors[usize::from(slot) % p.monitors.len()]
+    p.series[usize::from(slot) % p.series.len()]
 }
 
 fn panel_input_display(

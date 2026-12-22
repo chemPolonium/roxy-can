@@ -1126,7 +1126,7 @@ fn draw_script_button(
     } else {
         Style::new()
             .fg(theme::palette().dim)
-            .bg(theme::palette().btn_bg)
+            .bg(theme::palette().button)
     };
     view.fill_char(rect, ' ', style);
     let text = TableState::clip_text(label, rect.w);
@@ -1158,12 +1158,12 @@ fn draw_script_field(
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
             .placeholder("Name")
-            .background(Style::new().fg(p.text).bg(p.input_bg));
+            .background(Style::new().fg(p.text).bg(p.input));
         input.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
         return;
@@ -1171,7 +1171,7 @@ fn draw_script_field(
     let text = format!("[{display}]");
     let style = Style::new()
         .fg(if placeholder { p.dim } else { p.text })
-        .bg(p.input_bg);
+        .bg(p.input);
     view.print(rect.x, rect.y, &TableState::clip_text(&text, rect.w), style);
     hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
 }
@@ -1193,11 +1193,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
     };
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let accent = Style::new().fg(p.accent).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
 
     let (hits, modal_list_rect, modal_editor_rect) = 'modal: {
@@ -1214,7 +1214,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             rect.x + 1,
             rect.y,
             " Node Scripts ",
-            Style::new().fg(p.bright).bg(p.panel).bold(),
+            Style::new().fg(p.strong).bg(p.panel).bold(),
         );
         let title_w = 15u16;
         let close_w = 7u16;
@@ -1382,7 +1382,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let right_w = rect.right().saturating_sub(right_x + 1);
         if list_w > 0 {
             modal_list_rect = Some(list);
-            view.fill_bg(list, p.table_bg);
+            view.fill_bg(list, p.table_row);
             view.vline(list.right(), top_y, body_h, Line::thin(p.border_soft));
             let item_rows = (list.h / 2).max(1) as usize;
             let selected_index = state
@@ -1413,7 +1413,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 let row_rect = Rect::new(list.x, y, list.w.saturating_sub(1), 2);
                 let selected = state.selected == Some(node.id);
                 if selected {
-                    view.fill_bg(row_rect, p.row_sel);
+                    view.fill_bg(row_rect, p.selection_row);
                 }
                 let dirty = state
                     .selected
@@ -1470,7 +1470,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 state.list_scroll.draw_scrollbar(
                     view,
                     Rect::new(list.right() - 1, list.y, 1, list.h),
-                    Style::new().fg(p.border_soft).bg(p.table_bg),
+                    Style::new().fg(p.border_soft).bg(p.table_row),
                     Style::new().fg(p.dim),
                 );
             }
@@ -2072,10 +2072,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(20), y, 9, 1),
                 "Remove",
-                Style::new()
-                    .fg(canvat::Color::hex(0xffffff))
-                    .bg(p.error)
-                    .bold(),
+                Style::new().fg(p.background).bg(p.error).bold(),
                 ScriptsAction::RemoveConfirm(confirm_id),
                 true,
             );
@@ -2098,13 +2095,13 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 box_w,
                 box_h,
             );
-            view.cover(box_rect, Style::new().fg(p.text).bg(p.popup_bg));
+            view.cover(box_rect, Style::new().fg(p.text).bg(p.popup));
             view.outline(box_rect, Line::thin(p.accent));
             view.print(
                 box_rect.x + 1,
                 box_rect.y,
                 " Editor help ",
-                Style::new().fg(p.bright).bg(p.popup_bg).bold(),
+                Style::new().fg(p.strong).bg(p.popup).bold(),
             );
             let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Tab indents, Shift+Tab outdents, and Tab accepts a completion. Alt+/ opens the completion list; Enter accepts a selection. Known functions show their arguments. Brackets and quotes pair automatically, Backspace removes one indent level, Ctrl+/ comments a line, Alt+↑/↓ moves a line, Shift+Alt+↓ duplicates it, Ctrl+F searches and Ctrl+S saves. F9 toggles a breakpoint; Debug pauses the node so locals and the call stack can be inspected.";
             let width = box_rect.w.saturating_sub(4);

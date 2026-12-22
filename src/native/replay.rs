@@ -683,7 +683,7 @@ fn draw_r_button(
     } else {
         Style::new()
             .fg(super::theme::palette().dim)
-            .bg(super::theme::palette().btn_bg)
+            .bg(super::theme::palette().button)
     };
     view.fill_char(rect, ' ', style);
     let text = TableState::clip_text(label, rect.w);
@@ -706,10 +706,10 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let accent = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let accent = Style::new().fg(p.accent).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
 
     let hits = {
@@ -816,12 +816,12 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             let options = TextInputOptions::default()
                 .styles(
                     Style::new().fg(p.text),
-                    Style::new().fg(p.bright).bg(p.accent_bg),
+                    Style::new().fg(p.strong).bg(p.accent_bg),
                     Style::new().fg(p.dim),
-                    Style::new().fg(p.bright).bg(p.accent),
+                    Style::new().fg(p.background).bg(p.accent),
                 )
                 .placeholder("path to a recordings folder")
-                .background(Style::new().fg(p.text).bg(p.input_bg))
+                .background(Style::new().fg(p.text).bg(p.input))
                 .show_cursor(true);
             state
                 .folder_input
@@ -839,7 +839,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 &TableState::clip_text(&display, folder_rect.w),
                 Style::new()
                     .fg(if text.is_empty() { p.dim } else { p.text })
-                    .bg(p.input_bg),
+                    .bg(p.input),
             );
         }
         hits.push((folder_rect, Hit::Replay(ReplayAction::FocusFolder)));
@@ -1005,7 +1005,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 let active = same_path(&app.log_path, &file.path);
                 let row_rect = Rect::new(rows_area.x, ry, rows_area.w, 1);
                 if active {
-                    view.fill_bg(row_rect, p.row_sel);
+                    view.fill_bg(row_rect, p.selection_row);
                 }
                 let style = if active { bold } else { st(p.text) };
                 view.print(
@@ -1066,7 +1066,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             let gen_w = (text_width(&gen_label) + 2) as u16;
             let can_toggle = !app.snap.measuring;
             let style = if !can_toggle {
-                Style::new().fg(p.dim).bg(p.btn_bg)
+                Style::new().fg(p.dim).bg(p.button)
             } else if app.replay_generators {
                 primary
             } else {
@@ -1188,7 +1188,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                     if row.target.is_some() {
                         st(p.text)
                     } else {
-                        Style::new().fg(p.warn)
+                        Style::new().fg(p.warning)
                     },
                 );
                 let landing = match row.target {

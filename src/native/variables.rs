@@ -1197,11 +1197,11 @@ fn draw_var_field(
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
-            .background(Style::new().fg(p.text).bg(p.input_bg));
+            .background(Style::new().fg(p.text).bg(p.input));
         input.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Variables(VariablesAction::StartInput(key))));
         return;
@@ -1212,7 +1212,7 @@ fn draw_var_field(
         &TableState::clip_text(&format!("[{display}]"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input_bg),
+            .bg(p.input),
     );
     hits.push((rect, Hit::Variables(VariablesAction::StartInput(key))));
 }
@@ -1229,9 +1229,9 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let title = format!(
         " Variables  ·  {} values · {} computed ",
@@ -1318,10 +1318,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(21), y, 10, 1),
                 "Delete",
-                Style::new()
-                    .fg(canvat::Color::hex(0xffffff))
-                    .bg(p.error)
-                    .bold(),
+                Style::new().fg(p.background).bg(p.error).bold(),
                 VariablesAction::BandConfirmDelete(id),
             );
             draw_var_button(
@@ -1358,10 +1355,10 @@ fn draw_values_tab(
     ticks: u64,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let mut y = body.y;
     draw_var_button(
         hits,
@@ -1581,10 +1578,10 @@ fn draw_bands_tab(
     ticks: u64,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let mut y = body.y;
     draw_var_button(
         hits,
@@ -1796,10 +1793,10 @@ fn draw_computed_tab(
     ticks: u64,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let primary = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     let refs = derived_references(app);
     let mut y = body.y;

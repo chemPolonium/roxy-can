@@ -34,7 +34,7 @@ use super::model::{
     WriteRow,
 };
 use super::replay::ReplayBarAction;
-use super::theme::{Palette, palette, popup_style, st, table_style};
+use super::theme::{Palette, bus_color, palette, popup_style, st, table_style};
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
     match row.kind {
@@ -72,7 +72,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let w = view.width();
     let h = view.height();
     let p = *palette();
-    view.fill_bg(view.rect(), p.bg);
+    view.fill_bg(view.rect(), p.background);
     ui.hits.clear();
     ui.table_areas.clear();
     ui.chart_areas.clear();
@@ -101,7 +101,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         super::panel::draw_panel_shell(app, ui, view, Rect::new(0, 1, w, h.saturating_sub(2)), &p);
         draw_status_bar(app, ui, view, h.saturating_sub(1), w, &p);
         if let Some(menu) = ui.menu.as_mut() {
-            view.cover(menu.rect, Style::new().fg(p.popup_bg).bg(p.popup_bg));
+            view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
             menu.menu.render(view, menu.rect, &popup_style());
         }
         if ui.picker.is_some() {
@@ -156,7 +156,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
 
     // Overlays last, topmost interaction first.
     if let Some(menu) = ui.menu.as_mut() {
-        view.cover(menu.rect, Style::new().fg(p.popup_bg).bg(p.popup_bg));
+        view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
         menu.menu.render(view, menu.rect, &popup_style());
         let _ = &menu.actions;
     }
@@ -206,19 +206,19 @@ fn show_replay_bar(app: &Session) -> bool {
 }
 
 fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Palette) {
-    view.fill_bg(Rect::new(0, 0, w, 1), p.header_bg);
+    view.fill_bg(Rect::new(0, 0, w, 1), p.header);
     // Brand mark + title.
     view.print(
         1,
         0,
         " R ",
-        Style::new().fg(Color::hex(0xffffff)).bg(p.accent).bold(),
+        Style::new().fg(p.background).bg(p.accent).bold(),
     );
     view.print(
         4,
         0,
         " roxy-can ",
-        Style::new().fg(p.bright).bg(p.header_bg).bold(),
+        Style::new().fg(p.strong).bg(p.header).bold(),
     );
     let mut x = 14u16;
     for (index, title) in MENU_TITLES.iter().enumerate() {
@@ -227,7 +227,7 @@ fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Pa
         if x + width >= w.saturating_sub(16) {
             break;
         }
-        view.print(x, 0, &label, Style::new().fg(p.text).bg(p.header_bg));
+        view.print(x, 0, &label, Style::new().fg(p.text).bg(p.header));
         let hit_rect = Rect::new(x, 0, width, 1);
         ui.hits.push((hit_rect, Hit::TopMenuAt(index, hit_rect)));
         x += width;
@@ -280,10 +280,10 @@ fn draw_toolbar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16,
     let measuring = app.snap.measuring;
     let paused = app.snap.trace_paused;
     let mut x = 1u16;
-    let normal = Style::new().fg(p.text).bg(p.btn_bg);
-    let accent = Style::new().fg(p.bright).bg(p.accent).bold();
-    let warning = Style::new().fg(p.warn).bg(p.btn_bg).bold();
-    let danger = Style::new().fg(Color::hex(0xffffff)).bg(p.error).bold();
+    let normal = Style::new().fg(p.text).bg(p.button);
+    let accent = Style::new().fg(p.background).bg(p.accent).bold();
+    let warning = Style::new().fg(p.warning).bg(p.button).bold();
+    let danger = Style::new().fg(p.background).bg(p.error).bold();
 
     let put = |ui: &mut Ui,
                view: &mut View<'_>,
@@ -489,8 +489,8 @@ fn draw_replay_bar(
             draw_button(ui, view, button_rect, label, style, Some(hit));
             *x += width + 1;
         };
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
     let channels_label = if dropped_channels == 0 {
         "Channels".to_string()
     } else if w >= 124 {
@@ -552,7 +552,7 @@ fn draw_replay_bar(
             Rect::new(x, y, width, 1),
             fast_label,
             if fast {
-                Style::new().fg(p.bright).bg(p.accent).bold()
+                Style::new().fg(p.background).bg(p.accent).bold()
             } else {
                 btn
             },
@@ -586,12 +586,12 @@ fn draw_replay_bar(
             let options = TextInputOptions::default()
                 .styles(
                     Style::new().fg(p.text),
-                    Style::new().fg(p.bright).bg(p.accent_bg),
+                    Style::new().fg(p.strong).bg(p.accent_bg),
                     Style::new().fg(p.dim),
-                    Style::new().fg(p.bright).bg(p.accent),
+                    Style::new().fg(p.background).bg(p.accent),
                 )
                 .placeholder("sec")
-                .background(Style::new().fg(p.text).bg(p.input_bg))
+                .background(Style::new().fg(p.text).bg(p.input))
                 .show_cursor(ui.replay_to_active);
             if ui.replay_to_active {
                 ui.replay_to.render(view, input_rect, ui.ticks, &options);
@@ -608,7 +608,7 @@ fn draw_replay_bar(
                     &TableState::clip_text(&shown, input_rect.w),
                     Style::new()
                         .fg(if raw.is_empty() { p.dim } else { p.text })
-                        .bg(p.input_bg),
+                        .bg(p.input),
                 );
             }
             ui.hits
@@ -665,7 +665,7 @@ fn draw_replay_bar(
                     segments.push(canvat::BarSegment::new(
                         (at - 0.08).max(0.0),
                         0.16,
-                        Fill::new(p.warn).alpha(0.85),
+                        Fill::new(p.warning).alpha(0.85),
                     ));
                 }
             }
@@ -681,7 +681,7 @@ fn draw_replay_bar(
 
 fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
     let rect = Rect::new(0, y, w, 1);
-    view.fill_bg(rect, p.status_bg);
+    view.fill_bg(rect, p.status_bar);
     let text = if app.status.is_empty() {
         "Ready".to_string()
     } else {
@@ -857,7 +857,7 @@ fn draw_panel(
         id: pref.id,
     };
     let header = Rect::new(slot_rect.x, slot_rect.y, slot_rect.w, 1);
-    view.fill_bg(header, p.header_bg);
+    view.fill_bg(header, p.header);
     if slot_rect.y < slot_rect.bottom() {
         view.hline(
             slot_rect.x,
@@ -893,7 +893,7 @@ fn draw_panel(
         &title_text,
         occupied.saturating_sub(slot_rect.x).min(slot_rect.w),
     );
-    view.print(slot_rect.x, slot_rect.y, &title_clip, st(p.bright).bold());
+    view.print(slot_rect.x, slot_rect.y, &title_clip, st(p.strong).bold());
     ui.hits.push((
         Rect::new(
             slot_rect.x,
@@ -909,7 +909,7 @@ fn draw_panel(
             view,
             rect,
             label,
-            Style::new().fg(p.text).bg(p.btn_bg),
+            Style::new().fg(p.text).bg(p.button),
             Some(Hit::PanelAction { key, action }),
         );
     }
@@ -1009,9 +1009,9 @@ fn draw_search_row(
     let options = TextInputOptions::default()
         .styles(
             Style::new().fg(p.text),
-            Style::new().fg(p.bright).bg(p.accent_bg),
+            Style::new().fg(p.strong).bg(p.accent_bg),
             Style::new().fg(p.dim),
-            Style::new().fg(p.bright).bg(p.accent),
+            Style::new().fg(p.background).bg(p.accent),
         )
         .placeholder(match key.kind {
             PanelKind::Graphic => "filter: name unit bus path",
@@ -1021,7 +1021,7 @@ fn draw_search_row(
             PanelKind::Statistics => "filter: label bus count avg jitter",
             _ => "filter: id:0x100 name:Engine bus:0 -tx",
         })
-        .background(Style::new().fg(p.text).bg(p.input_bg))
+        .background(Style::new().fg(p.text).bg(p.input))
         .show_cursor(active);
     if active {
         let (_, input) = ui
@@ -1036,9 +1036,9 @@ fn draw_search_row(
     if scope.is_some() && filter_w > 0 {
         let filter_rect = Rect::new(rect.right().saturating_sub(filter_w), rect.y, filter_w, 1);
         let style = if active_count > 0 {
-            Style::new().fg(p.bright).bg(p.accent).bold()
+            Style::new().fg(p.background).bg(p.accent).bold()
         } else {
-            Style::new().fg(p.text).bg(p.btn_bg)
+            Style::new().fg(p.text).bg(p.button)
         };
         draw_button(
             ui,
@@ -1142,7 +1142,7 @@ fn draw_data_table(
     empty_hint: &str,
     p: &Palette,
 ) {
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     if area.is_empty() {
         return;
     }
@@ -1290,7 +1290,7 @@ fn draw_trace_panel(
             3 => (r.name.clone(), st(p.text)),
             4 => (
                 r.dir.to_string(),
-                st(if r.dir == "Tx" { p.tx } else { p.rx }),
+                st(if r.dir == "Tx" { p.warning } else { p.accent }),
             ),
             5 => (r.len.to_string(), st(p.text)),
             _ => (r.data.clone(), st(p.muted)),
@@ -1390,7 +1390,7 @@ fn draw_messages_panel(
                             format!(" {}", signal.unit)
                         }
                     ),
-                    st(p.bright),
+                    st(p.strong),
                 ),
                 5 => (signal.raw.to_string(), st(p.muted)),
                 6 => (signal.label.clone().unwrap_or_default(), st(p.muted)),
@@ -1495,7 +1495,7 @@ fn draw_stats_panel(
         match col {
             0 => (r.label.clone(), st(p.text)),
             1 => (r.bus.clone(), st(p.muted)),
-            2 => (r.count.to_string(), Style::new().fg(p.bright).bold()),
+            2 => (r.count.to_string(), Style::new().fg(p.strong).bold()),
             3 => (r.min_ms.clone(), st(p.text)),
             4 => (r.avg_ms.clone(), st(p.text)),
             5 => (r.max_ms.clone(), st(p.text)),
@@ -1555,7 +1555,7 @@ fn draw_spec_panel(
             0 => (r.name.clone(), Style::new().fg(p.text).bold()),
             1 => (r.addr.clone(), st(p.text)),
             2 => (r.bus.clone(), st(p.muted)),
-            3 => (r.rule.to_string(), Style::new().fg(p.warn)),
+            3 => (r.rule.to_string(), Style::new().fg(p.warning)),
             4 => (r.declared.clone(), st(p.muted)),
             5 => (r.measured.clone(), st(p.text)),
             6 => (r.count.to_string(), st(p.text)),
@@ -1640,7 +1640,7 @@ fn draw_someip_panel(
             1 => (format!("ETH{}", r.bus), st(p.text)),
             2 => (
                 r.dir.to_string(),
-                st(if r.dir == "Tx" { p.tx } else { p.rx }),
+                st(if r.dir == "Tx" { p.warning } else { p.accent }),
             ),
             3 => (
                 format!("0x{:04X}", r.service),
@@ -1752,7 +1752,7 @@ fn draw_values_panel(
         scroll.set_viewport(area.h / card_h);
         (scroll.offset(), scroll.visible_range(), scroll.can_scroll())
     };
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     let col_w = content_w.saturating_sub(columns.saturating_sub(1) as u16) / columns as u16;
     for (row_index, group) in groups
         .iter()
@@ -1782,7 +1782,7 @@ fn draw_values_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -1817,7 +1817,7 @@ fn draw_value_card(
         rect.x + 1,
         rect.y,
         &TableState::clip_text(label, label_w),
-        Style::new().fg(p.bright).bold(),
+        Style::new().fg(p.strong).bold(),
     );
     if !card.unit.is_empty() && unit_w > 0 {
         view.print_aligned(
@@ -1831,7 +1831,7 @@ fn draw_value_card(
     }
     let value_color = if card.has_value {
         card.band_slot()
-            .map(|slot| p.monitors[slot % p.monitors.len()])
+            .map(|slot| p.series[slot % p.series.len()])
             .unwrap_or(p.accent)
     } else {
         p.dim
@@ -1889,7 +1889,7 @@ fn draw_value_bar(view: &mut View<'_>, rect: Rect, card: &ValueCard, color: Colo
         .draw_progress(view, rect, BarOrientation::Horizontal, frac);
     let text = format!("{:.0}%", frac * 100.0);
     if usize::from(rect.w) > text.len() + 2 {
-        view.print(rect.x + 1, rect.y, &text, Style::new().fg(p.bright).bold());
+        view.print(rect.x + 1, rect.y, &text, Style::new().fg(p.strong).bold());
     }
 }
 
@@ -1954,7 +1954,7 @@ fn draw_state_panel(
     let scroll = ui.scrolls.entry(key).or_default();
     scroll.set_len(data.rows.len());
     scroll.set_viewport(area.h / row_h);
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     let visible = scroll.visible_range();
     let strip_w = area.w.saturating_sub(1);
     for (index, row) in data
@@ -1977,7 +1977,7 @@ fn draw_state_panel(
             area.x,
             y,
             &TableState::clip_text(&name, name_w),
-            Style::new().fg(p.bright).bold(),
+            Style::new().fg(p.strong).bold(),
         );
         view.print_aligned(
             area.x + area.w.saturating_sub(current_w + 1),
@@ -1993,13 +1993,13 @@ fn draw_state_panel(
             let distinct: std::collections::HashSet<&str> =
                 row.bands.iter().map(|band| band.label.as_str()).collect();
             let mut chart = view.vector(strip);
-            if distinct.len() > p.states.len() {
+            if distinct.len() > p.state_series.len() {
                 chart.fill_rect(0.0, 0.0, strip.w as f32, 1.0, Fill::new(p.state_neutral));
             } else {
                 for band in &row.bands {
                     let x = band.start as f32 * strip.w as f32;
                     let bw = ((band.end - band.start) as f32 * strip.w as f32).max(1.0);
-                    let color = p.states[band.color % p.states.len()];
+                    let color = p.state_series[band.color % p.state_series.len()];
                     chart.fill_rect(
                         x,
                         0.0,
@@ -2018,7 +2018,7 @@ fn draw_state_panel(
                         strip.x + start_x as u16 + 1,
                         strip.y,
                         &TableState::clip_text(&band.label, width_cells as u16),
-                        Style::new().fg(p.state_label).bold(),
+                        p.state_label,
                     );
                 }
             }
@@ -2028,7 +2028,7 @@ fn draw_state_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -2178,10 +2178,10 @@ fn draw_graphic_panel(
         },
     );
     view.fill_bg(body, p.panel);
-    view.fill_bg(plot, p.table_bg);
+    view.fill_bg(plot, p.table_row);
     let axis_color = p.border_soft;
     let grid_color = p.chart_grid;
-    let cursor_colors = [p.warn, p.accent, p.signals[4], p.signals[5], p.signals[6]];
+    let cursor_colors = [p.warning, p.accent, p.series[4], p.series[5], p.series[6]];
     let span_us = to_us.saturating_sub(from_us).max(1) as f64;
     let map_x = |t_us: u64| -> f32 {
         ((t_us.saturating_sub(from_us) as f64 / span_us) as f32 * plot_len as f32)
@@ -2374,7 +2374,7 @@ fn draw_graphic_panel(
                 plot_h_f,
                 1.5,
                 1.5,
-                Stroke::new(p.warn, 1.0).alpha(0.6),
+                Stroke::new(p.warning, 1.0).alpha(0.6),
             );
         }
         // Horizontal value rules and right-hand tick labels.
@@ -2453,7 +2453,7 @@ fn draw_graphic_panel(
         // Curves and reference overlays, lane by lane.
         for (lane, &index) in visible.iter().enumerate() {
             let entry = &series[index];
-            let color = p.signals[entry.color % p.signals.len()];
+            let color = p.series[entry.color % p.series.len()];
             let mut pts: Vec<(f32, f32)> = Vec::with_capacity(entry.points.len());
             for &(t_us, value) in &entry.points {
                 if t_us < from_us || t_us > to_us || !value.is_finite() {
@@ -2586,14 +2586,19 @@ fn draw_graphic_panel(
             tx,
             plot.y,
             &label,
-            Style::new().fg(color).bg(p.table_bg).bold(),
+            Style::new().fg(color).bg(p.table_row).bold(),
         );
     }
     // Active-cursor value tags.
     for (x, y, label, color) in lane_tags {
         let avail = plot.right().saturating_sub(x).max(1);
         let clipped = TableState::clip_text(&label, avail);
-        view.print(x, y, &clipped, Style::new().fg(color).bg(p.table_bg).bold());
+        view.print(
+            x,
+            y,
+            &clipped,
+            Style::new().fg(color).bg(p.table_row).bold(),
+        );
     }
 
     // Legend in the left gutter: plotted lanes then read-only signals.
@@ -2606,7 +2611,7 @@ fn draw_graphic_panel(
     {
         let entry = &series[index];
         let lane = entry.visible;
-        let color = p.signals[entry.color % p.signals.len()];
+        let color = p.series[entry.color % p.series.len()];
         let y = body.y + row as u16;
         view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
         view.print(
@@ -2704,9 +2709,9 @@ fn draw_graphic_panel(
                 &right_text,
                 Align::Right,
                 if mode == "LIVE" {
-                    Style::new().fg(p.signals[1]).bg(p.panel_alt).bold()
+                    Style::new().fg(p.series[1]).bg(p.panel_alt).bold()
                 } else {
-                    Style::new().fg(p.warn).bg(p.panel_alt).bold()
+                    Style::new().fg(p.warning).bg(p.panel_alt).bold()
                 },
             );
         }
@@ -2827,7 +2832,7 @@ fn draw_cursor_analysis(
         rect.x + 1,
         rect.y,
         title,
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let title_w = text_width(title) as u16;
     let mut export_w = 0u16;
@@ -2841,7 +2846,7 @@ fn draw_cursor_analysis(
                 view,
                 btn,
                 label,
-                Style::new().fg(p.text).bg(p.btn_bg),
+                Style::new().fg(p.text).bg(p.button),
                 Some(Hit::PanelAction {
                     key,
                     action: PanelAction::GraphicExportRangeCsv,
@@ -2935,7 +2940,7 @@ fn draw_cursor_analysis(
             right_w,
             &right,
             Align::Right,
-            Style::new().fg(p.bright).bold(),
+            Style::new().fg(p.strong).bold(),
         );
         if paired
             && y + 1 < body.bottom()
@@ -3045,7 +3050,7 @@ fn draw_rate_panel(
     area: Rect,
     p: &Palette,
 ) {
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     if ui.rate_series.is_empty() {
         draw_empty(
             view,
@@ -3062,7 +3067,7 @@ fn draw_rate_panel(
         0.0
     };
     let header = format!(" rate {fps:.0} f/s");
-    view.print(area.x, area.y, &header, Style::new().fg(p.bright).bold());
+    view.print(area.x, area.y, &header, Style::new().fg(p.strong).bold());
     let snap = &app.snap;
     let mut x = area.x + text_width(&header) as u16 + 2;
     for (index, channel) in snap.channels.iter().enumerate() {
@@ -3081,7 +3086,7 @@ fn draw_rate_panel(
         if x + w > area.right() {
             break;
         }
-        let color = p.buses[index % p.buses.len()];
+        let color = bus_color(p, index);
         view.print(x, area.y, &text, Style::new().fg(color));
         x += w;
     }
@@ -3132,7 +3137,7 @@ fn draw_rate_panel(
         }
         let bus_count = snap.channels.len();
         for bus in 0..bus_count {
-            let color = p.buses[bus % p.buses.len()];
+            let color = bus_color(p, bus);
             let pts: Vec<(f32, f32)> = ui
                 .rate_series
                 .iter()
@@ -3182,7 +3187,7 @@ fn draw_bus_panel(
     }
     let mut lines: Vec<(String, Style)> = Vec::new();
     for (index, bus) in buses.iter().enumerate() {
-        let color = p.buses[index % p.buses.len()];
+        let color = bus_color(p, index);
         lines.push((
             format!(
                 "● {}  {} kbit/s  load {:.2}%",
@@ -3265,7 +3270,7 @@ fn draw_write_panel(
             let ms = total_ms % 1000;
             let color = match row.kind {
                 "error" => p.error,
-                "warn" => p.warn,
+                "warn" => p.warning,
                 "script" => p.accent,
                 _ => p.text,
             };
@@ -3282,7 +3287,7 @@ fn draw_write_panel(
     if *auto {
         scroll.scroll_to(scroll.max_offset());
     }
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     let visible = scroll.visible_range();
     let viewport_h = area.h;
     for (index, (text, style)) in lines
@@ -3298,7 +3303,7 @@ fn draw_write_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -3319,7 +3324,7 @@ fn draw_scrollable_lines(
     if auto_follow {
         scroll.scroll_to(scroll.max_offset());
     }
-    view.fill_bg(area, p.table_bg);
+    view.fill_bg(area, p.table_row);
     let visible = scroll.visible_range();
     for (index, (text, style)) in lines
         .iter()
@@ -3334,7 +3339,7 @@ fn draw_scrollable_lines(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -3365,7 +3370,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect.x + 1,
         rect.y,
         &title,
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let count = format!(" {} / {} ", picker.entries.len(), picker.entries.len());
     let _ = count;
@@ -3384,12 +3389,12 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let options = TextInputOptions::default()
         .styles(
             Style::new().fg(p.text),
-            Style::new().fg(p.bright).bg(p.accent_bg),
+            Style::new().fg(p.strong).bg(p.accent_bg),
             Style::new().fg(p.dim),
-            Style::new().fg(p.bright).bg(p.accent),
+            Style::new().fg(p.background).bg(p.accent),
         )
         .placeholder("signal, message, bus or unit")
-        .background(Style::new().fg(p.text).bg(p.input_bg));
+        .background(Style::new().fg(p.text).bg(p.input));
     picker.query.render(view, input_rect, ui.ticks, &options);
     let list = Rect::new(
         rect.x + 1,
@@ -3397,7 +3402,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect.w.saturating_sub(2),
         rect.h.saturating_sub(4),
     );
-    view.fill_bg(list, p.table_bg);
+    view.fill_bg(list, p.table_row);
     let rows = list.h;
     let rows_n = rows.max(1) as usize;
     if picker.selected < picker.scroll {
@@ -3412,7 +3417,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         };
         let y = list.y + row as u16;
         if index == picker.selected {
-            view.fill_bg(Rect::new(list.x, y, list.w, 1), p.row_sel);
+            view.fill_bg(Rect::new(list.x, y, list.w, 1), p.selection_row);
         }
         let unit = if entry.signal.unit.is_empty() {
             String::new()
@@ -3427,7 +3432,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             y,
             &TableState::clip_text(&text, left_w),
             if index == picker.selected {
-                Style::new().fg(p.bright).bold()
+                Style::new().fg(p.strong).bold()
             } else {
                 st(p.text)
             },
@@ -3521,7 +3526,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         rect.x + 1,
         rect.y,
         " roxy-can — Native Standard workspace ",
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let lines = [
         "",
@@ -3613,7 +3618,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         rect.x + 1,
         rect.y,
         " Buses ",
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let summary = format!(
         "{} bus{} · {attached} attached",
@@ -3654,7 +3659,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             Rect::new(bx, toolbar_y, bw, 1),
             label,
-            Style::new().fg(p.text).bg(p.btn_bg),
+            Style::new().fg(p.text).bg(p.button),
             Some(Hit::Bus(action)),
         );
         bx += bw + 1;
@@ -3695,7 +3700,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             (0, 0..0, false)
         }
     };
-    view.fill_bg(list, p.table_bg);
+    view.fill_bg(list, p.table_row);
     if buses.is_empty() {
         draw_empty(
             view,
@@ -3717,7 +3722,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
             let row_rect = Rect::new(list.x, y, list.w.saturating_sub(1), 1);
             if index == selected {
-                view.fill_bg(row_rect, p.row_sel);
+                view.fill_bg(row_rect, p.selection_row);
             }
             let dot = if bus.attached() { "●" } else { "○" };
             view.print(
@@ -3736,7 +3741,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 y,
                 &TableState::clip_text(&text, row_rect.w.saturating_sub(1)),
                 if index == selected {
-                    Style::new().fg(p.bright).bold()
+                    Style::new().fg(p.strong).bold()
                 } else {
                     st(p.text)
                 },
@@ -3748,7 +3753,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -3780,7 +3785,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         };
         lines.push(BusDetailLine::plain(
             header,
-            Style::new().fg(p.bright).bold(),
+            Style::new().fg(p.strong).bold(),
         ));
         let editing_name = matches!(
             &ui.modal,
@@ -3902,7 +3907,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         if let Some((file, clusters, error)) = pending_here {
             lines.push(BusDetailLine::plain(
                 format!("  Bind {file} to {}: choose cluster", bus.label),
-                Style::new().fg(p.warn).bold(),
+                Style::new().fg(p.warning).bold(),
             ));
             if !error.is_empty() {
                 push_wrapped_detail(
@@ -4019,7 +4024,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         push_wrapped_detail(
                             &mut lines,
                             &format!("hardware: {}", hardware.can_error),
-                            st(p.warn),
+                            st(p.warning),
                             detail_width,
                         );
                     }
@@ -4053,7 +4058,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         push_wrapped_detail(
                             &mut lines,
                             &format!("hardware: {}", hardware.fr_error),
-                            st(p.warn),
+                            st(p.warning),
                             detail_width,
                         );
                     }
@@ -4083,7 +4088,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         push_wrapped_detail(
                             &mut lines,
                             &format!("hardware: {}", hardware.eth_error),
-                            st(p.warn),
+                            st(p.warning),
                             detail_width,
                         );
                     }
@@ -4160,17 +4165,17 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     let options = TextInputOptions::default()
                         .styles(
                             Style::new().fg(p.text),
-                            Style::new().fg(p.bright).bg(p.accent_bg),
+                            Style::new().fg(p.strong).bg(p.accent_bg),
                             Style::new().fg(p.dim),
-                            Style::new().fg(p.bright).bg(p.accent),
+                            Style::new().fg(p.background).bg(p.accent),
                         )
                         .placeholder("bus name · Enter apply · Esc cancel")
-                        .background(Style::new().fg(p.text).bg(p.input_bg));
+                        .background(Style::new().fg(p.text).bg(p.input));
                     input.render(view, input_rect, ui.ticks, &options);
                 }
             } else if input_rect.w > 0 {
                 // No input state: show placeholder-free empty field.
-                view.fill_bg(input_rect, p.input_bg);
+                view.fill_bg(input_rect, p.input);
             }
             continue;
         }
@@ -4191,7 +4196,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             let tx = row_x + row_w.saturating_sub(tw);
             view.print(tx, y, label, Style::new().fg(p.accent));
             if matches!(hit, BusHit::RemoveBus | BusHit::RemoveDescription { .. }) {
-                view.print(tx, y, label, Style::new().fg(p.warn));
+                view.print(tx, y, label, Style::new().fg(p.warning));
             }
             ui.hits
                 .push((Rect::new(tx, y, tw, 1), Hit::Bus(hit.clone())));
@@ -4222,11 +4227,11 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         let bw = (text_width(label) + 2) as u16;
         let active = real == real_bus;
         let style = if !enabled {
-            Style::new().fg(p.dim).bg(p.btn_bg)
+            Style::new().fg(p.dim).bg(p.button)
         } else if active {
-            Style::new().fg(p.bright).bg(p.accent).bold()
+            Style::new().fg(p.background).bg(p.accent).bold()
         } else {
-            Style::new().fg(p.text).bg(p.btn_bg)
+            Style::new().fg(p.text).bg(p.button)
         };
         draw_button(
             ui,
@@ -4300,7 +4305,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             box_rect.x + 1,
             box_rect.y,
             &format!(" Remove {label}? "),
-            Style::new().fg(p.bright).bold(),
+            Style::new().fg(p.strong).bold(),
         );
         let message = if kind == "can" {
             "Its attachments, signals and trace rows are removed."
@@ -4321,7 +4326,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             Rect::new(start_x, y, 10, 1),
             "Remove",
-            Style::new().fg(Color::hex(0xffffff)).bg(p.error).bold(),
+            Style::new().fg(p.background).bg(p.error).bold(),
             Some(Hit::Bus(BusHit::ConfirmRemove)),
         );
         draw_button(
@@ -4329,7 +4334,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             Rect::new(start_x + 11, y, 8, 1),
             "Cancel",
-            Style::new().fg(p.text).bg(p.btn_bg),
+            Style::new().fg(p.text).bg(p.button),
             Some(Hit::Bus(BusHit::CancelRemove)),
         );
     }
@@ -4392,7 +4397,7 @@ fn gen_field(text: impl Into<String>, placeholder: bool, p: &Palette, key: GenIn
         text: format!("[{}]", text.into()),
         style: Style::new()
             .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input_bg),
+            .bg(p.input),
         hit: Some(GenAction::StartInput(key.clone())),
         input: Some(key),
     }
@@ -4402,9 +4407,9 @@ fn gen_check(label: &str, checked: bool, p: &Palette, action: GenAction) -> GenS
     GenSpan {
         text: format!("[{}] {label}", if checked { "x" } else { " " }),
         style: if checked {
-            Style::new().fg(p.accent).bg(p.btn_bg).bold()
+            Style::new().fg(p.accent).bg(p.button).bold()
         } else {
-            Style::new().fg(p.muted).bg(p.btn_bg)
+            Style::new().fg(p.muted).bg(p.button)
         },
         hit: Some(action),
         input: None,
@@ -4430,9 +4435,9 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
-    let bold = Style::new().fg(p.bright).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let accent_btn = Style::new().fg(p.accent).bg(p.button);
+    let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
 
     let title = " Interactive Generator ";
@@ -4440,7 +4445,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         rect.x + 1,
         rect.y,
         title,
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let close_label = " Close ";
     let close_w = text_width(close_label) as u16;
@@ -4491,7 +4496,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     );
     ui.modal_list = Some(list);
     view.vline(divider_x, main_y, main_h, Line::thin(p.border_soft));
-    view.fill_bg(list, p.table_bg);
+    view.fill_bg(list, p.table_row);
 
     let (scroll_offset, visible_rows, list_can_scroll) = {
         if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
@@ -4523,7 +4528,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             }
             let row_rect = Rect::new(list.x, y, list.w.saturating_sub(1), 1);
             if index == selected {
-                view.fill_bg(row_rect, p.row_sel);
+                view.fill_bg(row_rect, p.selection_row);
             }
             let count = format!("{}/{}", section.active, section.entries);
             let count_w = text_width(&count) as u16;
@@ -4543,7 +4548,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 y,
                 &TableState::clip_text(&label, count_x.saturating_sub(list.x + 2)),
                 if index == selected {
-                    Style::new().fg(p.bright).bold()
+                    Style::new().fg(p.strong).bold()
                 } else {
                     st(p.text)
                 },
@@ -4555,7 +4560,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_bg),
+            Style::new().fg(p.border_soft).bg(p.table_row),
             Style::new().fg(p.dim),
         );
     }
@@ -4782,14 +4787,14 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             popup_h,
         );
         ui.modal_picker = Some(popup);
-        view.cover(popup, Style::new().fg(p.text).bg(p.popup_bg));
+        view.cover(popup, Style::new().fg(p.text).bg(p.popup));
         view.outline(popup, Line::thin(p.accent));
         if let Some(picker) = state.picker.as_mut() {
             view.print(
                 popup.x + 1,
                 popup.y,
                 &format!(" {} ", picker.title),
-                Style::new().fg(p.bright).bg(p.popup_bg).bold(),
+                Style::new().fg(p.strong).bg(p.popup).bold(),
             );
             let count = format!(" {} / {} ", picker.filtered.len(), picker.entries.len());
             let count_w = text_width(&count) as u16;
@@ -4806,12 +4811,12 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 let options = TextInputOptions::default()
                     .styles(
                         Style::new().fg(p.text),
-                        Style::new().fg(p.bright).bg(p.accent_bg),
+                        Style::new().fg(p.strong).bg(p.accent_bg),
                         Style::new().fg(p.dim),
-                        Style::new().fg(p.bright).bg(p.accent),
+                        Style::new().fg(p.background).bg(p.accent),
                     )
                     .placeholder("Type to filter…")
-                    .background(Style::new().fg(p.text).bg(p.input_bg));
+                    .background(Style::new().fg(p.text).bg(p.input));
                 picker.query.render(view, query_rect, ticks, &options);
             }
             let list_h = popup.h.saturating_sub(4);
@@ -4839,14 +4844,14 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     }
                     let row_rect = Rect::new(popup_list.x, y, row_w, 1);
                     if item_index == picker.selected {
-                        view.fill_bg(row_rect, p.row_sel);
+                        view.fill_bg(row_rect, p.selection_row);
                     }
                     view.print(
                         popup_list.x,
                         y,
                         &TableState::clip_text(&format!(" {}", entry.label), row_w),
                         if item_index == picker.selected {
-                            Style::new().fg(p.bright).bold()
+                            Style::new().fg(p.strong).bold()
                         } else {
                             st(p.text)
                         },
@@ -4863,7 +4868,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                         1,
                         popup_list.h,
                     ),
-                    Style::new().fg(p.border_soft).bg(p.popup_bg),
+                    Style::new().fg(p.border_soft).bg(p.popup),
                     Style::new().fg(p.dim),
                 );
             }
@@ -4912,11 +4917,11 @@ fn draw_gen_line_spans(
                     let options = TextInputOptions::default()
                         .styles(
                             Style::new().fg(p.text),
-                            Style::new().fg(p.bright).bg(p.accent_bg),
+                            Style::new().fg(p.strong).bg(p.accent_bg),
                             Style::new().fg(p.dim),
-                            Style::new().fg(p.bright).bg(p.accent),
+                            Style::new().fg(p.background).bg(p.accent),
                         )
-                        .background(Style::new().fg(p.text).bg(p.input_bg));
+                        .background(Style::new().fg(p.text).bg(p.input));
                     input.render(view, input_rect, ticks, &options);
                     hits.push((
                         input_rect,
@@ -4966,12 +4971,12 @@ fn build_gen_can_lines(
     width: u16,
 ) -> Vec<GenLine> {
     let ch = section.index;
-    let bold = Style::new().fg(p.bright).bold();
-    let warn = Style::new().fg(p.warn).bold();
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let on_btn = Style::new().fg(p.bright).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
-    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
+    let bold = Style::new().fg(p.strong).bold();
+    let warn = Style::new().fg(p.warning).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let on_btn = Style::new().fg(p.background).bg(p.accent).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
+    let accent_btn = Style::new().fg(p.accent).bg(p.button);
     let entries: Vec<_> = app
         .snap
         .tx
@@ -5031,11 +5036,11 @@ fn build_gen_can_lines(
         lines.push(GenLine { spans });
 
         let brs_style = if !entry.fd {
-            Style::new().fg(p.dim).bg(p.btn_bg)
+            Style::new().fg(p.dim).bg(p.button)
         } else if entry.brs {
-            Style::new().fg(p.accent).bg(p.btn_bg).bold()
+            Style::new().fg(p.accent).bg(p.button).bold()
         } else {
-            Style::new().fg(p.muted).bg(p.btn_bg)
+            Style::new().fg(p.muted).bg(p.button)
         };
         let open = state.sources_open.contains(&(ch, entry.id));
         let sources_label = if entry.srcs.is_empty() {
@@ -5267,9 +5272,9 @@ fn build_gen_fr_lines(
     _width: u16,
 ) -> Vec<GenLine> {
     let bus = section.index;
-    let bold = Style::new().fg(p.bright).bold();
-    let warn = Style::new().fg(p.warn).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let bold = Style::new().fg(p.strong).bold();
+    let warn = Style::new().fg(p.warning).bold();
+    let danger = Style::new().fg(p.error).bg(p.button);
     let entries: Vec<_> = app
         .snap
         .fr_tx
@@ -5385,12 +5390,12 @@ fn build_gen_fr_lines(
 }
 
 fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u16) -> Vec<GenLine> {
-    let bold = Style::new().fg(p.bright).bold();
-    let btn = Style::new().fg(p.text).bg(p.btn_bg);
-    let on_btn = Style::new().fg(p.bright).bg(p.accent).bold();
-    let accent_btn = Style::new().fg(p.accent).bg(p.btn_bg);
+    let bold = Style::new().fg(p.strong).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let on_btn = Style::new().fg(p.background).bg(p.accent).bold();
+    let accent_btn = Style::new().fg(p.accent).bg(p.button);
     let accent = Style::new().fg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.btn_bg);
+    let danger = Style::new().fg(p.error).bg(p.button);
     let error_style = Style::new().fg(p.error).bold();
     let buses = model::can_bus_choices(app);
     let bus_label = |channel: u8| {
@@ -5663,7 +5668,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect.x + 1,
         rect.y,
         &title,
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     view.print(
         rect.x + 2,
@@ -5714,14 +5719,14 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         let selected = modal.library_selected.as_deref() == Some(id.as_str());
         let row_rect = Rect::new(left_x, y, left_w, 1);
         if selected {
-            view.fill_bg(row_rect, p.row_sel);
+            view.fill_bg(row_rect, p.selection_row);
         }
         view.print(
             left_x,
             y,
             &format!(" {}", TableState::clip_text(name, left_w.saturating_sub(2))),
             if selected {
-                Style::new().fg(p.bright).bg(p.row_sel).bold()
+                Style::new().fg(p.strong).bg(p.selection_row).bold()
             } else {
                 st(p.text)
             },
@@ -5746,12 +5751,12 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
             .placeholder("filter name")
-            .background(Style::new().fg(p.text).bg(p.input_bg))
+            .background(Style::new().fg(p.text).bg(p.input))
             .show_cursor(modal.save_name_active);
         modal.save_name.render(view, name_rect, ui.ticks, &options);
         ui.hits
@@ -5767,7 +5772,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         view,
         Rect::new(lx, left_btn_y, save_w, 1),
         "Save",
-        Style::new().fg(p.text).bg(p.btn_bg),
+        Style::new().fg(p.text).bg(p.button),
         Some(Hit::Filter(FilterAction::Save)),
     );
     lx += save_w + 1;
@@ -5777,7 +5782,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             view,
             Rect::new(lx, left_btn_y, (text_width("Delete") + 2) as u16, 1),
             "Delete",
-            Style::new().fg(p.error).bg(p.btn_bg),
+            Style::new().fg(p.error).bg(p.button),
             if modal.library_selected.is_some() {
                 Some(Hit::Filter(FilterAction::DeleteSaved))
             } else {
@@ -5819,9 +5824,9 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         }
         rx = rx.saturating_sub(btn_w);
         let style = if label == "Apply" {
-            Style::new().fg(p.bright).bg(p.accent).bold()
+            Style::new().fg(p.background).bg(p.accent).bold()
         } else {
-            Style::new().fg(p.text).bg(p.btn_bg)
+            Style::new().fg(p.text).bg(p.button)
         };
         draw_button(
             ui,
@@ -5876,7 +5881,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 view,
                 Rect::new(x, y, logic_w, 1),
                 logic_label,
-                Style::new().fg(p.accent).bg(p.btn_bg).bold(),
+                Style::new().fg(p.accent).bg(p.button).bold(),
                 Some(Hit::Filter(FilterAction::CycleLogic(row.path.clone()))),
             );
             x += logic_w + 1;
@@ -5887,9 +5892,9 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Rect::new(x, y, not_w, 1),
                 "NOT",
                 if negate {
-                    Style::new().fg(p.bright).bg(p.accent).bold()
+                    Style::new().fg(p.background).bg(p.accent).bold()
                 } else {
-                    Style::new().fg(p.muted).bg(p.btn_bg)
+                    Style::new().fg(p.muted).bg(p.button)
                 },
                 Some(Hit::Filter(FilterAction::ToggleNegate(row.path.clone()))),
             );
@@ -5909,7 +5914,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                         view,
                         Rect::new(x, y, w, 1),
                         label,
-                        Style::new().fg(p.text).bg(p.btn_bg),
+                        Style::new().fg(p.text).bg(p.button),
                         action.map(Hit::Filter),
                     );
                     x += w + 1;
@@ -5921,7 +5926,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                     view,
                     Rect::new(x, y, 3, 1),
                     "×",
-                    Style::new().fg(p.error).bg(p.btn_bg),
+                    Style::new().fg(p.error).bg(p.button),
                     Some(Hit::Filter(FilterAction::Remove(row.path.clone()))),
                 );
             }
@@ -5944,7 +5949,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 view,
                 Rect::new(x, y, field_w, 1),
                 spec.label,
-                Style::new().fg(p.text).bg(p.btn_bg),
+                Style::new().fg(p.text).bg(p.button),
                 Some(Hit::Filter(FilterAction::CycleField(row.path.clone()))),
             );
             x += field_w + 1;
@@ -5955,7 +5960,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                     view,
                     Rect::new(x, y, op_w, 1),
                     op.label(),
-                    Style::new().fg(p.text).bg(p.btn_bg),
+                    Style::new().fg(p.text).bg(p.button),
                     Some(Hit::Filter(FilterAction::CycleOp(row.path.clone()))),
                 );
             }
@@ -5969,12 +5974,12 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 let options = TextInputOptions::default()
                     .styles(
                         Style::new().fg(p.text),
-                        Style::new().fg(p.bright).bg(p.accent_bg),
+                        Style::new().fg(p.strong).bg(p.accent_bg),
                         Style::new().fg(p.dim),
-                        Style::new().fg(p.bright).bg(p.accent),
+                        Style::new().fg(p.background).bg(p.accent),
                     )
                     .placeholder(if spec.numeric { "number" } else { "value" })
-                    .background(Style::new().fg(p.text).bg(p.input_bg))
+                    .background(Style::new().fg(p.text).bg(p.input))
                     .show_cursor(
                         modal
                             .value_input
@@ -6001,7 +6006,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                     view,
                     Rect::new(x, y, remove_w, 1),
                     "×",
-                    Style::new().fg(p.error).bg(p.btn_bg),
+                    Style::new().fg(p.error).bg(p.button),
                     Some(Hit::Filter(FilterAction::Remove(row.path.clone()))),
                 );
             }
@@ -6037,7 +6042,7 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         rect.x + 1,
         rect.y,
         " Reference offset ",
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let source = app
         .reference
@@ -6071,12 +6076,12 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         let options = TextInputOptions::default()
             .styles(
                 Style::new().fg(p.text),
-                Style::new().fg(p.bright).bg(p.accent_bg),
+                Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.bright).bg(p.accent),
+                Style::new().fg(p.background).bg(p.accent),
             )
             .placeholder("seconds")
-            .background(Style::new().fg(p.text).bg(p.input_bg))
+            .background(Style::new().fg(p.text).bg(p.input))
             .show_cursor(true);
         input.render(view, input_rect, ui.ticks, &options);
     }
@@ -6113,9 +6118,9 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
             Rect::new(x, y, btn_w, 1),
             label,
             if matches!(action, ModalAction::ReferenceOffsetApply) {
-                Style::new().fg(p.bright).bg(p.accent).bold()
+                Style::new().fg(p.background).bg(p.accent).bold()
             } else {
-                Style::new().fg(p.text).bg(p.btn_bg)
+                Style::new().fg(p.text).bg(p.button)
             },
             Some(Hit::ModalAction(action)),
         );
@@ -6139,7 +6144,7 @@ fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palet
         rect.x + 1,
         rect.y,
         " Unsaved changes ",
-        Style::new().fg(p.bright).bg(p.panel).bold(),
+        Style::new().fg(p.strong).bg(p.panel).bold(),
     );
     let project = app
         .project_path
@@ -6173,11 +6178,11 @@ fn draw_unsaved_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palet
     for (index, (label, action)) in buttons.iter().enumerate() {
         let width = (text_width(label) + 4) as u16;
         let style = if index == focus {
-            Style::new().fg(p.bright).bg(p.accent).bold()
+            Style::new().fg(p.background).bg(p.accent).bold()
         } else if index == 1 {
-            Style::new().fg(p.error).bg(p.btn_bg)
+            Style::new().fg(p.error).bg(p.button)
         } else {
-            Style::new().fg(p.text).bg(p.btn_bg)
+            Style::new().fg(p.text).bg(p.button)
         };
         draw_button(
             ui,

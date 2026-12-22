@@ -5674,7 +5674,7 @@ impl NativeApp {
             super::draw::draw_ui(&self.session, &mut self.ui, &mut view);
         }
         let p = super::theme::palette();
-        let options = canvat::RenderOptions::default().background(p.bg);
+        let options = canvat::RenderOptions::default().background(p.background);
         let image = canvat::render_buffer(&buffer, &options)
             .map_err(|error| format!("chart export failed: {error}"))?;
         // Prefer just the visible Graphic panel (without its slot header); if
@@ -7406,7 +7406,7 @@ mod tests {
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
         let p = super::super::theme::palette();
-        let options = canvat::RenderOptions::default().background(p.bg);
+        let options = canvat::RenderOptions::default().background(p.background);
         let image = canvat::render_buffer(&buffer, &options).expect("offscreen render");
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
         image.save_png(&path).expect("write screenshot");
