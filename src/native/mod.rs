@@ -328,6 +328,9 @@ mod tests {
             assert!(out.contains("Interactive Generator"), "{out}");
             assert!(out.contains("Add message"), "{out}");
             assert!(out.contains("Replay blocks"), "{out}");
+            assert!(out.contains("Cycle"), "{out}");
+            assert!(out.contains("FD"), "{out}");
+            assert!(out.contains("BRS"), "{out}");
             assert!(out.contains("Sources"), "{out}");
             assert!(out.contains("Static values"), "{out}");
             assert!(out.contains("Add source"), "{out}");
@@ -355,6 +358,8 @@ mod tests {
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Replay blocks"), "{out}");
+        assert!(out.contains("Frames"), "{out}");
+        assert!(out.contains("File"), "{out}");
         assert!(out.contains("Replace log"), "{out}");
         assert!(out.contains("IDs"), "{out}");
         assert!(out.contains("3F4x"), "{out}");

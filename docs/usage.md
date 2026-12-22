@@ -96,12 +96,17 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 `Setup → Generator`：
 
-- 左侧按 CAN / FlexRay 总线与 Replay blocks 分组，选中分组编辑右侧内容。
-- CAN / FlexRay 条目：On、Cycle/Every、Hex、FD/BRS（CAN）、Sources 展开后编辑激励参数
-  （lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；All on / All off、
-  Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
-- Replay blocks：新增、复制、编辑（名称、总线、可选节点过滤、可选 hex id 过滤、ASC/BLF 日志）、
-  启用/停用/移除；新块默认停用，装载失败时停用并就地显示原因。只在 Simulation 生效。
+- TUI 式三块布局：左侧按 CAN / FlexRay 总线与 Replay blocks 分组；右侧上方是对齐列表格的
+  条目总览（CAN：On / ID / Name / Cycle / FD / BRS / Src；FlexRay：On / Slot / Name / Every /
+  Node / Flags；Replay blocks：On / Name / Bus / Node / IDs / Frames / File），当前行高亮并用
+  `▸` 标记；下方是选中条目的紧凑详情/编辑区。点击行选中条目，`Up/Down` 切换分组，
+  `PgUp/PgDn` 在条目间移动，滚轮分别滚动分组、条目表和详情。
+- CAN / FlexRay 条目：表格内直接点击 On / FD / BRS；详情区编辑 Cycle/Every、Hex、Sources
+  展开后的激励参数（lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；
+  All on / All off、Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
+- Replay blocks：表格显示启停/总线/节点/IDs/帧数/文件名；详情区新增、复制、编辑（名称、总线、
+  可选节点过滤、可选 hex id 过滤、ASC/BLF 日志）、启用/停用/移除；新块默认停用，装载失败时
+  停用并就地显示原因。只在 Simulation 生效。
 - 输入校验失败留在字段旁/弹窗内，不能静默截断载荷。
 
 ## Measurement Setup

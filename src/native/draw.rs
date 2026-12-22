@@ -4516,9 +4516,408 @@ fn gen_file_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+struct GenTableRow {
+    spans: Vec<GenSpan>,
+    selected: bool,
+    header: bool,
+    row_hit: Option<GenAction>,
+}
+
+fn gen_pad(text: &str, width: u16) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let clipped = TableState::clip_text(text, width);
+    let used = text_width(&clipped) as u16;
+    if used >= width {
+        clipped
+    } else {
+        format!("{clipped}{}", " ".repeat((width - used) as usize))
+    }
+}
+
+fn gen_cell(text: &str, width: u16, style: Style) -> GenSpan {
+    GenSpan::text(gen_pad(text, width), style)
+}
+
+fn gen_box_cell(checked: bool, p: &Palette, action: GenAction) -> GenSpan {
+    GenSpan {
+        text: format!("[{}] ", if checked { "x" } else { " " }),
+        style: if checked {
+            Style::new().fg(p.accent).bold()
+        } else {
+            Style::new().fg(p.dim)
+        },
+        hit: Some(action),
+        input: None,
+    }
+}
+
+fn gen_flag_cell(text: &str, width: u16, style: Style, action: Option<GenAction>) -> GenSpan {
+    GenSpan {
+        text: gen_pad(text, width),
+        style,
+        hit: action,
+        input: None,
+    }
+}
+
+fn build_gen_table(
+    app: &Session,
+    state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    width: u16,
+) -> (GenTableRow, Vec<GenTableRow>) {
+    match section.kind {
+        "can" => build_gen_can_table(app, state, section, p, width),
+        "flexray" => build_gen_fr_table(app, state, section, p, width),
+        _ => build_gen_block_table(app, state, p, width),
+    }
+}
+
+fn build_gen_can_table(
+    app: &Session,
+    state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    width: u16,
+) -> (GenTableRow, Vec<GenTableRow>) {
+    let ch = section.index;
+    let entries: Vec<_> = app
+        .snap
+        .tx
+        .iter()
+        .filter(|entry| entry.channel == ch)
+        .collect();
+    let (marker_w, on_w, id_w, cycle_w, fd_w, brs_w, src_w, flag_w) = (2, 4, 7, 10, 3, 4, 4, 2);
+    let name_w = width
+        .saturating_sub(marker_w + on_w + id_w + cycle_w + fd_w + brs_w + src_w + flag_w)
+        .max(8);
+    let h = Style::new().fg(p.muted).bold();
+    let header = GenTableRow {
+        spans: vec![
+            gen_cell("", marker_w, h),
+            gen_cell("On", on_w, h),
+            gen_cell("ID", id_w, h),
+            gen_cell("Name", name_w, h),
+            gen_cell("Cycle", cycle_w, h),
+            gen_cell("FD", fd_w, h),
+            gen_cell("BRS", brs_w, h),
+            gen_cell("Src", src_w, h),
+            gen_cell("!", flag_w, h),
+        ],
+        selected: false,
+        header: true,
+        row_hit: None,
+    };
+    let bold = Style::new().fg(p.strong).bold();
+    let warn = Style::new().fg(p.warning).bold();
+    let selected = state.entry_selected.min(entries.len().saturating_sub(1));
+    let mut rows = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let is_selected = index == selected;
+        let marker = if is_selected {
+            Style::new().fg(p.accent).bold()
+        } else {
+            st(p.dim)
+        };
+        let hex_id = format!("0x{:03X}", entry.id);
+        let name = if entry.name.is_empty() {
+            hex_id.as_str()
+        } else {
+            entry.name.as_str()
+        };
+        let fd_style = if entry.fd {
+            Style::new().fg(p.accent).bold()
+        } else {
+            Style::new().fg(p.dim)
+        };
+        let brs_style = if !entry.fd {
+            Style::new().fg(p.dim).dim()
+        } else if entry.brs {
+            Style::new().fg(p.accent).bold()
+        } else {
+            Style::new().fg(p.muted)
+        };
+        let flag = if !entry.gate_open {
+            "!"
+        } else if entry.muted {
+            "m"
+        } else {
+            ""
+        };
+        let spans = vec![
+            GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
+            gen_box_cell(
+                entry.active,
+                p,
+                GenAction::ToggleEntry {
+                    ch,
+                    id: entry.id,
+                    on: !entry.active,
+                },
+            ),
+            gen_cell(&hex_id, id_w, st(p.muted)),
+            gen_cell(name, name_w, if entry.active { bold } else { st(p.text) }),
+            gen_cell(
+                &format!("{} ms", ms_text(entry.cycle_us)),
+                cycle_w,
+                st(p.muted),
+            ),
+            gen_flag_cell(
+                if entry.fd { " x " } else { " . " },
+                fd_w,
+                fd_style,
+                Some(GenAction::ToggleFd {
+                    ch,
+                    id: entry.id,
+                    fd: !entry.fd,
+                }),
+            ),
+            gen_flag_cell(
+                if entry.brs { " x  " } else { " .  " },
+                brs_w,
+                brs_style,
+                Some(GenAction::ToggleBrs {
+                    ch,
+                    id: entry.id,
+                    brs: !entry.brs,
+                }),
+            ),
+            gen_cell(&entry.srcs.len().to_string(), src_w, st(p.muted)),
+            gen_cell(flag, flag_w, warn),
+        ];
+        rows.push(GenTableRow {
+            spans,
+            selected: is_selected,
+            header: false,
+            row_hit: Some(GenAction::SelectEntry(index)),
+        });
+    }
+    (header, rows)
+}
+
+fn build_gen_fr_table(
+    app: &Session,
+    state: &GenModal,
+    section: &model::GenSection,
+    p: &Palette,
+    width: u16,
+) -> (GenTableRow, Vec<GenTableRow>) {
+    let bus = section.index;
+    let entries: Vec<_> = app
+        .snap
+        .fr_tx
+        .iter()
+        .filter(|entry| entry.bus == bus)
+        .collect();
+    let bus_cycle = app
+        .fr_db(bus)
+        .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
+        .unwrap_or(0);
+    let (marker_w, on_w, slot_w, cycle_w, node_w, flag_w) = (2, 4, 6, 10, 10, 8);
+    let name_w = width
+        .saturating_sub(marker_w + on_w + slot_w + cycle_w + node_w + flag_w)
+        .max(8);
+    let h = Style::new().fg(p.muted).bold();
+    let header = GenTableRow {
+        spans: vec![
+            gen_cell("", marker_w, h),
+            gen_cell("On", on_w, h),
+            gen_cell("Slot", slot_w, h),
+            gen_cell("Name", name_w, h),
+            gen_cell(if bus_cycle > 0 { "Every" } else { "Cycle" }, cycle_w, h),
+            gen_cell("Node", node_w, h),
+            gen_cell("Flags", flag_w, h),
+        ],
+        selected: false,
+        header: true,
+        row_hit: None,
+    };
+    let bold = Style::new().fg(p.strong).bold();
+    let warn = Style::new().fg(p.warning).bold();
+    let selected = state.entry_selected.min(entries.len().saturating_sub(1));
+    let mut rows = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let is_selected = index == selected;
+        let marker = if is_selected {
+            Style::new().fg(p.accent).bold()
+        } else {
+            st(p.dim)
+        };
+        let cycle = if bus_cycle > 0 {
+            let count = (entry.cycle_us as f64 / bus_cycle as f64).round().max(1.0) as u64;
+            format!("{count} cyc")
+        } else {
+            format!("{} ms", ms_text(entry.cycle_us))
+        };
+        let flags = if entry.muted && entry.undescribed {
+            "muted/undescr"
+        } else if entry.muted {
+            "muted"
+        } else if entry.undescribed {
+            "undescribed"
+        } else {
+            ""
+        };
+        let name = if entry.name.is_empty() {
+            format!("slot {}", entry.slot)
+        } else {
+            entry.name.clone()
+        };
+        rows.push(GenTableRow {
+            spans: vec![
+                GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
+                gen_box_cell(
+                    entry.active,
+                    p,
+                    GenAction::FrToggle {
+                        bus,
+                        slot: entry.slot,
+                        on: !entry.active,
+                    },
+                ),
+                gen_cell(&entry.slot.to_string(), slot_w, st(p.muted)),
+                gen_cell(&name, name_w, if entry.active { bold } else { st(p.text) }),
+                gen_cell(&cycle, cycle_w, st(p.muted)),
+                gen_cell(&entry.node, node_w, st(p.muted)),
+                gen_cell(flags, flag_w, warn),
+            ],
+            selected: is_selected,
+            header: false,
+            row_hit: Some(GenAction::SelectEntry(index)),
+        });
+    }
+    (header, rows)
+}
+
+fn build_gen_block_table(
+    app: &Session,
+    state: &GenModal,
+    p: &Palette,
+    width: u16,
+) -> (GenTableRow, Vec<GenTableRow>) {
+    let buses = model::can_bus_choices(app);
+    let bus_label = |channel: u8| {
+        buses
+            .iter()
+            .find(|(index, _)| *index == channel)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| format!("CAN{}", channel + 1))
+    };
+    let (marker_w, on_w, bus_w, node_w, ids_w, frames_w) = (2, 4, 6, 10, 4, 7);
+    let file_w = (width / 4).clamp(10, 24);
+    let name_w = width
+        .saturating_sub(marker_w + on_w + bus_w + node_w + ids_w + frames_w + file_w)
+        .max(8);
+    let h = Style::new().fg(p.muted).bold();
+    let header = GenTableRow {
+        spans: vec![
+            gen_cell("", marker_w, h),
+            gen_cell("On", on_w, h),
+            gen_cell("Name", name_w, h),
+            gen_cell("Bus", bus_w, h),
+            gen_cell("Node", node_w, h),
+            gen_cell("IDs", ids_w, h),
+            gen_cell("Frames", frames_w, h),
+            gen_cell("File", file_w, h),
+        ],
+        selected: false,
+        header: true,
+        row_hit: None,
+    };
+    let bold = Style::new().fg(p.strong).bold();
+    let selected = state
+        .entry_selected
+        .min(app.snap.blocks.len().saturating_sub(1));
+    let mut rows = Vec::with_capacity(app.snap.blocks.len());
+    for (index, block) in app.snap.blocks.iter().enumerate() {
+        let is_selected = index == selected;
+        let marker = if is_selected {
+            Style::new().fg(p.accent).bold()
+        } else {
+            st(p.dim)
+        };
+        let ids = if block.ids.is_empty() {
+            String::new()
+        } else {
+            block.ids.len().to_string()
+        };
+        let status = if block.enabled {
+            format!("{} f", block.frames)
+        } else {
+            "off".to_string()
+        };
+        rows.push(GenTableRow {
+            spans: vec![
+                GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
+                gen_box_cell(
+                    block.enabled,
+                    p,
+                    GenAction::BlockToggle {
+                        id: block.id,
+                        on: !block.enabled,
+                    },
+                ),
+                gen_cell(&block.name, name_w, bold),
+                gen_cell(&bus_label(block.channel), bus_w, st(p.muted)),
+                gen_cell(
+                    block.node_filter.as_deref().unwrap_or("all"),
+                    node_w,
+                    st(p.muted),
+                ),
+                gen_cell(&ids, ids_w, st(p.muted)),
+                gen_cell(&status, frames_w, st(p.muted)),
+                gen_cell(&gen_file_name(&block.path), file_w, st(p.muted)),
+            ],
+            selected: is_selected,
+            header: false,
+            row_hit: Some(GenAction::SelectEntry(index)),
+        });
+    }
+    (header, rows)
+}
+
+fn gen_section_row_count(app: &Session, section: &model::GenSection) -> usize {
+    match section.kind {
+        "can" => app
+            .snap
+            .tx
+            .iter()
+            .filter(|entry| entry.channel == section.index)
+            .count(),
+        "flexray" => app
+            .snap
+            .fr_tx
+            .iter()
+            .filter(|entry| entry.bus == section.index)
+            .count(),
+        _ => app.snap.blocks.len(),
+    }
+}
+
+fn draw_gen_table_row(
+    view: &mut View<'_>,
+    row: Rect,
+    line: &GenTableRow,
+    p: &Palette,
+    hits: &mut Vec<(Rect, Hit)>,
+) {
+    if line.header {
+        view.fill_bg(row, p.panel_alt);
+    } else if line.selected {
+        view.fill_bg(row, p.selection_row);
+    }
+    if let Some(hit) = &line.row_hit {
+        hits.push((row, Hit::Gen(hit.clone())));
+    }
+    draw_gen_line_spans(view, row, &line.spans, None, None, 0, p, hits);
+}
+
 fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
-    let width = view.width().saturating_sub(4).clamp(60, 112);
-    let height = view.height().saturating_sub(2).clamp(16, 36);
+    let width = view.width().saturating_sub(4).clamp(72, 132);
+    let height = view.height().saturating_sub(2).clamp(18, 40);
     let rect = Rect::new(
         view.width().saturating_sub(width) / 2,
         view.height().saturating_sub(height) / 2,
@@ -4569,6 +4968,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let sections = model::gen_sections(app);
     let selected = if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
         state.selected = state.selected.min(sections.len().saturating_sub(1));
+        state.table_rect = None;
         state.selected
     } else {
         0
@@ -4659,13 +5059,17 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     }
 
     let section = sections.get(selected).cloned();
-    let (body, lines) = if let Some(section) = &section {
+    let mut detail_body = Rect::new(detail.x, main_y, detail.w, 0);
+    let mut detail_lines: Vec<GenLine> = Vec::new();
+    if let Some(section) = &section {
+        let row_count = gen_section_row_count(app, section);
+        if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+            state.entry_selected = state.entry_selected.min(row_count.saturating_sub(1));
+        }
         let has_toolbar = section.kind != "blocks";
         let header_y = main_y;
-        let body_y = main_y + if has_toolbar { 2 } else { 1 };
-        let body_h = main_h.saturating_sub(if has_toolbar { 2 } else { 1 });
-        let body = Rect::new(detail.x, body_y, detail.w, body_h);
-        ui.modal_detail = Some(body);
+        let content_y = main_y + if has_toolbar { 2 } else { 1 };
+        let content_h = main_h.saturating_sub(if has_toolbar { 2 } else { 1 });
         let row_x = detail.x + 1;
         let row_w = detail.w.saturating_sub(2);
         let heading = if section.kind == "blocks" {
@@ -4763,14 +5167,111 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 &mut pending_hits,
             );
         }
-        let lines = match &ui.modal {
+
+        let table_row_w = detail.w.saturating_sub(1);
+        let (header, rows) = match &ui.modal {
+            Some(Modal::Generator(state)) if table_row_w > 0 => {
+                build_gen_table(app, state, section, p, table_row_w)
+            }
+            _ => return,
+        };
+        let max_table_h = (content_h * 2 / 5)
+            .clamp(3, 8)
+            .min(content_h.saturating_sub(3).max(2));
+        let table_h = (row_count as u16 + 1)
+            .clamp(2, u16::MAX)
+            .min(max_table_h)
+            .min(content_h)
+            .max(1);
+        let table = Rect::new(detail.x, content_y, detail.w, table_h);
+        ui.modal_detail = None;
+        if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+            state.table_rect = Some(table);
+        }
+        view.fill_bg(table, p.table_row);
+        draw_gen_table_row(
+            view,
+            Rect::new(table.x, table.y, table_row_w, 1),
+            &header,
+            p,
+            &mut pending_hits,
+        );
+        let table_viewport = table_h.saturating_sub(1);
+        let selected_entry = match &ui.modal {
+            Some(Modal::Generator(state)) => state.entry_selected,
+            _ => 0,
+        };
+        let (entry_visible, entry_scrollable) =
+            if let Some(Modal::Generator(state)) = ui.modal.as_mut() {
+                state.entry_scroll.set_len(rows.len());
+                state.entry_scroll.set_viewport(table_viewport);
+                if !rows.is_empty() {
+                    state
+                        .entry_scroll
+                        .ensure_visible(selected_entry.min(rows.len() - 1));
+                }
+                (
+                    state.entry_scroll.visible_range(),
+                    state.entry_scroll.can_scroll(),
+                )
+            } else {
+                (0..0, false)
+            };
+        if rows.is_empty() {
+            if table_viewport > 0 {
+                view.print(
+                    table.x + 1,
+                    table.y + 1,
+                    &TableState::clip_text(
+                        " No entries — use the toolbar action to add one.",
+                        table_row_w.saturating_sub(1),
+                    ),
+                    st(p.dim),
+                );
+            }
+        } else {
+            for (slot, index) in entry_visible.enumerate() {
+                let Some(line) = rows.get(index) else {
+                    break;
+                };
+                let y = table.y + 1 + slot as u16;
+                if y >= table.bottom() {
+                    break;
+                }
+                draw_gen_table_row(
+                    view,
+                    Rect::new(table.x, y, table_row_w, 1),
+                    line,
+                    p,
+                    &mut pending_hits,
+                );
+            }
+        }
+        if entry_scrollable && let Some(Modal::Generator(state)) = ui.modal.as_ref() {
+            state.entry_scroll.draw_scrollbar(
+                view,
+                Rect::new(table.right() - 1, table.y, 1, table.h),
+                Style::new().fg(p.border_soft).bg(p.table_row),
+                Style::new().fg(p.dim),
+            );
+        }
+        let separator_y = table.bottom();
+        if separator_y < footer_hint_y {
+            view.hline(detail.x, separator_y, detail.w, Line::thin(p.border_soft));
+        }
+        let detail_y = separator_y.saturating_add(1);
+        let detail_h = footer_hint_y.saturating_sub(detail_y);
+        detail_body = Rect::new(detail.x, detail_y, detail.w, detail_h);
+        ui.modal_detail = Some(detail_body);
+        detail_lines = match &ui.modal {
             Some(Modal::Generator(state)) => build_gen_lines(app, state, section, p, row_w),
             _ => Vec::new(),
         };
-        (body, lines)
     } else {
-        (Rect::new(detail.x, main_y, detail.w, 0), Vec::new())
-    };
+        ui.modal_detail = Some(detail_body);
+    }
+    let body = detail_body;
+    let lines = detail_lines;
 
     let active_key = match &ui.modal {
         Some(Modal::Generator(state)) => state.input.as_ref().map(|(key, _)| key.clone()),
@@ -4858,7 +5359,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         } else if active_key.is_some() {
             "Enter apply · Esc cancel edit"
         } else {
-            "Up/Down section · click fields to edit · Enter commit · Esc closes"
+            "Up/Down section · PgUp/PgDn entry · click rows/fields to edit · Enter commit · Esc closes"
         };
         view.print(
             rect.x + 1,
@@ -5078,7 +5579,11 @@ fn build_gen_can_lines(
         .channels
         .iter()
         .find(|channel| channel.kind == "can" && channel.index == ch);
-    for entry in entries {
+    let selected = state.entry_selected.min(entries.len().saturating_sub(1));
+    for (index, entry) in entries.into_iter().enumerate() {
+        if index != selected {
+            continue;
+        }
         let hex_id = format!("0x{:03X}", entry.id);
         let name = if entry.name.is_empty() {
             hex_id.clone()
@@ -5348,7 +5853,7 @@ fn build_gen_can_lines(
 
 fn build_gen_fr_lines(
     app: &Session,
-    _state: &GenModal,
+    state: &GenModal,
     section: &model::GenSection,
     p: &Palette,
     _width: u16,
@@ -5375,7 +5880,11 @@ fn build_gen_fr_lines(
         .fr_db(bus)
         .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
         .unwrap_or(0);
-    for entry in entries {
+    let selected = state.entry_selected.min(entries.len().saturating_sub(1));
+    for (index, entry) in entries.into_iter().enumerate() {
+        if index != selected {
+            continue;
+        }
         let name = if entry.name.is_empty() {
             format!("slot {}", entry.slot)
         } else {
@@ -5496,7 +6005,13 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
             width,
         );
     }
-    for block in &app.snap.blocks {
+    let selected_block = state
+        .entry_selected
+        .min(app.snap.blocks.len().saturating_sub(1));
+    for (index, block) in app.snap.blocks.iter().enumerate() {
+        if index != selected_block {
+            continue;
+        }
         let editing = state
             .edit_block
             .as_ref()

@@ -55,11 +55,13 @@ Bus & replay / Measurement / Automation 等）；Mode、回放 Speed 与 Play fo
   切换 CAN 节点模拟、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port、Detach、
   `FRAME-LENGTH` 开关、Bus mode Local only / Real bus、刷新硬件；硬件探测结果收进下拉菜单而非
   平铺列表；移除总线前确认，错误内联显示。
-- **Interactive Generator**（`Setup → Generator`）：左侧按 CAN / FlexRay 总线与 Replay blocks
-  分组，右侧编辑条目开关、周期、Hex、FD/BRS、信号激励源（Ramp / Sine / Step / Random /
-  Triangle / Counter）与静态物理值；可搜索的 Add message / Add source 列表；按描述声明的
-  发送槽添加 FlexRay 条目；Replay blocks 可新增、复制、编辑、启停、移除（名称、总线、节点
-  过滤、hex id 过滤、ASC/BLF 日志），校验与加载失败就地显示。
+- **Interactive Generator**（`Setup → Generator`）：TUI 式分组列表 + 紧凑条目表格 + 选中项
+  Inspector。左侧按 CAN / FlexRay 总线与 Replay blocks 分组；右侧表格列对齐显示 On / ID / Name /
+  Cycle / FD / BRS / Src，点击行选中条目（PgUp/PgDn 切换），在下方详情区编辑周期、Hex、
+  FD/BRS、信号激励源（Ramp / Sine / Step / Random / Triangle / Counter）与静态物理值；
+  可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
+  表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
+  校验与加载失败就地显示。
 - **Measurement Setup**（`Setup → Measurement setup`）：Recorders 页管理多个独立录制模块
   （名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、分配命名 Filter）；
   Pages & filters 页管理可复用命名 Filter（CAN id / FR slot 文本，如 `100, CAN1:3F4x, FR0:13`）、

@@ -726,6 +726,7 @@ pub(super) enum GenInput {
 #[derive(Clone, Debug)]
 pub(super) enum GenAction {
     Select(usize),
+    SelectEntry(usize),
     AllOn { ch: u8, on: bool },
     SimulateNodes(u8),
     OpenAddMessage(u8),
@@ -786,8 +787,11 @@ pub(super) struct GenBlockEdit {
 
 pub(super) struct GenModal {
     pub(super) selected: usize,
+    pub(super) entry_selected: usize,
     pub(super) scroll: canvat::ScrollState,
+    pub(super) entry_scroll: canvat::ScrollState,
     pub(super) detail_scroll: canvat::ScrollState,
+    pub(super) table_rect: Option<Rect>,
     pub(super) sources_open: std::collections::HashSet<(u8, u32)>,
     pub(super) input: Option<(GenInput, TextInputState)>,
     pub(super) picker: Option<GenPicker>,
@@ -809,8 +813,11 @@ impl GenModal {
             .unwrap_or(0);
         Self {
             selected: 0,
+            entry_selected: 0,
             scroll: canvat::ScrollState::new(),
+            entry_scroll: canvat::ScrollState::new(),
             detail_scroll: canvat::ScrollState::new(),
+            table_rect: None,
             sources_open: std::collections::HashSet::new(),
             input: None,
             picker: None,
@@ -3991,9 +3998,37 @@ impl NativeApp {
             GenAction::Select(index) => {
                 let count = model::gen_sections(&self.session).len();
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    if state.selected != index.min(count.saturating_sub(1)) {
+                        state.entry_selected = 0;
+                        state.entry_scroll = canvat::ScrollState::new();
+                    }
                     state.selected = index.min(count.saturating_sub(1));
                     state.detail_scroll = canvat::ScrollState::new();
                     state.error.clear();
+                }
+            }
+            GenAction::SelectEntry(index) => {
+                let block_id = self.session.snap.blocks.get(index).map(|block| block.id);
+                let section_kind = model::gen_sections(&self.session)
+                    .get(match &self.ui.modal {
+                        Some(Modal::Generator(state)) => state.selected,
+                        _ => return,
+                    })
+                    .map(|section| section.kind)
+                    .unwrap_or("");
+                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                    state.entry_selected = index;
+                    state.detail_scroll = canvat::ScrollState::new();
+                    state.error.clear();
+                    if section_kind == "blocks"
+                        && state
+                            .edit_block
+                            .as_ref()
+                            .is_some_and(|edit| Some(edit.id) != block_id)
+                    {
+                        state.edit_block = None;
+                        state.input = None;
+                    }
                 }
             }
             GenAction::AllOn { ch, on } => {
@@ -4608,6 +4643,53 @@ impl NativeApp {
             let next = (state.selected as i64 + delta).clamp(0, count as i64 - 1) as usize;
             if next != state.selected {
                 state.selected = next;
+                state.entry_selected = 0;
+                state.entry_scroll = canvat::ScrollState::new();
+                state.detail_scroll = canvat::ScrollState::new();
+                state.error.clear();
+            }
+        }
+    }
+
+    fn gen_entry_count(&self) -> usize {
+        let sections = model::gen_sections(&self.session);
+        let Some(state) = (match &self.ui.modal {
+            Some(Modal::Generator(state)) => Some(state.as_ref()),
+            _ => None,
+        }) else {
+            return 0;
+        };
+        let Some(section) = sections.get(state.selected) else {
+            return 0;
+        };
+        match section.kind {
+            "can" => self
+                .session
+                .snap
+                .tx
+                .iter()
+                .filter(|entry| entry.channel == section.index)
+                .count(),
+            "flexray" => self
+                .session
+                .snap
+                .fr_tx
+                .iter()
+                .filter(|entry| entry.bus == section.index)
+                .count(),
+            _ => self.session.snap.blocks.len(),
+        }
+    }
+
+    fn gen_entry_move(&mut self, delta: i64) {
+        let count = self.gen_entry_count();
+        if count == 0 {
+            return;
+        }
+        if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+            let next = (state.entry_selected as i64 + delta).clamp(0, count as i64 - 1) as usize;
+            if next != state.entry_selected {
+                state.entry_selected = next;
                 state.detail_scroll = canvat::ScrollState::new();
                 state.error.clear();
             }
@@ -4665,6 +4747,8 @@ impl NativeApp {
             }
             Key::Up => self.gen_section_move(-1),
             Key::Down => self.gen_section_move(1),
+            Key::PageUp => self.gen_entry_move(-1),
+            Key::PageDown => self.gen_entry_move(1),
             _ => {}
         }
     }
@@ -6372,7 +6456,7 @@ impl NativeApp {
             self.handle_buses_mouse(m);
             return;
         }
-        // Generator section/detail wheel scrolling.
+        // Generator section/table/detail wheel scrolling.
         if matches!(self.ui.modal, Some(Modal::Generator(_)))
             && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
         {
@@ -6380,14 +6464,20 @@ impl NativeApp {
                 .ui
                 .modal_list
                 .is_some_and(|list| list.contains(m.x, m.y));
+            let over_table = matches!(
+                &self.ui.modal,
+                Some(Modal::Generator(state)) if state.table_rect.is_some_and(|rect| rect.contains(m.x, m.y))
+            );
             let over_detail = self
                 .ui
                 .modal_detail
                 .is_some_and(|detail| detail.contains(m.x, m.y));
-            if over_list || over_detail {
+            if over_list || over_table || over_detail {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                     if over_list {
                         state.scroll.handle_wheel(m);
+                    } else if over_table {
+                        state.entry_scroll.handle_wheel(m);
                     } else {
                         state.detail_scroll.handle_wheel(m);
                     }
