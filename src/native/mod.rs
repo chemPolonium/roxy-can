@@ -245,6 +245,23 @@ mod tests {
         native.ui.modal = Some(super::app::Modal::Buses(Box::new(
             super::app::BusModal::new(),
         )));
+        if let Some(super::app::Modal::Buses(state)) = native.ui.modal.as_mut() {
+            state.hardware.can = vec![
+                super::model::HwChannelView {
+                    driver: "Kvaser".into(),
+                    index: 0,
+                    name: "Kvaser 0".into(),
+                    detail: None,
+                },
+                super::model::HwChannelView {
+                    driver: "Kvaser".into(),
+                    index: 1,
+                    name: "Kvaser 1".into(),
+                    detail: None,
+                },
+            ];
+            state.hardware_key.clear();
+        }
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Buses"), "{out}");
@@ -252,6 +269,11 @@ mod tests {
         assert!(out.contains("Bitrate"), "{out}");
         assert!(out.contains("Descriptions"), "{out}");
         assert!(out.contains("Hardware"), "{out}");
+        assert!(out.contains("Select CAN hardware"), "{out}");
+        assert!(
+            !out.contains("[K] ch0"),
+            "hardware channels live in the dropdown, not as a full list: {out}"
+        );
     }
 
     #[test]

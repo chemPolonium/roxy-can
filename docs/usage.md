@@ -79,14 +79,17 @@ Mode、回放 Speed 与 Play for 是各自独立的工具条下拉。面板搜�
 
 ## Buses 窗口
 
-- 左侧总线列表，右侧选中总线详情；`+ CAN` / `+ FlexRay` / `+ Ethernet` 添加总线，删除总线前
-  确认并自动重映射观测器/过滤器/生成器引用。
+- 左侧总线列表，右侧选中总线详情；列表行、工具栏、详情动作、节点开关、费率循环、删除确认都支持
+  鼠标点击，列表与详情支持滚轮滚动；`+ CAN` / `+ FR` / `+ ETH` 添加总线，删除总线前确认并自动
+  重映射观测器/过滤器/生成器引用。
 - CAN：费率切换，DBC/ARXML 绑定/移除（ARXML 多 cluster 选择），节点 Simulated/Offline 开关，
-  硬件通道 Attach/Detach，Bus mode 选择。
-- FlexRay：FIBEX/ARXML 描述绑定/移除，端口 Attach/Detach，Bus mode。
-- Ethernet：ARXML/FIBEX 矩阵绑定，live port Attach/Detach，`FRAME-LENGTH` 开关，Bus mode。
-- 名称编辑与硬件刷新在详情内；错误与确认提示留在弹窗内。`--vector-probe` 等命令行可独立探测
-  硬件，见 `README.md`。
+  硬件通道通过 **Adapter** 下拉菜单选择或 Detach，Bus mode 选择。
+- FlexRay：FIBEX/ARXML 描述绑定/移除，端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
+- Ethernet：ARXML/FIBEX 矩阵绑定，live port 通过 **Port** 下拉菜单选择或 Detach，`FRAME-LENGTH`
+  开关，Bus mode。
+- 硬件下拉菜单支持鼠标点选、悬停、滚轮与键盘 Up/Down/Enter/Esc；不再把所有探测到的硬件平铺在详情里。
+  名称编辑与硬件刷新（F5）在详情内；错误与确认提示留在弹窗内。`--vector-probe` 等命令行可独立
+  探测硬件，见 `README.md`。
 
 ## Interactive Generator
 
