@@ -1681,7 +1681,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         } else if apply_dirty {
             "Apply changes before debugging.".to_string()
         } else {
-            "F9 toggles a breakpoint on the caret line.".to_string()
+            "Debug pauses at breakpoints.".to_string()
         };
         if dx + 5 < right_x + right_w {
             view.print(
@@ -1893,14 +1893,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             );
         } else if !apply_dirty && current.issue.is_none() {
             view.print(
-            right_x,
-            issue_y,
-            &TableState::clip_text(
-                " Scripts use a C-like language. Tab indents; Alt+/ completes; Ctrl+S saves; F9 toggles a breakpoint.",
-                right_w,
-            ),
-            st(p.dim),
-        );
+                right_x,
+                issue_y,
+                &TableState::clip_text(" Scripts use a C-like language.", right_w),
+                st(p.dim),
+            );
         }
 
         let info_y = issue_y + 1;
@@ -2121,7 +2118,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 " Editor help ",
                 Style::new().fg(p.strong).bg(p.popup).bold(),
             );
-            let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Tab indents, Shift+Tab outdents, and Tab accepts a completion. Alt+/ opens the completion list; Enter accepts a selection. Known functions show their arguments. Brackets and quotes pair automatically, Backspace removes one indent level, Ctrl+/ comments a line, Alt+↑/↓ moves a line, Shift+Alt+↓ duplicates it, Ctrl+F searches and Ctrl+S saves. F9 toggles a breakpoint; Debug pauses the node so locals and the call stack can be inspected.";
+            let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Known functions show their arguments. Brackets and quotes pair automatically. Debug pauses the node so locals and the call stack can be inspected.";
             let width = box_rect.w.saturating_sub(4);
             for (y, line) in (box_rect.y + 2..).zip(canvat::wrap_text(help_text, width)) {
                 if y + 1 >= box_rect.bottom() {

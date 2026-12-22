@@ -5,7 +5,9 @@
 脚本语法见 `docs/script_language.md`。
 
 原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
-主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。顶栏菜单打开后
+主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
+界面按钮、菜单、状态栏、底部提示和弹窗内不重复显示快捷键提示，完整快捷键表（含 Scripts 编辑器）
+统一放在 **Help** 页（`F1`）里。顶栏菜单打开后
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉里选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。

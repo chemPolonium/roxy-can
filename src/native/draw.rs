@@ -266,7 +266,7 @@ fn draw_toolbar(
         draw_button(ui, view, rect, label, style, Some(hit(rect)));
         *x += width + 1;
     };
-    let start_w = max_label_width(&["■ Stop", "▶ Start (F5)"]) + 1;
+    let start_w = max_label_width(&["■ Stop", "▶ Start"]) + 1;
     let pause_w = max_label_width(&["⏸ Pause", "▶ Resume"]) + 1;
     let record_w = max_label_width(&["● Record", "● REC"]) + 1;
     let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 1;
@@ -275,7 +275,7 @@ fn draw_toolbar(
             Hit::Toolbar(MenuAction::Stop)
         });
     } else {
-        put(ui, view, &mut x, "▶ Start (F5)", start_w, start, &|_| {
+        put(ui, view, &mut x, "▶ Start", start_w, start, &|_| {
             Hit::Toolbar(MenuAction::Start)
         });
     }
@@ -719,21 +719,8 @@ fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u
     } else {
         p.text
     };
-    let hint = "Ctrl+O Open · Ctrl+S Save · F5 Start/Stop · F1 Help";
-    let hint_w = text_width(hint) as u16;
-    let avail = w.saturating_sub(2 + if w > hint_w + 20 { hint_w + 2 } else { 0 });
-    let clip = TableState::clip_text(&text, avail);
+    let clip = TableState::clip_text(&text, w.saturating_sub(2));
     view.print(1, y, &clip, st(color));
-    if w > hint_w + 20 {
-        view.print_aligned(
-            w.saturating_sub(hint_w + 1),
-            y,
-            hint_w,
-            hint,
-            Align::Right,
-            st(p.muted),
-        );
-    }
     if let Some(menu) = &ui.menu {
         let _ = menu;
     }
@@ -3587,7 +3574,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         );
     }
     if rect.h >= 2 {
-        let footer = " ↑/↓ select · Enter add · Esc close · click row to add";
+        let footer = " Click row to add";
         let y = rect.y + rect.h - 1;
         view.print(
             rect.x + 1,
@@ -3643,8 +3630,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
 }
 
 fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
-    let width = view.width().saturating_sub(8).clamp(40, 76);
-    let height = view.height().saturating_sub(4).min(25);
+    let width = view.width().saturating_sub(8).clamp(40, 84);
+    let height = view.height().saturating_sub(2).min(31);
     let rect = Rect::new(
         view.width().saturating_sub(width) / 2,
         view.height().saturating_sub(height) / 2,
@@ -3676,8 +3663,17 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Setup menu: Generator (entries, sources, replay blocks) and Buses",
         "",
         "Shortcuts",
-        "  Ctrl+O Open project    Ctrl+S Save    Ctrl+T Theme    F1 Help",
-        "  F5 Start/Stop          F9 Pause/Resume         Tab Next table",
+        "  Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as   Ctrl+Q Quit",
+        "  Ctrl+T Theme   F1 Help   F5 Start/Stop   F9 Pause/Resume",
+        "  Ctrl+C Copy row   Tab Next panel/table   Esc Close/cancel",
+        "  Left/Right Switch menu   Up/Down Navigate   Enter Activate/apply",
+        "  Shift+Wheel Scroll table columns",
+        "",
+        "Scripts editor",
+        "  Tab Indent/complete   Shift+Tab Outdent   Alt+/ Completions",
+        "  Ctrl+/ Comment   Alt+Up/Down Move line   Shift+Alt+Down Copy line",
+        "  Ctrl+F Search   F9 Breakpoint   Backspace Remove indent",
+        "",
         "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",
@@ -3685,7 +3681,11 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     ];
     let max_lines = rect.h.saturating_sub(2) as usize;
     for (index, line) in lines.iter().take(max_lines).enumerate() {
-        let style = if index == 0 || line.starts_with("Standard") || line.starts_with("Shortcuts") {
+        let style = if index == 0
+            || line.starts_with("Standard")
+            || line.starts_with("Shortcuts")
+            || line.starts_with("Scripts editor")
+        {
             Style::new().fg(p.accent).bold()
         } else {
             st(p.text)
@@ -4440,7 +4440,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                             Style::new().fg(p.dim),
                             Style::new().fg(p.background).bg(p.accent),
                         )
-                        .placeholder("bus name · Enter apply · Esc cancel")
+                        .placeholder("bus name")
                         .background(Style::new().fg(p.text).bg(p.input));
                     input.render(view, input_rect, ui.ticks, &options);
                 }
@@ -4603,7 +4603,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             Style::new().fg(p.error).bold(),
         );
     } else {
-        let hint = "Up/Down or click selects bus · click actions · Enter adds description · F5 probes hardware · Esc closes";
+        let hint = "Click selects bus · click actions";
         view.print(
             rect.x + 1,
             footer_text_y,
@@ -5578,16 +5578,9 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         );
     }
 
-    let (error, picker_open, kind_open) = match &ui.modal {
-        Some(Modal::Generator(state)) => (
-            state.error.clone(),
-            state.picker.is_some(),
-            state
-                .kind_select
-                .as_ref()
-                .is_some_and(|picker| picker.select.is_open()),
-        ),
-        _ => (String::new(), false, false),
+    let error = match &ui.modal {
+        Some(Modal::Generator(state)) => state.error.clone(),
+        _ => String::new(),
     };
     let hint = match section.as_ref().map(|section| section.kind) {
         Some("can") => {
@@ -5610,22 +5603,6 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             footer_error_y,
             &TableState::clip_text(&format!(" error: {error}"), rect.w.saturating_sub(2)),
             error_style,
-        );
-    } else {
-        let hint = if picker_open {
-            "Type to filter · Up/Down select · Enter pick · Esc cancel"
-        } else if kind_open {
-            "Up/Down choose waveform · Enter apply · Esc cancel"
-        } else if active_key.is_some() {
-            "Enter apply · Esc cancel edit"
-        } else {
-            "Up/Down section · PgUp/PgDn entry · click rows/fields to edit · Enter commit · Esc closes"
-        };
-        view.print(
-            rect.x + 1,
-            footer_error_y,
-            &TableState::clip_text(&format!(" {hint}"), rect.w.saturating_sub(2)),
-            st(p.dim),
         );
     }
 
@@ -5715,15 +5692,6 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     );
                 }
             }
-            view.print(
-                popup.x + 2,
-                popup.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    " Up/Down select · Enter pick · Esc cancel",
-                    popup.w.saturating_sub(4),
-                ),
-                st(p.dim),
-            );
         }
     }
 
@@ -6682,10 +6650,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         view.print(
             rect.x + 2,
             error_y,
-            &TableState::clip_text(
-                "Click a value to edit · Enter applies · Esc closes",
-                rect.w.saturating_sub(4),
-            ),
+            &TableState::clip_text("Click a value to edit", rect.w.saturating_sub(4)),
             st(p.dim),
         );
     } else {
@@ -6986,13 +6951,6 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
             error_y,
             &TableState::clip_text(&error, rect.w.saturating_sub(4)),
             Style::new().fg(p.error),
-        );
-    } else {
-        view.print(
-            rect.x + 2,
-            error_y,
-            &TableState::clip_text("Enter applies · Esc closes", rect.w.saturating_sub(4)),
-            st(p.dim),
         );
     }
     let y = rect.y + rect.h.saturating_sub(2);

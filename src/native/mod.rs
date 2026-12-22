@@ -117,6 +117,10 @@ mod tests {
             assert!(out.contains("Pause"), "{out}");
             assert!(out.contains("Expand"), "{out}");
             assert!(
+                !out.contains("(F5)") && !out.contains("Ctrl+"),
+                "keyboard shortcut hints belong in Help, not the workspace: {out}"
+            );
+            assert!(
                 !out.contains("Layout:"),
                 "toolbar must not duplicate the Layout menu: {out}"
             );
@@ -255,6 +259,9 @@ mod tests {
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
         assert!(out.contains("Shortcuts"), "{out}");
+        assert!(out.contains("Ctrl+O Open"), "{out}");
+        assert!(out.contains("F9 Pause/Resume"), "{out}");
+        assert!(out.contains("Alt+/ Completions"), "{out}");
     }
 
     #[test]

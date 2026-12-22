@@ -2664,8 +2664,7 @@ pub(super) fn draw_panel_shell(
             }
         }
 
-        // Footer notice/hints. An active page-name or setpoint edit takes the
-        // row so the typed value and the Enter/Esc hint are visible.
+        // Footer notice. An active page-name or setpoint edit takes the row.
         let footer_edit = match ui.panel_input.as_ref() {
             Some((key @ PanelInput::SetpointValue(_), _)) => Some(("Setpoint", key.clone())),
             Some((key @ PanelInput::PageName, _)) => Some(("Page name", key.clone())),
@@ -2675,25 +2674,13 @@ pub(super) fn draw_panel_shell(
             let label_text = format!(" {label} ");
             let label_w = text_width(&label_text) as u16;
             view.print(area.x + 1, notice_y, &label_text, bold);
-            let hint_w = 23u16;
             let field = Rect::new(
                 area.x + 1 + label_w,
                 notice_y,
-                16.min(area.w.saturating_sub(label_w + hint_w + 3)),
+                16.min(area.w.saturating_sub(label_w + 3)),
                 1,
             );
             draw_p_field(view, field, ui, key, "", false, p, ticks, &mut hits);
-            if field.right() + 2 < area.right() {
-                view.print(
-                    field.right() + 2,
-                    notice_y,
-                    &TableState::clip_text(
-                        " Enter apply · Esc cancel",
-                        area.w.saturating_sub(field.right() + 3),
-                    ),
-                    st(p.dim),
-                );
-            }
         } else {
             let notice = if !ui.panel_notice.is_empty() {
                 format!(" {}", ui.panel_notice)

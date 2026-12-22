@@ -1750,7 +1750,7 @@ impl NativeApp {
         match index {
             0 => {
                 push(
-                    MenuItem::action("Open project…").hint("Ctrl+O"),
+                    MenuItem::action("Open project…"),
                     Some(MenuAction::OpenProject),
                 );
                 if !self.session.recent_projects.is_empty() {
@@ -1774,28 +1774,25 @@ impl NativeApp {
                 );
                 push(MenuItem::separator(), None);
                 push(
-                    MenuItem::action("Save").hint(if self.session.project_path.is_some() {
-                        "Ctrl+S"
+                    if self.session.project_path.is_some() {
+                        MenuItem::action("Save")
                     } else {
-                        "Save As"
-                    }),
+                        MenuItem::action("Save").hint("Save As")
+                    },
                     Some(MenuAction::SaveProject),
                 );
                 push(
-                    MenuItem::action("Save as…").hint("Ctrl+Shift+S"),
+                    MenuItem::action("Save as…"),
                     Some(MenuAction::SaveProjectAs),
                 );
                 push(MenuItem::separator(), None);
-                push(
-                    MenuItem::action("Quit").hint("Ctrl+Q"),
-                    Some(MenuAction::Quit),
-                );
+                push(MenuItem::action("Quit"), Some(MenuAction::Quit));
             }
             1 => {
                 let measuring = self.session.snap.measuring;
                 let paused = self.session.snap.trace_paused;
                 push(
-                    MenuItem::action(if measuring { "Stop" } else { "Start" }).hint("F5"),
+                    MenuItem::action(if measuring { "Stop" } else { "Start" }),
                     Some(if measuring {
                         MenuAction::Stop
                     } else {
@@ -1803,7 +1800,7 @@ impl NativeApp {
                     }),
                 );
                 push(
-                    MenuItem::action(if paused { "Resume" } else { "Pause" }).hint("F9"),
+                    MenuItem::action(if paused { "Resume" } else { "Pause" }),
                     Some(MenuAction::SetPaused(!paused)),
                 );
                 push(
@@ -1883,14 +1880,11 @@ impl NativeApp {
                     UiTheme::Light => "Theme: Light",
                     UiTheme::Dark => "Theme: Dark",
                 };
-                push(
-                    MenuItem::action(format!("{theme_label}  (Ctrl+T)")),
-                    Some(MenuAction::ToggleTheme),
-                );
+                push(MenuItem::action(theme_label), Some(MenuAction::ToggleTheme));
             }
             _ => {
                 push(
-                    MenuItem::action("Keyboard shortcuts  (F1)"),
+                    MenuItem::action("Keyboard shortcuts"),
                     Some(MenuAction::Help),
                 );
             }
