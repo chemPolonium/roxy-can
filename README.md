@@ -1,6 +1,6 @@
 # roxy-can
 
-基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
+基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。窗口使用 canvat 无边框模式：应用网格上方保留 1 行框架标题栏（左侧标题，右上角最小化 / 最大化-还原 / 关闭矢量按钮），拖动标题栏移动、双击切换最大化、拖动边缘/四角按整格缩放；顶栏菜单仍从应用第 0 行开始。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
 ![赞美洛琪希](Roxy.jpg)
 

@@ -63,6 +63,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         // compile-time manifest path would fail on every other machine.
         let config = canvat::WindowConfig::new(TITLE, app::DEFAULT_W, app::DEFAULT_H)
             .min_size(96, 26)
+            .borderless(true)
             .icon_resource(1)
             .state_path(window_state_path())
             .background(theme::palette().background)
