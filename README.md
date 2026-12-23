@@ -31,7 +31,8 @@ Bus load / Spec / SOME/IP / Write / Recorder），总线按 CAN / FlexRay / Ethe
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Layout / Setup / View 菜单（Project
 把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
-Start/Stop、Pause/Resume、Record、Mode 工具条，右侧紧接 Frames / Frame rate / Trace ring / Sim time /
+Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
+（符号键保留颜色区分、不显示文字），右侧紧接 Frames / Frame rate / Trace ring / Sim time /
 Bus mode 实时统计（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
@@ -47,8 +48,8 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 右键菜单）支持原生按下-拖动-释放选择：在启用项按下并拖到目标项后松开即选中，拖出菜单或菜单外松开
 取消；直接点击触发按钮后松开仍保持菜单打开，由 canvat `MenuState::handle_mouse` 统一处理。打开顶栏
 或工具条下拉菜单时不会先预亮第一项，移出菜单栏或下拉菜单后悬停高亮会清除，不会残留。
-Start/Stop、Pause/Resume、Record、Mode、回放速度/时长、面板页眉
-（Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文字的按钮按最长文案
+Start/Pause/Resume 与 Stop 符号按钮、Record、Mode、回放速度/时长、面板页眉
+（Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文案/符号的按钮按最长候选
 预留固定宽度，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时长都是各自范围独立的下拉菜单。
@@ -60,12 +61,14 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
   Trace 页眉只有 Clear；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
-  Pause/Resume 或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
+  符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，下拉/滚轮/Fit/恢复都吸附到档位）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
-  导出、游标/视图/Y Lock 持久化与 PNG 导出；Values 大数字用 `canvat::View::big_text`；
+  导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，
+  lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；悬停游标线显示水平双向
+  箭头，Graphic 内容区显示拖动小手；Values 大数字用 `canvat::View::big_text`；
   Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
@@ -121,6 +124,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   编辑器使用 canvat 0.10.13 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
+  仍保留第 0 行菜单、播放工具条/统计与回放条，Panel 自己的顶栏从工具条下方开始；
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
   即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
   Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；

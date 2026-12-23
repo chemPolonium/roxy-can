@@ -103,9 +103,17 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let workspace = Rect::new(0, workspace_y, w, workspace_h);
 
     draw_top_menu(ui, view, w, &p);
+    // The playback toolbar/stats row (and replay row when present) stays
+    // visible on both Standard and Panel pages.
+    let toolbar_end = draw_toolbar(app, ui, view, 1, w, &p);
+    draw_stats_bar(app, ui, view, 1, toolbar_end.saturating_add(1), w, &p);
+    if replay_bar {
+        draw_replay_bar(app, ui, view, 2, w, &p, replay_track);
+    }
+    ui.workspace = workspace;
     if ui.shell_mode == super::panel::ShellMode::Panel {
-        super::panel::draw_panel_shell(app, ui, view, Rect::new(0, 1, w, h.saturating_sub(2)), &p);
-        draw_status_bar(app, ui, view, h.saturating_sub(1), w, &p);
+        super::panel::draw_panel_shell(app, ui, view, workspace, &p);
+        draw_status_bar(app, ui, view, status_y, w, &p);
         if ui.picker.is_some() {
             draw_picker(app, ui, view, &p);
         }
@@ -118,14 +126,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         }
         return;
     }
-    let toolbar_end = draw_toolbar(app, ui, view, 1, w, &p);
-    draw_stats_bar(app, ui, view, 1, toolbar_end.saturating_add(1), w, &p);
-    if replay_bar {
-        draw_replay_bar(app, ui, view, 2, w, &p, replay_track);
-    }
 
     let geometry = compute_dock(ui.layout, &ui.splits, workspace);
-    ui.workspace = workspace;
     let slots = ui.slots[ui.layout.index()];
     if ui
         .maximized_slot
@@ -274,28 +276,26 @@ fn draw_toolbar(
         draw_button(ui, view, rect, label, style, Some(hit(rect)));
         *x += width + 1;
     };
-    let start_w = max_label_width(&["■ Stop", "▶ Start"]) + 1;
-    let pause_w = max_label_width(&["⏸ Pause", "▶ Resume"]) + 1;
+    let symbol_w = 3u16;
     let record_w = max_label_width(&["● Record", "● REC"]) + 1;
     let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 1;
-    if measuring {
-        put(ui, view, &mut x, "■ Stop", start_w, stop, &|_| {
-            Hit::Toolbar(MenuAction::Stop)
-        });
-    } else {
-        put(ui, view, &mut x, "▶ Start", start_w, start, &|_| {
+    // Start / Pause / Resume share one symbol button; Stop sits next to it.
+    if !measuring {
+        put(ui, view, &mut x, "▶", symbol_w, start, &|_| {
             Hit::Toolbar(MenuAction::Start)
         });
+    } else if paused {
+        put(ui, view, &mut x, "▶", symbol_w, warning, &|_| {
+            Hit::Toolbar(MenuAction::SetPaused(false))
+        });
+    } else {
+        put(ui, view, &mut x, "⏸", symbol_w, normal, &|_| {
+            Hit::Toolbar(MenuAction::SetPaused(true))
+        });
     }
-    put(
-        ui,
-        view,
-        &mut x,
-        if paused { "▶ Resume" } else { "⏸ Pause" },
-        pause_w,
-        if paused { warning } else { normal },
-        &|_| Hit::Toolbar(MenuAction::SetPaused(!paused)),
-    );
+    put(ui, view, &mut x, "■", symbol_w, stop, &|_| {
+        Hit::Toolbar(MenuAction::Stop)
+    });
     let record_label = if app.snap.recording {
         "● REC"
     } else {
@@ -2358,13 +2358,29 @@ fn draw_graphic_panel(
     let stacked = cfg.stacked;
     let axis_h = if body.h >= 3 { 1u16 } else { 0 };
     let chart_h = body.h.saturating_sub(axis_h);
+    let stacked_lanes = stacked.then(|| super::chart::stacked_lane_layout(chart_h, visible.len()));
+    let max_lane_scroll = stacked_lanes.as_ref().map_or(0, |lanes| lanes.max_scroll) as u16;
+    let first_lane = stacked_lanes
+        .as_ref()
+        .map_or(0, |lanes| view_state.lane_scroll.min(lanes.max_scroll));
+    if let Some(lanes) = &stacked_lanes
+        && let Some(view) = ui.chart_views.get_mut(&cfg.id)
+        && view.lane_scroll != first_lane.min(lanes.max_scroll)
+    {
+        view.lane_scroll = first_lane.min(lanes.max_scroll);
+    }
+    let scroll_bar_w = u16::from(max_lane_scroll > 0);
     let right_axis_w = if stacked && body.w >= 48 && chart_h >= 6 {
         7u16
     } else {
         0
     };
     let gutter_w = (body.w / 4).clamp(10, 22).min(body.w.saturating_sub(4));
-    let plot_w = body.w.saturating_sub(gutter_w).saturating_sub(right_axis_w);
+    let plot_w = body
+        .w
+        .saturating_sub(gutter_w)
+        .saturating_sub(right_axis_w)
+        .saturating_sub(scroll_bar_w);
     if plot_w < 4 || chart_h < 2 {
         return;
     }
@@ -2377,9 +2393,11 @@ fn draw_graphic_panel(
         key,
         ChartArea {
             plot,
+            body,
             from_us,
             to_us,
             window_id: cfg.id,
+            max_lane_scroll,
         },
     );
     view.fill_bg(body, p.panel);
@@ -2423,11 +2441,9 @@ fn draw_graphic_panel(
             _ => 7,
         }
     };
-    let lane_h_cells = if stacked {
-        chart_h / visible.len().max(1) as u16
-    } else {
-        chart_h
-    };
+    let lane_h_cells = stacked_lanes
+        .as_ref()
+        .map_or(chart_h, |lanes| lanes.lane_height);
     let max_ticks = max_ticks_for(lane_h_cells);
 
     let mut axes: Vec<NiceAxis> = Vec::with_capacity(visible.len());
@@ -2513,17 +2529,29 @@ fn draw_graphic_panel(
 
     let y_axis = |lane: usize| -> &NiceAxis { axes.get(lane).unwrap_or(&axes[0]) };
     let lane_top = |lane: usize| -> f32 {
-        if stacked {
-            lane as f32 * (plot_h_f / visible.len().max(1) as f32)
+        if let Some(lanes) = &stacked_lanes {
+            let base = i32::from(lanes.tops.get(first_lane).copied().unwrap_or(0));
+            let top = i32::from(lanes.tops.get(lane).copied().unwrap_or(0)) - base;
+            top as f32
         } else {
             0.0
         }
     };
-    let lane_height = |_lane: usize| -> f32 {
-        if stacked {
-            plot_h_f / visible.len().max(1) as f32
+    let lane_height = |lane: usize| -> f32 {
+        if let Some(lanes) = &stacked_lanes {
+            lanes.heights.get(lane).copied().unwrap_or(2) as f32
         } else {
             plot_h_f
+        }
+    };
+    let lane_in_view = |lane: usize| -> bool {
+        if let Some(lanes) = &stacked_lanes {
+            let base = i32::from(lanes.tops.get(first_lane).copied().unwrap_or(0));
+            let top = i32::from(lanes.tops.get(lane).copied().unwrap_or(0)) - base;
+            let height = i32::from(lanes.heights.get(lane).copied().unwrap_or(2));
+            top + height > 0 && top < i32::from(chart_h)
+        } else {
+            true
         }
     };
     let map_y = |lane: usize, value: f64| -> f32 {
@@ -2549,7 +2577,7 @@ fn draw_graphic_panel(
         // Lane stripe backgrounds.
         if stacked {
             for lane in 1..visible.len() {
-                if lane % 2 == 1 {
+                if lane % 2 == 1 && lane_in_view(lane) {
                     let top = lane_top(lane);
                     chart.fill_rect(
                         0.0,
@@ -2585,10 +2613,12 @@ fn draw_graphic_panel(
         // Horizontal value rules and right-hand tick labels.
         if stacked {
             for lane in 0..visible.len() {
+                if !lane_in_view(lane) {
+                    continue;
+                }
                 let axis = y_axis(lane);
                 let top = lane_top(lane);
-                let h = lane_height(lane);
-                if lane > 0 {
+                if lane > 0 && top >= 0.0 && top < plot_h_f {
                     chart.dashed_line(
                         0.0,
                         top,
@@ -2602,6 +2632,9 @@ fn draw_graphic_panel(
                 let mut last_row: Option<u16> = None;
                 for &value in &axis.ticks {
                     let y = map_y(lane, value);
+                    if y < 0.0 || y >= plot_h_f {
+                        continue;
+                    }
                     let zero = axis.low < 0.0 && axis.high > 0.0 && value.abs() < axis.step * 1e-6;
                     chart.dashed_line(
                         0.0,
@@ -2613,8 +2646,7 @@ fn draw_graphic_panel(
                         Stroke::new(if zero { p.border } else { grid_color }, 1.0),
                     );
                     if right_axis_w > 1 {
-                        let row = (plot.y + y.floor().clamp(0.0, (h - 1.0).max(0.0)) as u16)
-                            .min(plot.bottom().saturating_sub(1));
+                        let row = (plot.y + y.floor() as u16).min(plot.bottom().saturating_sub(1));
                         if last_row != Some(row) {
                             last_row = Some(row);
                             axis_labels.push((
@@ -2657,6 +2689,9 @@ fn draw_graphic_panel(
         }
         // Curves and reference overlays, lane by lane.
         for (lane, &index) in visible.iter().enumerate() {
+            if !lane_in_view(lane) {
+                continue;
+            }
             let entry = &series[index];
             let color = p.series[entry.color % p.series.len()];
             let mut pts: Vec<(f32, f32)> = Vec::with_capacity(entry.points.len());
@@ -2737,6 +2772,9 @@ fn draw_graphic_panel(
         // Active-cursor value tags at each lane's intersection.
         if let Some(cursor) = active_cursor {
             for (lane, &index) in visible.iter().enumerate() {
+                if !lane_in_view(lane) {
+                    continue;
+                }
                 let entry = &series[index];
                 let Some(value) = model::chart_cursor_value(app, &entry.key, cursor.t_us) else {
                     continue;
@@ -2746,9 +2784,10 @@ fn draw_graphic_panel(
                 }
                 let x = map_x(cursor.t_us);
                 let y = map_y(lane, value);
-                let row = (plot.y
-                    + y.floor().clamp(0.0, (chart_h.saturating_sub(1)) as f32) as u16)
-                    .min(plot.bottom().saturating_sub(1));
+                if y < 0.0 || y >= plot_h_f {
+                    continue;
+                }
+                let row = (plot.y + y.floor() as u16).min(plot.bottom().saturating_sub(1));
                 let cell_x = plot.x + (x.floor().clamp(0.0, plot_len as f32) as u16);
                 let label = format!(
                     "{} {}",
@@ -2806,14 +2845,25 @@ fn draw_graphic_panel(
         );
     }
 
-    // Legend in the left gutter: plotted lanes then read-only signals.
+    // Legend in the left gutter: plotted lanes then read-only signals; when
+    // stacked lanes scroll vertically the legend follows the visible lanes.
     let max_legend = body.h.saturating_sub(axis_h) as usize;
-    for (row, &index) in visible
-        .iter()
-        .chain(reads.iter())
-        .enumerate()
-        .take(max_legend)
-    {
+    let legend_entries: Vec<usize> = if let Some(lanes) = &stacked_lanes {
+        if lanes.max_scroll > 0 {
+            visible
+                .iter()
+                .skip(first_lane)
+                .take(lanes.viewport_lanes)
+                .chain(reads.iter())
+                .copied()
+                .collect()
+        } else {
+            visible.iter().chain(reads.iter()).copied().collect()
+        }
+    } else {
+        visible.iter().chain(reads.iter()).copied().collect()
+    };
+    for (row, &index) in legend_entries.iter().enumerate().take(max_legend) {
         let entry = &series[index];
         let lane = entry.visible;
         let color = p.series[entry.color % p.series.len()];
@@ -2870,7 +2920,7 @@ fn draw_graphic_panel(
     if status_h > 0 {
         let strip = Rect::new(area.x, area.y, area.w, 1);
         view.fill_bg(strip, p.panel_alt);
-        let summary = if view_state.cursors.is_empty() {
+        let mut summary = if view_state.cursors.is_empty() {
             " Drag to pan · drag cursor to move · right-click adds cursor · wheel to zoom"
                 .to_string()
         } else {
@@ -2892,6 +2942,9 @@ fn draw_graphic_panel(
             }
             text
         };
+        if max_lane_scroll > 0 {
+            summary.push_str(" · Shift+wheel scrolls lanes");
+        }
         let mode = if !app.snap.measuring {
             "STOPPED"
         } else if app.snap.trace_paused {
@@ -2950,6 +3003,20 @@ fn draw_graphic_panel(
                 view.print(lx, axis_row, &label, st(p.muted));
             }
         }
+    }
+
+    if let Some(lanes) = &stacked_lanes
+        && max_lane_scroll > 0
+    {
+        let mut scroll = canvat::ScrollState::with_len(visible.len());
+        scroll.set_viewport(lanes.viewport_lanes as u16);
+        scroll.scroll_to(first_lane);
+        scroll.draw_scrollbar(
+            view,
+            Rect::new(body.right().saturating_sub(1), plot.y, 1, chart_h),
+            Style::new().fg(p.border_soft).bg(p.table_row),
+            Style::new().fg(p.dim),
+        );
     }
 
     if analysis_h > 0 {

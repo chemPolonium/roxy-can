@@ -110,6 +110,69 @@ pub(crate) fn fit_chart_window_span(span: f64) -> f64 {
         .unwrap_or(MAX_CHART_WINDOW_S)
 }
 
+/// Vertical geometry of stacked Graphic lanes, measured in character cells.
+/// Every lane height is a whole number of cells and at least 2 cells; when
+/// all lanes fit, the available chart rows are distributed evenly (some
+/// lanes may differ by one cell). When they do not fit, lanes stay at the
+/// minimum 2-cell height and the view becomes vertically scrollable by lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StackedLaneLayout {
+    pub heights: Vec<u16>,
+    pub tops: Vec<u16>,
+    pub lane_height: u16,
+    pub viewport_lanes: usize,
+    pub max_scroll: usize,
+}
+
+pub(crate) fn stacked_lane_layout(chart_h: u16, lanes: usize) -> StackedLaneLayout {
+    if lanes == 0 {
+        return StackedLaneLayout {
+            heights: Vec::new(),
+            tops: Vec::new(),
+            lane_height: 2,
+            viewport_lanes: 0,
+            max_scroll: 0,
+        };
+    }
+    let min_total = lanes.saturating_mul(2);
+    let (heights, lane_height, viewport_lanes, max_scroll) = if usize::from(chart_h) >= min_total {
+        let total = usize::from(chart_h);
+        let base = total / lanes;
+        let remainder = total % lanes;
+        let heights: Vec<u16> = (0..lanes)
+            .map(|index| (base + usize::from(index < remainder)) as u16)
+            .collect();
+        (heights, base as u16, lanes, 0)
+    } else {
+        let viewport_lanes = (usize::from(chart_h) / 2).max(1);
+        (
+            vec![2u16; lanes],
+            2,
+            viewport_lanes,
+            lanes.saturating_sub(viewport_lanes),
+        )
+    };
+    let mut tops = Vec::with_capacity(lanes);
+    let mut top = 0u16;
+    for &height in &heights {
+        tops.push(top);
+        top = top.saturating_add(height);
+    }
+    StackedLaneLayout {
+        heights,
+        tops,
+        lane_height,
+        viewport_lanes,
+        max_scroll,
+    }
+}
+
+/// Clamp a lane scroll position after a wheel delta. One wheel notch moves
+/// one lane.
+pub(crate) fn scroll_stacked_lane(current: usize, delta: i32, max_scroll: usize) -> usize {
+    (current as i64 + i64::from(delta)).clamp(0, max_scroll as i64) as usize
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ChartCursor {
     pub id: u64,
@@ -441,6 +504,41 @@ mod tests {
             fit_chart_window_span(MAX_CHART_WINDOW_S * 10.0),
             MAX_CHART_WINDOW_S
         );
+    }
+
+    #[test]
+    fn stacked_lane_layout_is_integer_cells_min_two_and_scrolls_when_needed() {
+        let two = stacked_lane_layout(10, 2);
+        assert_eq!(two.heights, vec![5, 5]);
+        assert_eq!(two.tops, vec![0, 5]);
+        assert_eq!(
+            (two.lane_height, two.viewport_lanes, two.max_scroll),
+            (5, 2, 0)
+        );
+
+        let three = stacked_lane_layout(10, 3);
+        assert_eq!(three.heights, vec![4, 3, 3]);
+        assert_eq!(three.tops, vec![0, 4, 7]);
+        assert!(three.heights.iter().all(|height| *height >= 2));
+        assert_eq!(three.heights.iter().sum::<u16>(), 10);
+
+        let one = stacked_lane_layout(2, 1);
+        assert_eq!(one.heights, vec![2]);
+        assert_eq!((one.viewport_lanes, one.max_scroll), (1, 0));
+
+        let many = stacked_lane_layout(10, 6);
+        assert_eq!(many.heights, vec![2; 6]);
+        assert_eq!(many.tops, vec![0, 2, 4, 6, 8, 10]);
+        assert_eq!(
+            (many.lane_height, many.viewport_lanes, many.max_scroll),
+            (2, 5, 1)
+        );
+        assert_eq!(scroll_stacked_lane(0, 1, many.max_scroll), 1);
+        assert_eq!(scroll_stacked_lane(1, 1, many.max_scroll), 1);
+        assert_eq!(scroll_stacked_lane(0, -1, many.max_scroll), 0);
+
+        let tight = stacked_lane_layout(2, 4);
+        assert_eq!((tight.viewport_lanes, tight.max_scroll), (1, 3));
     }
 
     #[test]

@@ -131,7 +131,21 @@ mod tests {
             assert!(out.contains("Messages"), "{out}");
             assert!(out.contains("Rate"), "{out}");
             assert!(out.contains("Messages stats"), "{out}");
-            assert!(out.contains("Pause"), "{out}");
+            let toolbar = out
+                .lines()
+                .find(|line| line.contains("Mode: Simulation"))
+                .expect("toolbar row");
+            assert!(
+                toolbar.contains('▶') && toolbar.contains('■'),
+                "Start/Pause/Resume and Stop use pure symbol buttons: {toolbar}"
+            );
+            assert!(
+                !toolbar.contains("Pause")
+                    && !toolbar.contains("Resume")
+                    && !toolbar.contains("Start")
+                    && !toolbar.contains("Stop"),
+                "toolbar playback controls no longer repeat text labels: {toolbar}"
+            );
             assert!(out.contains("Expand"), "{out}");
             assert!(
                 !out.contains("(F5)") && !out.contains("Ctrl+"),
@@ -1284,6 +1298,7 @@ mod tests {
                 next_cursor: 3,
                 active_cursor: Some(2),
                 y_locks: Default::default(),
+                lane_scroll: 0,
             },
         );
         native.ui.layout = super::app::LayoutId::Focus;
@@ -1382,15 +1397,19 @@ mod tests {
             "toggling panel header labels must not move sibling buttons"
         );
 
-        let toolbar_rects = |native: &mut NativeApp| -> (Rect, Rect) {
+        let toolbar_rects = |native: &mut NativeApp| -> (Rect, Rect, Rect) {
             let _ = render(native, 140, 40);
             let mode = find(native, &|hit| {
                 matches!(hit, Hit::ToolbarMenu(ToolbarMenu::RunMode, _))
             });
-            let pause = find(native, &|hit| {
-                matches!(hit, Hit::Toolbar(MenuAction::SetPaused(_)))
+            let play = find(native, &|hit| {
+                matches!(
+                    hit,
+                    Hit::Toolbar(MenuAction::Start | MenuAction::SetPaused(_))
+                )
             });
-            (mode, pause)
+            let stop = find(native, &|hit| matches!(hit, Hit::Toolbar(MenuAction::Stop)));
+            (mode, play, stop)
         };
         let before = toolbar_rects(&mut native);
         let snap = std::sync::Arc::make_mut(&mut native.session.snap);
@@ -1406,6 +1425,60 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_merges_start_pause_resume_and_keeps_separate_stop() {
+        use super::app::{Hit, MenuAction, PanelKind};
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let has = |native: &NativeApp, pred: &dyn Fn(&MenuAction) -> bool| -> bool {
+            native
+                .ui
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::Toolbar(action) if pred(action)))
+        };
+        let _ = render(&mut native, 140, 40);
+        assert!(has(&native, &|action| matches!(action, MenuAction::Start)));
+        assert!(has(&native, &|action| matches!(action, MenuAction::Stop)));
+        assert!(!has(&native, &|action| matches!(
+            action,
+            MenuAction::SetPaused(_)
+        )));
+
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+        snap.measuring = true;
+        snap.trace_paused = false;
+        let _ = render(&mut native, 140, 40);
+        assert!(
+            has(&native, &|action| matches!(
+                action,
+                MenuAction::SetPaused(true)
+            )),
+            "running state shows Pause"
+        );
+        assert!(!has(&native, &|action| matches!(action, MenuAction::Start)));
+        assert!(has(&native, &|action| matches!(action, MenuAction::Stop)));
+
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+        snap.measuring = true;
+        snap.trace_paused = true;
+        let _ = render(&mut native, 140, 40);
+        assert!(
+            has(&native, &|action| matches!(
+                action,
+                MenuAction::SetPaused(false)
+            )),
+            "paused state shows Resume"
+        );
+        assert!(!has(&native, &|action| matches!(action, MenuAction::Start)));
+        assert!(has(&native, &|action| matches!(action, MenuAction::Stop)));
+    }
+
+    #[test]
     fn panel_shell_renders_canvas_widgets_and_inspector() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
@@ -1413,6 +1486,14 @@ mod tests {
         native.ui.shell_mode = super::panel::ShellMode::Panel;
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
+        let toolbar = out
+            .lines()
+            .find(|line| line.contains("Mode: Simulation"))
+            .expect("Panel page keeps the playback toolbar row");
+        assert!(
+            toolbar.contains('▶') && toolbar.contains('■'),
+            "Panel page toolbar keeps symbol playback controls: {toolbar}"
+        );
         assert!(out.contains("Panel"), "{out}");
         assert!(out.contains("Overview"), "{out}");
         assert!(out.contains("[OPERATE]"), "{out}");

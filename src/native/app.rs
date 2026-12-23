@@ -547,9 +547,14 @@ pub(super) struct TraceCache {
 #[derive(Clone, Copy)]
 pub(super) struct ChartArea {
     pub(super) plot: Rect,
+    /// Graphic panel body (legend + plot + axis row) for cursor/scroll hits.
+    pub(super) body: Rect,
     pub(super) from_us: u64,
     pub(super) to_us: u64,
     pub(super) window_id: u32,
+    /// Maximum first-visible-lane offset when stacked lanes overflow the
+    /// viewport (0 when everything fits or the chart is overlaid).
+    pub(super) max_lane_scroll: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -560,6 +565,8 @@ pub(super) struct ChartView {
     pub next_cursor: u64,
     pub active_cursor: Option<u64>,
     pub y_locks: HashMap<String, NiceAxis>,
+    /// First visible stacked lane when lanes exceed the chart height.
+    pub lane_scroll: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -5856,12 +5863,27 @@ impl NativeApp {
             self.handle_modal_mouse(ctx, m);
             return;
         }
-        if self.ui.shell_mode == ShellMode::Panel && m.y > 0 {
+        if self.ui.shell_mode == ShellMode::Panel && self.ui.workspace.contains(m.x, m.y) {
             self.handle_panel_mouse(m);
             return;
         }
         if matches!(m.kind, MouseKind::Down(_)) {
             self.blur_active_input();
+        }
+        if matches!(m.kind, MouseKind::Move)
+            && let Some(chart) = self
+                .ui
+                .chart_areas
+                .values()
+                .find(|chart| chart.body.contains(m.x, m.y))
+        {
+            let over_cursor = chart.plot.contains(m.x, m.y)
+                && self.chart_cursor_at(chart, m.fx(), m.fy()).is_some();
+            if over_cursor {
+                ctx.set_cursor(PointerShape::ResizeHorizontal);
+            } else {
+                ctx.set_cursor(PointerShape::Hand);
+            }
         }
         // Chart cursor/pan drags keep receiving events outside the plot.
         if self.handle_chart_drag(m) {
@@ -6034,6 +6056,11 @@ impl NativeApp {
                     }
                 }
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                    if m.shift && chart.max_lane_scroll > 0 {
+                        let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
+                        self.scroll_chart_lanes(chart.window_id, delta);
+                        return;
+                    }
                     let window_s = self
                         .session
                         .graphics
@@ -6073,6 +6100,19 @@ impl NativeApp {
                 _ => {}
             }
             let _ = chart;
+            return;
+        }
+        // Wheel over a Graphic legend/axis row scrolls stacked lanes when the
+        // panel has more lanes than fit in its chart height.
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+            && let Some(chart) = self
+                .ui
+                .chart_areas
+                .values()
+                .find(|chart| chart.body.contains(m.x, m.y) && chart.max_lane_scroll > 0)
+        {
+            let delta = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
+            self.scroll_chart_lanes(chart.window_id, delta);
             return;
         }
         // Wheel over custom-scrolling panels.
@@ -6371,6 +6411,21 @@ impl NativeApp {
             }
         }
         best.map(|(_, id)| id)
+    }
+
+    fn scroll_chart_lanes(&mut self, window_id: u32, delta: i32) {
+        let max = self
+            .ui
+            .chart_areas
+            .values()
+            .find(|chart| chart.window_id == window_id)
+            .map(|chart| chart.max_lane_scroll as usize)
+            .unwrap_or(0);
+        if max == 0 {
+            return;
+        }
+        let view = self.ui.chart_views.entry(window_id).or_default();
+        view.lane_scroll = super::chart::scroll_stacked_lane(view.lane_scroll, delta, max);
     }
 
     fn add_chart_cursor(&mut self, window_id: u32, t_us: u64) {
@@ -8036,6 +8091,8 @@ struct GraphicWindowState {
     active_cursor: Option<u64>,
     #[serde(default)]
     y_locks: HashMap<String, NiceAxis>,
+    #[serde(default)]
+    lane_scroll: usize,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -8084,6 +8141,7 @@ fn load_graphic_state(session: &crate::app::App, ui: &mut Ui) {
                 next_cursor,
                 active_cursor,
                 y_locks: window.y_locks,
+                lane_scroll: window.lane_scroll,
             },
         );
     }
@@ -8095,7 +8153,11 @@ fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
         .iter()
         .filter_map(|(id, view)| {
             let end_s = view.end_s.filter(|value| value.is_finite());
-            if end_s.is_none() && view.cursors.is_empty() && view.y_locks.is_empty() {
+            if end_s.is_none()
+                && view.cursors.is_empty()
+                && view.y_locks.is_empty()
+                && view.lane_scroll == 0
+            {
                 return None;
             }
             Some(GraphicWindowState {
@@ -8112,6 +8174,7 @@ fn save_graphic_state(session: &mut crate::app::App, ui: &Ui) {
                 next_cursor: view.next_cursor,
                 active_cursor: view.active_cursor,
                 y_locks: view.y_locks.clone(),
+                lane_scroll: view.lane_scroll,
             })
         })
         .collect();
@@ -8783,6 +8846,7 @@ mod tests {
                 next_cursor: 3,
                 active_cursor: Some(2),
                 y_locks: HashMap::new(),
+                lane_scroll: 0,
             },
         );
         let dims = save_screenshot(&mut native, 160, 36, "screenshot-signals.png");
@@ -12002,6 +12066,7 @@ mod tests {
                 next_cursor: 3,
                 active_cursor: Some(2),
                 y_locks: HashMap::new(),
+                lane_scroll: 2,
             },
         );
         native.session.project_workspace = None;
@@ -12022,6 +12087,36 @@ mod tests {
         assert_eq!(view.cursors[1].t_us, 2_500_000);
         assert_eq!(view.active_cursor, Some(2));
         assert_eq!(view.next_cursor, 3);
+        assert_eq!(view.lane_scroll, 2);
+    }
+
+    #[test]
+    fn graphic_lane_scroll_tracks_chart_view_and_clamps() {
+        let mut native = NativeApp::new();
+        native.ui.chart_areas.insert(
+            PanelKey {
+                kind: PanelKind::Graphic,
+                id: 7,
+            },
+            ChartArea {
+                plot: Rect::new(0, 0, 10, 4),
+                body: Rect::new(0, 0, 20, 5),
+                from_us: 0,
+                to_us: 1,
+                window_id: 7,
+                max_lane_scroll: 2,
+            },
+        );
+        native.scroll_chart_lanes(7, 1);
+        assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 1);
+        native.scroll_chart_lanes(7, 1);
+        assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 2);
+        native.scroll_chart_lanes(7, 1);
+        assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 2);
+        native.scroll_chart_lanes(7, -1);
+        assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 1);
+        native.scroll_chart_lanes(7, -5);
+        assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 0);
     }
 
     #[test]
