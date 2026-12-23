@@ -146,7 +146,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 - **Recorders**：左侧 `Recorders` 列表显示名称与状态，右侧紧凑 Inspector；`+ New Recorder`、
   选中的模块可改名、改文件路径、编辑自身 Input filter、连接/断开（Enable/Disable）、Start/Stop、
   删除（至少保留一个）、用下拉菜单分配或清除命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
-  的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。
+  的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。Inspector 的
+  `Written / Filtered / Errors` 行显示当前录制实际写入、被过滤和写入失败的帧数，以及最近一次写入
+  错误；每次重新打开录制文件时这些运行计数清零。Trace 面板标题在环形缓冲裁剪（CAN/FR）后追加
+  `N dropped` 提示。
 - **Pages & filters**：左侧是一棵以 `Simulation / Replay` 为根的数据流树，右侧 Inspector 随
   选中项切换。顶部 `+ Filter` 新建顶层 Filter，`+ Child` 为选中的 Filter 新建子级；`+ Trace` /
   `+ Messages` / `+ Graphic` / `+ Values` / `+ State` 新建多实例面板（新实例默认隐藏在
@@ -166,6 +169,12 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   - **Recorders**：列出全部 Recorder 及其分配的 Filter/启用状态；可拖到 Filter 上分配，右键或
     Inspector 切换连接、分配 Filter、跳转到 Recorders 标签页（Start/Stop、路径等仍在
     Recorders 标签页编辑）。
+  - **观测计划校验**：打开 Measurement Setup、修改 Filter/Filter 文本或开始测量时重新编译只读
+    Observation Plan：校验 Filter 文本（非法 token）、Filter 树缺失父级/成环、面板/Recorder 分配
+    的缺失 Filter、未使用 Filter、高级 Filter 字段/操作符/数值、Trace 快速查询前缀、未绑定的
+    Recorder Filter 文本、Computed 表达式/无效 pinned 引用/派生循环，以及 Trigger 引用的派生通道、
+    SysVar、Recorder 与 Generator 发送目标。根节点 Inspector 显示问题列表，Pages 底栏显示摘要与
+    首条原因；开始测量前所有问题写入 Write 窗口并在成功启动后留在状态行摘要中，不会阻塞启动。
   - **拖放与菜单**：Filter 行拖到另一个 Filter 行上嵌套；面板或 Recorder 行拖到 Filter 行上
     分配（反过来把 Filter 拖到面板/Recorder 也可）；把面板/Recorder 或子 Filter 拖到
     `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。树使用

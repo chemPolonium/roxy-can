@@ -806,7 +806,14 @@ fn draw_panel(
             Line::thin(p.border),
         );
     }
-    let title = panel_title(app, pref);
+    let mut title = panel_title(app, pref);
+    if pref.kind == PanelKind::Trace {
+        let (can_dropped, _) = app.snap.trace.head_loss();
+        let dropped = can_dropped.saturating_add(app.snap.fr_trace.dropped());
+        if dropped > 0 {
+            title = format!("{title} · {dropped} dropped");
+        }
+    }
     let title_text = format!(" ▾ {title} ");
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);

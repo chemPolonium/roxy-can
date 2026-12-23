@@ -988,6 +988,10 @@ pub struct RecorderView {
     pub last_record: String,
     pub filter: crate::recorder::RecordFilter,
     pub filter_text: String,
+    pub frames_written: u64,
+    pub frames_filtered: u64,
+    pub write_errors: u64,
+    pub last_error: String,
 }
 
 /// What the UI may see of the bus: one immutable, frame-shaped

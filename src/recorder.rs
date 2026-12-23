@@ -182,6 +182,12 @@ pub struct Recorder {
     pub filter: RecordFilter,
     /// Source text for the filter editor, kept with the module.
     pub filter_text: String,
+    /// Runtime diagnostics for the current recording: wire events written,
+    /// events rejected by the filter, failed writes and the most recent error.
+    pub frames_written: u64,
+    pub frames_filtered: u64,
+    pub write_errors: u64,
+    pub last_error: String,
 }
 
 impl Recorder {
@@ -204,7 +210,16 @@ impl Recorder {
             record_counter: 0,
             filter: RecordFilter::default(),
             filter_text: String::new(),
+            frames_written: 0,
+            frames_filtered: 0,
+            write_errors: 0,
+            last_error: String::new(),
         }
+    }
+
+    fn note_write_error(&mut self, message: String) {
+        self.write_errors = self.write_errors.saturating_add(1);
+        self.last_error = message;
     }
 
     /// Whether a frame belongs in the file under the current filter.
@@ -215,17 +230,25 @@ impl Recorder {
     /// Writes one frame if a recording is open and the frame passes the
     /// record filter; a no-op otherwise.
     pub fn write(&mut self, f: &CanFrame) {
-        if !self.enabled || !self.admits(f) {
+        if !self.enabled {
             return;
         }
-        match &mut self.writer {
-            Some(Backend::Asc(w)) => w.write(f).ok(),
+        if !self.admits(f) {
+            self.frames_filtered = self.frames_filtered.saturating_add(1);
+            return;
+        }
+        let result = match &mut self.writer {
+            Some(Backend::Asc(w)) => w.write(f),
             Some(Backend::Blf(w)) => {
                 w.write(f);
-                None
+                Ok(())
             }
-            None => None,
+            None => return,
         };
+        match result {
+            Ok(()) => self.frames_written = self.frames_written.saturating_add(1),
+            Err(error) => self.note_write_error(format!("ASC write failed: {error}")),
+        }
     }
 
     /// FlexRay rows for the open recording, gated by the same filter as the CAN
@@ -234,15 +257,24 @@ impl Recorder {
     /// every row comes back on bus 0 -- the log has no place for either, exactly
     /// as in BLF.
     pub fn write_fr(&mut self, r: &crate::trace::FrRow) {
-        if !self.enabled || !self.filter.admits_fr(r.bus, r.slot) {
+        if !self.enabled {
             return;
         }
-        match &mut self.writer {
-            Some(Backend::Asc(w)) => {
-                w.write_fr(r).ok();
+        if !self.filter.admits_fr(r.bus, r.slot) {
+            self.frames_filtered = self.frames_filtered.saturating_add(1);
+            return;
+        }
+        let result = match &mut self.writer {
+            Some(Backend::Asc(w)) => w.write_fr(r),
+            Some(Backend::Blf(w)) => {
+                w.write_fr(r);
+                Ok(())
             }
-            Some(Backend::Blf(w)) => w.write_fr(r),
-            None => {}
+            None => return,
+        };
+        match result {
+            Ok(()) => self.frames_written = self.frames_written.saturating_add(1),
+            Err(error) => self.note_write_error(format!("ASC write failed: {error}")),
         }
     }
 
@@ -262,11 +294,16 @@ impl Recorder {
         if !self.enabled {
             return;
         }
+        let mut wrote = false;
         match &mut self.writer {
-            Some(Backend::Blf(writer)) => writer.write_eth(f),
-            Some(Backend::Asc(writer)) => {
-                writer.write_eth(f).ok();
+            Some(Backend::Blf(writer)) => {
+                writer.write_eth(f);
+                wrote = true;
             }
+            Some(Backend::Asc(writer)) => match writer.write_eth(f) {
+                Ok(()) => wrote = true,
+                Err(error) => self.note_write_error(format!("ASC Ethernet write failed: {error}")),
+            },
             None => {}
         }
         if self.eth.is_none()
@@ -277,11 +314,23 @@ impl Recorder {
                     self.eth = Some(writer);
                     self.last_eth_record = path;
                 }
-                Err(_) => return,
+                Err(error) => {
+                    self.note_write_error(format!("PCAP create failed: {error}"));
+                    if wrote {
+                        self.frames_written = self.frames_written.saturating_add(1);
+                    }
+                    return;
+                }
             }
         }
         if let Some(writer) = &mut self.eth {
-            writer.write(f).ok();
+            match writer.write(f) {
+                Ok(()) => wrote = true,
+                Err(error) => self.note_write_error(format!("PCAP write failed: {error}")),
+            }
+        }
+        if wrote {
+            self.frames_written = self.frames_written.saturating_add(1);
         }
     }
 
@@ -322,6 +371,10 @@ impl Recorder {
     /// path, or the error text.
     pub fn open(&mut self) -> Result<String, String> {
         self.close();
+        self.frames_written = 0;
+        self.frames_filtered = 0;
+        self.write_errors = 0;
+        self.last_error.clear();
         self.eth_path = None;
         self.last_eth_record.clear();
         let b = self.record_path.trim();
@@ -499,6 +552,41 @@ mod tests {
         );
         let data = std::fs::read(&rec.last_eth_record).unwrap();
         assert!(data.len() > 24, "PCAP header + one record");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn recorder_tracks_written_filtered_and_reset_diagnostics() {
+        let dir = temp_dir("diagnostics");
+        let mut rec = Recorder::new();
+        rec.record_path = dir.join("count.asc").to_string_lossy().into_owned();
+        let path = rec.open().unwrap();
+        rec.filter = RecordFilter::can(vec![(0x100, false)]);
+        let frame = |id: u32| crate::can::frame::CanFrame {
+            t_us: 0,
+            channel: 0,
+            id,
+            extended: false,
+            len: 0,
+            data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+            dir: crate::can::frame::Direction::Rx,
+            flags: crate::can::frame::FrameFlags::NONE,
+        };
+        rec.write(&frame(0x100));
+        rec.write(&frame(0x100));
+        rec.write(&frame(0x200));
+        rec.close();
+        assert_eq!(rec.frames_written, 2);
+        assert_eq!(rec.frames_filtered, 1);
+        assert_eq!(rec.write_errors, 0);
+        assert!(std::fs::metadata(&path).is_ok());
+
+        rec.record_path = dir.join("next.asc").to_string_lossy().into_owned();
+        rec.open().unwrap();
+        assert_eq!(rec.frames_written, 0);
+        assert_eq!(rec.frames_filtered, 0);
+        assert!(rec.last_error.is_empty());
+        rec.close();
         std::fs::remove_dir_all(&dir).ok();
     }
 

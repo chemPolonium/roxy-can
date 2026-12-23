@@ -10,69 +10,20 @@ use canvat::{
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
-use crate::bus::BusCommand;
+use crate::bus::{BusCommand, WriteKind};
+use crate::observation::{
+    ObservationConfig, ObservationConsumer, ObservationExpressionFilter, ObservationPlan,
+    ObservationQuery, ObservationRecorderText, ObservationSeverity,
+};
 use crate::workspace::ObserverWindowKind;
 
 pub(super) const FILTER_FORMAT_KEY: &str = "nativeMeasurement";
 
-fn parse_id_filter(text: &str) -> Vec<(u32, bool)> {
-    text.split([',', ' ', ';'])
-        .filter(|part| !part.is_empty())
-        .map(|raw| {
-            let token = raw.trim();
-            match token.strip_suffix(['x', 'X']) {
-                Some(hex) => (u32::from_str_radix(hex, 16).unwrap_or(0), true),
-                None => (u32::from_str_radix(token, 16).unwrap_or(0), false),
-            }
-        })
-        .filter(|&(id, _)| id != 0)
-        .collect()
-}
-
-fn parse_record_filter(text: &str) -> crate::recorder::RecordFilter {
-    let mut filter = crate::recorder::RecordFilter::default();
-    for raw in text.split([',', ' ', ';']) {
-        let token = raw.trim();
-        if token.is_empty() {
-            continue;
-        }
-        match token
-            .strip_prefix(['f', 'F'])
-            .and_then(|rest| rest.strip_prefix(['r', 'R']))
-        {
-            Some(rest) => {
-                let Some((bus, slot)) = rest.split_once(':') else {
-                    continue;
-                };
-                if let (Ok(bus), Ok(slot)) = (bus.trim().parse::<u8>(), slot.trim().parse::<u16>())
-                {
-                    filter.fr.push((bus, slot));
-                }
-            }
-            None => {
-                if let Some(rest) = token
-                    .strip_prefix("CAN")
-                    .or_else(|| token.strip_prefix("can"))
-                {
-                    let Some((bus, id)) = rest.split_once(':') else {
-                        continue;
-                    };
-                    let Ok(bus) = bus.trim().parse::<u8>() else {
-                        continue;
-                    };
-                    for (id, ext) in parse_id_filter(id) {
-                        filter.can.push((Some(bus.saturating_sub(1)), id, ext));
-                    }
-                } else {
-                    for (id, ext) in parse_id_filter(token) {
-                        filter.can.push((None, id, ext));
-                    }
-                }
-            }
-        }
-    }
-    filter
-}
+pub(super) use crate::observation::{
+    FrameFilter, ObservationFilter as NativeFilter, filter_branch_enabled, filter_branch_text,
+    filter_chain, filter_exists, filter_in_branch, filter_path_name, filter_tree_order,
+    parse_frame_filter_text, sanitize_filters,
+};
 
 pub(super) fn record_filter_for_chain(
     filters: &[NativeFilter],
@@ -80,25 +31,143 @@ pub(super) fn record_filter_for_chain(
 ) -> crate::recorder::RecordFilter {
     let mut out = crate::recorder::RecordFilter::default();
     for filter in filter_chain(filters, id) {
-        out = out.intersect(&parse_record_filter(&filter.text));
+        out = out.intersect(
+            &parse_frame_filter_text(&filter.text)
+                .filter
+                .to_record_filter(),
+        );
     }
     out
 }
 
-fn filter_enabled_default() -> bool {
-    true
+fn panel_consumer_label(session: &Session, key: PanelKey) -> String {
+    let title = super::app::panel_title(
+        session,
+        PanelRef {
+            kind: key.kind,
+            id: key.id,
+        },
+    );
+    if key.kind.is_multi() {
+        format!("Panel {} \"{}\"", key.kind.label(), title)
+    } else {
+        format!("Panel {}", key.kind.label())
+    }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Default)]
-pub(super) struct NativeFilter {
-    pub id: String,
-    pub name: String,
-    pub text: String,
-    #[serde(default = "filter_enabled_default")]
-    pub enabled: bool,
-    /// Parent filter id for a nested filter; `None` is a root.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
+fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
+    let mut consumers = Vec::new();
+    for kind in PanelKind::ALL {
+        for (id, _) in super::app::panel_instances(session, kind) {
+            let key = PanelKey { kind, id };
+            consumers.push(ObservationConsumer {
+                key: panel_key_text(key),
+                label: panel_consumer_label(session, key),
+                filter: ui.window_filters.get(&key).cloned(),
+                disconnected: ui.window_disconnected.contains(&key),
+            });
+        }
+    }
+    let mut recorder_texts = Vec::new();
+    for recorder in &session.snap.recorders {
+        consumers.push(ObservationConsumer {
+            key: format!("Recorder:{}", recorder.id),
+            label: format!("Recorder \"{}\"", recorder.name),
+            filter: ui.recorder_filters.get(&recorder.id).cloned(),
+            disconnected: !recorder.enabled,
+        });
+        if !ui.recorder_filters.contains_key(&recorder.id)
+            && !recorder.filter_text.trim().is_empty()
+        {
+            recorder_texts.push(ObservationRecorderText {
+                label: format!("Recorder \"{}\"", recorder.name),
+                text: recorder.filter_text.clone(),
+            });
+        }
+    }
+    let mut panel_filters = Vec::new();
+    let mut panel_queries = Vec::new();
+    for (key, filter) in &ui.panel_filters {
+        if let Some(scope) = super::filter::panel_scope(key.kind) {
+            panel_filters.push(ObservationExpressionFilter {
+                label: format!("{} advanced filter", panel_consumer_label(session, *key)),
+                scope,
+                filter: filter.clone(),
+            });
+        }
+    }
+    for (key, query) in &ui.queries {
+        if query.trim().is_empty() {
+            continue;
+        }
+        if let Some(scope) = super::filter::panel_scope(key.kind) {
+            panel_queries.push(ObservationQuery {
+                label: format!("{} search", panel_consumer_label(session, *key)),
+                scope,
+                query: query.clone(),
+            });
+        }
+    }
+    ObservationConfig {
+        filters: ui.filters.clone(),
+        consumers,
+        panel_filters,
+        panel_queries,
+        recorder_texts,
+        derived: session.derived_defs.clone(),
+        triggers: session.snap.triggers.clone(),
+        sysvars: session
+            .snap
+            .sysvars
+            .iter()
+            .map(|view| view.def.key())
+            .collect(),
+        recorder_ids: session.snap.recorders.iter().map(|r| r.id).collect(),
+        generator_can: session
+            .snap
+            .tx
+            .iter()
+            .map(|tx| (tx.channel, tx.id))
+            .collect(),
+        generator_fr: session
+            .snap
+            .fr_tx
+            .iter()
+            .map(|tx| (tx.bus, tx.slot))
+            .collect(),
+    }
+}
+
+pub(super) fn compile_observation_plan(session: &Session, ui: &Ui) -> ObservationPlan {
+    ObservationPlan::compile(&observation_config(session, ui))
+}
+
+fn log_observation_plan_issues(session: &mut Session, plan: &ObservationPlan) -> (usize, usize) {
+    let issues = &plan.issues;
+    for issue in issues.iter().take(12) {
+        let kind = match issue.severity {
+            ObservationSeverity::Error => WriteKind::Error,
+            ObservationSeverity::Warning => WriteKind::Warning,
+        };
+        session.log_status(kind, format!("observation: {}", issue.text()));
+    }
+    if issues.len() > 12 {
+        session.log_status(
+            WriteKind::Warning,
+            format!("observation: ... {} more issue(s)", issues.len() - 12),
+        );
+    }
+    (plan.errors(), plan.warnings())
+}
+
+pub(super) fn plan_summary(plan: &ObservationPlan) -> String {
+    format!(
+        "{} error{}, {} warning{}",
+        plan.errors(),
+        if plan.errors() == 1 { "" } else { "s" },
+        plan.warnings(),
+        if plan.warnings() == 1 { "" } else { "s" }
+    )
 }
 
 /// One selectable row of the Pages manager: a filter branch, a panel instance
@@ -198,150 +267,6 @@ impl PageDropEffect {
     }
 }
 
-/// Walks a filter's ancestors from the root down to the filter itself.
-pub(super) fn filter_chain<'a>(filters: &'a [NativeFilter], id: &str) -> Vec<&'a NativeFilter> {
-    let mut chain = Vec::new();
-    let mut current = Some(id.to_string());
-    let mut guard = 0usize;
-    while let Some(want) = current {
-        let Some(filter) = filters.iter().find(|filter| filter.id == want) else {
-            break;
-        };
-        chain.push(filter);
-        guard += 1;
-        if guard > filters.len() {
-            break;
-        }
-        current = filter.parent.clone();
-    }
-    chain.reverse();
-    chain
-}
-
-pub(super) fn filter_exists(filters: &[NativeFilter], id: &str) -> bool {
-    filters.iter().any(|filter| filter.id == id)
-}
-
-/// Whether `candidate` is `filter_id` itself or one of its descendants.
-pub(super) fn filter_in_branch(filters: &[NativeFilter], filter_id: &str, candidate: &str) -> bool {
-    if filter_id == candidate {
-        return true;
-    }
-    if !filter_exists(filters, candidate) {
-        return false;
-    }
-    filter_chain(filters, candidate)
-        .iter()
-        .any(|filter| filter.id == filter_id)
-}
-
-/// Drops missing parents and breaks cycles in a loaded filter list.
-pub(super) fn sanitize_filters(filters: &mut [NativeFilter]) {
-    let len = filters.len();
-    for index in 0..len {
-        let id = filters[index].id.clone();
-        if filters[index].parent.as_deref() == Some(id.as_str()) {
-            filters[index].parent = None;
-            continue;
-        }
-        let mut current = filters[index].parent.clone();
-        let mut seen = std::collections::HashSet::from([id]);
-        while let Some(parent) = current {
-            if !seen.insert(parent.clone()) {
-                filters[index].parent = None;
-                break;
-            }
-            match filters.iter().find(|filter| filter.id == parent) {
-                Some(found) => current = found.parent.clone(),
-                None => {
-                    filters[index].parent = None;
-                    break;
-                }
-            }
-        }
-    }
-}
-
-/// Filters in display order (depth-first through the nested tree), paired
-/// with their depth.
-pub(super) fn filter_tree_order(filters: &[NativeFilter]) -> Vec<(String, usize)> {
-    fn visit(
-        filters: &[NativeFilter],
-        parent: Option<&str>,
-        depth: usize,
-        visited: &mut std::collections::HashSet<String>,
-        out: &mut Vec<(String, usize)>,
-    ) {
-        for filter in filters {
-            if filter.parent.as_deref() != parent || !visited.insert(filter.id.clone()) {
-                continue;
-            }
-            out.push((filter.id.clone(), depth));
-            visit(filters, Some(&filter.id), depth + 1, visited, out);
-        }
-    }
-    let mut out = Vec::with_capacity(filters.len());
-    let mut visited = std::collections::HashSet::new();
-    visit(filters, None, 0, &mut visited, &mut out);
-    // Sanitized lists always have roots; keep orphaned entries visible too.
-    for filter in filters {
-        if visited.insert(filter.id.clone()) {
-            out.push((filter.id.clone(), 0));
-        }
-    }
-    out
-}
-
-pub(super) fn filter_path_name(filters: &[NativeFilter], id: &str) -> String {
-    let chain = filter_chain(filters, id);
-    if chain.is_empty() {
-        return id.to_string();
-    }
-    chain
-        .iter()
-        .map(|filter| {
-            if filter.name.trim().is_empty() {
-                filter.id.as_str()
-            } else {
-                filter.name.as_str()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" / ")
-}
-
-/// Joins the non-empty filter texts along a branch, for display and for the
-/// recorder module's source-text field.
-pub(super) fn filter_branch_text(filters: &[NativeFilter], id: &str) -> String {
-    filter_chain(filters, id)
-        .iter()
-        .map(|filter| filter.text.trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" & ")
-}
-
-pub(super) fn filter_branch_enabled(filters: &[NativeFilter], id: &str) -> bool {
-    filter_chain(filters, id)
-        .iter()
-        .all(|filter| filter.enabled)
-}
-
-/// One parsed token of a measurement input filter: `CAN1:100x`, `FR0:13` or
-/// a bare CAN id (`100`, `3F4x`). Empty text means "match everything".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FilterToken {
-    Can {
-        channel: Option<u8>,
-        id: u32,
-        ext: bool,
-    },
-    Fr {
-        bus: u8,
-        slot: u16,
-    },
-}
-
 /// A panel row/signal address tested against an input filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FilterTarget {
@@ -353,69 +278,18 @@ pub(super) enum FilterTarget {
 pub(super) struct MeasurementFilter {
     /// One OR-list per non-empty filter in an ancestor chain; separate levels
     /// combine with AND.
-    groups: Vec<Vec<FilterToken>>,
-}
-
-fn parse_filter_id(text: &str) -> Option<(u32, bool)> {
-    let (body, ext) = match text.strip_suffix('x').or_else(|| text.strip_suffix('X')) {
-        Some(body) => (body, true),
-        None => (text, false),
-    };
-    if body.is_empty() || !body.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return None;
-    }
-    let id = u32::from_str_radix(body, 16).ok()?;
-    (id > 0).then_some((id, ext))
-}
-
-pub(super) fn parse_measurement_filter(text: &str) -> Vec<FilterToken> {
-    let mut tokens = Vec::new();
-    for raw in text.split([',', ';', ' ', '\t', '\n', '\r']) {
-        let token = raw.trim();
-        if token.is_empty() {
-            continue;
-        }
-        let lower = token.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("fr") {
-            if let Some((bus, slot)) = rest.split_once(':')
-                && let (Ok(bus), Ok(slot)) = (bus.parse::<u8>(), slot.parse::<u16>())
-            {
-                tokens.push(FilterToken::Fr { bus, slot });
-            }
-            continue;
-        }
-        if let Some(rest) = lower.strip_prefix("can") {
-            if let Some((channel, id)) = rest.split_once(':')
-                && let (Ok(channel), Some((id, ext))) = (channel.parse::<u8>(), parse_filter_id(id))
-            {
-                tokens.push(FilterToken::Can {
-                    channel: Some(channel.saturating_sub(1)),
-                    id,
-                    ext,
-                });
-            }
-            continue;
-        }
-        if let Some((id, ext)) = parse_filter_id(&lower) {
-            tokens.push(FilterToken::Can {
-                channel: None,
-                id,
-                ext,
-            });
-        }
-    }
-    tokens
+    groups: Vec<FrameFilter>,
 }
 
 impl MeasurementFilter {
     #[cfg(test)]
     pub(super) fn parse(text: &str) -> Self {
-        let tokens = parse_measurement_filter(text);
+        let filter = parse_frame_filter_text(text).filter;
         Self {
-            groups: if tokens.is_empty() {
+            groups: if filter.is_empty() {
                 Vec::new()
             } else {
-                vec![tokens]
+                vec![filter]
             },
         }
     }
@@ -424,8 +298,8 @@ impl MeasurementFilter {
         Self {
             groups: texts
                 .into_iter()
-                .map(parse_measurement_filter)
-                .filter(|tokens| !tokens.is_empty())
+                .map(|text| parse_frame_filter_text(text).filter)
+                .filter(|filter| !filter.is_empty())
                 .collect(),
         }
     }
@@ -441,25 +315,9 @@ impl MeasurementFilter {
         let Some(target) = target else {
             return false;
         };
-        self.groups.iter().all(|tokens| {
-            tokens.iter().any(|token| match (*token, target) {
-                (
-                    FilterToken::Can { channel, id, ext },
-                    FilterTarget::Can {
-                        ch,
-                        id: target_id,
-                        ext: target_ext,
-                    },
-                ) => {
-                    id == target_id
-                        && ext == target_ext
-                        && channel.is_none_or(|channel| channel == ch)
-                }
-                (FilterToken::Fr { bus, slot }, FilterTarget::Fr { bus: b, slot: s }) => {
-                    bus == b && slot == s
-                }
-                _ => false,
-            })
+        self.groups.iter().all(|group| match target {
+            FilterTarget::Can { ch, id, ext } => group.matches_can(ch, id, ext),
+            FilterTarget::Fr { bus, slot } => group.matches_fr(bus, slot),
         })
     }
 }
@@ -1116,7 +974,7 @@ impl NativeApp {
                 }
                 self.session.send(BusCommand::SetRecorderFilter {
                     id,
-                    filter: parse_record_filter(&text),
+                    filter: parse_frame_filter_text(&text).filter.to_record_filter(),
                     text,
                 });
             }
@@ -1165,6 +1023,20 @@ impl NativeApp {
             self.ui.filters = state.filters.clone();
         }
         save_measurement_state(&mut self.session, &self.ui);
+        self.refresh_observation_plan();
+    }
+
+    pub(super) fn refresh_observation_plan(&mut self) {
+        self.ui.observation_plan = compile_observation_plan(&self.session, &self.ui);
+    }
+
+    /// Compile/log the current observation plan before a measurement start.
+    /// Returns `(errors, warnings)`; issues are also kept in
+    /// `ui.observation_plan` for the Measurement Setup window.
+    pub(super) fn prepare_observation_plan(&mut self) -> (usize, usize) {
+        self.refresh_observation_plan();
+        let plan = self.ui.observation_plan.clone();
+        log_observation_plan_issues(&mut self.session, &plan)
     }
 
     pub(super) fn execute_measure_action(&mut self, action: MeasureAction) {
@@ -2235,6 +2107,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     let btn = Style::new().fg(p.text).bg(p.button);
     let error_style = Style::new().fg(p.error).bold();
     let recorder_filter_map = ui.recorder_filters.clone();
+    let plan = ui.observation_plan.clone();
     let layout = ui.layout;
     let layout_slots = ui.slots[layout.index()];
     let window_filters = ui.window_filters.clone();
@@ -2337,6 +2210,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     &recorder_filter_map,
                     &window_filters,
                     &window_disconnected,
+                    &plan,
                     view,
                     body,
                     p,
@@ -2356,6 +2230,26 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                     rect.w.saturating_sub(4),
                 ),
                 error_style,
+            );
+        } else if state.tab == MeasureTab::Pages && plan.has_issues() {
+            let style = if plan.errors() > 0 {
+                error_style
+            } else {
+                Style::new().fg(p.warning).bold()
+            };
+            let first = plan
+                .issues
+                .first()
+                .map(|issue| issue.text())
+                .unwrap_or_default();
+            view.print(
+                rect.x + 2,
+                rect.bottom().saturating_sub(1),
+                &TableState::clip_text(
+                    &format!(" plan: {} · {first}", plan_summary(&plan)),
+                    rect.w.saturating_sub(4),
+                ),
+                style,
             );
         } else {
             let hint = if state.tab == MeasureTab::Recorders {
@@ -2614,6 +2508,28 @@ fn draw_recorders_tab(
         st(p.muted),
     );
     y += 1;
+    let diagnostics = format!(
+        "Written: {} · Filtered: {} · Errors: {}{}",
+        recorder.frames_written,
+        recorder.frames_filtered,
+        recorder.write_errors,
+        if recorder.last_error.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", recorder.last_error)
+        }
+    );
+    view.print(
+        detail.x,
+        y,
+        &TableState::clip_text(&diagnostics, detail.w),
+        if recorder.write_errors > 0 {
+            Style::new().fg(p.warning).bold()
+        } else {
+            st(p.dim)
+        },
+    );
+    y += 1;
     let mut bx = detail.x;
     let label = if recorder.recording { "Stop" } else { "Start" };
     draw_m_button(
@@ -2694,6 +2610,7 @@ fn draw_pages_tab(
     recorder_filter_map: &std::collections::HashMap<u32, String>,
     window_filters: &std::collections::HashMap<PanelKey, String>,
     window_disconnected: &std::collections::HashSet<PanelKey>,
+    plan: &ObservationPlan,
     view: &mut View<'_>,
     body: Rect,
     p: &Palette,
@@ -3117,6 +3034,7 @@ fn draw_pages_tab(
         recorder_filter_map,
         window_filters,
         window_disconnected,
+        plan,
         view,
         detail,
         p,
@@ -3138,6 +3056,7 @@ fn draw_pages_inspector(
     recorder_filter_map: &std::collections::HashMap<u32, String>,
     window_filters: &std::collections::HashMap<PanelKey, String>,
     window_disconnected: &std::collections::HashSet<PanelKey>,
+    plan: &ObservationPlan,
     view: &mut View<'_>,
     detail: Rect,
     p: &Palette,
@@ -3578,6 +3497,28 @@ fn draw_pages_inspector(
                 if recorder.enabled { muted } else { warning },
             );
             y += 1;
+            let diagnostics = format!(
+                " Written: {} · Filtered: {} · Errors: {}{}",
+                recorder.frames_written,
+                recorder.frames_filtered,
+                recorder.write_errors,
+                if recorder.last_error.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", recorder.last_error)
+                }
+            );
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(&diagnostics, detail.w),
+                if recorder.write_errors > 0 {
+                    warning
+                } else {
+                    dim
+                },
+            );
+            y += 1;
             view.print(detail.x, y, "Filter", muted);
             let max_filter = detail.w.saturating_sub(10);
             let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
@@ -3678,7 +3619,57 @@ fn draw_pages_inspector(
                 ),
                 st(p.text),
             );
-            y += 2;
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        " Plan: {} · {} filter(s) · {} consumer(s)",
+                        plan_summary(plan),
+                        plan.filters.len(),
+                        plan.consumer_count
+                    ),
+                    detail.w,
+                ),
+                if plan.errors() > 0 {
+                    Style::new().fg(p.error).bold()
+                } else if plan.warnings() > 0 {
+                    Style::new().fg(p.warning).bold()
+                } else {
+                    muted
+                },
+            );
+            y += 1;
+            for issue in plan.issues.iter().take(4) {
+                if y >= bottom {
+                    break;
+                }
+                let style = match issue.severity {
+                    ObservationSeverity::Error => Style::new().fg(p.error),
+                    ObservationSeverity::Warning => Style::new().fg(p.warning),
+                };
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(&format!(" ! {}", issue.text()), detail.w),
+                    style,
+                );
+                y += 1;
+            }
+            if plan.issues.len() > 4 && y < bottom {
+                view.print(
+                    detail.x,
+                    y,
+                    &TableState::clip_text(
+                        &format!(" ... {} more issue(s)", plan.issues.len() - 4),
+                        detail.w,
+                    ),
+                    dim,
+                );
+                y += 1;
+            }
+            y += 1;
             view.print(
                 detail.x,
                 y,
@@ -3740,19 +3731,21 @@ mod tests {
         let filter = MeasurementFilter::parse("100, CAN1:3F4x; FR0:13 xyz");
         assert_eq!(
             filter.groups,
-            vec![vec![
-                FilterToken::Can {
-                    channel: None,
-                    id: 0x100,
-                    ext: false,
-                },
-                FilterToken::Can {
-                    channel: Some(0),
-                    id: 0x3F4,
-                    ext: true,
-                },
-                FilterToken::Fr { bus: 0, slot: 13 },
-            ]]
+            vec![FrameFilter {
+                tokens: vec![
+                    crate::observation::FrameFilterToken::Can {
+                        channel: None,
+                        id: 0x100,
+                        ext: false,
+                    },
+                    crate::observation::FrameFilterToken::Can {
+                        channel: Some(0),
+                        id: 0x3F4,
+                        ext: true,
+                    },
+                    crate::observation::FrameFilterToken::Fr { bus: 0, slot: 13 },
+                ],
+            }]
         );
         assert!(filter.matches(Some(FilterTarget::Can {
             ch: 1,

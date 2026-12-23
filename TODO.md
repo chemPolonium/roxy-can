@@ -20,23 +20,15 @@
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
    刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
 
-## 观测架构演进（增量，不重写热路径）
+## 观测架构后续
 
-1. **统一过滤语义与配置校验**：把 Frame Filter（总线/id/方向/帧类）与 Signal Filter（信号/派生值
-   条件）分成明确的语义类型；快速搜索、高级 Filter、Measurement Input Filter、Recorder Filter
-   共享同一套解析/校验规则，但保留各自 UI 入口。Filter 树继续作为分支继承/启停/分配层保留，
-   底层编译成表达式，不删除树也不另造第二套表达式求值器（派生/脚本已有求值器）。
-2. **增量 Observation Plan**：把 Filter 树、面板/Recorder 分配、派生通道、Trigger 与 Recorder
-   引用在启动测量/配置变化时编译成只读的校验计划，提前报告缺失引用、非法过滤文本、依赖成环与
-   空消费者；继续复用现有 `DecodePlan` / 订阅流 / `FrameQueue`，不引入每帧动态节点对象、通用
-   DAG 执行引擎或新的 Producer trait。
-3. **重路径运行诊断**：Recorder / Replay Block / Trace / 订阅路径补丢帧数、队列深度/溢出、
-   写入失败与最近延迟等可见状态（Recorder 不能只显示 Recording/Idle），在对应窗口或状态行
-   就地显示，不能只靠短暂提示。
-4. **拓扑与执行源汇总（可选、低优先）**：如需展示“网络—节点角色— Generator/Script/Replay
+1. **订阅/回放细粒度运行指标**：Recorder 已显示 Written / Filtered / Errors 与最近写入错误，
+   Trace 标题显示环形缓冲 dropped，Replay Block 显示队列帧数与装载错误；订阅历史预算裁剪计数、
+   Recorder 单次写入延迟与 Replay 节点延迟统计仍未展开到 UI。
+2. **拓扑与执行源汇总（可选、低优先）**：如需展示“网络—节点角色— Generator/Script/Replay
    驱动”的关系，只做现有 Comm / Buses / Generator / Scripts 模型的投影并放进现有窗口，不建
    第二份拓扑配置、不新增独立顶层入口。
-5. **Measurement Profile 复用（等真实需求）**：只有当同一套观测/过滤/Recorder 配置需要跨工程
+3. **Measurement Profile 复用（等真实需求）**：只有当同一套观测/过滤/Recorder 配置需要跨工程
    或 CLI 复用时，再拆出可导入导出的 Measurement Profile；当前继续保持工程/工作区/profile
    的现有边界，不提前拆文件格式。
 

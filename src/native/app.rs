@@ -31,6 +31,7 @@ use super::scripts::{ScriptsAction, ScriptsModal};
 use super::theme::{self, UiTheme};
 use super::triggers::{TriggersAction, TriggersModal};
 use super::variables::{VariablesAction, VariablesModal, VariablesTab};
+use crate::observation::ObservationPlan;
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
@@ -1023,6 +1024,7 @@ pub(super) struct Ui {
     pub(super) project_dirty: bool,
     pub(super) window_handle: Option<usize>,
     pub(super) filters: Vec<NativeFilter>,
+    pub(super) observation_plan: ObservationPlan,
     pub(super) recorder_filters: HashMap<u32, String>,
     pub(super) window_filters: HashMap<PanelKey, String>,
     pub(super) window_disconnected: std::collections::HashSet<PanelKey>,
@@ -1094,6 +1096,7 @@ impl Ui {
             project_dirty: false,
             window_handle: None,
             filters: Vec::new(),
+            observation_plan: ObservationPlan::default(),
             recorder_filters: HashMap::new(),
             window_filters: HashMap::new(),
             window_disconnected: std::collections::HashSet::new(),
@@ -1128,6 +1131,7 @@ impl Ui {
         self.maximized_slot = None;
         self.panel_filters.clear();
         self.filter_library.clear();
+        self.observation_plan = ObservationPlan::default();
         self.replay_play_for_us = 1_000_000;
         self.replay_track = None;
         self.rate_series.clear();
@@ -1332,6 +1336,7 @@ impl NativeApp {
         load_workspace_state(&self.session, &mut self.ui);
         load_graphic_state(&self.session, &mut self.ui);
         load_filter_state(&self.session, &mut self.ui);
+        self.refresh_observation_plan();
         self.session.mark_clean();
     }
 
@@ -1568,7 +1573,15 @@ impl NativeApp {
             self.session
                 .fail("playback queue is empty; add a recording in Setup → Replay setup");
         } else {
+            let (errors, warnings) = self.prepare_observation_plan();
             self.session.start_selected();
+            if self.session.snap.measuring && (errors > 0 || warnings > 0) {
+                self.session.status = format!(
+                    "observation: {errors} error{}, {warnings} warning{} (details in Write)",
+                    if errors == 1 { "" } else { "s" },
+                    if warnings == 1 { "" } else { "s" }
+                );
+            }
             self.ui.rate_window.clear();
         }
     }
@@ -2137,6 +2150,7 @@ impl NativeApp {
                 self.open_generator_modal();
             }
             MenuAction::Measurement => {
+                self.refresh_observation_plan();
                 self.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
                     &self.ui,
                     MeasureTab::Recorders,
@@ -3057,6 +3071,7 @@ impl NativeApp {
         if keep {
             self.ui.modal = Some(Modal::Filter(Box::new(modal)));
         }
+        self.refresh_observation_plan();
     }
 
     fn handle_filter_key(&mut self, ev: KeyEvent) {

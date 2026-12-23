@@ -708,6 +708,7 @@ mod tests {
         assert!(out.contains("Recorders"), "{out}");
         assert!(out.contains("New Recorder"), "{out}");
         assert!(out.contains("Disconnect"), "{out}");
+        assert!(out.contains("Written:"), "{out}");
         native.execute_measure_action(super::measurement::MeasureAction::Tab(
             super::measurement::MeasureTab::Pages,
         ));
@@ -911,6 +912,61 @@ mod tests {
             canvat::MouseKind::Up(canvat::MouseButton::Left),
         ));
         assert!(!native.ui.window_filters.contains_key(&key));
+    }
+
+    #[test]
+    fn observation_plan_surfaces_filter_issues_in_setup_and_write_ring() {
+        use super::app::Modal;
+        use super::measurement::{MeasureAction, MeasureInput, MeasureTab, MeasurementModal};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+            MeasureTab::Pages,
+        ))));
+        native.execute_measure_action(MeasureAction::FilterAdd);
+        let filter_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters[0].id.clone(),
+            _ => unreachable!(),
+        };
+        native.execute_measure_action(MeasureAction::StartInput(MeasureInput::FilterText(
+            filter_id,
+        )));
+        if let Some(Modal::Measurement(state)) = native.ui.modal.as_mut() {
+            state
+                .input
+                .as_mut()
+                .expect("input")
+                .1
+                .set_text("bad-token, 100");
+        }
+        assert!(native.commit_measure_input());
+        assert!(native.ui.observation_plan.errors() >= 1);
+        assert!(native.ui.observation_plan.warnings() >= 1);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("plan:"), "{out}");
+        assert!(out.contains("invalid filter token"), "{out}");
+
+        native.execute_measure_action(MeasureAction::PageSelect(
+            super::measurement::PageItem::Root,
+        ));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Plan:"), "{out}");
+        assert!(out.contains("error"), "{out}");
+        assert!(out.contains("warning"), "{out}");
+
+        let (errors, warnings) = native.prepare_observation_plan();
+        assert!(errors >= 1 && warnings >= 1);
+        let written: String = crate::native::model::write_rows(&native.session)
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(written.contains("observation:"), "{written}");
+        assert!(written.contains("invalid filter token"), "{written}");
     }
 
     #[test]

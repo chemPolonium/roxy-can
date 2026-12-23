@@ -94,6 +94,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   列表（如 `100, CAN1:3F4x, FR0:13`）；嵌套链上每一级非空文本按 AND 叠加、单级内按 OR，任一级
   被禁用都会断开该分支下的面板与 Recorder；删除父 Filter 会把子 Filter 提升到父级并迁移直接
   分配。所有 Filter、嵌套关系、分配与断开状态随工程保存（旧扁平工程自动按顶层/启用兼容加载）。
+  Recorder Inspector 显示当前录制的 Written / Filtered / Errors 与最近写入错误；Trace 标题在环形缓冲/FR
+  历史发生丢弃时追加 `N dropped`。Measurement Setup 根节点与底栏显示观测计划校验摘要（错误/警告
+  与首条原因），Start 前会把全部问题写入 Write 窗口，不阻塞启动。
 - **Replay setup**（`Setup → Replay setup`）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**

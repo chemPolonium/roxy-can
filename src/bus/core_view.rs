@@ -336,6 +336,10 @@ impl BusCore {
                     last_record: recorder.last_record.clone(),
                     filter: recorder.filter.clone(),
                     filter_text: recorder.filter_text.clone(),
+                    frames_written: recorder.frames_written,
+                    frames_filtered: recorder.frames_filtered,
+                    write_errors: recorder.write_errors,
+                    last_error: recorder.last_error.clone(),
                 })
                 .collect(),
             channels: (0..self.can_count())

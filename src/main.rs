@@ -22,6 +22,7 @@ mod log;
 mod model;
 mod native;
 mod node;
+mod observation;
 mod observe;
 mod profile;
 mod project;
