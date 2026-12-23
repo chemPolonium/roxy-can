@@ -39,7 +39,7 @@
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section` /
-按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
+按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互（长菜单与触发区重叠时普通松开不误选）、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
 矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与
 `Context::titlebar_rows()`、`PersistedState` 与 `Context::state_value`/`set_state_value` 共享状态文件）、
 `CommandPaletteState`、`SelectState`、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`SelectFolderDialog`、`ConfirmDialog` 与

@@ -11375,6 +11375,50 @@ mod tests {
     }
 
     #[test]
+    fn long_clamped_menu_does_not_activate_under_plain_trigger_click() {
+        let mut native = NativeApp::new();
+        let event = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let trigger = Rect::new(4, 4, 20, 1);
+        let items = (0..20)
+            .map(|i| MenuItem::action(format!("Action {i}")))
+            .collect::<Vec<_>>();
+        let actions = vec![None; items.len()];
+        native.open_menu_triggered(
+            40,
+            10,
+            trigger,
+            items,
+            actions,
+            Some(trigger),
+            Some(event(5, 4, MouseKind::Down(MouseButton::Left))),
+        );
+        let menu = native.ui.menu.as_ref().expect("long menu open");
+        assert!(
+            menu.rect.contains(5, 4),
+            "clamped long menu overlaps the trigger row: {:?}",
+            menu.rect
+        );
+        let result = native.handle_popup_menu_mouse(event(5, 4, MouseKind::Up(MouseButton::Left)));
+        assert!(matches!(result, Some(PopupMouseResult::Consumed)));
+        assert!(
+            native.ui.menu.is_some(),
+            "plain trigger release over the overlapping menu keeps it open"
+        );
+    }
+
+    #[test]
     fn top_menu_hover_switches_open_dropdown() {
         let mut native = NativeApp::new();
         native.ui.menu_bar_rect = Rect::new(14, 0, 100, 1);
