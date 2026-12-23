@@ -19,8 +19,7 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
 深/浅主题。主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗与
 图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
-三层：槽位标题栏按面板类型着色（Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-Bus load / Spec / SOME/IP / Write / Recorder），标题文字按底色自动取黑或白，总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、
+三层：槽位标题栏按观测器语义配色（Trace 蓝 / Messages 绿 / Rate 琥珀 / Graphic 紫 / Values 青 / State 品红 / Messages stats 天蓝 / Bus load 灰 / Spec 警示橙 / SOME/IP 亮蓝 / Write 错误红 / Recorder 珊瑚红），标题文字按底色自动取黑或白，总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、
 弹窗标题与 Buses 详情使用语义角色；控件只请求角色，不直接写颜色，深浅主题各自映射到可读 RGB。
 截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
 `cargo test generate_readme_screenshots -- --ignored` 重新生成。

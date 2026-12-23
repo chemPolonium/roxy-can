@@ -246,21 +246,34 @@ pub(super) fn bus_role(kind: &str) -> Role {
 
 pub(super) fn role_color(p: &Palette, role: Role) -> Color {
     match role {
-        Role::PanelTrace | Role::BusCan | Role::ModalBuses => slot_color(p, ColorSlot::Blue),
-        Role::PanelMessages | Role::ModalMeasurement => slot_color(p, ColorSlot::Green),
-        Role::PanelRate | Role::ModalGenerator => slot_color(p, ColorSlot::Amber),
-        Role::PanelGraphic | Role::BusFlexRay | Role::ModalScripts => {
-            slot_color(p, ColorSlot::Purple)
-        }
-        Role::PanelValues | Role::BusEthernet | Role::ModalVariables | Role::ModalFilter => {
+        // Observer panels: each kind gets its own hue/token chosen by meaning.
+        // Raw trace stream = blue; decoded messages = green; rate = amber;
+        // waveform/plot = purple; live numeric values = cyan; state timeline =
+        // magenta; timing/statistics = info sky; physical bus/load = neutral
+        // slate; spec compliance findings = warning; SOME/IP services = bright
+        // accent blue; output/error log = error red; recorder = coral red.
+        Role::PanelTrace => slot_color(p, ColorSlot::Blue),
+        Role::PanelMessages => slot_color(p, ColorSlot::Green),
+        Role::PanelRate => slot_color(p, ColorSlot::Amber),
+        Role::PanelGraphic => slot_color(p, ColorSlot::Purple),
+        Role::PanelValues => slot_color(p, ColorSlot::Cyan),
+        Role::PanelState => slot_color(p, ColorSlot::Magenta),
+        Role::PanelStatistics => p.info,
+        Role::PanelBus => slot_color(p, ColorSlot::Slate),
+        Role::PanelSpec => p.warning,
+        Role::PanelSomeIp => p.accent,
+        Role::PanelWrite => p.error,
+        Role::PanelRecorder => slot_color(p, ColorSlot::Red),
+        Role::BusCan | Role::ModalBuses => slot_color(p, ColorSlot::Blue),
+        Role::ModalMeasurement => slot_color(p, ColorSlot::Green),
+        Role::ModalGenerator => slot_color(p, ColorSlot::Amber),
+        Role::BusFlexRay | Role::ModalScripts => slot_color(p, ColorSlot::Purple),
+        Role::BusEthernet | Role::ModalVariables | Role::ModalFilter => {
             slot_color(p, ColorSlot::Cyan)
         }
-        Role::PanelState | Role::ModalReplay => slot_color(p, ColorSlot::Magenta),
-        Role::PanelStatistics | Role::PanelWrite | Role::PanelRecorder | Role::ModalTriggers => {
-            slot_color(p, ColorSlot::Red)
-        }
-        Role::PanelBus | Role::PanelSpec | Role::ModalHelp => slot_color(p, ColorSlot::Slate),
-        Role::PanelSomeIp => slot_color(p, ColorSlot::Cyan),
+        Role::ModalReplay => slot_color(p, ColorSlot::Magenta),
+        Role::ModalTriggers => slot_color(p, ColorSlot::Red),
+        Role::ModalHelp => slot_color(p, ColorSlot::Slate),
         Role::StatusOk => p.success,
         Role::StatusWarning | Role::Tx => p.warning,
         Role::StatusError => p.error,
@@ -410,6 +423,28 @@ mod tests {
                 contrast_text_color(color),
                 Color::rgb(0, 0, 0),
                 "dark theme series color {color:?} uses black title text"
+            );
+        }
+        let light_colors: Vec<Color> = PanelKind::ALL
+            .iter()
+            .map(|kind| role_color(&light, panel_role(*kind)))
+            .collect();
+        let dark_colors: Vec<Color> = PanelKind::ALL
+            .iter()
+            .map(|kind| role_color(&dark, panel_role(*kind)))
+            .collect();
+        for (i, color) in light_colors.iter().enumerate() {
+            assert_eq!(contrast_text_color(*color), Color::rgb(255, 255, 255));
+            assert!(
+                !light_colors[..i].contains(color),
+                "light panel colors are unique: {light_colors:?}"
+            );
+        }
+        for (i, color) in dark_colors.iter().enumerate() {
+            assert_eq!(contrast_text_color(*color), Color::rgb(0, 0, 0));
+            assert!(
+                !dark_colors[..i].contains(color),
+                "dark panel colors are unique: {dark_colors:?}"
             );
         }
     }
