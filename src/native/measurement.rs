@@ -2737,7 +2737,7 @@ fn draw_pages_inspector(
             let max_parent = detail.w.saturating_sub(10);
             let parent_short = TableState::clip_text(&parent_label, max_parent.saturating_sub(2));
             let parent_display = format!("{parent_short} ▾");
-            let pw = (text_width(&parent_display) as u16 + 1).min(max_parent);
+            let pw = (text_width(&parent_display) as u16 + 2).min(max_parent);
             draw_m_button(
                 hits,
                 view,
@@ -2938,7 +2938,7 @@ fn draw_pages_inspector(
             let max_filter = detail.w.saturating_sub(10);
             let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
             let filter_label = format!("{assigned_short} ▾");
-            let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
+            let fw = (text_width(&filter_label) as u16 + 2).min(max_filter);
             draw_m_button(
                 hits,
                 view,
@@ -2986,7 +2986,7 @@ fn draw_pages_inspector(
                 Some(slot) => format!("{slot} ▾"),
                 None => "hidden ▾".to_string(),
             };
-            let sw = (text_width(&slot_label) as u16 + 1).min(detail.w.saturating_sub(8));
+            let sw = (text_width(&slot_label) as u16 + 2).min(detail.w.saturating_sub(8));
             draw_m_button(
                 hits,
                 view,
@@ -3336,7 +3336,7 @@ fn draw_recorder_inspector(
         let max_filter = detail.w.saturating_sub(10);
         let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
         let filter_label = format!("{assigned_short} ▾");
-        let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
+        let fw = (text_width(&filter_label) as u16 + 2).min(max_filter);
         draw_m_button(
             hits,
             view,
@@ -3377,7 +3377,7 @@ fn draw_recorder_inspector(
             Some(slot) => format!("{slot} ▾"),
             None => "hidden ▾".to_string(),
         };
-        let sw = (text_width(&slot_label) as u16 + 1).min(detail.w.saturating_sub(8));
+        let sw = (text_width(&slot_label) as u16 + 2).min(detail.w.saturating_sub(8));
         draw_m_button(
             hits,
             view,

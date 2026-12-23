@@ -277,8 +277,8 @@ fn draw_toolbar(
         *x += width + 1;
     };
     let symbol_w = 3u16;
-    let record_w = max_label_width(&["● Record", "● REC"]) + 1;
-    let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 1;
+    let record_w = max_label_width(&["● Record", "● REC"]) + 2;
+    let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 2;
     // Start / Pause / Resume share one symbol button; Stop sits next to it.
     if !measuring {
         put(ui, view, &mut x, "▶", symbol_w, start, &|_| {
@@ -508,7 +508,7 @@ fn draw_replay_bar(
     };
     let speed_w = max_label_width(&["Fast ▾", "0.5x ▾", "1x ▾", "2x ▾", "4x ▾"])
         .max(text_width(&speed_label))
-        + 1;
+        + 2;
     if x + speed_w < w {
         let speed_rect = Rect::new(x, y, speed_w, 1);
         draw_button(
@@ -531,7 +531,7 @@ fn draw_replay_bar(
         .max()
         .unwrap_or(0)
         .max(text_width(&play_label))
-        + 1;
+        + 2;
     let arrow_w = 3u16;
     let split_w = play_main_w.saturating_add(arrow_w);
     if x + split_w < w {
@@ -556,7 +556,7 @@ fn draw_replay_bar(
         );
         x += split_w + 1;
     }
-    let play_to_w = text_width("Play to…") + 1;
+    let play_to_w = text_width("Play to…") + 2;
     put(
         ui,
         view,
@@ -661,7 +661,7 @@ fn header_button_defs(
         (
             text(label),
             action,
-            max_label_width(labels).max(text_width(label)) + 1,
+            max_label_width(labels).max(text_width(label)) + 2,
         )
     };
     match kind {
@@ -684,7 +684,7 @@ fn header_button_defs(
                 (
                     cols_label,
                     PanelAction::ValuesColumnsMenu,
-                    max_label_width(&["1 col ▾", "2 col ▾"]) + 1,
+                    max_label_width(&["1 col ▾", "2 col ▾"]) + 2,
                 ),
                 fixed("Clear", PanelAction::ValuesClear, &["Clear"]),
             ]
@@ -717,7 +717,7 @@ fn header_button_defs(
                         "5 min ▾",
                         "30 min ▾",
                         "Window ▾",
-                    ]) + 1,
+                    ]) + 2,
                 ),
                 fixed("Clear", PanelAction::StateClear, &["Clear"]),
             ]
@@ -738,7 +738,7 @@ fn header_button_defs(
                 (
                     format!("{stack} ▾"),
                     PanelAction::GraphicStackMenu,
-                    max_label_width(&["Overlay ▾", "Stacked ▾"]) + 1,
+                    max_label_width(&["Overlay ▾", "Stacked ▾"]) + 2,
                 ),
                 fixed("PNG", PanelAction::GraphicExportPng, &["PNG"]),
                 fixed("+ Cur", PanelAction::GraphicAddCursor, &["+ Cur"]),
@@ -770,13 +770,13 @@ fn header_button_defs(
                 defs.push((
                     if recording { "Stop" } else { "Start" }.to_string(),
                     PanelAction::RecorderToggle,
-                    max_label_width(&["Stop", "Start"]) + 1,
+                    max_label_width(&["Stop", "Start"]) + 2,
                 ));
             }
             defs.push((
                 if enabled { "Disconnect" } else { "Connect" }.to_string(),
                 PanelAction::RecorderEnable(!enabled),
-                max_label_width(&["Disconnect", "Connect"]) + 1,
+                max_label_width(&["Disconnect", "Connect"]) + 2,
             ));
             defs
         }

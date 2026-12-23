@@ -50,7 +50,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 或工具条下拉菜单时不会先预亮第一项，移出菜单栏或下拉菜单后悬停高亮会清除，不会残留。
 Start/Pause/Resume 与 Stop 符号按钮、Record、Mode、回放速度/时长、面板页眉
 （Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文案/符号的按钮按最长候选
-预留固定宽度，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
+预留固定宽度并按左右各 1 格内边距居中，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时长都是各自范围独立的下拉菜单。
 整场测量控制只在工具条（以及 F5 / F9），顶栏不重复 Run 菜单；面板 Clear 只在各面板页眉，Setup 不再
