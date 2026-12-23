@@ -2026,11 +2026,6 @@ impl NativeApp {
             items.push(item);
             actions.push(action);
         };
-        push(
-            MenuItem::action(format!("Slot: {}", layout.slot_labels()[slot])),
-            None,
-        );
-        push(MenuItem::separator(), None);
         for kind in PanelKind::ALL {
             let instances = panel_instances(&self.session, kind);
             for (idx, (id, title)) in instances.into_iter().enumerate() {
@@ -11366,6 +11361,14 @@ mod tests {
         );
         let menu = native.ui.menu.as_ref().expect("slot menu open");
         assert!(menu.dropdown.is_open());
+        assert!(
+            menu.dropdown
+                .items()
+                .first()
+                .and_then(|item| item.label())
+                .is_some_and(|label| !label.starts_with("Slot:")),
+            "slot menu lists panels directly without a slot heading"
+        );
         assert_eq!(menu.dropdown.trigger_rect(), trigger);
         assert!(menu.dropdown.is_trigger_pressed());
         let result = native.handle_popup_menu_mouse(mouse(25, 2, MouseKind::Up(MouseButton::Left)));
