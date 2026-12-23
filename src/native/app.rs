@@ -5928,11 +5928,6 @@ impl NativeApp {
         {
             let window = instance_index(&self.session, PanelKind::Graphic, panel_key.id);
             match m.kind {
-                MouseKind::Down(MouseButton::Left) if m.clicks >= 2 => {
-                    if let Some(view) = self.ui.chart_views.get_mut(&chart.window_id) {
-                        view.end_s = None;
-                    }
-                }
                 MouseKind::Down(MouseButton::Left) => {
                     if let Some(id) = self.chart_cursor_at(&chart, m.fx(), m.fy()) {
                         if let Some(view) = self.ui.chart_views.get_mut(&chart.window_id) {
@@ -6384,7 +6379,13 @@ impl NativeApp {
                         self.ui.chart_drag = None;
                         return true;
                     };
-                    let window_s = self.session.graphics[index].time_window_s.max(0.1);
+                    let window_s = self
+                        .session
+                        .graphics
+                        .get(index)
+                        .map(|cfg| cfg.time_window_s)
+                        .unwrap_or(10.0)
+                        .max(super::chart::MIN_CHART_WINDOW_S);
                     let delta = -f64::from(dx) / f64::from(plot_w) * window_s;
                     let bounds = model::chart_data_bounds(&self.session, index);
                     let first_s = bounds.map(|(first, _)| first as f64 / 1e6).unwrap_or(0.0);
@@ -6395,18 +6396,12 @@ impl NativeApp {
                     let max_end = last_s.max(min_end);
                     let next_end = (start_end_s + delta).clamp(min_end, max_end);
                     let view = self.ui.chart_views.entry(drag.window_id).or_default();
-                    view.end_s = if next_end >= max_end - 1e-9 {
-                        None
-                    } else {
-                        Some(next_end)
-                    };
+                    // Panning holds the view at the dragged position; only the
+                    // explicit Live control returns to live follow mode.
+                    view.end_s = Some(next_end);
                 }
                 if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
                     self.ui.chart_drag = None;
-                    if !moved {
-                        let t_us = Self::chart_time_us_at(&chart, m.fx());
-                        self.add_chart_cursor(drag.window_id, t_us);
-                    }
                 } else {
                     self.ui.chart_drag = Some(ChartDrag {
                         window_id: drag.window_id,

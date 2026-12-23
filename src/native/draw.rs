@@ -2879,7 +2879,8 @@ fn draw_graphic_panel(
         let strip = Rect::new(area.x, area.y, area.w, 1);
         view.fill_bg(strip, p.panel_alt);
         let summary = if view_state.cursors.is_empty() {
-            " Click plot to place a cursor · drag to pan · wheel to zoom".to_string()
+            " Drag to pan · drag cursor to move · right-click adds cursor · wheel to zoom"
+                .to_string()
         } else {
             let parts: Vec<String> = view_state
                 .cursors
