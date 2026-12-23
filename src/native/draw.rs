@@ -2521,7 +2521,9 @@ fn draw_graphic_panel(
     }
     let plot = Rect::new(body.x + gutter_w, body.y, plot_w, chart_h);
     let axis_row = body.y + chart_h;
-    let plot_len = plot_w.saturating_sub(1).max(1);
+    // Use the full plot width: mapping to plot_w - 1 left a blank cell column
+    // between the curves/grid and the Y-axis label margin.
+    let plot_len = plot_w;
     let plot_h_f = chart_h as f32;
 
     ui.chart_areas.insert(
@@ -2900,7 +2902,8 @@ fn draw_graphic_panel(
                     continue;
                 }
                 let row = (plot.y + y.floor() as u16).min(plot.bottom().saturating_sub(1));
-                let cell_x = plot.x + (x.floor().clamp(0.0, plot_len as f32) as u16);
+                let cell_x =
+                    plot.x + (x.floor().clamp(0.0, plot_w.saturating_sub(1) as f32) as u16);
                 let label = format!(
                     "{} {}",
                     cursor_label(
