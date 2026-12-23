@@ -18,10 +18,11 @@
 `Cargo.toml`，Direct2D/DirectWrite 原生窗口）。Rust 核心（`bus` / `app` / `observe` /
 `config` / `project` 等）不依赖任何 UI 库，不读写窗口状态；不要在 Rust 里加第二套界面、
 浏览器壳、Web 宿主或 Node 前端。遇到 canvat 的问题时不要在本仓库里做 workaround，也不要
-复制一份框架代码：先通过 opencode 的接口查看现有 session，如果有 canvat 的 session 就
-复用已有 session，没有的话再通过 opencode 的接口新建一个指向 canvat 仓库的 session，让
-它按 canvat 自身的 `AGENTS.md` 流程完成修改、验证和提交；然后回到本仓库升级 `Cargo.toml`
-中的 canvat 依赖 rev 并同步文档。
+复制一份框架代码：先按标题搜索标题为 `canvat` 的 sessionID：
+`opencode api session.list --param "search=canvat"`；找到后通过 opencode API
+`tools.opencode.session.prompt` 向该 canvat session 发消息复用它，没有找到再通过 opencode
+接口新建一个指向 canvat 仓库、标题含 `canvat` 的 session，让它按 canvat 自身的 `AGENTS.md`
+流程完成修改、验证和提交；然后回到本仓库升级 `Cargo.toml` 中的 canvat 依赖 rev 并同步文档。
 
 - 固定外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad** 四种固定布局
   （顶栏 Layout 菜单切换）；每个槽位一个面板，用页眉菜单选择或移动到另一个槽位。
