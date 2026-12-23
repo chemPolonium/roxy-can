@@ -365,7 +365,7 @@ mod tests {
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(super::app::Modal::Buses(Box::new(
-            super::app::BusModal::new(),
+            super::app::BusModal::new(Default::default()),
         )));
         if let Some(super::app::Modal::Buses(state)) = native.ui.modal.as_mut() {
             state.hardware.can = vec![

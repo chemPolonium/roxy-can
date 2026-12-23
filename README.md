@@ -188,8 +188,9 @@ cargo test
 `%LOCALAPPDATA%\roxy-can\window.state`。窗口图标作为 PE 资源嵌入 exe，不依赖源码目录或外部 `.ico`；
 目标系统是 Windows 10 / 11 x64：Direct2D / DirectWrite 等系统 DLL 由系统自带，MSVC CRT 静态链接。
 Kvaser / Vector / Npcap 驱动 DLL 只在使用对应实时硬件时需要，缺失时在对应硬件页面报错，不影响程序启动。
-Buses 打开时的硬件探测在隔离子进程中运行（写入/超时上限 5 s）；第三方驱动崩溃或挂起只会变成 Buses
-里的 `hardware: ...` 内联错误，不会带崩主窗口。
+Buses 打开时的硬件探测在后台线程中启动隔离子进程（每个探测超时 5 s），不会阻塞窗口事件；Buses 立即
+使用上次缓存结果打开并显示 `Probing…`，探测完成后自动刷新列表。第三方驱动崩溃、挂起或超时只会变成
+Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 
 ## 上手
 

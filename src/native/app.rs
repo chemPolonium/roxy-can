@@ -653,12 +653,12 @@ pub(super) struct BusModal {
 }
 
 impl BusModal {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(hardware: model::HardwareView) -> Self {
         Self {
             selected: 0,
             scroll: canvat::ScrollState::new(),
             detail_scroll: canvat::ScrollState::new(),
-            hardware: model::probe_hardware(),
+            hardware,
             hardware_select: {
                 let mut select = canvat::SelectState::new(Vec::<String>::new());
                 select.set_searchable(false);
@@ -1046,6 +1046,8 @@ pub(super) struct Ui {
     pub(super) panel_inspector: Option<Rect>,
     pub(super) panel_add_select: canvat::SelectState,
     pub(super) panel_add_popup: Option<canvat::SelectPopupLayout>,
+    pub(super) hardware_cache: Option<model::HardwareView>,
+    pub(super) hardware_probe: Option<std::sync::mpsc::Receiver<model::HardwareView>>,
 }
 
 impl Ui {
@@ -1118,6 +1120,8 @@ impl Ui {
             panel_inspector: None,
             panel_add_select,
             panel_add_popup: None,
+            hardware_cache: None,
+            hardware_probe: None,
         }
     }
 
@@ -1312,7 +1316,68 @@ impl NativeApp {
                 || self.session.snap.mode == crate::app::Mode::Replay)
     }
 
+    fn spawn_hardware_probe(&mut self) {
+        if self.ui.hardware_probe.is_some() {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("hardware-probe".into())
+            .spawn(move || {
+                let hardware = model::probe_hardware();
+                let _ = sender.send(hardware);
+            });
+        match spawned {
+            Ok(_) => self.ui.hardware_probe = Some(receiver),
+            Err(error) => {
+                let message = format!("hardware probe thread failed: {error}");
+                let mut hardware = self.ui.hardware_cache.clone().unwrap_or_default();
+                hardware.can_error = message.clone();
+                hardware.fr_error = message.clone();
+                hardware.eth_error = message;
+                self.ui.hardware_cache = Some(hardware.clone());
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.hardware = hardware;
+                    state.hardware_key.clear();
+                }
+            }
+        }
+    }
+
+    fn poll_hardware_probe(&mut self) {
+        let result = match self.ui.hardware_probe.as_ref() {
+            Some(receiver) => receiver.try_recv(),
+            None => return,
+        };
+        match result {
+            Ok(hardware) => {
+                self.ui.hardware_probe = None;
+                self.ui.hardware_cache = Some(hardware.clone());
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.hardware = hardware;
+                    state.hardware_key.clear();
+                    state.error.clear();
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.ui.hardware_probe = None;
+                let message = "hardware probe thread stopped unexpectedly".to_string();
+                let mut hardware = self.ui.hardware_cache.clone().unwrap_or_default();
+                hardware.can_error = message.clone();
+                hardware.fr_error = message.clone();
+                hardware.eth_error = message;
+                self.ui.hardware_cache = Some(hardware.clone());
+                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                    state.hardware = hardware;
+                    state.hardware_key.clear();
+                }
+            }
+        }
+    }
+
     fn tick(&mut self) {
+        self.poll_hardware_probe();
         self.session.update();
         self.measurement_drag_scroll_tick();
         // Fast replay is a bulk drain: keep stepping without artificial
@@ -2150,7 +2215,9 @@ impl NativeApp {
                 self.set_shell_mode(mode);
             }
             MenuAction::Buses => {
-                self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+                let hardware = self.ui.hardware_cache.clone().unwrap_or_default();
+                self.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(hardware))));
+                self.spawn_hardware_probe();
             }
             MenuAction::Generator => {
                 self.open_generator_modal();
@@ -3856,12 +3923,10 @@ impl NativeApp {
             }
             BusHit::RefreshHardware => {
                 self.session.send(crate::bus::BusCommand::RefreshHardware);
-                let hardware = model::probe_hardware();
                 if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                    state.hardware = hardware;
-                    state.hardware_key.clear();
                     state.error.clear();
                 }
+                self.spawn_hardware_probe();
             }
             BusHit::BusMode(real) => {
                 if self.session.snap.run_mode == crate::app::Mode::Replay {
@@ -8846,11 +8911,52 @@ mod tests {
     }
 
     #[test]
+    fn buses_modal_applies_background_hardware_probe_result() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
+        assert!(
+            native.ui.hardware_probe.is_none(),
+            "modal construction itself must not block on driver probing"
+        );
+        let (sender, receiver) = std::sync::mpsc::channel();
+        native.ui.hardware_probe = Some(receiver);
+        let hardware = model::HardwareView {
+            can: vec![model::HwChannelView {
+                driver: "Vector".to_string(),
+                index: 3,
+                name: "VN1610 Channel 4".to_string(),
+                detail: None,
+            }],
+            ..Default::default()
+        };
+        sender.send(hardware).expect("probe result");
+        native.poll_hardware_probe();
+        assert!(native.ui.hardware_probe.is_none());
+        assert_eq!(
+            native.ui.hardware_cache.as_ref().map(|view| view.can.len()),
+            Some(1)
+        );
+        match &native.ui.modal {
+            Some(Modal::Buses(state)) => {
+                assert_eq!(state.hardware.can.len(), 1);
+                assert_eq!(state.hardware.can[0].name, "VN1610 Channel 4");
+            }
+            _ => panic!("bus modal"),
+        }
+    }
+
+    #[test]
     fn buses_modal_actions_edit_rates_names_nodes_and_buses() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
         let buses = model::bus_views(&native.session);
         assert_eq!(buses.len(), 2);
         native.execute_bus_action(BusHit::Select(0));
@@ -8930,7 +9036,9 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
         native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
         native.ui.modal_detail = Some(Rect::new(30, 0, 40, 20));
         native.ui.overlay_hit_start = 0;
@@ -8993,7 +9101,9 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
         if let Some(Modal::Buses(state)) = native.ui.modal.as_mut() {
             state.hardware_field_rect = Some(Rect::new(5, 5, 20, 1));
             state.hardware_select = canvat::SelectState::new(["alpha", "beta"]);
@@ -9062,7 +9172,9 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new())));
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
         native.execute_bus_action(BusHit::Select(0));
         native.execute_bus_action(BusHit::RemoveDescription {
             kind: "dbc",

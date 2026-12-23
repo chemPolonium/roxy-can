@@ -3996,6 +3996,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let buses = model::bus_views(app);
+    let probing = ui.hardware_probe.is_some();
     let attached = buses.iter().filter(|bus| bus.attached()).count();
     view.print(
         rect.x + 1,
@@ -4021,11 +4022,16 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
 
     // Toolbar row.
     let toolbar_y = rect.y + 1;
+    let probe_label = if probing {
+        "Probing…"
+    } else {
+        "Probe hardware"
+    };
     let toolbar_buttons: [(&str, BusHit, Option<Role>); 4] = [
         ("+ CAN", BusHit::AddCan, Some(Role::BusCan)),
         ("+ FR", BusHit::AddFr, Some(Role::BusFlexRay)),
         ("+ ETH", BusHit::AddEth, Some(Role::BusEthernet)),
-        ("Probe hardware", BusHit::RefreshHardware, None),
+        (probe_label, BusHit::RefreshHardware, None),
     ];
     let mut bx = rect.x + 1;
     for (label, action, role) in toolbar_buttons {
@@ -4421,10 +4427,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         );
                     }
                     if hardware.can.is_empty() {
-                        lines.push(BusDetailLine::plain(
-                            "  No CAN hardware channels found.",
-                            st(p.dim),
-                        ));
+                        let message = if probing && hardware.can_error.is_empty() {
+                            "  Probing CAN hardware…"
+                        } else {
+                            "  No CAN hardware channels found."
+                        };
+                        lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
                         lines.push(
                             BusDetailLine::plain("  Adapter  ", st(p.text))
@@ -4442,10 +4450,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         );
                     }
                     if hardware.fr.is_empty() {
-                        lines.push(BusDetailLine::plain(
-                            "  No FlexRay hardware channels found.",
-                            st(p.dim),
-                        ));
+                        let message = if probing && hardware.fr_error.is_empty() {
+                            "  Probing FlexRay hardware…"
+                        } else {
+                            "  No FlexRay hardware channels found."
+                        };
+                        lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
                         lines.push(
                             BusDetailLine::plain("  Channel  ", st(p.text))
@@ -4463,10 +4473,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         );
                     }
                     if hardware.eth.is_empty() {
-                        lines.push(BusDetailLine::plain(
-                            "  No Npcap Ethernet interfaces found.",
-                            st(p.dim),
-                        ));
+                        let message = if probing && hardware.eth_error.is_empty() {
+                            "  Probing Ethernet interfaces…"
+                        } else {
+                            "  No Npcap Ethernet interfaces found."
+                        };
+                        lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
                         lines.push(
                             BusDetailLine::plain("  Port     ", st(p.text))
