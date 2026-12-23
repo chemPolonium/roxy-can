@@ -197,10 +197,19 @@ impl DockSplits {
         Self {
             split_x: SplitState::horizontal(68).min_size(30).min_other(30),
             main_x: SplitState::horizontal(84).min_size(36).min_other(28),
-            main_y: SplitState::vertical(18).min_size(6).min_other(6),
+            main_y: SplitState::vertical(18)
+                .min_size(6)
+                .min_other(6)
+                .overlay_divider(true),
             quad_x: SplitState::horizontal(68).min_size(28).min_other(28),
-            quad_left_y: SplitState::vertical(18).min_size(8).min_other(8),
-            quad_right_y: SplitState::vertical(18).min_size(8).min_other(8),
+            quad_left_y: SplitState::vertical(18)
+                .min_size(8)
+                .min_other(8)
+                .overlay_divider(true),
+            quad_right_y: SplitState::vertical(18)
+                .min_size(8)
+                .min_other(8)
+                .overlay_divider(true),
         }
     }
 
@@ -7022,36 +7031,26 @@ impl NativeApp {
         let mut consumed = false;
         let mut hovered = None;
         for divider in &geometry.dividers {
-            let on = divider.layout.divider.contains(m.x, m.y);
-            if on && m.kind == MouseKind::Move {
-                hovered = Some(divider.which);
-            }
-            if matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_))
-                && self.ui.active_split.is_none()
-            {
-                continue;
-            }
-            if !on
-                && self.ui.active_split != Some(divider.which)
-                && !matches!(m.kind, MouseKind::Move)
-            {
+            let active = self.ui.active_split == Some(divider.which);
+            if matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_)) && !active {
                 continue;
             }
             let state = self.ui.splits.get_mut(divider.which);
             let event = state.handle_mouse(divider.layout.area, m);
+            let on = state.is_hovered();
+            if on && m.kind == MouseKind::Move {
+                hovered = Some(divider.which);
+            }
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && on {
                 self.ui.active_split = Some(divider.which);
                 consumed = true;
             }
-            if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
-                self.ui.active_split = None;
-            }
             if event.is_some() {
                 consumed = true;
             }
-            if on && matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
-                consumed = true;
-            }
+        }
+        if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+            self.ui.active_split = None;
         }
         if m.kind == MouseKind::Move
             && let Some(split) = hovered.or(self.ui.active_split)
@@ -11899,6 +11898,21 @@ mod tests {
         assert_eq!(divider(DockSplit::QuadX).h, area.h);
         assert_eq!(divider(DockSplit::QuadLeftY).w, top_left.w);
         assert_eq!(divider(DockSplit::QuadRightY).w, top_right.w);
+        assert_eq!(divider(DockSplit::QuadLeftY).h, 0);
+        assert_eq!(divider(DockSplit::QuadRightY).h, 0);
+        assert_eq!(top_left.bottom(), bottom_left.y);
+        assert_eq!(top_right.bottom(), bottom_right.y);
+
+        let main = compute_dock(LayoutId::MainSide, &splits, area);
+        assert_eq!(main.slots[1].bottom(), main.slots[2].y);
+        let main_divider = main
+            .dividers
+            .iter()
+            .find(|divider| divider.which == DockSplit::MainY)
+            .expect("main side divider")
+            .layout
+            .divider;
+        assert_eq!(main_divider.h, 0);
     }
 
     #[test]
