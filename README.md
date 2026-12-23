@@ -20,7 +20,7 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 深/浅主题。主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗与
 图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
 三层：面板标题按面板类型着色（Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-Bus load / Spec / SOME/IP / Write），总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、
+Bus load / Spec / SOME/IP / Write / Recorder），总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、
 弹窗标题与 Buses 详情使用语义角色；控件只请求角色，不直接写颜色，深浅主题各自映射到可读 RGB。
 截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
 `cargo test generate_readme_screenshots -- --ignored` 重新生成。
@@ -50,7 +50,9 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时长都是各自范围独立的下拉菜单。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-  Bus load / Spec / SOME/IP / Write 都可放进任意槽位。Trace 页眉只有 Clear；Messages 页眉
+  Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Recorder 作为特殊 Measurement 面板也可从
+  Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
+  Trace 页眉只有 Clear；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   Pause/Resume、Run 菜单或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
@@ -77,25 +79,20 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
-- **Measurement Setup**（`Setup → Measurement setup`）：两个标签页。Recorders 页管理多个独立
-  录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、Filter 下拉分配）；
-  Pages & filters 页是树形管理器 + Inspector（树结构与拖拽落点走 canvat `TreeState`）：左侧从 `Simulation / Replay` 数据源根节点展开，
-  直接子项是没有 Input filter 的面板/Recorder，或顶层 Filter；Filter 下再挂子 Filter 与分配给
-  它的面板/Recorder（树线连接、缩进显示，含隐藏实例、当前布局槽位与断开状态）；右侧编辑选中项。
+- **Measurement Setup**（`Setup → Measurement setup`）：单一树形管理器 + Inspector（树结构与拖拽落点走 canvat `TreeState`），不再按 Recorder 与其他观测面板分标签页。左侧从 `Simulation / Replay` 数据源根节点展开，直接子项是没有 Input filter 的面板/Recorder，或顶层 Filter；Filter 下再挂子 Filter 与分配给它的面板/Recorder（树线连接、缩进显示，含隐藏实例、当前布局槽位与断开状态）；右侧编辑选中项。Recorder 是特殊的 Measurement 面板类型，与 Trace / Messages 等共用树节点、Slot 下拉与 Standard 工作区槽位：槽位里的 Recorder 面板显示状态、文件、Input filter、Written / Filtered / Errors、最近写入错误、Start/Stop 与 Connect/Disconnect；每个 Recorder 独立运行，至少保留一个。
   工具条 `+ Filter` / `+ Child` 新建顶层或子 Filter，`+ Trace / + Messages / + Graphic / +
-  Values / + State` 新建额外面板实例（默认隐藏，可在 Inspector 的 Slot 下拉中加入当前布局）。
+  Values / + State / + Recorder` 新建额外面板/Recorder 实例（默认隐藏，可在 Inspector 的 Slot 下拉中加入当前布局）。
   整行/整窗格宽度都是落点区域，空白按最近行吸附，拖到上下边缘会自动滚动；拖拽时顶部显示当前
   拖动项/目标/动作横幅，所有可落点带 `nest / assign / direct / top` 标记，悬停目标加粗外框与
   高亮，非法落点用错误色外框并给出原因；Filter 可拖到另一个 Filter 上嵌套，
   面板或 Recorder 拖到 Filter 上分配输入过滤，拖到 `Simulation / Replay` 根节点可解除 Filter
   或把子 Filter 提到顶层；右键行有切换启用/连接、改名、删除等动作。Filter Inspector 提供 Name / Text / Parent 下拉 / 启用切换 / `+ Child Filter` /
   Delete；Panel Inspector 提供实例改名、Filter 下拉、Slot 下拉、Disconnect/Connect 与 Delete
-  （每类至少保留一个实例，删除后槽位自动落到剩余实例）。Filter 文本是 CAN id / 通道 / FR slot
+  （每类至少保留一个实例，删除后槽位自动落到剩余实例）；Recorder Inspector 提供 Name / File / Ids/FR、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect 与 Delete，并显示当前录制的 Written / Filtered / Errors 与最近写入错误。Filter 文本是 CAN id / 通道 / FR slot
   列表（如 `100, CAN1:3F4x, FR0:13`）；嵌套链上每一级非空文本按 AND 叠加、单级内按 OR，任一级
   被禁用都会断开该分支下的面板与 Recorder；删除父 Filter 会把子 Filter 提升到父级并迁移直接
   分配。所有 Filter、嵌套关系、分配与断开状态随工程保存（旧扁平工程自动按顶层/启用兼容加载）。
-  Recorder Inspector 显示当前录制的 Written / Filtered / Errors 与最近写入错误；Trace 标题在环形缓冲/FR
-  历史发生丢弃时追加 `N dropped`。Measurement Setup 根节点与底栏显示观测计划校验摘要（错误/警告
+  Trace 标题在环形缓冲/FR 历史发生丢弃时追加 `N dropped`。Measurement Setup 根节点与底栏显示观测计划校验摘要（错误/警告
   与首条原因），Start 前会把全部问题写入 Write 窗口，不阻塞启动。
 - **Replay setup**（`Setup → Replay setup`）：管理回放源与
   录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
@@ -156,7 +153,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **系统变量**：命名空间变量（初值 / 界限 / BandSet / 单位 / 备注），脚本读写，发布为可观测
   流，每次测量开始复位初值。
 - **录制与回放**：读写 Vector ASC / BLF（含 FlexRay 与 Ethernet 对象），PCAP/PCAPNG 回放；
-  多 Recorder 独立运行；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
+  多 Recorder 独立运行且可放入 Standard 工作区槽位作为 Recorder 面板；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
   Analyze、生成器注入、回放队列与 Channel map；回放条提供倍速菜单（只显示倍率/Fast，含 Fast）、
   上一/下一触发、`▶ Play <时长>` 分体按钮（主体播放，右侧 `▾` 或右键打开时长预设菜单）、
   `Play to…` 目标时间确认弹窗，以及嵌在该行右侧带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
@@ -202,8 +199,7 @@ Direct2D / DirectWrite 等系统 DLL 由 Windows 10/11 自带。Kvaser / Vector 
    **Setup → Replay setup** 把录制加入 Playback queue（单项就是单文件回放），再点 ▶。
 3. **Buses** 里把 DBC 节点切到 **Simulated**，用 **Bus mode** 选 Local only 或 Real bus；
    在 **Setup → Generator** 里逐条打开发送的报文、调数值与激励。
-4. 要录制时在 **Setup → Measurement setup → Recorders** 给 Recorder 选文件与 Input filter，
-   用行上的 Start / Stop 单独控制；按 **Ctrl+S** 保存工程。
+4. 要录制时在 **Setup → Measurement setup** 选中 Recorder（或把 Recorder 放进工作区槽位）设置文件与 Input filter，用 Start / Stop 单独控制；按 **Ctrl+S** 保存工程。
 5. **Spec** 页看实测流量与数据库声明的对账结果；**Variables / Triggers / Scripts** 在 **Setup**
    菜单打开；**Panel** 页在 **View** 菜单切换。
 

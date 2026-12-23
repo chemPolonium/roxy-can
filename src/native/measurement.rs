@@ -2,9 +2,8 @@
 //! named filters/input filters.
 
 use canvat::{
-    Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style,
-    TableState, TextInputOptions, TextInputState, TreeEvent, TreeKey, TreeNode, TreeState, View,
-    text_width,
+    Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent, MouseKind, Rect, Style, TableState,
+    TextInputOptions, TextInputState, TreeEvent, TreeKey, TreeNode, TreeState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
@@ -58,6 +57,9 @@ fn panel_consumer_label(session: &Session, key: PanelKey) -> String {
 fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
     let mut consumers = Vec::new();
     for kind in PanelKind::ALL {
+        if kind == PanelKind::Recorder {
+            continue;
+        }
         for (id, _) in super::app::panel_instances(session, kind) {
             let key = PanelKey { kind, id };
             consumers.push(ObservationConsumer {
@@ -170,20 +172,18 @@ pub(super) fn plan_summary(plan: &ObservationPlan) -> String {
     )
 }
 
-/// One selectable row of the Pages manager: a filter branch, a panel instance
-/// or a recorder module.
+/// One selectable row of the Measurement Setup tree: a filter branch or a
+/// measurement panel (recorders are the special Recorder panel kind).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PageItem {
-    /// The Simulation / Replay source at the root of the Pages tree.
+    /// The Simulation / Replay source at the root of the tree.
     Root,
     Filter(String),
     Panel(PanelKey),
-    Recorder(u32),
 }
 
 const TREE_ROOT_KEY: TreeKey = 0;
 const TREE_PANEL_TAG: u64 = 0x1000_0000_0000_0000;
-const TREE_RECORDER_TAG: u64 = 0x2000_0000_0000_0000;
 const TREE_FILTER_TAG: u64 = 0x3000_0000_0000_0000;
 const TREE_KEY_PAYLOAD: u64 = 0x0fff_ffff_ffff_ffff;
 
@@ -204,16 +204,11 @@ fn panel_tree_key(key: PanelKey) -> TreeKey {
     TREE_PANEL_TAG | (kind << 32) | u64::from(key.id)
 }
 
-fn recorder_tree_key(id: u32) -> TreeKey {
-    TREE_RECORDER_TAG | u64::from(id)
-}
-
 pub(super) fn page_item_key(item: &PageItem) -> TreeKey {
     match item {
         PageItem::Root => TREE_ROOT_KEY,
         PageItem::Filter(id) => filter_tree_key(id),
         PageItem::Panel(key) => panel_tree_key(*key),
-        PageItem::Recorder(id) => recorder_tree_key(*id),
     }
 }
 
@@ -227,8 +222,6 @@ fn page_item_from_key(key: TreeKey, filters: &[NativeFilter]) -> Option<PageItem
         let kind = *PanelKind::ALL.get((payload >> 32) as usize)?;
         let id = (payload & 0xffff_ffff) as u32;
         Some(PageItem::Panel(PanelKey { kind, id }))
-    } else if tag == TREE_RECORDER_TAG {
-        Some(PageItem::Recorder(payload as u32))
     } else if tag == TREE_FILTER_TAG {
         filters
             .iter()
@@ -391,12 +384,6 @@ pub(super) fn signal_filter_target(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MeasureTab {
-    Recorders,
-    Pages,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MeasureInput {
     RecorderName(u32),
@@ -409,18 +396,13 @@ pub(super) enum MeasureInput {
 
 #[derive(Clone, Debug)]
 pub(super) enum MeasureAction {
-    Tab(MeasureTab),
     Close,
     StartInput(MeasureInput),
     CancelInput,
-    RecorderSelect(u32),
     RecorderAdd,
     RecorderToggle(u32),
     RecorderEnable(u32, bool),
     RecorderDelete(u32),
-    RecorderFilterMenu(u32),
-    RecorderSetFilter(u32, String),
-    RecorderOpen(u32),
     PageSelect(PageItem),
     PageDrop(PageItem, PageItem),
     FilterAdd,
@@ -439,12 +421,9 @@ pub(super) enum MeasureAction {
 }
 
 pub(super) struct MeasurementModal {
-    pub tab: MeasureTab,
-    pub selected_recorder: Option<u32>,
     pub selected_page: Option<PageItem>,
     pub input: Option<(MeasureInput, TextInputState)>,
     pub error: String,
-    pub list_scroll: ScrollState,
     pub filters: Vec<NativeFilter>,
     pub tree: TreeState,
     pub seen_tree_keys: std::collections::HashSet<TreeKey>,
@@ -457,19 +436,15 @@ pub(super) struct MeasurementModal {
 }
 
 impl MeasurementModal {
-    pub(super) fn new(ui: &Ui, tab: MeasureTab) -> Self {
-        let selected_recorder = ui.recorder_filters.keys().copied().min().or(None);
+    pub(super) fn new(ui: &Ui) -> Self {
         let selected_page = ui
             .filters
             .first()
             .map(|filter| PageItem::Filter(filter.id.clone()));
         Self {
-            tab,
-            selected_recorder,
             selected_page,
             input: None,
             error: String::new(),
-            list_scroll: ScrollState::new(),
             filters: ui.filters.clone(),
             tree: TreeState::new(),
             seen_tree_keys: std::collections::HashSet::new(),
@@ -677,7 +652,7 @@ fn page_drop_effect(
                     .ok_or("filter not found")?;
                 Ok(PageDropEffect::TopLevel)
             }
-            PageItem::Panel(_) | PageItem::Recorder(_) => Ok(PageDropEffect::Direct),
+            PageItem::Panel(_) => Ok(PageDropEffect::Direct),
             PageItem::Root => Err("the source cannot be dragged"),
         },
         (PageItem::Filter(from), PageItem::Filter(to)) => {
@@ -694,19 +669,14 @@ fn page_drop_effect(
             }
         }
         (PageItem::Filter(_), PageItem::Panel(_)) => Ok(PageDropEffect::AssignFilter),
-        (PageItem::Filter(_), PageItem::Recorder(_)) => Ok(PageDropEffect::AssignFilter),
-        (PageItem::Panel(_), PageItem::Filter(filter))
-        | (PageItem::Recorder(_), PageItem::Filter(filter)) => {
+        (PageItem::Panel(_), PageItem::Filter(filter)) => {
             if filter_exists(filters, filter) {
                 Ok(PageDropEffect::AssignFilter)
             } else {
                 Err("filter not found")
             }
         }
-        (PageItem::Panel(_), PageItem::Panel(_))
-        | (PageItem::Panel(_), PageItem::Recorder(_))
-        | (PageItem::Recorder(_), PageItem::Panel(_))
-        | (PageItem::Recorder(_), PageItem::Recorder(_)) => Err("drop on a filter or the source"),
+        (PageItem::Panel(_), PageItem::Panel(_)) => Err("drop on a filter or the source"),
         (PageItem::Root, _) => Err("the source cannot be dragged"),
     }
 }
@@ -715,23 +685,20 @@ fn page_item_label(app: &Session, filters: &[NativeFilter], item: &PageItem) -> 
     match item {
         PageItem::Root => "Simulation / Replay".to_string(),
         PageItem::Filter(id) => format!("Filter \"{}\"", filter_path_name(filters, id)),
-        PageItem::Panel(key) => format!(
-            "Panel {}",
-            super::app::panel_title(
+        PageItem::Panel(key) => {
+            let title = super::app::panel_title(
                 app,
                 PanelRef {
                     kind: key.kind,
-                    id: key.id
-                }
-            )
-        ),
-        PageItem::Recorder(id) => app
-            .snap
-            .recorders
-            .iter()
-            .find(|recorder| recorder.id == *id)
-            .map(|recorder| format!("Recorder \"{}\"", recorder.name))
-            .unwrap_or_else(|| format!("Recorder {id}")),
+                    id: key.id,
+                },
+            );
+            if key.kind == PanelKind::Recorder {
+                format!("Recorder \"{title}\"")
+            } else {
+                format!("Panel {title}")
+            }
+        }
     }
 }
 
@@ -844,36 +811,21 @@ impl NativeApp {
             }
             return;
         }
-        let pages = matches!(
-            &self.ui.modal,
-            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-        );
-        if pages && !matches!(ev.key, Key::Esc) {
-            let event = match self.ui.modal.as_mut() {
-                Some(Modal::Measurement(state)) => state.tree.handle_key(ev.key),
-                _ => None,
-            };
-            if let Some(TreeEvent::Select { key })
-            | Some(TreeEvent::Activate { key })
-            | Some(TreeEvent::ContextMenu { key })
-            | Some(TreeEvent::Expanded { key })
-            | Some(TreeEvent::Collapsed { key }) = event
-            {
-                self.select_page_key(key);
-            }
+        if matches!(ev.key, Key::Esc) {
+            self.execute_measure_action(MeasureAction::Close);
             return;
         }
-        match ev.key {
-            Key::Esc => self.execute_measure_action(MeasureAction::Close),
-            Key::Up => self.measure_scroll(-1),
-            Key::Down => self.measure_scroll(1),
-            _ => {}
-        }
-    }
-
-    fn measure_scroll(&mut self, delta: i64) {
-        if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-            state.list_scroll.scroll_by(delta as i32);
+        let event = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state)) => state.tree.handle_key(ev.key),
+            _ => None,
+        };
+        if let Some(TreeEvent::Select { key })
+        | Some(TreeEvent::Activate { key })
+        | Some(TreeEvent::ContextMenu { key })
+        | Some(TreeEvent::Expanded { key })
+        | Some(TreeEvent::Collapsed { key }) = event
+        {
+            self.select_page_key(key);
         }
     }
 
@@ -1060,41 +1012,21 @@ impl NativeApp {
             return;
         }
         match action {
-            MeasureAction::Tab(tab) => {
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.tab = tab;
-                    state.input = None;
-                    state.error.clear();
-                    state.drag_source = None;
-                    state.drag_start = None;
-                    state.drag_pointer = None;
-                    state.drag_active = false;
-                    state.drag_hover = None;
-                    state.tree.cancel_drag();
-                    if state.selected_recorder.is_none() {
-                        state.selected_recorder = self.session.snap.recorders.first().map(|r| r.id);
-                    }
-                }
-            }
-            MeasureAction::RecorderSelect(id) => {
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.selected_recorder = Some(id);
-                    state.selected_page = Some(PageItem::Recorder(id));
-                    state.error.clear();
-                }
-            }
             MeasureAction::RecorderAdd => {
                 self.session.send(BusCommand::AddRecorder {
                     name: String::new(),
                 });
                 let newest = self.session.snap.recorders.iter().map(|r| r.id).max();
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.selected_recorder = newest;
                     if let Some(id) = newest {
-                        state.selected_page = Some(PageItem::Recorder(id));
+                        state.selected_page = Some(PageItem::Panel(PanelKey {
+                            kind: PanelKind::Recorder,
+                            id,
+                        }));
                     }
                     state.error.clear();
                 }
+                self.refresh_observation_plan();
             }
             MeasureAction::RecorderToggle(id) => {
                 self.session.send(BusCommand::ToggleRecorder { id });
@@ -1108,76 +1040,50 @@ impl NativeApp {
                     self.set_measure_error("keep at least one recorder");
                     return;
                 }
+                let key = PanelKey {
+                    kind: PanelKind::Recorder,
+                    id,
+                };
                 self.session.send(BusCommand::RemoveRecorder { id });
                 self.ui.recorder_filters.remove(&id);
-                let next = self
-                    .session
-                    .snap
-                    .recorders
-                    .iter()
-                    .find(|recorder| recorder.id != id)
-                    .map(|recorder| recorder.id);
+                self.ui.window_filters.remove(&key);
+                self.ui.window_disconnected.remove(&key);
+                for layout in super::app::LayoutId::ALL {
+                    let slots = self.ui.slots[layout.index()];
+                    let mut replacements = Vec::new();
+                    for slot in 0..layout.slot_count() {
+                        if slots[slot].kind == PanelKind::Recorder && slots[slot].id == id {
+                            replacements.push((
+                                slot,
+                                slot_replacement(&self.session, layout, &slots, slot, key),
+                            ));
+                        }
+                    }
+                    for (slot, pref) in replacements {
+                        self.ui.slots[layout.index()][slot] = pref;
+                    }
+                }
+                self.ui.maximized_slot = None;
+                let next = super::app::panel_instances(&self.session, PanelKind::Recorder)
+                    .first()
+                    .map(|(id, _)| {
+                        PageItem::Panel(PanelKey {
+                            kind: PanelKind::Recorder,
+                            id: *id,
+                        })
+                    });
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.selected_recorder = next;
-                    if matches!(state.selected_page, Some(PageItem::Recorder(selected)) if selected == id)
+                    if matches!(&state.selected_page, Some(PageItem::Panel(selected)) if *selected == key)
                     {
-                        state.selected_page = next.map(PageItem::Recorder);
+                        state.selected_page = next;
                     }
-                }
-                self.persist_measurement();
-            }
-            MeasureAction::RecorderFilterMenu(id) => {
-                let filters = self.modal_filters();
-                let current = self
-                    .ui
-                    .recorder_filters
-                    .get(&id)
-                    .cloned()
-                    .unwrap_or_default();
-                let options = filter_choice_options(&filters, &current, |next| {
-                    MeasureAction::RecorderSetFilter(id, next)
-                });
-                self.open_dropdown(options);
-            }
-            MeasureAction::RecorderSetFilter(id, next) => {
-                let filters = self.modal_filters();
-                let expand_key = if next.is_empty() {
-                    self.ui.recorder_filters.remove(&id);
-                    self.sync_recorder_assignment(id, None, false);
-                    None
-                } else if filter_exists(&filters, &next) {
-                    self.ui.recorder_filters.insert(id, next.clone());
-                    self.sync_recorder_assignment(id, Some(&next), true);
-                    Some(filter_tree_key(&next))
-                } else {
-                    self.set_measure_error("filter not found");
-                    return;
-                };
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    if let Some(key) = expand_key {
-                        state.tree.expand(key);
-                    }
-                    state.selected_recorder = Some(id);
-                    state.selected_page = Some(PageItem::Recorder(id));
                     state.error.clear();
                 }
                 self.persist_measurement();
-            }
-            MeasureAction::RecorderOpen(id) => {
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.tab = MeasureTab::Recorders;
-                    state.selected_recorder = Some(id);
-                    state.selected_page = Some(PageItem::Recorder(id));
-                    state.input = None;
-                    state.error.clear();
-                }
             }
             MeasureAction::PageSelect(item) => {
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                    state.selected_page = Some(item.clone());
-                    if let PageItem::Recorder(id) = item {
-                        state.selected_recorder = Some(id);
-                    }
+                    state.selected_page = Some(item);
                     state.error.clear();
                 }
             }
@@ -1188,22 +1094,12 @@ impl NativeApp {
                 (PageItem::Panel(key), PageItem::Root) => {
                     self.execute_measure_action(MeasureAction::PanelSetFilter(key, String::new()));
                 }
-                (PageItem::Recorder(id), PageItem::Root) => {
-                    self.execute_measure_action(MeasureAction::RecorderSetFilter(
-                        id,
-                        String::new(),
-                    ));
-                }
                 (PageItem::Filter(from), PageItem::Filter(to)) if from != to => {
                     self.execute_measure_action(MeasureAction::FilterSetParent(from, Some(to)));
                 }
                 (PageItem::Filter(filter), PageItem::Panel(key))
                 | (PageItem::Panel(key), PageItem::Filter(filter)) => {
                     self.execute_measure_action(MeasureAction::PanelSetFilter(key, filter));
-                }
-                (PageItem::Filter(filter), PageItem::Recorder(id))
-                | (PageItem::Recorder(id), PageItem::Filter(filter)) => {
-                    self.execute_measure_action(MeasureAction::RecorderSetFilter(id, filter));
                 }
                 _ => {}
             },
@@ -1396,6 +1292,10 @@ impl NativeApp {
                 self.persist_measurement();
             }
             MeasureAction::PanelAdd(kind) => {
+                if kind == PanelKind::Recorder {
+                    self.execute_measure_action(MeasureAction::RecorderAdd);
+                    return;
+                }
                 if !kind.is_multi() {
                     return;
                 }
@@ -1409,12 +1309,19 @@ impl NativeApp {
             }
             MeasureAction::PanelFilterMenu(key) => {
                 let filters = self.modal_filters();
-                let current = self
-                    .ui
-                    .window_filters
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_default();
+                let current = if key.kind == PanelKind::Recorder {
+                    self.ui
+                        .recorder_filters
+                        .get(&key.id)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    self.ui
+                        .window_filters
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_default()
+                };
                 let options = filter_choice_options(&filters, &current, |next| {
                     MeasureAction::PanelSetFilter(key, next)
                 });
@@ -1422,6 +1329,29 @@ impl NativeApp {
             }
             MeasureAction::PanelSetFilter(key, next) => {
                 let filters = self.modal_filters();
+                if key.kind == PanelKind::Recorder {
+                    let expand_key = if next.is_empty() {
+                        self.ui.recorder_filters.remove(&key.id);
+                        self.sync_recorder_assignment(key.id, None, false);
+                        None
+                    } else if filter_exists(&filters, &next) {
+                        self.ui.recorder_filters.insert(key.id, next.clone());
+                        self.sync_recorder_assignment(key.id, Some(&next), true);
+                        Some(filter_tree_key(&next))
+                    } else {
+                        self.set_measure_error("filter not found");
+                        return;
+                    };
+                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                        if let Some(expand_key) = expand_key {
+                            state.tree.expand(expand_key);
+                        }
+                        state.selected_page = Some(PageItem::Panel(key));
+                        state.error.clear();
+                    }
+                    self.persist_measurement();
+                    return;
+                }
                 let expand_key = if next.is_empty() {
                     self.ui.window_filters.remove(&key);
                     None
@@ -1443,6 +1373,24 @@ impl NativeApp {
                 self.persist_measurement();
             }
             MeasureAction::PanelToggleDisconnect(key) => {
+                if key.kind == PanelKind::Recorder {
+                    let enabled = self
+                        .session
+                        .snap
+                        .recorders
+                        .iter()
+                        .find(|recorder| recorder.id == key.id)
+                        .is_some_and(|recorder| recorder.enabled);
+                    self.session.send(BusCommand::SetRecorderEnabled {
+                        id: key.id,
+                        enabled: !enabled,
+                    });
+                    if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                        state.selected_page = Some(PageItem::Panel(key));
+                        state.error.clear();
+                    }
+                    return;
+                }
                 if !self.ui.window_disconnected.remove(&key) {
                     self.ui.window_disconnected.insert(key);
                 }
@@ -1501,6 +1449,10 @@ impl NativeApp {
                 }
             }
             MeasureAction::PanelDelete(key) => {
+                if key.kind == PanelKind::Recorder {
+                    self.execute_measure_action(MeasureAction::RecorderDelete(key.id));
+                    return;
+                }
                 let Some(kind) = observer_kind(key.kind) else {
                     return;
                 };
@@ -1639,6 +1591,52 @@ impl NativeApp {
                     Some(MenuAction::MeasureCmd(MeasureAction::FilterDelete(id))),
                 );
             }
+            PageItem::Panel(key) if key.kind == PanelKind::Recorder => {
+                let Some(recorder) = self
+                    .session
+                    .snap
+                    .recorders
+                    .iter()
+                    .find(|recorder| recorder.id == key.id)
+                else {
+                    return;
+                };
+                let enabled = recorder.enabled;
+                let recording = recorder.recording;
+                if enabled {
+                    push(
+                        MenuItem::action(if recording {
+                            "Stop recording"
+                        } else {
+                            "Start recording"
+                        }),
+                        Some(MenuAction::MeasureCmd(MeasureAction::RecorderToggle(
+                            key.id,
+                        ))),
+                    );
+                }
+                push(
+                    MenuItem::action(if enabled { "Disconnect" } else { "Connect" }),
+                    Some(MenuAction::MeasureCmd(MeasureAction::RecorderEnable(
+                        key.id, !enabled,
+                    ))),
+                );
+                push(
+                    MenuItem::action("Rename"),
+                    Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
+                        MeasureInput::RecorderName(key.id),
+                    ))),
+                );
+                if self.session.snap.recorders.len() > 1 {
+                    push(MenuItem::separator(), None);
+                    push(
+                        MenuItem::action("Delete recorder"),
+                        Some(MenuAction::MeasureCmd(MeasureAction::RecorderDelete(
+                            key.id,
+                        ))),
+                    );
+                }
+            }
             PageItem::Panel(key) => {
                 let disconnected = self.ui.window_disconnected.contains(&key);
                 push(
@@ -1664,32 +1662,6 @@ impl NativeApp {
                     );
                 }
             }
-            PageItem::Recorder(id) => {
-                let recorder = self
-                    .session
-                    .snap
-                    .recorders
-                    .iter()
-                    .find(|recorder| recorder.id == id);
-                let Some(recorder) = recorder else {
-                    return;
-                };
-                push(
-                    MenuItem::action(if recorder.enabled {
-                        "Disconnect"
-                    } else {
-                        "Connect"
-                    }),
-                    Some(MenuAction::MeasureCmd(MeasureAction::RecorderEnable(
-                        id,
-                        !recorder.enabled,
-                    ))),
-                );
-                push(
-                    MenuItem::action("Open in Recorders tab"),
-                    Some(MenuAction::MeasureCmd(MeasureAction::RecorderOpen(id))),
-                );
-            }
         }
         if items.is_empty() {
             return;
@@ -1712,9 +1684,7 @@ impl NativeApp {
 
     fn tree_pointer_down(&mut self, list: Rect, m: MouseEvent) {
         let event = match self.ui.modal.as_mut() {
-            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages => {
-                state.tree.handle_mouse(list, m)
-            }
+            Some(Modal::Measurement(state)) => state.tree.handle_mouse(list, m),
             _ => None,
         };
         match event {
@@ -1764,9 +1734,7 @@ impl NativeApp {
 
     fn tree_pointer_right(&mut self, list: Rect, m: MouseEvent) {
         let event = match self.ui.modal.as_mut() {
-            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages => {
-                state.tree.handle_mouse(list, m)
-            }
+            Some(Modal::Measurement(state)) => state.tree.handle_mouse(list, m),
             _ => None,
         };
         if let Some(TreeEvent::ContextMenu { key }) = event {
@@ -1780,7 +1748,7 @@ impl NativeApp {
 
     fn tree_update_drag_hover(&mut self, list: Rect, x: u16, y: u16) {
         if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-            if state.tab != MeasureTab::Pages || state.drag_source.is_none() {
+            if state.drag_source.is_none() {
                 return;
             }
             state.drag_pointer = Some((x, y));
@@ -1811,8 +1779,7 @@ impl NativeApp {
     fn tree_pointer_drag(&mut self, list: Rect, m: MouseEvent) {
         let scrollbar = matches!(
             &self.ui.modal,
-            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                && state.tree.is_scrollbar_dragging()
+            Some(Modal::Measurement(state)) if state.tree.is_scrollbar_dragging()
         );
         if scrollbar {
             if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
@@ -1822,7 +1789,7 @@ impl NativeApp {
         }
         let started = match self.ui.modal.as_mut() {
             Some(Modal::Measurement(state)) => {
-                if state.tab != MeasureTab::Pages || state.drag_source.is_none() {
+                if state.drag_source.is_none() {
                     return;
                 }
                 let Some((sx, sy)) = state.drag_start else {
@@ -1849,9 +1816,7 @@ impl NativeApp {
         let ticks = self.ui.ticks;
         let pointer = match self.ui.modal.as_mut() {
             Some(Modal::Measurement(state))
-                if state.tab == MeasureTab::Pages
-                    && state.drag_active
-                    && ticks >= state.last_drag_scroll_tick.saturating_add(3) =>
+                if state.drag_active && ticks >= state.last_drag_scroll_tick.saturating_add(3) =>
             {
                 let Some(pointer) = state.drag_pointer else {
                     return;
@@ -1917,14 +1882,7 @@ impl NativeApp {
                 && list.contains(m.x, m.y)
                 && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
             {
-                match state.tab {
-                    MeasureTab::Pages => {
-                        state.tree.handle_wheel(m);
-                    }
-                    MeasureTab::Recorders => {
-                        state.list_scroll.handle_mouse(list, m);
-                    }
-                }
+                state.tree.handle_wheel(m);
             }
             return;
         }
@@ -1934,12 +1892,10 @@ impl NativeApp {
                 match hit {
                     Some(Hit::Measure(action)) => self.execute_measure_action(action),
                     None => {
-                        let in_pages_tree = list.is_some_and(|rect| rect.contains(m.x, m.y))
-                            && matches!(
-                                &self.ui.modal,
-                                Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                            );
-                        if let (true, Some(list)) = (in_pages_tree, list) {
+                        if let Some(list) = list
+                            && list.contains(m.x, m.y)
+                            && matches!(&self.ui.modal, Some(Modal::Measurement(_)))
+                        {
                             self.tree_pointer_down(list, m);
                         } else {
                             let _ = self.commit_measure_input();
@@ -1949,29 +1905,21 @@ impl NativeApp {
                 }
             }
             MouseKind::Down(MouseButton::Right) => {
-                if list.is_some_and(|rect| rect.contains(m.x, m.y))
-                    && matches!(
-                        &self.ui.modal,
-                        Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                    )
-                    && let Some(list) = list
+                if let Some(list) = list
+                    && list.contains(m.x, m.y)
+                    && matches!(&self.ui.modal, Some(Modal::Measurement(_)))
                 {
                     self.tree_pointer_right(list, m);
                 }
             }
             MouseKind::Drag(MouseButton::Left) => {
-                let scrolling = matches!(
-                    &self.ui.modal,
-                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                        && state.tree.is_scrollbar_dragging()
-                );
                 if let Some(list) = list
-                    && (scrolling
-                        || matches!(
-                            &self.ui.modal,
-                            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                                && (state.drag_active || state.drag_source.is_some())
-                        ))
+                    && matches!(
+                        &self.ui.modal,
+                        Some(Modal::Measurement(state)) if state.tree.is_scrollbar_dragging()
+                            || state.drag_active
+                            || state.drag_source.is_some()
+                    )
                 {
                     self.tree_pointer_drag(list, m);
                 }
@@ -1979,8 +1927,7 @@ impl NativeApp {
             MouseKind::Up(MouseButton::Left) => {
                 let scrollbar = matches!(
                     &self.ui.modal,
-                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                        && state.tree.is_scrollbar_dragging()
+                    Some(Modal::Measurement(state)) if state.tree.is_scrollbar_dragging()
                 );
                 if scrollbar {
                     if let Some(list) = list
@@ -1992,8 +1939,7 @@ impl NativeApp {
                 }
                 if matches!(
                     &self.ui.modal,
-                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
-                        && (state.drag_active || state.drag_source.is_some())
+                    Some(Modal::Measurement(state)) if state.drag_active || state.drag_source.is_some()
                 ) {
                     self.tree_pointer_up(m);
                 }
@@ -2128,6 +2074,12 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
         role_style(p, Role::ModalMeasurement),
     );
     let close_x = rect.right().saturating_sub(8);
+    view.hline(
+        rect.x + 1,
+        rect.y + 1,
+        rect.w.saturating_sub(2),
+        Line::thin(p.border_soft),
+    );
 
     let (hits, list_rect, detail_rect) = {
         let Some(Modal::Measurement(state)) = ui.modal.as_mut() else {
@@ -2145,82 +2097,29 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             MeasureAction::Close,
             true,
         );
-        let tabs = [
-            ("Recorders", MeasureTab::Recorders),
-            ("Pages & filters", MeasureTab::Pages),
-        ];
-        let mut tx = rect.x + 1;
-        let tab_y = rect.y + 1;
-        for (label, tab) in tabs {
-            let active = state.tab == tab;
-            let text = format!("{}{}", if active { "▸ " } else { "  " }, label);
-            let w = (text_width(&text) + 1) as u16;
-            if active {
-                view.fill_bg(Rect::new(tx, tab_y, w, 1), p.panel_alt);
-            }
-            view.print(
-                tx + 1,
-                tab_y,
-                &text,
-                if active {
-                    Style::new().fg(p.accent).bold()
-                } else {
-                    st(p.muted)
-                },
-            );
-            hits.push((
-                Rect::new(tx, tab_y, w, 1),
-                Hit::Measure(MeasureAction::Tab(tab)),
-            ));
-            tx += w + 1;
-        }
-        view.hline(
-            rect.x + 1,
-            tab_y + 1,
-            rect.w.saturating_sub(2),
-            Line::thin(p.border_soft),
-        );
         let body = Rect::new(
             rect.x + 2,
-            tab_y + 2,
+            rect.y + 2,
             rect.w.saturating_sub(4),
-            rect.bottom().saturating_sub(tab_y + 3),
+            rect.h.saturating_sub(4),
         );
-        match state.tab {
-            MeasureTab::Recorders => {
-                draw_recorders_tab(
-                    app,
-                    state,
-                    &recorder_filter_map,
-                    view,
-                    body,
-                    p,
-                    ticks,
-                    &mut hits,
-                    &mut list_rect_out,
-                    &mut detail_rect_out,
-                );
-            }
-            MeasureTab::Pages => {
-                draw_pages_tab(
-                    app,
-                    state,
-                    layout,
-                    &layout_slots,
-                    &recorder_filter_map,
-                    &window_filters,
-                    &window_disconnected,
-                    &plan,
-                    view,
-                    body,
-                    p,
-                    ticks,
-                    &mut hits,
-                    &mut list_rect_out,
-                    &mut detail_rect_out,
-                );
-            }
-        }
+        draw_pages_tab(
+            app,
+            state,
+            layout,
+            &layout_slots,
+            &recorder_filter_map,
+            &window_filters,
+            &window_disconnected,
+            &plan,
+            view,
+            body,
+            p,
+            ticks,
+            &mut hits,
+            &mut list_rect_out,
+            &mut detail_rect_out,
+        );
         if !state.error.is_empty() {
             view.print(
                 rect.x + 2,
@@ -2231,7 +2130,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 ),
                 error_style,
             );
-        } else if state.tab == MeasureTab::Pages && plan.has_issues() {
+        } else if plan.has_issues() {
             let style = if plan.errors() > 0 {
                 error_style
             } else {
@@ -2252,9 +2151,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 style,
             );
         } else {
-            let hint = if state.tab == MeasureTab::Recorders {
-                "Each recorder has its own filter and file; Start/Stop and Connect/Disconnect apply only to it."
-            } else if state.drag_active {
+            let hint = if state.drag_active {
                 "Drop on the outlined row · drop on Simulation / Replay to detach / top level · Esc cancels drag"
             } else {
                 "Drag filters onto filters to nest; drag panels or recorders onto filters to assign, or onto Simulation / Replay to detach."
@@ -2273,316 +2170,12 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     ui.modal_detail = detail_rect;
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_recorders_tab(
-    app: &Session,
-    state: &mut MeasurementModal,
-    recorder_filter_map: &std::collections::HashMap<u32, String>,
-    view: &mut View<'_>,
-    body: Rect,
-    p: &Palette,
-    ticks: u64,
-    hits: &mut Vec<(Rect, Hit)>,
-    list_rect_out: &mut Option<Rect>,
-    detail_rect_out: &mut Option<Rect>,
-) {
-    let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let danger = Style::new().fg(p.error).bg(p.button);
-    let bold = Style::new().fg(p.strong).bold();
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(body.x, body.y, 15, 1),
-        "+ New Recorder",
-        primary,
-        MeasureAction::RecorderAdd,
-        true,
-    );
-    let list_y = body.y + 2;
-    let list_h = body.h.saturating_sub(2).clamp(3, 12);
-    let list = Rect::new(body.x, list_y, 25.min(body.w / 3).max(18), list_h);
-    let detail = Rect::new(
-        list.right() + 2,
-        body.y,
-        body.right().saturating_sub(list.right() + 3),
-        body.h,
-    );
-    *list_rect_out = Some(list);
-    *detail_rect_out = Some(detail);
-    view.fill_bg(list, p.table_row);
-    view.vline(list.right(), list.y, list.h, Line::thin(p.border_soft));
-    view.print(list.x + 1, list.y, " Recorders", st(p.muted));
-    let rows_y = list.y + 1;
-    let rows_h = list.h.saturating_sub(1);
-    let recorders = &app.snap.recorders;
-    state.list_scroll.set_len(recorders.len());
-    state.list_scroll.set_viewport(rows_h);
-    if state.selected_recorder.is_none() {
-        state.selected_recorder = recorders.first().map(|recorder| recorder.id);
-    }
-    let selected_index = state
-        .selected_recorder
-        .and_then(|id| recorders.iter().position(|recorder| recorder.id == id));
-    if let Some(index) = selected_index {
-        state.list_scroll.ensure_visible(index);
-    }
-    let offset = state.list_scroll.offset();
-    let visible = state.list_scroll.visible_range();
-    for (index, recorder) in recorders
-        .iter()
-        .enumerate()
-        .skip(visible.start)
-        .take(visible.len())
-    {
-        let y = rows_y + (index - offset) as u16;
-        if y >= list.bottom() {
-            break;
-        }
-        let rect = Rect::new(list.x, y, list.w, 1);
-        if state.selected_recorder == Some(recorder.id) {
-            view.fill_bg(rect, p.selection_row);
-        }
-        let state_text = if !recorder.enabled {
-            "off"
-        } else if recorder.recording {
-            "REC"
-        } else {
-            "idle"
-        };
-        view.print(
-            list.x + 1,
-            y,
-            &TableState::clip_text(
-                &format!("{}  [{}]", recorder.name, state_text),
-                list.w.saturating_sub(2),
-            ),
-            if state.selected_recorder == Some(recorder.id) {
-                bold
-            } else {
-                st(p.text)
-            },
-        );
-        hits.push((
-            rect,
-            Hit::Measure(MeasureAction::RecorderSelect(recorder.id)),
-        ));
-    }
-    if recorders.is_empty() {
-        view.print(list.x + 1, rows_y, "No recorders.", st(p.dim));
-    } else if state.list_scroll.can_scroll() {
-        state.list_scroll.draw_scrollbar(
-            view,
-            Rect::new(list.right() - 1, rows_y, 1, rows_h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
-        );
-    }
-    let Some(recorder) = state
-        .selected_recorder
-        .and_then(|id| recorders.iter().find(|recorder| recorder.id == id).cloned())
-    else {
-        view.print(detail.x, detail.y, "Select a recorder.", st(p.dim));
-        return;
-    };
-    let mut y = detail.y;
-    view.print(
-        detail.x,
-        y,
-        &TableState::clip_text(
-            &format!(
-                " Recorder · {}  [{}]",
-                recorder.name,
-                if recorder.recording {
-                    "recording"
-                } else if recorder.enabled {
-                    "connected"
-                } else {
-                    "disconnected"
-                }
-            ),
-            detail.w,
-        ),
-        bold,
-    );
-    view.hline(
-        detail.x,
-        y + 1,
-        detail.w.saturating_sub(1),
-        Line::thin(p.border_soft),
-    );
-    y += 2;
-    view.print(detail.x, y, "Name", st(p.muted));
-    let name_rect = Rect::new(detail.x + 10, y, 28.min(detail.w.saturating_sub(12)), 1);
-    draw_m_field(
-        view,
-        name_rect,
-        state,
-        MeasureInput::RecorderName(recorder.id),
-        &recorder.name,
-        recorder.name.is_empty(),
-        p,
-        ticks,
-        hits,
-    );
-    y += 1;
-    view.print(detail.x, y, "File", st(p.muted));
-    let path_rect = Rect::new(detail.x + 10, y, detail.w.saturating_sub(12), 1);
-    let path_display = if recorder.record_path.is_empty() {
-        "Record/run_{date}_{time}.asc".to_string()
-    } else {
-        recorder.record_path.clone()
-    };
-    draw_m_field(
-        view,
-        path_rect,
-        state,
-        MeasureInput::RecorderPath(recorder.id),
-        &path_display,
-        recorder.record_path.is_empty(),
-        p,
-        ticks,
-        hits,
-    );
-    y += 1;
-    view.print(detail.x, y, "Ids/FR", st(p.muted));
-    let filter_rect = Rect::new(detail.x + 10, y, detail.w.saturating_sub(12), 1);
-    let filter_display = if recorder.filter_text.is_empty() {
-        "100, CAN1:3F4x, FR0:13".to_string()
-    } else {
-        recorder.filter_text.clone()
-    };
-    draw_m_field(
-        view,
-        filter_rect,
-        state,
-        MeasureInput::RecorderFilter(recorder.id),
-        &filter_display,
-        recorder.filter_text.is_empty(),
-        p,
-        ticks,
-        hits,
-    );
-    y += 1;
-    view.print(detail.x, y, "Input filter", st(p.muted));
-    let assigned = recorder_filter_map
-        .get(&recorder.id)
-        .map(|id| filter_assignment_name(&state.filters, id))
-        .unwrap_or_else(|| "none".to_string());
-    let filter_label = format!(
-        "Filter: {} ▾",
-        TableState::clip_text(&assigned, detail.w.saturating_sub(22))
-    );
-    let fw = (text_width(&filter_label) + 1).min(detail.w.saturating_sub(14));
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(detail.x + 13, y, fw, 1),
-        &filter_label,
-        btn,
-        MeasureAction::RecorderFilterMenu(recorder.id),
-        true,
-    );
-    y += 1;
-    view.print(
-        detail.x,
-        y,
-        &TableState::clip_text(
-            &format!(
-                "State: {} · Last: {}",
-                if !recorder.enabled {
-                    "Disconnected"
-                } else if recorder.recording {
-                    "Recording"
-                } else {
-                    "Idle"
-                },
-                if recorder.last_record.is_empty() {
-                    "nothing written yet"
-                } else {
-                    recorder.last_record.as_str()
-                }
-            ),
-            detail.w,
-        ),
-        st(p.muted),
-    );
-    y += 1;
-    let diagnostics = format!(
-        "Written: {} · Filtered: {} · Errors: {}{}",
-        recorder.frames_written,
-        recorder.frames_filtered,
-        recorder.write_errors,
-        if recorder.last_error.is_empty() {
-            String::new()
-        } else {
-            format!(" · {}", recorder.last_error)
-        }
-    );
-    view.print(
-        detail.x,
-        y,
-        &TableState::clip_text(&diagnostics, detail.w),
-        if recorder.write_errors > 0 {
-            Style::new().fg(p.warning).bold()
-        } else {
-            st(p.dim)
-        },
-    );
-    y += 1;
-    let mut bx = detail.x;
-    let label = if recorder.recording { "Stop" } else { "Start" };
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 7, 1),
-        label,
-        primary,
-        MeasureAction::RecorderToggle(recorder.id),
-        recorder.enabled,
-    );
-    bx += 8;
-    let connect_label = if recorder.enabled {
-        "Disconnect"
-    } else {
-        "Connect"
-    };
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 10, 1),
-        connect_label,
-        if recorder.enabled { btn } else { primary },
-        MeasureAction::RecorderEnable(recorder.id, !recorder.enabled),
-        true,
-    );
-    bx += 11;
-    draw_m_button(
-        hits,
-        view,
-        Rect::new(bx, y, 6, 1),
-        "Delete",
-        danger,
-        MeasureAction::RecorderDelete(recorder.id),
-        recorders.len() > 1,
-    );
-    y += 1;
-    view.print(
-        detail.x,
-        y,
-        &TableState::clip_text(
-            "Fields: {date} {time} {index}; no code appends a timestamp.",
-            detail.w,
-        ),
-        st(p.dim),
-    );
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RightKind {
     Muted,
     Dim,
     Warning,
+    Active,
 }
 
 #[derive(Clone)]
@@ -2590,7 +2183,6 @@ enum PageRowKind {
     Root,
     Filter { id: String, enabled: bool },
     Panel,
-    Recorder,
 }
 
 #[derive(Clone)]
@@ -2717,6 +2309,7 @@ fn draw_pages_tab(
             PanelKind::Graphic,
             PanelKind::Values,
             PanelKind::State,
+            PanelKind::Recorder,
         ] {
             let label = format!("+ {}", kind.label());
             draw_m_auto_button(
@@ -2805,8 +2398,13 @@ fn draw_pages_tab(
         for (id, title) in super::app::panel_instances(app, kind) {
             let key = PanelKey { kind, id };
             module_count += 1;
-            let assigned = window_filters
-                .get(&key)
+            let is_recorder = kind == PanelKind::Recorder;
+            let filter_id = if is_recorder {
+                recorder_filter_map.get(&id)
+            } else {
+                window_filters.get(&key)
+            };
+            let assigned = filter_id
                 .filter(|filter_id| filter_exists(&state.filters, filter_id))
                 .map(|filter_id| filter_tree_key(filter_id))
                 .unwrap_or(TREE_ROOT_KEY);
@@ -2817,12 +2415,23 @@ fn draw_pages_tab(
                 .take(layout.slot_count())
                 .position(|pref| pref.kind == kind && pref.id == id)
                 .map(|slot| layout.slot_labels()[slot]);
-            let branch_off = window_filters
-                .get(&key)
+            let branch_off = filter_id
                 .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
-            let disconnected = window_disconnected.contains(&key) || branch_off;
+            let recorder =
+                is_recorder.then(|| app.snap.recorders.iter().find(|recorder| recorder.id == id));
+            let disconnected = if is_recorder {
+                recorder.flatten().is_none_or(|recorder| !recorder.enabled) || branch_off
+            } else {
+                window_disconnected.contains(&key) || branch_off
+            };
             let (right, right_kind) = if disconnected {
                 ("off".to_string(), RightKind::Warning)
+            } else if is_recorder
+                && recorder
+                    .flatten()
+                    .is_some_and(|recorder| recorder.recording)
+            {
+                ("REC".to_string(), RightKind::Active)
             } else if let Some(slot) = slot {
                 (slot.to_string(), RightKind::Muted)
             } else {
@@ -2838,33 +2447,6 @@ fn draw_pages_tab(
                 },
             );
         }
-    }
-    for recorder in &app.snap.recorders {
-        module_count += 1;
-        let assigned = recorder_filter_map
-            .get(&recorder.id)
-            .filter(|filter_id| filter_exists(&state.filters, filter_id))
-            .map(|filter_id| filter_tree_key(filter_id))
-            .unwrap_or(TREE_ROOT_KEY);
-        let tree_key = recorder_tree_key(recorder.id);
-        nodes.push(TreeNode::new(tree_key).parent(Some(assigned)));
-        visuals.insert(
-            tree_key,
-            PageVisual {
-                kind: PageRowKind::Recorder,
-                label: recorder.name.clone(),
-                right: if recorder.enabled {
-                    "on".to_string()
-                } else {
-                    "off".to_string()
-                },
-                right_kind: if recorder.enabled {
-                    RightKind::Muted
-                } else {
-                    RightKind::Warning
-                },
-            },
-        );
     }
     visuals.insert(
         TREE_ROOT_KEY,
@@ -2980,6 +2562,7 @@ fn draw_pages_tab(
                 RightKind::Muted => text_style.fg(p.muted),
                 RightKind::Dim => text_style.fg(p.dim),
                 RightKind::Warning => text_style.fg(p.warning).bold(),
+                RightKind::Active => text_style.fg(p.accent).bold(),
             };
             (visual.right.clone(), style)
         };
@@ -3252,6 +2835,25 @@ fn draw_pages_inspector(
                 );
             }
         }
+        Some(PageItem::Panel(key)) if key.kind == PanelKind::Recorder => {
+            draw_recorder_inspector(
+                app,
+                state,
+                layout,
+                layout_slots,
+                recorder_filter_map,
+                key,
+                view,
+                detail,
+                p,
+                ticks,
+                hits,
+                btn,
+                primary,
+                danger,
+                bold,
+            );
+        }
         Some(PageItem::Panel(key)) => {
             let pref = PanelRef {
                 kind: key.kind,
@@ -3435,161 +3037,11 @@ fn draw_pages_inspector(
                 );
             }
         }
-        Some(PageItem::Recorder(id)) => {
-            let Some(recorder) = app
-                .snap
-                .recorders
-                .iter()
-                .find(|recorder| recorder.id == id)
-                .cloned()
-            else {
-                view.print(detail.x, y, "Recorder not found.", dim);
-                return;
-            };
-            let filter_id = recorder_filter_map.get(&id).cloned();
-            let assigned = filter_id
-                .as_deref()
-                .map(|filter_id| filter_assignment_name(&state.filters, filter_id))
-                .unwrap_or_else(|| "none".to_string());
-            let effective = filter_id
-                .as_deref()
-                .map(|filter_id| filter_branch_text(&state.filters, filter_id))
-                .unwrap_or_default();
-            let branch_off = filter_id
-                .as_deref()
-                .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
-            view.print(
-                detail.x,
-                y,
-                &TableState::clip_text(&format!(" Recorder · {}", recorder.name), detail.w),
-                bold,
-            );
-            if y + 1 < bottom {
-                view.hline(
-                    detail.x,
-                    y + 1,
-                    detail.w.saturating_sub(1),
-                    Line::thin(p.border_soft),
-                );
-            }
-            y += 2;
-            view.print(
-                detail.x,
-                y,
-                &TableState::clip_text(
-                    &format!(
-                        " State: {} · File: {}",
-                        if !recorder.enabled {
-                            "Disconnected"
-                        } else if recorder.recording {
-                            "Recording"
-                        } else {
-                            "Connected"
-                        },
-                        if recorder.record_path.is_empty() {
-                            "(default file name)"
-                        } else {
-                            recorder.record_path.as_str()
-                        }
-                    ),
-                    detail.w,
-                ),
-                if recorder.enabled { muted } else { warning },
-            );
-            y += 1;
-            let diagnostics = format!(
-                " Written: {} · Filtered: {} · Errors: {}{}",
-                recorder.frames_written,
-                recorder.frames_filtered,
-                recorder.write_errors,
-                if recorder.last_error.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {}", recorder.last_error)
-                }
-            );
-            view.print(
-                detail.x,
-                y,
-                &TableState::clip_text(&diagnostics, detail.w),
-                if recorder.write_errors > 0 {
-                    warning
-                } else {
-                    dim
-                },
-            );
-            y += 1;
-            view.print(detail.x, y, "Filter", muted);
-            let max_filter = detail.w.saturating_sub(10);
-            let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
-            let filter_label = format!("{assigned_short} ▾");
-            let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
-            draw_m_button(
-                hits,
-                view,
-                Rect::new(detail.x + 8, y, fw, 1),
-                &filter_label,
-                btn,
-                MeasureAction::RecorderFilterMenu(id),
-                true,
-            );
-            y += 1;
-            if filter_id.is_some() {
-                let effective_text = if effective.is_empty() {
-                    "(match everything)".to_string()
-                } else {
-                    effective
-                };
-                view.print(
-                    detail.x,
-                    y,
-                    &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
-                    if branch_off { warning } else { muted },
-                );
-                y += 1;
-            }
-            if y < bottom {
-                let connect_label = if recorder.enabled {
-                    "Disconnect"
-                } else {
-                    "Connect"
-                };
-                draw_m_button(
-                    hits,
-                    view,
-                    Rect::new(detail.x, y, 11, 1),
-                    connect_label,
-                    if recorder.enabled { btn } else { primary },
-                    MeasureAction::RecorderEnable(id, !recorder.enabled),
-                    true,
-                );
-                draw_m_button(
-                    hits,
-                    view,
-                    Rect::new(detail.x + 12, y, 19, 1),
-                    "Open in Recorders",
-                    btn,
-                    MeasureAction::RecorderOpen(id),
-                    true,
-                );
-                y += 1;
-            }
-            if y < bottom {
-                view.print(
-                    detail.x,
-                    y,
-                    &TableState::clip_text(
-                        "Drag onto a filter to assign, or onto Simulation / Replay to make direct.",
-                        detail.w,
-                    ),
-                    dim,
-                );
-            }
-        }
         Some(PageItem::Root) => {
             let filter_count = state.filters.len();
             let panel_count = PanelKind::ALL
                 .iter()
+                .filter(|kind| **kind != PanelKind::Recorder)
                 .map(|kind| super::app::panel_instances(app, *kind).len())
                 .sum::<usize>();
             let recorder_count = app.snap.recorders.len();
@@ -3719,6 +3171,268 @@ fn draw_pages_inspector(
                 dim,
             );
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_recorder_inspector(
+    app: &Session,
+    state: &mut MeasurementModal,
+    layout: super::app::LayoutId,
+    layout_slots: &[PanelRef; 4],
+    recorder_filter_map: &std::collections::HashMap<u32, String>,
+    key: PanelKey,
+    view: &mut View<'_>,
+    detail: Rect,
+    p: &Palette,
+    ticks: u64,
+    hits: &mut Vec<(Rect, Hit)>,
+    btn: Style,
+    primary: Style,
+    danger: Style,
+    bold: Style,
+) {
+    let id = key.id;
+    let Some(recorder) = app
+        .snap
+        .recorders
+        .iter()
+        .find(|recorder| recorder.id == id)
+        .cloned()
+    else {
+        view.print(detail.x, detail.y, "Recorder not found.", st(p.dim));
+        return;
+    };
+    let muted = st(p.muted);
+    let dim = st(p.dim);
+    let warning = Style::new().fg(p.warning).bold();
+    let mut y = detail.y;
+    let bottom = detail.bottom().saturating_sub(1);
+    view.print(
+        detail.x,
+        y,
+        &TableState::clip_text(&format!(" Recorder · {}", recorder.name), detail.w),
+        bold,
+    );
+    if y + 1 < bottom {
+        view.hline(
+            detail.x,
+            y + 1,
+            detail.w.saturating_sub(1),
+            Line::thin(p.border_soft),
+        );
+    }
+    y += 2;
+    if y < bottom {
+        let state_label = if !recorder.enabled {
+            "Disconnected"
+        } else if recorder.recording {
+            "Recording"
+        } else {
+            "Connected"
+        };
+        let last = if recorder.last_record.is_empty() {
+            "nothing written yet"
+        } else {
+            recorder.last_record.as_str()
+        };
+        view.print(
+            detail.x,
+            y,
+            &TableState::clip_text(&format!(" State: {state_label} · Last: {last}"), detail.w),
+            if recorder.enabled { muted } else { warning },
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let diagnostics = format!(
+            " Written: {} · Filtered: {} · Errors: {}{}",
+            recorder.frames_written,
+            recorder.frames_filtered,
+            recorder.write_errors,
+            if recorder.last_error.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", recorder.last_error)
+            }
+        );
+        view.print(
+            detail.x,
+            y,
+            &TableState::clip_text(&diagnostics, detail.w),
+            if recorder.write_errors > 0 {
+                warning
+            } else {
+                dim
+            },
+        );
+        y += 1;
+    }
+    if y < bottom {
+        view.print(detail.x, y, "Name", muted);
+        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        draw_m_field(
+            view,
+            rect,
+            state,
+            MeasureInput::RecorderName(id),
+            &recorder.name,
+            recorder.name.is_empty(),
+            p,
+            ticks,
+            hits,
+        );
+        y += 1;
+    }
+    if y < bottom {
+        view.print(detail.x, y, "File", muted);
+        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        let display = if recorder.record_path.is_empty() {
+            "Record/run_{date}_{time}.asc".to_string()
+        } else {
+            recorder.record_path.clone()
+        };
+        draw_m_field(
+            view,
+            rect,
+            state,
+            MeasureInput::RecorderPath(id),
+            &display,
+            recorder.record_path.is_empty(),
+            p,
+            ticks,
+            hits,
+        );
+        y += 1;
+    }
+    if y < bottom {
+        view.print(detail.x, y, "Ids/FR", muted);
+        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        let display = if recorder.filter_text.is_empty() {
+            "100, CAN1:3F4x, FR0:13".to_string()
+        } else {
+            recorder.filter_text.clone()
+        };
+        draw_m_field(
+            view,
+            rect,
+            state,
+            MeasureInput::RecorderFilter(id),
+            &display,
+            recorder.filter_text.is_empty(),
+            p,
+            ticks,
+            hits,
+        );
+        y += 1;
+    }
+    let filter_id = recorder_filter_map.get(&id).cloned();
+    if y < bottom {
+        view.print(detail.x, y, "Filter", muted);
+        let assigned = filter_id
+            .as_deref()
+            .map(|filter_id| filter_assignment_name(&state.filters, filter_id))
+            .unwrap_or_else(|| "none".to_string());
+        let max_filter = detail.w.saturating_sub(10);
+        let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
+        let filter_label = format!("{assigned_short} ▾");
+        let fw = (text_width(&filter_label) as u16 + 1).min(max_filter);
+        draw_m_button(
+            hits,
+            view,
+            Rect::new(detail.x + 8, y, fw, 1),
+            &filter_label,
+            btn,
+            MeasureAction::PanelFilterMenu(key),
+            true,
+        );
+        y += 1;
+    }
+    if let Some(filter_id) = filter_id.as_deref()
+        && y < bottom
+    {
+        let effective = filter_branch_text(&state.filters, filter_id);
+        let effective_text = if effective.is_empty() {
+            "(match everything)".to_string()
+        } else {
+            effective
+        };
+        let branch_off = !filter_branch_enabled(&state.filters, filter_id);
+        view.print(
+            detail.x,
+            y,
+            &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+            if branch_off { warning } else { muted },
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let slot = layout_slots
+            .iter()
+            .take(layout.slot_count())
+            .position(|candidate| candidate.kind == key.kind && candidate.id == key.id)
+            .map(|slot| layout.slot_labels()[slot]);
+        view.print(detail.x, y, "Slot", muted);
+        let slot_label = match slot {
+            Some(slot) => format!("{slot} ▾"),
+            None => "hidden ▾".to_string(),
+        };
+        let sw = (text_width(&slot_label) as u16 + 1).min(detail.w.saturating_sub(8));
+        draw_m_button(
+            hits,
+            view,
+            Rect::new(detail.x + 8, y, sw, 1),
+            &slot_label,
+            btn,
+            MeasureAction::PanelSlotMenu(key),
+            true,
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let label = if recorder.recording { "Stop" } else { "Start" };
+        draw_m_button(
+            hits,
+            view,
+            Rect::new(detail.x, y, 7, 1),
+            label,
+            primary,
+            MeasureAction::RecorderToggle(id),
+            recorder.enabled,
+        );
+        draw_m_button(
+            hits,
+            view,
+            Rect::new(detail.x + 8, y, 10, 1),
+            if recorder.enabled {
+                "Disconnect"
+            } else {
+                "Connect"
+            },
+            if recorder.enabled { btn } else { primary },
+            MeasureAction::RecorderEnable(id, !recorder.enabled),
+            true,
+        );
+        draw_m_button(
+            hits,
+            view,
+            Rect::new(detail.x + 19, y, 6, 1),
+            "Delete",
+            danger,
+            MeasureAction::RecorderDelete(id),
+            app.snap.recorders.len() > 1,
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let hint = if !recorder.enabled {
+            " Disconnected — connect before Start."
+        } else if app.snap.recorders.len() <= 1 {
+            " Keep at least one recorder."
+        } else {
+            " Fields: {date} {time} {index}; no code appends a timestamp."
+        };
+        view.print(detail.x, y, &TableState::clip_text(hint, detail.w), dim);
     }
 }
 

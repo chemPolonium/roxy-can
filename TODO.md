@@ -4,8 +4,9 @@
 
 ## 原生界面后续
 
-1. **Ethernet 录制过滤**：Measurement Pages 现已支持多实例面板管理与嵌套 Filter 级联
-   （CAN id/通道与 FR slot）；Ethernet flow 尚未进入 Recorder filter 文本与数据路径。
+1. **Ethernet 录制过滤**：Measurement Setup 现已统一 Recorder 与观测面板的树/槽位界面，支持
+   多实例面板管理、槽位 Recorder 面板与嵌套 Filter 级联（CAN id/通道与 FR slot）；Ethernet flow
+   尚未进入 Recorder filter 文本与数据路径。
 2. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑，Spec
    容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。
 3. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、
@@ -18,7 +19,7 @@
 5. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
    适配器后续能力；行断点与行级单步已可用。
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
-   刷新性能压测（原生离屏渲染测试已覆盖主要面板与弹窗的绘制）。
+   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup 与弹窗的绘制）。
 
 ## 观测架构后续
 

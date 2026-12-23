@@ -236,11 +236,13 @@ mod tests {
         let mut native = NativeApp::new();
         for kind in PanelKind::ALL {
             native.ui.layout = super::app::LayoutId::Focus;
-            native.ui.slots[0][0] = super::app::first_ref(&native.session, kind);
+            let pref = super::app::first_ref(&native.session, kind);
+            let title = super::app::panel_title(&native.session, pref);
+            native.ui.slots[0][0] = pref;
             let buffer = render(&mut native, 120, 34);
             let out = text(&buffer, 120, 34);
             assert!(
-                out.contains(kind.label()),
+                out.contains(&title),
                 "panel {} header missing",
                 kind.label()
             );
@@ -322,10 +324,12 @@ mod tests {
         });
         for kind in PanelKind::ALL {
             native.ui.layout = super::app::LayoutId::Focus;
-            native.ui.slots[0][0] = super::app::first_ref(&native.session, kind);
+            let pref = super::app::first_ref(&native.session, kind);
+            let title = super::app::panel_title(&native.session, pref);
+            native.ui.slots[0][0] = pref;
             let buffer = render(&mut native, 140, 40);
             let out = text(&buffer, 140, 40);
-            assert!(out.contains(kind.label()), "{} panel", kind.label());
+            assert!(out.contains(&title), "{} panel", kind.label());
             if kind == PanelKind::Values {
                 assert!(
                     buffer
@@ -608,10 +612,7 @@ mod tests {
         native.execute_triggers_action(super::triggers::TriggersAction::SetKind(0));
 
         native.ui.modal = Some(super::app::Modal::Measurement(Box::new(
-            super::measurement::MeasurementModal::new(
-                &native.ui,
-                super::measurement::MeasureTab::Recorders,
-            ),
+            super::measurement::MeasurementModal::new(&native.ui),
         )));
         let first_id = native
             .session
@@ -620,8 +621,11 @@ mod tests {
             .first()
             .map(|recorder| recorder.id)
             .expect("default recorder");
-        native.execute_measure_action(super::measurement::MeasureAction::RecorderFilterMenu(
-            first_id,
+        native.execute_measure_action(super::measurement::MeasureAction::PanelFilterMenu(
+            super::app::PanelKey {
+                kind: PanelKind::Recorder,
+                id: first_id,
+            },
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
@@ -692,42 +696,58 @@ mod tests {
     }
 
     #[test]
-    fn measurement_modal_renders_recorders_and_pages() {
+    fn measurement_modal_renders_unified_measurements() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(super::app::Modal::Measurement(Box::new(
-            super::measurement::MeasurementModal::new(
-                &native.ui,
-                super::measurement::MeasureTab::Recorders,
-            ),
+            super::measurement::MeasurementModal::new(&native.ui),
         )));
-        let buffer = render(&mut native, 112, 40);
-        let out = text(&buffer, 112, 40);
-        assert!(out.contains("Measurement Setup"), "{out}");
-        assert!(out.contains("Recorders"), "{out}");
-        assert!(out.contains("New Recorder"), "{out}");
-        assert!(out.contains("Disconnect"), "{out}");
-        assert!(out.contains("Written:"), "{out}");
-        native.execute_measure_action(super::measurement::MeasureAction::Tab(
-            super::measurement::MeasureTab::Pages,
-        ));
         native.execute_measure_action(super::measurement::MeasureAction::FilterAdd);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
+        assert!(out.contains("Measurement Setup"), "{out}");
         assert!(out.contains("+ Filter"), "{out}");
-        assert!(out.contains("Pages & filters"), "{out}");
+        assert!(out.contains("+ Recorder"), "{out}");
         assert!(out.contains("Simulation / Replay"), "{out}");
         assert!(out.contains("Filter 1"), "{out}");
-        assert!(out.contains("Disable"), "{out}");
-        assert!(out.contains("├─") || out.contains("└─"), "{out}");
         assert!(out.contains("Trace 1"), "{out}");
         assert!(out.contains("Record 1"), "{out}");
+        assert!(!out.contains("Pages & filters"), "{out}");
+        assert!(!out.contains("Open in Recorders"), "{out}");
+        let recorder_id = native.session.snap.recorders[0].id;
+        let recorder_key = super::app::PanelKey {
+            kind: PanelKind::Recorder,
+            id: recorder_id,
+        };
+        native.execute_measure_action(super::measurement::MeasureAction::PageSelect(
+            super::measurement::PageItem::Panel(recorder_key),
+        ));
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Recorder · Record 1"), "{out}");
+        assert!(out.contains("Ids/FR"), "{out}");
+        assert!(out.contains("Written:"), "{out}");
+        assert!(out.contains("Slot"), "{out}");
+        assert!(out.contains("Disconnect"), "{out}");
+        native.execute_measure_action(super::measurement::MeasureAction::RecorderAdd);
+        let buffer = render(&mut native, 112, 40);
+        let out = text(&buffer, 112, 40);
+        assert!(out.contains("Record 2"), "{out}");
+        assert!(out.contains("Recorder · Record 2"), "{out}");
+
+        native.execute_measure_action(super::measurement::MeasureAction::PageSelect(
+            super::measurement::PageItem::Filter(match &native.ui.modal {
+                Some(super::app::Modal::Measurement(state)) => state.filters[0].id.clone(),
+                _ => unreachable!(),
+            }),
+        ));
         native.execute_measure_action(super::measurement::MeasureAction::FilterAddChild);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Filter 2"), "{out}");
         assert!(out.contains("Filter 1 / Filter 2"), "{out}");
+        assert!(out.contains("├─") || out.contains("└─"), "{out}");
         let pref = native.ui.slots[native.ui.layout.index()][0];
         let key = super::app::PanelKey {
             kind: pref.kind,
@@ -745,15 +765,12 @@ mod tests {
     #[test]
     fn pages_drag_shows_target_feedback_and_reattaches_module_under_filter() {
         use super::app::{Modal, PanelKey};
-        use super::measurement::{
-            MeasureAction, MeasureTab, MeasurementModal, PageItem, page_item_key,
-        };
+        use super::measurement::{MeasureAction, MeasurementModal, PageItem, page_item_key};
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
-            MeasureTab::Pages,
         ))));
         native.execute_measure_action(MeasureAction::FilterAdd);
         let filter_id = match &native.ui.modal {
@@ -917,13 +934,12 @@ mod tests {
     #[test]
     fn observation_plan_surfaces_filter_issues_in_setup_and_write_ring() {
         use super::app::Modal;
-        use super::measurement::{MeasureAction, MeasureInput, MeasureTab, MeasurementModal};
+        use super::measurement::{MeasureAction, MeasureInput, MeasurementModal};
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
-            MeasureTab::Pages,
         ))));
         native.execute_measure_action(MeasureAction::FilterAdd);
         let filter_id = match &native.ui.modal {
@@ -972,13 +988,12 @@ mod tests {
     #[test]
     fn pages_tree_auto_scrolls_while_dragging_at_the_pane_edge() {
         use super::app::Modal;
-        use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, PageItem};
+        use super::measurement::{MeasureAction, MeasurementModal, PageItem};
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
-            MeasureTab::Pages,
         ))));
         for _ in 0..30 {
             native.execute_measure_action(MeasureAction::FilterAdd);

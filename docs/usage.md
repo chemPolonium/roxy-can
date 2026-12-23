@@ -23,7 +23,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   或浮动窗口。
 - **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，从全部面板实例中选择，或 **New … window**
   新建 Trace / Messages / Graphic / Values / State 实例，也可 **Move / swap** 到另一槽位。
-  Trace / Messages / Graphic / Values / State 多实例；其余为单例。每种布局各自记录槽位分配。
+  Trace / Messages / Graphic / Values / State 多实例；Recorder 是特殊的 Measurement 面板，可在
+  Measurement Setup 的 Slot 下拉中放入槽位（也可在槽位菜单中直接选择已有 Recorder）；其余为单例。
+  每种布局各自记录槽位分配。
 - **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
@@ -47,8 +49,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   点值直接输入、删除节点；空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
   保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
   各面板 filter 与命名筛选库保存在工程 workspace 的 `nativeFilters` 段。
-- **Input filter 与断开**：在 **Setup → Measurement setup → Pages & filters** 管理观测器
-  面板实例、Recorder 与可嵌套命名 Filter。左侧树以 `Simulation / Replay` 为数据源根节点：
+- **Input filter 与断开**：在 **Setup → Measurement setup** 管理观测器面板实例、Recorder 与可嵌套命名 Filter。左侧树以 `Simulation / Replay` 为数据源根节点：
   未分配 Input filter 的面板/Recorder 直接挂在根下，Filter 作为父子树挂在其下并带上分配给
   它的面板/Recorder。选中 Filter 后在右侧 Inspector 编辑 Name / Text / Parent，或用
   `+ Filter` / `+ Child` 新建顶层/子 Filter；也可把 Filter 行拖到另一个 Filter 上嵌套（禁止
@@ -103,7 +104,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
   Sim time / Record / Bus mode。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
-  Measurement Setup 的 Recorders 页。回放模式不录制。
+  Measurement Setup 选中 Recorder 的 Inspector，或放在布局槽位里的 Recorder 面板上。回放模式不录制。
 
 ## Buses 窗口
 
@@ -141,51 +142,52 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 
 ## Measurement Setup
 
-`Setup → Measurement setup` 两个标签（TUI 标签栏 + 紧凑列表/详情）：
+`Setup → Measurement setup`：单一树形管理器 + Inspector（不再区分 Recorders / Pages 标签）。
 
-- **Recorders**：左侧 `Recorders` 列表显示名称与状态，右侧紧凑 Inspector；`+ New Recorder`、
-  选中的模块可改名、改文件路径、编辑自身 Input filter、连接/断开（Enable/Disable）、Start/Stop、
-  删除（至少保留一个）、用下拉菜单分配或清除命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
-  的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。Inspector 的
-  `Written / Filtered / Errors` 行显示当前录制实际写入、被过滤和写入失败的帧数，以及最近一次写入
-  错误；每次重新打开录制文件时这些运行计数清零。Trace 面板标题在环形缓冲裁剪（CAN/FR）后追加
-  `N dropped` 提示。
-- **Pages & filters**：左侧是一棵以 `Simulation / Replay` 为根的数据流树，右侧 Inspector 随
-  选中项切换。顶部 `+ Filter` 新建顶层 Filter，`+ Child` 为选中的 Filter 新建子级；`+ Trace` /
-  `+ Messages` / `+ Graphic` / `+ Values` / `+ State` 新建多实例面板（新实例默认隐藏在
-  当前布局之外，可在面板 Inspector 的 Slot 下拉中放入当前布局槽位或与已有槽位交换）。
-  - **数据流树**：根节点下直接挂未分配 Filter 的面板/Recorder 与顶层 Filter；Filter 下挂子
-    Filter 和分配给该 Filter 的面板/Recorder，全部用 `├─ / └─ / │` 树线缩进显示。选中根节点
-    的 Inspector 显示总量与规则提示。
-  - **Filter 树**：按父子缩进显示，行首 `▾`/空格对齐、`[x]/[ ]` 切换启用；右键或 Inspector 可
-    `Disable/Enable`、`+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
-    Delete 一个父 Filter 会把其子级提升到同一父级，并把直接分配给它的面板/Recorder 迁到该父级
-    （顶层删除则清空分配）。选中 Filter 时 Inspector 显示路径、有效过滤文本、启用链状态与
-    被多少面板/Recorder 使用。
-  - **Panels**：列出全部面板实例（含未出现在当前布局的 hidden 实例）；多实例 Trace / Messages /
-    Graphic / Values / State 可改名、删除（每类至少保留一个，删除后所有布局槽位中的引用替换为
-    剩余实例）、用 Slot 下拉放入当前布局槽位、分配命名 Filter、显式 Disconnect；单实例面板可
-    分配 Filter 与断开。面板行右侧显示当前布局槽位（或 `hidden`）与 `off`。
-  - **Recorders**：列出全部 Recorder 及其分配的 Filter/启用状态；可拖到 Filter 上分配，右键或
-    Inspector 切换连接、分配 Filter、跳转到 Recorders 标签页（Start/Stop、路径等仍在
-    Recorders 标签页编辑）。
-  - **观测计划校验**：打开 Measurement Setup、修改 Filter/Filter 文本或开始测量时重新编译只读
-    Observation Plan：校验 Filter 文本（非法 token）、Filter 树缺失父级/成环、面板/Recorder 分配
-    的缺失 Filter、未使用 Filter、高级 Filter 字段/操作符/数值、Trace 快速查询前缀、未绑定的
-    Recorder Filter 文本、Computed 表达式/无效 pinned 引用/派生循环，以及 Trigger 引用的派生通道、
-    SysVar、Recorder 与 Generator 发送目标。根节点 Inspector 显示问题列表，Pages 底栏显示摘要与
-    首条原因；开始测量前所有问题写入 Write 窗口并在成功启动后留在状态行摘要中，不会阻塞启动。
-  - **拖放与菜单**：Filter 行拖到另一个 Filter 行上嵌套；面板或 Recorder 行拖到 Filter 行上
-    分配（反过来把 Filter 拖到面板/Recorder 也可）；把面板/Recorder 或子 Filter 拖到
-    `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。树使用
-    canvat `TreeState`：整行（整个树窗格宽度）都是落点区域，行间空白按最近行吸附，拖到上下
-    边缘会持续自动滚动；展开/收起后可直接拖到折叠的 Filter 上分配并自动展开。拖拽期间顶部
-    显示拖动项/目标/动作横幅，所有合法目标带 `nest / assign / direct / top` 标记；悬停目标
-    高亮底色 + 粗外框 + 下划线，非法目标错误色粗外框 + `blocked` 与原因。所有 Filter 下拉按
-    树序显示完整路径，禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表支持
-    滚轮与方向键/PgUp/PgDn/Home/End/Left/Right。
-  - 嵌套 Filter、面板分配、显式断开、Recorder 分配保存在工程 `workspace` 的 `nativeMeasurement`
-    段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save 保存）。
+- **工具条与布局**：顶部 `+ Filter` 新建顶层 Filter，`+ Child` 为选中的 Filter 新建子级；`+ Trace` /
+  `+ Messages` / `+ Graphic` / `+ Values` / `+ State` / `+ Recorder` 新建多实例面板或 Recorder
+  （新实例默认隐藏在布局之外，可在 Inspector 的 Slot 下拉中放入当前布局槽位或与已有槽位交换）。
+  Recorder 是特殊的 Measurement 面板类型：可在 Standard 工作区槽位中显示状态、文件、Input filter、
+  Written / Filtered / Errors、最近写入错误与 Start/Stop、Connect/Disconnect，槽位页眉菜单也可直接选择
+  已存在的 Recorder 面板。删除 Recorder 时其占用的槽位自动落到剩余 Recorder（或其它可用面板），
+  最后一个 Recorder 不可删除。
+- **数据流树**：左侧是一棵以 `Simulation / Replay` 为根的数据流树，右侧 Inspector 随选中项切换。
+  根节点下直接挂未分配 Filter 的面板/Recorder 与顶层 Filter；Filter 下挂子 Filter 和分配给该
+  Filter 的面板/Recorder，全部用 `├─ / └─ / │` 树线缩进显示。行右侧显示当前布局槽位（或 `hidden`）、
+  `off`（断开/禁用）或 Recorder 的 `REC`。选中根节点的 Inspector 显示总量、规则提示与观测计划。
+- **Filter 树**：按父子缩进显示，行首 `▾`/空格对齐、`[x]/[ ]` 切换启用；右键或 Inspector 可
+  `Disable/Enable`、`+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
+  Delete 一个父 Filter 会把其子级提升到同一父级，并把直接分配给它的面板/Recorder 迁到该父级
+  （顶层删除则清空分配）。选中 Filter 时 Inspector 显示路径、有效过滤文本、启用链状态与
+  被多少面板/Recorder 使用。
+- **Panels**：列出全部面板实例（含未出现在当前布局的 hidden 实例）；多实例 Trace / Messages /
+  Graphic / Values / State 可改名、删除（每类至少保留一个，删除后所有布局槽位中的引用替换为
+  剩余实例）、用 Slot 下拉放入当前布局槽位、分配命名 Filter、显式 Disconnect；单实例面板可
+  分配 Filter 与断开。
+- **Recorders**：与面板同列在数据流树中，可拖到 Filter 上分配；Inspector 提供 Name / File /
+  Ids/FR、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect、Delete，并显示 State / Last、
+  当前录制的 Written / Filtered / Errors 与最近写入错误；每次重新打开录制文件时运行计数清零。
+  禁用 Filter 会停用分配在该分支上的 Recorder；分配命名 Filter 或修改其文本会同步到使用该
+  Filter 的 Recorder。录制过滤和 Filter 文本随工程保存。
+- **观测计划校验**：打开 Measurement Setup、修改 Filter/Filter 文本或开始测量时重新编译只读
+  Observation Plan：校验 Filter 文本（非法 token）、Filter 树缺失父级/成环、面板/Recorder 分配
+  的缺失 Filter、未使用 Filter、高级 Filter 字段/操作符/数值、Trace 快速查询前缀、未绑定的
+  Recorder Filter 文本、Computed 表达式/无效 pinned 引用/派生循环，以及 Trigger 引用的派生通道、
+  SysVar、Recorder 与 Generator 发送目标。根节点 Inspector 显示问题列表，Measurement Setup
+  底栏显示摘要与首条原因；开始测量前所有问题写入 Write 窗口并在成功启动后留在状态行摘要中，
+  不会阻塞启动。
+- **拖放与菜单**：Filter 行拖到另一个 Filter 行上嵌套；面板或 Recorder 行拖到 Filter 行上
+  分配（反过来把 Filter 拖到面板/Recorder 也可）；把面板/Recorder 或子 Filter 拖到
+  `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。树使用
+  canvat `TreeState`：整行（整个树窗格宽度）都是落点区域，行间空白按最近行吸附，拖到上下
+  边缘会持续自动滚动；展开/收起后可直接拖到折叠的 Filter 上分配并自动展开。拖拽期间顶部
+  显示拖动项/目标/动作横幅，所有合法目标带 `nest / assign / direct / top` 标记；悬停目标
+  高亮底色 + 粗外框 + 下划线，非法目标错误色粗外框 + `blocked` 与原因。所有 Filter 下拉按
+  树序显示完整路径，禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表支持
+  滚轮与方向键/PgUp/PgDn/Home/End/Left/Right。
+- 嵌套 Filter、面板/Recorder 分配、显式断开、Recorder 分配保存在工程 `workspace` 的
+  `nativeMeasurement` 段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save
+  保存）；Recorder 槽位与当前布局一起保存在 `nativeWorkspace` 段。
 
 ## Replay setup
 
@@ -413,9 +415,10 @@ roxy-can -h                               完整帮助
 - **录制后端**：`.asc`（CAN/FD/FlexRay/Ethernet）、`.blf`（含 Ethernet 对象）与 `.pcap`
   （仅 Ethernet）；有以太网帧时可写同名 `.eth.pcap` sidecar。文件录制中持续增长；路径相对
   工程落 `Record/`，支持 `{date}` / `{time}` / `{index}` 字段码（按当前实现支持范围）。
-- **多 Recorder 与命名 Filter**：每个 Recorder 独立名称/文件/Input filter/Start/Stop，可并行；
-  最后一个不可删除。Filter 文本同时作用于分配的 Recorder 与观测面板；Recorder 过滤只影响
-  文件写入，统计/负载/规格仍看全总线。Ethernet 录制过滤仍是能力缺口。
+- **多 Recorder 与命名 Filter**：每个 Recorder 独立名称/文件/Input filter/Start/Stop，可并行，
+  也可各自放入 Standard 工作区槽位作为 Recorder 面板；最后一个不可删除。Filter 文本同时作用于
+  分配的 Recorder 与观测面板；Recorder 过滤只影响文件写入，统计/负载/规格仍看全总线。Ethernet
+  录制过滤仍是能力缺口。
 - **转码**：`--convert <in> <out.asc>` 流式保留时间戳、帧类与载荷。
 
 ## 总线统计与规格口径

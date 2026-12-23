@@ -152,6 +152,7 @@ pub(super) enum Role {
     PanelSpec,
     PanelSomeIp,
     PanelWrite,
+    PanelRecorder,
     BusCan,
     BusFlexRay,
     BusEthernet,
@@ -187,6 +188,7 @@ pub(super) fn panel_role(kind: PanelKind) -> Role {
         PanelKind::Spec => Role::PanelSpec,
         PanelKind::SomeIp => Role::PanelSomeIp,
         PanelKind::Write => Role::PanelWrite,
+        PanelKind::Recorder => Role::PanelRecorder,
     }
 }
 
@@ -210,7 +212,7 @@ pub(super) fn role_color(p: &Palette, role: Role) -> Color {
             slot_color(p, ColorSlot::Cyan)
         }
         Role::PanelState | Role::ModalReplay => slot_color(p, ColorSlot::Magenta),
-        Role::PanelStatistics | Role::PanelWrite | Role::ModalTriggers => {
+        Role::PanelStatistics | Role::PanelWrite | Role::PanelRecorder | Role::ModalTriggers => {
             slot_color(p, ColorSlot::Red)
         }
         Role::PanelBus | Role::PanelSpec | Role::ModalHelp => slot_color(p, ColorSlot::Slate),

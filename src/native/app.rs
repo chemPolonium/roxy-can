@@ -23,7 +23,7 @@ use super::filter::{
     FilterAction, FilterGroup, FilterLogic, FilterModal, FilterOp, SavedFilter, normalize_filter,
     normalize_library, ops_for, panel_scope,
 };
-use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, NativeFilter};
+use super::measurement::{MeasureAction, MeasurementModal, NativeFilter};
 use super::model::{self, CatalogSignal, RatePoint, TraceRow};
 use super::panel::{PanelBook, PanelDrag, PanelInput, PanelShellAction, ShellMode};
 use super::replay::{ReplayAction, ReplayBarAction, ReplayModal};
@@ -51,10 +51,11 @@ pub(super) enum PanelKind {
     Spec,
     SomeIp,
     Write,
+    Recorder,
 }
 
 impl PanelKind {
-    pub(super) const ALL: [PanelKind; 11] = [
+    pub(super) const ALL: [PanelKind; 12] = [
         PanelKind::Trace,
         PanelKind::Messages,
         PanelKind::Rate,
@@ -66,6 +67,7 @@ impl PanelKind {
         PanelKind::Spec,
         PanelKind::SomeIp,
         PanelKind::Write,
+        PanelKind::Recorder,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -81,6 +83,7 @@ impl PanelKind {
             PanelKind::Spec => "Spec",
             PanelKind::SomeIp => "SOME/IP",
             PanelKind::Write => "Write",
+            PanelKind::Recorder => "Recorder",
         }
     }
 
@@ -92,6 +95,7 @@ impl PanelKind {
                 | PanelKind::Graphic
                 | PanelKind::Values
                 | PanelKind::State
+                | PanelKind::Recorder
         )
     }
 }
@@ -472,6 +476,8 @@ pub(super) enum PanelAction {
     GraphicToggleMax,
     GraphicExportRangeCsv,
     SpecClear,
+    RecorderToggle,
+    RecorderEnable(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -2153,7 +2159,6 @@ impl NativeApp {
                 self.refresh_observation_plan();
                 self.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
                     &self.ui,
-                    MeasureTab::Recorders,
                 ))));
             }
             MenuAction::ReplaySetup => self.open_replay_setup_modal(),
@@ -2213,7 +2218,20 @@ impl NativeApp {
                 self.ui.maximized_slot = None;
             }
             MenuAction::SlotNew { layout, slot, kind } => {
-                let id = create_window(&mut self.session, kind);
+                let id = if kind == PanelKind::Recorder {
+                    self.session.send(crate::bus::BusCommand::AddRecorder {
+                        name: String::new(),
+                    });
+                    self.session
+                        .snap
+                        .recorders
+                        .iter()
+                        .map(|recorder| recorder.id)
+                        .max()
+                        .unwrap_or(1)
+                } else {
+                    create_window(&mut self.session, kind)
+                };
                 self.ui.slots[layout.index()][slot] = PanelRef { kind, id };
                 self.ui.layout = layout;
                 self.ui.maximized_slot = None;
@@ -2849,6 +2867,28 @@ impl NativeApp {
             PanelAction::GraphicExportRangeCsv => {}
             PanelAction::SpecClear => {
                 self.session.send(crate::bus::BusCommand::ClearSpec);
+            }
+            PanelAction::RecorderToggle => {
+                if key.kind == PanelKind::Recorder
+                    && self
+                        .session
+                        .snap
+                        .recorders
+                        .iter()
+                        .any(|recorder| recorder.id == key.id && recorder.enabled)
+                {
+                    self.session
+                        .send(crate::bus::BusCommand::ToggleRecorder { id: key.id });
+                }
+            }
+            PanelAction::RecorderEnable(enabled) => {
+                if key.kind == PanelKind::Recorder {
+                    self.session
+                        .send(crate::bus::BusCommand::SetRecorderEnabled {
+                            id: key.id,
+                            enabled,
+                        });
+                }
             }
         }
     }
@@ -8131,6 +8171,12 @@ pub(super) fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u3
             .iter()
             .map(|window| (window.id, window.name.clone()))
             .collect(),
+        PanelKind::Recorder => app
+            .snap
+            .recorders
+            .iter()
+            .map(|recorder| (recorder.id, recorder.name.clone()))
+            .collect(),
         PanelKind::Rate
         | PanelKind::Statistics
         | PanelKind::Bus
@@ -8147,6 +8193,7 @@ pub(super) fn first_ref(app: &crate::app::App, kind: PanelKind) -> PanelRef {
         PanelKind::Graphic => app.graphics.first().map(|w| w.id).unwrap_or(0),
         PanelKind::Values => app.values_windows.first().map(|w| w.id).unwrap_or(0),
         PanelKind::State => app.state_trackers.first().map(|w| w.id).unwrap_or(0),
+        PanelKind::Recorder => app.snap.recorders.first().map(|r| r.id).unwrap_or(1),
         _ => 0,
     };
     PanelRef { kind, id }
@@ -8231,6 +8278,12 @@ pub(super) fn panel_title(app: &crate::app::App, pref: PanelRef) -> String {
             .iter()
             .find(|window| window.id == pref.id)
             .map(|window| window.name.clone()),
+        PanelKind::Recorder => app
+            .snap
+            .recorders
+            .iter()
+            .find(|recorder| recorder.id == pref.id)
+            .map(|recorder| recorder.name.clone()),
         _ => Some(pref.kind.label().to_string()),
     }
     .unwrap_or_else(|| format!("{} (missing)", pref.kind.label()))
@@ -8243,6 +8296,7 @@ pub(super) fn instance_index(app: &crate::app::App, kind: PanelKind, id: u32) ->
         PanelKind::Graphic => app.graphics.iter().position(|w| w.id == id),
         PanelKind::Values => app.values_windows.iter().position(|w| w.id == id),
         PanelKind::State => app.state_trackers.iter().position(|w| w.id == id),
+        PanelKind::Recorder => app.snap.recorders.iter().position(|r| r.id == id),
         PanelKind::Rate
         | PanelKind::Statistics
         | PanelKind::Bus
@@ -9815,13 +9869,117 @@ mod tests {
     }
 
     #[test]
+    fn recorder_is_a_slot_panel_and_deletes_with_slot_fallback() {
+        use crate::native::measurement::PageItem;
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let recorder_id = native.session.snap.recorders[0].id;
+        let key = PanelKey {
+            kind: PanelKind::Recorder,
+            id: recorder_id,
+        };
+        native.ui.layout = LayoutId::Focus;
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+        ))));
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Panel(key)));
+        native.execute_measure_action(MeasureAction::PanelSlotMenu(key));
+        assert!(matches!(
+            &native.ui.menu,
+            Some(menu) if menu.actions.len() == LayoutId::Focus.slot_count()
+        ));
+        native.ui.close_menu();
+        native.execute_measure_action(MeasureAction::PanelSetSlot(key, 0));
+        assert_eq!(
+            native.ui.slots[LayoutId::Focus.index()][0],
+            PanelRef {
+                kind: PanelKind::Recorder,
+                id: recorder_id,
+            }
+        );
+        native.execute_measure_action(MeasureAction::Close);
+
+        let render_out = |native: &mut NativeApp| -> String {
+            let (w, h) = (120u16, 34u16);
+            let mut buffer = canvat::Buffer::new(w, h);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        };
+        let out = render_out(&mut native);
+        assert!(out.contains("▾ Record 1"), "{out}");
+        assert!(out.contains("Disconnect"), "{out}");
+        assert!(out.contains("State:"), "{out}");
+        assert!(out.contains("File:"), "{out}");
+        assert!(out.contains("Ids/FR"), "{out}");
+        assert!(out.contains("Written:"), "{out}");
+
+        native.panel_action(key, PanelAction::RecorderEnable(false));
+        let out = render_out(&mut native);
+        assert!(out.contains("Disconnected — connect before Start"), "{out}");
+        let header = out
+            .lines()
+            .find(|line| line.contains("▾ Record 1"))
+            .expect("recorder panel header");
+        assert!(header.contains("Connect"), "{header}");
+        assert!(!header.contains("Disconnect"), "{header}");
+        native.panel_action(key, PanelAction::RecorderToggle);
+        assert!(
+            !native.session.snap.recorders[0].recording,
+            "a disconnected recorder does not arm from the panel"
+        );
+        native.panel_action(key, PanelAction::RecorderEnable(true));
+        native.panel_action(key, PanelAction::RecorderToggle);
+        assert!(native.session.snap.recorders[0].recording);
+        let out = render_out(&mut native);
+        assert!(out.contains("Recording"), "{out}");
+        assert!(out.contains("Stop"), "{out}");
+        native.panel_action(key, PanelAction::RecorderToggle);
+        assert!(!native.session.snap.recorders[0].recording);
+
+        native.execute_measure_action(MeasureAction::RecorderAdd);
+        let second_id = native
+            .session
+            .snap
+            .recorders
+            .iter()
+            .map(|recorder| recorder.id)
+            .max()
+            .expect("second recorder");
+        native.execute_measure_action(MeasureAction::PanelSetSlot(key, 0));
+        native.execute_measure_action(MeasureAction::RecorderDelete(recorder_id));
+        let slot = native.ui.slots[LayoutId::Focus.index()][0];
+        assert_eq!(
+            slot,
+            PanelRef {
+                kind: PanelKind::Recorder,
+                id: second_id,
+            },
+            "deleting a recorder replaces its slot with the remaining recorder"
+        );
+        assert_eq!(native.session.snap.recorders.len(), 1);
+    }
+
+    #[test]
     fn measurement_modal_edits_recorders_replay_and_pages() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
-            MeasureTab::Recorders,
         ))));
         use crate::native::measurement::{MeasureInput as MI, PageItem};
         let set = |native: &mut NativeApp, key: MI, value: &str| {
@@ -9859,7 +10017,6 @@ mod tests {
         native.execute_measure_action(MeasureAction::RecorderDelete(second_id));
         assert_eq!(native.session.snap.recorders.len(), 1);
 
-        native.execute_measure_action(MeasureAction::Tab(MeasureTab::Pages));
         native.execute_measure_action(MeasureAction::FilterAdd);
         let filter_id = match &native.ui.modal {
             Some(Modal::Measurement(state)) => {
@@ -9914,7 +10071,13 @@ mod tests {
         set(&mut native, MI::FilterName(child_id.clone()), "Child");
         set(&mut native, MI::FilterText(child_id.clone()), "CAN1:100");
         native.execute_measure_action(MeasureAction::PanelSetFilter(slot_key, child_id.clone()));
-        native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, child_id.clone()));
+        native.execute_measure_action(MeasureAction::PanelSetFilter(
+            PanelKey {
+                kind: PanelKind::Recorder,
+                id: first_id,
+            },
+            child_id.clone(),
+        ));
         let effective = crate::native::measurement::window_filter(&native.ui, slot_key)
             .expect("effective filter");
         assert!(
@@ -9995,10 +10158,19 @@ mod tests {
                 .enabled
         );
 
-        native.execute_measure_action(MeasureAction::RecorderFilterMenu(first_id));
+        native.execute_measure_action(MeasureAction::PanelFilterMenu(PanelKey {
+            kind: PanelKind::Recorder,
+            id: first_id,
+        }));
         assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 3));
         native.ui.close_menu();
-        native.execute_measure_action(MeasureAction::RecorderSetFilter(first_id, String::new()));
+        native.execute_measure_action(MeasureAction::PanelSetFilter(
+            PanelKey {
+                kind: PanelKind::Recorder,
+                id: first_id,
+            },
+            String::new(),
+        ));
         let workspace = native
             .session
             .project_workspace
@@ -10049,7 +10221,6 @@ mod tests {
         reset_slots(&mut native.ui, &native.session, LayoutId::MainSide);
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
-            MeasureTab::Pages,
         ))));
         let set = |native: &mut NativeApp, key: MI, value: &str| {
             native.execute_measure_action(MeasureAction::StartInput(key));
@@ -10138,7 +10309,10 @@ mod tests {
         ));
         native.execute_measure_action(MeasureAction::PageDrop(
             PageItem::Filter(child_id.clone()),
-            PageItem::Recorder(recorder_id),
+            PageItem::Panel(PanelKey {
+                kind: PanelKind::Recorder,
+                id: recorder_id,
+            }),
         ));
         assert_eq!(
             native.ui.window_filters.get(&new_key).map(String::as_str),
@@ -10869,6 +11043,8 @@ mod tests {
         ];
         native.ui.slots[LayoutId::Focus.index()][0] = graphic;
         native.ui.slots[LayoutId::Split.index()][0] = trace_ref;
+        let recorder_ref = first_ref(&native.session, PanelKind::Recorder);
+        native.ui.slots[LayoutId::MainSide.index()][2] = recorder_ref;
         native.ui.splits.split_x.set_size(55);
         native.ui.splits.main_x.set_size(70);
         native.ui.splits.main_y.set_size(12);
@@ -10902,6 +11078,11 @@ mod tests {
         );
         assert_eq!(reopened.ui.slots[LayoutId::Focus.index()][0], graphic);
         assert_eq!(reopened.ui.slots[LayoutId::Split.index()][0], trace_ref);
+        assert_eq!(
+            reopened.ui.slots[LayoutId::MainSide.index()][2],
+            recorder_ref,
+            "Recorder slot keeps the recorder id across project load"
+        );
         assert_eq!(reopened.ui.splits.split_x.size(), 55);
         assert_eq!(reopened.ui.splits.main_x.size(), 70);
         assert_eq!(reopened.ui.splits.main_y.size(), 12);
@@ -10961,16 +11142,6 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-
-        let mut modal = MeasurementModal::new(&native.ui, MeasureTab::Recorders);
-        modal.list_scroll.set_len(20);
-        modal.list_scroll.set_viewport(5);
-        native.ui.modal = Some(Modal::Measurement(Box::new(modal)));
-        native.ui.modal_list = Some(Rect::new(0, 0, 20, 10));
-        native.handle_measurement_mouse(mouse(1, 1, MouseKind::ScrollDown));
-        assert!(
-            matches!(&native.ui.modal, Some(Modal::Measurement(state)) if state.list_scroll.offset() == 3)
-        );
 
         native.ui.modal = Some(Modal::Variables(Box::new(VariablesModal::new(
             VariablesTab::Values,

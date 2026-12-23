@@ -776,6 +776,29 @@ fn header_button_defs(
             ]
         }
         PanelKind::Spec => vec![fixed("Clear", PanelAction::SpecClear, &["Clear"])],
+        PanelKind::Recorder => {
+            let recorder = app
+                .snap
+                .recorders
+                .iter()
+                .find(|recorder| recorder.id == key.id);
+            let enabled = recorder.is_some_and(|recorder| recorder.enabled);
+            let recording = recorder.is_some_and(|recorder| recorder.recording);
+            let mut defs = Vec::new();
+            if enabled {
+                defs.push((
+                    if recording { "Stop" } else { "Start" }.to_string(),
+                    PanelAction::RecorderToggle,
+                    max_label_width(&["Stop", "Start"]) + 1,
+                ));
+            }
+            defs.push((
+                if enabled { "Disconnect" } else { "Connect" }.to_string(),
+                PanelAction::RecorderEnable(!enabled),
+                max_label_width(&["Disconnect", "Connect"]) + 1,
+            ));
+            defs
+        }
         _ => Vec::new(),
     }
 }
@@ -879,8 +902,8 @@ fn draw_panel(
     if body.is_empty() || body.w == 0 || body.h == 0 {
         return;
     }
-    if super::measurement::window_is_disconnected(ui, key) {
-        let message = " Disconnected — reconnect in Setup → Measurement setup → Pages & filters ";
+    if pref.kind != PanelKind::Recorder && super::measurement::window_is_disconnected(ui, key) {
+        let message = " Disconnected — reconnect in Setup → Measurement setup ";
         let y = body.y + body.h / 2;
         view.print(
             body.x + body.w.saturating_sub(text_width(message) as u16) / 2,
@@ -914,6 +937,163 @@ fn draw_panel(
         PanelKind::Spec => draw_spec_panel(app, ui, view, key, content, p),
         PanelKind::SomeIp => draw_someip_panel(app, ui, view, key, content, p),
         PanelKind::Write => draw_write_panel(app, ui, view, key, content, p),
+        PanelKind::Recorder => draw_recorder_panel(app, ui, view, key, content, p),
+    }
+}
+
+fn draw_recorder_panel(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    content: Rect,
+    p: &Palette,
+) {
+    let Some(recorder) = app
+        .snap
+        .recorders
+        .iter()
+        .find(|recorder| recorder.id == key.id)
+        .cloned()
+    else {
+        draw_empty(
+            view,
+            content,
+            "Recorder not found",
+            "Open Setup → Measurement setup to manage recorders.",
+            p,
+        );
+        return;
+    };
+    if content.w < 8 || content.h == 0 {
+        return;
+    }
+    let x = content.x + 1;
+    let w = content.w.saturating_sub(2);
+    let bottom = content.bottom();
+    let warning = Style::new().fg(p.warning).bold();
+    let muted = st(p.muted);
+    let dim = st(p.dim);
+    let mut y = content.y;
+    let state = if !recorder.enabled {
+        "Disconnected — connect before Start"
+    } else if recorder.recording {
+        "Recording"
+    } else {
+        "Connected · idle"
+    };
+    let state_style = if !recorder.enabled {
+        warning
+    } else if recorder.recording {
+        Style::new().fg(p.error).bold()
+    } else {
+        Style::new().fg(p.accent).bold()
+    };
+    let last = if recorder.last_record.is_empty() {
+        "nothing written yet"
+    } else {
+        recorder.last_record.as_str()
+    };
+    view.print(
+        x,
+        y,
+        &TableState::clip_text(&format!(" State: {state} · Last: {last}"), w),
+        state_style,
+    );
+    y += 1;
+    if y < bottom {
+        let path = if recorder.record_path.is_empty() {
+            "(default file name)"
+        } else {
+            recorder.record_path.as_str()
+        };
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&format!(" File: {path}"), w),
+            st(p.text),
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let filter_id = ui.recorder_filters.get(&key.id).cloned();
+        let assigned = filter_id
+            .as_deref()
+            .map(|id| super::measurement::filter_path_name(&ui.filters, id))
+            .unwrap_or_else(|| "none".to_string());
+        let branch_off = filter_id
+            .as_deref()
+            .is_some_and(|id| !super::measurement::filter_branch_enabled(&ui.filters, id));
+        let never = if recorder.filter_text.trim().is_empty() {
+            "(all frames)"
+        } else {
+            recorder.filter_text.as_str()
+        };
+        let line = format!(" Filter: {assigned} · Ids/FR: {never}");
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&line, w),
+            if branch_off || !recorder.enabled {
+                warning
+            } else {
+                muted
+            },
+        );
+        y += 1;
+    }
+    if y < bottom
+        && let Some(filter_id) = ui.recorder_filters.get(&key.id).cloned()
+    {
+        let effective = super::measurement::filter_branch_text(&ui.filters, &filter_id);
+        let effective = if effective.is_empty() {
+            "(match everything)".to_string()
+        } else {
+            effective
+        };
+        let branch_off = !super::measurement::filter_branch_enabled(&ui.filters, &filter_id);
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&format!(" Effective: {effective}"), w),
+            if branch_off { warning } else { muted },
+        );
+        y += 1;
+    }
+    if y < bottom {
+        let diagnostics = format!(
+            " Written: {} · Filtered: {} · Errors: {}{}",
+            recorder.frames_written,
+            recorder.frames_filtered,
+            recorder.write_errors,
+            if recorder.last_error.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", recorder.last_error)
+            }
+        );
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&diagnostics, w),
+            if recorder.write_errors > 0 {
+                warning
+            } else {
+                dim
+            },
+        );
+        y += 1;
+    }
+    if y < bottom && !recorder.enabled {
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(
+                " Connect this recorder before starting; it is disconnected.",
+                w,
+            ),
+            dim,
+        );
     }
 }
 
