@@ -26,6 +26,7 @@ use super::chart::{
 use super::filter::{
     self, FilterAction, FilterLogic, FilterModal, FilterNode, FilterPath, panel_scope,
 };
+use super::form;
 use super::measurement::{
     FilterTarget, signal_filter_target, window_filter, window_filter_signature,
 };
@@ -318,20 +319,25 @@ fn draw_toolbar(
         );
         x += symbol_w + 1;
     }
+    let replay_mode = app.snap.run_mode == crate::app::Mode::Replay;
     let record_label = if app.snap.recording {
         "● REC"
     } else {
         "● Record"
     };
-    put(
-        ui,
-        view,
-        &mut x,
-        record_label,
-        record_w,
-        if app.snap.recording { danger } else { normal },
-        &|_| Hit::Toolbar(MenuAction::ToggleRecord),
-    );
+    if x + record_w <= w.saturating_sub(1) {
+        let record_rect = Rect::new(x, y, record_w, 1);
+        draw_button_enabled(
+            ui,
+            view,
+            record_rect,
+            record_label,
+            if app.snap.recording { danger } else { normal },
+            Some(Hit::Toolbar(MenuAction::ToggleRecord)),
+            !replay_mode,
+        );
+        x += record_w + 1;
+    }
     let mode_label = format!(
         "Mode: {} ▾",
         match app.snap.run_mode {
@@ -342,6 +348,14 @@ fn draw_toolbar(
     put(ui, view, &mut x, &mode_label, mode_w, normal, &|rect| {
         Hit::ToolbarMenu(ToolbarMenu::RunMode, rect)
     });
+    if replay_mode {
+        let hint = "Replay mode: recording off";
+        let hw = text_width(hint);
+        if x + hw <= w.saturating_sub(1) {
+            view.print(x, y, hint, st(p.dim));
+            x += hw + 1;
+        }
+    }
     x
 }
 
@@ -478,6 +492,8 @@ fn draw_replay_bar(
             (app.replay_queue_pos + 1).min(app.replay_queue.len()),
             app.replay_queue.len()
         )
+    } else if app.replay_queue.is_empty() && !app.replay_scan_active() {
+        format!("{text} · queue empty")
     } else {
         text
     };
@@ -486,18 +502,20 @@ fn draw_replay_bar(
         view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));
         x += tw + 1;
     }
+    let can_play = !app.replay_queue.is_empty();
     let put = |ui: &mut Ui,
                view: &mut View<'_>,
                x: &mut u16,
                label: &str,
                width: u16,
                style: Style,
-               hit: Hit| {
+               hit: Hit,
+               enabled: bool| {
         if *x + width >= w {
             return;
         }
         let button_rect = Rect::new(*x, y, width, 1);
-        draw_button(ui, view, button_rect, label, style, Some(hit));
+        draw_button_enabled(ui, view, button_rect, label, style, Some(hit), enabled);
         *x += width + 1;
     };
     let btn = Style::new().fg(p.text).bg(p.button);
@@ -511,6 +529,7 @@ fn draw_replay_bar(
             2,
             btn,
             Hit::ReplayBar(ReplayBarAction::PrevTrigger),
+            true,
         );
         put(
             ui,
@@ -520,6 +539,7 @@ fn draw_replay_bar(
             2,
             btn,
             Hit::ReplayBar(ReplayBarAction::NextTrigger),
+            true,
         );
     }
     let fast = app.replay_fast;
@@ -558,23 +578,25 @@ fn draw_replay_bar(
     let split_w = play_main_w.saturating_add(arrow_w);
     if x + split_w < w {
         let main_rect = Rect::new(x, y, play_main_w, 1);
-        draw_button(
+        draw_button_enabled(
             ui,
             view,
             main_rect,
             &play_label,
             accent_btn,
             Some(Hit::ReplayBar(ReplayBarAction::PlayFor)),
+            can_play,
         );
         let arrow_rect = Rect::new(x + play_main_w, y, arrow_w, 1);
         let split_rect = Rect::new(x, y, split_w, 1);
-        draw_button(
+        draw_button_enabled(
             ui,
             view,
             arrow_rect,
             "▾",
             accent_btn,
             Some(Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, split_rect)),
+            can_play,
         );
         x += split_w + 1;
     }
@@ -587,6 +609,7 @@ fn draw_replay_bar(
         play_to_w,
         btn,
         Hit::ReplayBar(ReplayBarAction::OpenPlayTo),
+        can_play,
     );
     let track_rect = (show_track && timeline.is_some())
         .then(|| {
@@ -677,42 +700,67 @@ fn header_button_defs(
     ui: &Ui,
     key: PanelKey,
     maximized: bool,
-) -> Vec<(String, PanelAction, u16)> {
+) -> Vec<(String, PanelAction, u16, bool)> {
     let text = |label: &str| label.to_string();
     let fixed = |label: &str, action: PanelAction, labels: &[&str]| {
         (
             text(label),
             action,
             max_label_width(labels).max(text_width(label)) + 2,
+            true,
         )
     };
     match kind {
-        PanelKind::Trace => vec![fixed("Clear", PanelAction::ClearTrace, &["Clear"])],
-        PanelKind::Messages => vec![
-            fixed("Expand", PanelAction::ExpandMessages, &["Expand"]),
-            fixed("Collapse", PanelAction::CollapseMessages, &["Collapse"]),
-            fixed("Clear", PanelAction::ClearMessages, &["Clear"]),
-        ],
+        PanelKind::Trace => {
+            let trace_len =
+                app.snap.trace.len() + app.snap.fr_trace.len() + app.snap.eth_trace.len();
+            let has_trace = trace_len > 0;
+            let (label, action, width, _) = fixed("Clear", PanelAction::ClearTrace, &["Clear"]);
+            vec![(label, action, width, has_trace)]
+        }
+        PanelKind::Messages => {
+            let rows = model::messages(app, "");
+            let has_messages = !rows.is_empty();
+            let has_signals = rows.iter().any(|row| row.signal_count > 0);
+            let has_expanded = !app.expanded_messages.is_empty();
+            let mut defs = vec![
+                fixed("Expand", PanelAction::ExpandMessages, &["Expand"]),
+                fixed("Collapse", PanelAction::CollapseMessages, &["Collapse"]),
+                fixed("Clear", PanelAction::ClearMessages, &["Clear"]),
+            ];
+            defs[0].3 = has_signals;
+            defs[1].3 = has_expanded;
+            defs[2].3 = has_messages;
+            defs
+        }
         PanelKind::Values => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
+            let rows = app.values_windows.get(window).map_or(0, |w| w.rows.len());
             let cols = app
                 .values_windows
                 .get(window)
                 .map(|window| window.columns)
                 .unwrap_or(1);
             let cols_label = format!("{} col ▾", if cols >= 2 { 2 } else { 1 });
-            vec![
+            let mut defs = vec![
                 fixed("+ Add", PanelAction::ValuesAdd, &["+ Add"]),
                 (
                     cols_label,
                     PanelAction::ValuesColumnsMenu,
                     max_label_width(&["1 col ▾", "2 col ▾"]) + 2,
+                    true,
                 ),
                 fixed("Clear", PanelAction::ValuesClear, &["Clear"]),
-            ]
+            ];
+            defs[2].3 = rows > 0;
+            defs
         }
         PanelKind::State => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
+            let rows = app
+                .state_trackers
+                .get(window)
+                .map_or(0, |w| w.signals.len());
             let seconds = app
                 .state_trackers
                 .get(window)
@@ -727,7 +775,7 @@ fn header_button_defs(
                 _ => "Window",
             };
             let _ = ui;
-            vec![
+            let mut defs = vec![
                 fixed("+ Add", PanelAction::StateAdd, &["+ Add"]),
                 (
                     format!("{label} ▾"),
@@ -740,13 +788,17 @@ fn header_button_defs(
                         "30 min ▾",
                         "Window ▾",
                     ]) + 2,
+                    true,
                 ),
                 fixed("Clear", PanelAction::StateClear, &["Clear"]),
-            ]
+            ];
+            defs[2].3 = rows > 0;
+            defs
         }
         PanelKind::Graphic => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
             let cfg = app.graphics.get(window);
+            let has_signals = cfg.is_some_and(|cfg| !cfg.signals.is_empty());
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
                 "Stacked"
             } else {
@@ -756,11 +808,12 @@ fn header_button_defs(
                 .chart_views
                 .get(&key.id)
                 .is_some_and(|view| view.end_s.is_some());
-            vec![
+            let mut defs = vec![
                 (
                     format!("{stack} ▾"),
                     PanelAction::GraphicStackMenu,
                     max_label_width(&["Overlay ▾", "Stacked ▾"]) + 2,
+                    has_signals,
                 ),
                 fixed("PNG", PanelAction::GraphicExportPng, &["PNG"]),
                 fixed("+ Cur", PanelAction::GraphicAddCursor, &["+ Cur"]),
@@ -776,9 +829,16 @@ fn header_button_defs(
                     PanelAction::GraphicToggleMax,
                     &["Restore", "Max"],
                 ),
-            ]
+            ];
+            for def in &mut defs[1..5] {
+                def.3 = has_signals;
+            }
+            defs
         }
-        PanelKind::Spec => vec![fixed("Clear", PanelAction::SpecClear, &["Clear"])],
+        PanelKind::Spec => {
+            let (label, action, width, _) = fixed("Clear", PanelAction::SpecClear, &["Clear"]);
+            vec![(label, action, width, !model::spec_rows(app).is_empty())]
+        }
         PanelKind::Recorder => {
             let recorder = app
                 .snap
@@ -793,12 +853,14 @@ fn header_button_defs(
                     if recording { "Stop" } else { "Start" }.to_string(),
                     PanelAction::RecorderToggle,
                     max_label_width(&["Stop", "Start"]) + 2,
+                    true,
                 ));
             }
             defs.push((
                 if enabled { "Disconnect" } else { "Connect" }.to_string(),
                 PanelAction::RecorderEnable(!enabled),
                 max_label_width(&["Disconnect", "Connect"]) + 2,
+                true,
             ));
             defs
         }
@@ -847,9 +909,9 @@ fn draw_panel(
     let mut occupied =
         slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
     // Reserve space for buttons right-to-left.
-    let mut buttons: Vec<(Rect, String, PanelAction)> = Vec::new();
+    let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
     let mut right = slot_rect.right().saturating_sub(1);
-    for (label, action, width) in defs.iter().rev() {
+    for (label, action, width, enabled) in defs.iter().rev() {
         let width = *width;
         if width == 0 || right < slot_rect.x + width {
             break;
@@ -862,6 +924,7 @@ fn draw_panel(
             Rect::new(start, slot_rect.y, width, 1),
             label.clone(),
             *action,
+            *enabled,
         ));
         right = start.saturating_sub(1);
     }
@@ -886,17 +949,18 @@ fn draw_panel(
         ),
         Hit::SlotHeader(slot),
     ));
-    for (rect, label, action) in buttons {
+    for (rect, label, action, enabled) in buttons {
         // Header buttons use the panel surface instead of p.button: p.button
         // is nearly identical to p.header in both themes and made panel
         // header actions blend into the background.
-        draw_button(
+        draw_button_enabled(
             ui,
             view,
             rect,
             &label,
             Style::new().fg(p.strong).bg(p.panel),
             Some(Hit::PanelAction { key, action }),
+            enabled,
         );
     }
 
@@ -4285,7 +4349,8 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
 
     let main_y = rect.y + 2;
     let footer_y = rect.bottom().saturating_sub(2);
-    let main_h = footer_y.saturating_sub(main_y);
+    let footer_rule_y = footer_y.saturating_sub(1);
+    let main_h = footer_rule_y.saturating_sub(main_y);
     let list_w = 30u16.min(rect.w / 3);
     let list = Rect::new(rect.x + 1, main_y, list_w, main_h);
     let divider_x = list.right() + 1;
@@ -4902,13 +4967,14 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         } else {
             Style::new().fg(p.text).bg(p.button)
         };
-        draw_button(
+        draw_button_enabled(
             ui,
             view,
             Rect::new(fx, footer_y, bw, 1),
             label,
             style,
             Some(Hit::Bus(BusHit::BusMode(real))),
+            enabled,
         );
         fx += bw + 1;
     }
@@ -4929,25 +4995,29 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             st(p.dim),
         );
     }
+    form::footer_rule(view, rect, footer_rule_y, p);
     let error = match &ui.modal {
         Some(Modal::Buses(state)) => state.error.clone(),
         _ => String::new(),
     };
     let footer_text_y = rect.bottom().saturating_sub(1);
     if !error.is_empty() {
-        view.print(
-            rect.x + 1,
+        form::footer_text(
+            view,
+            rect,
             footer_text_y,
-            &TableState::clip_text(&format!("error: {error}"), rect.w.saturating_sub(2)),
-            Style::new().fg(p.error).bold(),
+            &format!("error: {error}"),
+            form::footer_error_style(p),
+            p,
         );
     } else {
-        let hint = "Click selects bus · click actions";
-        view.print(
-            rect.x + 1,
+        form::footer_text(
+            view,
+            rect,
             footer_text_y,
-            &TableState::clip_text(hint, rect.w.saturating_sub(2)),
-            st(p.dim),
+            "Click selects bus · click actions",
+            form::footer_hint_style(p),
+            p,
         );
     }
 
@@ -5517,7 +5587,6 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
-    let error_style = Style::new().fg(p.error).bold();
 
     let title = " Interactive Generator ";
     view.print(
@@ -5566,7 +5635,8 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let main_y = rect.y + 1;
     let footer_hint_y = rect.bottom().saturating_sub(2);
     let footer_error_y = rect.bottom().saturating_sub(1);
-    let main_h = footer_hint_y.saturating_sub(main_y);
+    let footer_rule_y = footer_hint_y.saturating_sub(1);
+    let main_h = footer_rule_y.saturating_sub(main_y);
     let list_w = 25u16.min(rect.w / 3).max(16);
     let list = Rect::new(rect.x + 1, main_y, list_w, main_h);
     let divider_x = list.right() + 1;
@@ -5930,18 +6000,23 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         }
         _ => "Replay a recorded ASC/BLF into a simulated bus; blocks start off.",
     };
-    view.print(
-        rect.x + 1,
+    form::footer_rule(view, rect, footer_rule_y, p);
+    form::footer_text(
+        view,
+        rect,
         footer_hint_y,
-        &TableState::clip_text(&format!(" {hint}"), rect.w.saturating_sub(2)),
-        st(p.dim),
+        hint,
+        form::footer_hint_style(p),
+        p,
     );
     if !error.is_empty() {
-        view.print(
-            rect.x + 1,
+        form::footer_text(
+            view,
+            rect,
             footer_error_y,
-            &TableState::clip_text(&format!(" error: {error}"), rect.w.saturating_sub(2)),
-            error_style,
+            &format!("error: {error}"),
+            form::footer_error_style(p),
+            p,
         );
     }
 

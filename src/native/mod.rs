@@ -10,6 +10,7 @@ mod app;
 pub(crate) mod chart;
 mod draw;
 mod filter;
+mod form;
 mod measurement;
 mod model;
 mod panel;
@@ -1187,6 +1188,20 @@ mod tests {
             native.session.snap.replay_analysis.is_some(),
             "the small loss is analyzed inline"
         );
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("queue empty"), "{out}");
+        assert!(
+            !native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                super::app::Hit::ToolbarMenu(super::app::ToolbarMenu::ReplayPlayFor, _)
+            )),
+            "Play controls are disabled while the playback queue is empty"
+        );
+        native
+            .session
+            .add_to_replay_queue(file.to_string_lossy().into_owned())
+            .expect("queue recording");
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
@@ -1379,6 +1394,190 @@ mod tests {
     }
 
     #[test]
+    fn disabled_actions_hide_hits_and_explain_replay_record_state() {
+        use super::app::{Hit, LayoutId, MenuAction, PanelAction, ToolbarMenu};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let has_panel = |native: &NativeApp, action: PanelAction| {
+            native.ui.hits.iter().any(|(_, hit)| {
+                matches!(hit, Hit::PanelAction { action: found, .. } if *found == action)
+            })
+        };
+
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Values);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("No signals yet"), "{out}");
+        assert!(
+            !has_panel(&native, PanelAction::ValuesClear),
+            "empty Values Clear button must not accept clicks"
+        );
+        assert!(has_panel(&native, PanelAction::ValuesAdd));
+
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Messages);
+        let _ = render(&mut native, 140, 40);
+        assert!(!has_panel(&native, PanelAction::ClearMessages));
+        assert!(!has_panel(&native, PanelAction::ExpandMessages));
+        assert!(!has_panel(&native, PanelAction::CollapseMessages));
+
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let _ = render(&mut native, 140, 40);
+        assert!(!has_panel(&native, PanelAction::GraphicExportPng));
+        assert!(!has_panel(&native, PanelAction::GraphicFit));
+        assert!(has_panel(&native, PanelAction::GraphicAdd));
+
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        let _ = render(&mut native, 140, 40);
+        assert!(
+            has_panel(&native, PanelAction::GraphicExportPng),
+            "Graphic actions re-enable once the window has a signal"
+        );
+
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+        snap.run_mode = crate::app::Mode::Replay;
+        snap.mode = crate::app::Mode::Replay;
+        snap.measuring = true;
+        snap.trace_paused = false;
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("Replay mode: recording off"), "{out}");
+        assert!(out.contains("queue empty"), "{out}");
+        assert!(
+            !native
+                .ui
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::Toolbar(MenuAction::ToggleRecord))),
+            "Record does not accept clicks in Replay mode"
+        );
+        assert!(
+            !native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                Hit::ToolbarMenu(ToolbarMenu::ReplayPlayFor, _)
+                    | Hit::ReplayBar(super::replay::ReplayBarAction::PlayFor)
+                    | Hit::ReplayBar(super::replay::ReplayBarAction::OpenPlayTo)
+            )),
+            "Play controls do not accept clicks while the playback queue is empty"
+        );
+    }
+
+    #[test]
+    fn dark_theme_two_desktop_sizes_and_dialog_footers_audit() {
+        use canvat::{Color, Theme};
+        let previous = super::theme::active_theme();
+        super::theme::set_theme(super::theme::UiTheme::Dark);
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native.session.set_win_signal(
+            crate::workspace::PopupTarget::Graphics(0),
+            key.clone(),
+            true,
+        );
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
+        native.session.start_virtual();
+        for step in 1..=10u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        let sizes = [(140u16, 40u16), (112, 32)];
+        for (w, h) in sizes {
+            for layout in super::app::LayoutId::ALL {
+                native.ui.layout = layout;
+                let buffer = render(&mut native, w, h);
+                let out = text(&buffer, w, h);
+                assert!(
+                    out.contains("Project") && out.contains("Mode: Simulation"),
+                    "dark {w}x{h} {layout:?}: {out}"
+                );
+            }
+        }
+
+        let p = Theme::dark().palette;
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 140, 40);
+        assert_eq!(
+            buffer.cell(0, 2).style.bg,
+            super::theme::role_color(&p, super::theme::panel_role(PanelKind::Graphic)),
+            "dark Graphic title bar uses its role color"
+        );
+        assert_eq!(
+            buffer.cell(0, 2).style.fg,
+            Color::rgb(0, 0, 0),
+            "dark role color uses black title text"
+        );
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Values);
+        let buffer = render(&mut native, 140, 40);
+        assert_eq!(
+            buffer.cell(1, 4).style.bg,
+            p.header,
+            "dark Values card header keeps its distinct strip"
+        );
+        assert_eq!(
+            buffer.cell(1, 5).style.bg,
+            p.panel_alt,
+            "dark Values card body stays on panel_alt"
+        );
+
+        for (w, h) in sizes {
+            native.ui.modal = None;
+            native.open_generator_modal();
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Interactive Generator"), "{out}");
+            native.ui.modal = None;
+            native.open_replay_setup_modal();
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Replay setup"), "{out}");
+
+            let modal =
+                super::app::Modal::Buses(Box::new(super::app::BusModal::new(Default::default())));
+            native.ui.modal = Some(modal);
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Buses"), "{out}");
+
+            let modal = super::app::Modal::Measurement(Box::new(
+                super::measurement::MeasurementModal::new(&native.ui),
+            ));
+            native.ui.modal = Some(modal);
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Measurement Setup"), "{out}");
+
+            let modal = super::app::Modal::Variables(Box::new(
+                super::variables::VariablesModal::new(super::variables::VariablesTab::Values),
+            ));
+            native.ui.modal = Some(modal);
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Variables"), "{out}");
+
+            let modal = super::app::Modal::Triggers(Box::new(super::triggers::TriggersModal::new(
+                &native.session,
+            )));
+            native.ui.modal = Some(modal);
+            let out = text(&render(&mut native, w, h), w, h);
+            assert!(out.contains("Triggers"), "{out}");
+        }
+        native.ui.modal = None;
+        super::theme::set_theme(previous);
+    }
+
+    #[test]
     fn filter_modal_and_maximized_graphic_analysis_render() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
@@ -1475,6 +1674,11 @@ mod tests {
         native.ui.layout = super::app::LayoutId::Focus;
         native.ui.slots[super::app::LayoutId::Focus.index()][0] =
             super::app::first_ref(&native.session, PanelKind::Graphic);
+        let catalog = super::model::build_catalog(&native.session);
+        let signal_key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), signal_key, true);
 
         let find = |native: &NativeApp, pred: &dyn Fn(&Hit) -> bool| -> Rect {
             native

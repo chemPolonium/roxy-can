@@ -9,6 +9,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
+use super::form;
 use super::scripts_language::RxcanLanguage;
 use super::theme::{self, Palette, Role, UiTheme, role_style, st};
 use crate::app::App as Session;
@@ -1385,7 +1386,8 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         }
 
         let footer_top = rect.bottom().saturating_sub(7);
-        let body_h = footer_top.saturating_sub(top_y);
+        let footer_rule_y = footer_top.saturating_sub(1);
+        let body_h = footer_rule_y.saturating_sub(top_y);
         let list_w = if state.fullscreen {
             0
         } else {
@@ -1711,7 +1713,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
 
         // Editor.
         let editor_top = debug_y + 1;
-        let editor_bottom = footer_top;
+        let editor_bottom = footer_rule_y;
         let editor_rect = Rect::new(
             right_x,
             editor_top,
@@ -1728,6 +1730,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             .render(view, editor_rect, &RX_LANG, &editor_style, ticks);
 
         // Bottom action / status area.
+        form::footer_rule(view, rect, footer_rule_y, p);
         let actions_y = footer_top;
         let mut ax = right_x;
         let buttons1: [(&str, ScriptsAction, bool, bool); 6] = [

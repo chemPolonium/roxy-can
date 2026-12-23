@@ -7,6 +7,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
+use super::form;
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
@@ -2117,8 +2118,9 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
 
         let limits_y = rect.bottom().saturating_sub(2);
         let footer_y = rect.bottom().saturating_sub(1);
+        let footer_rule_y = limits_y.saturating_sub(1);
         let body_top = rect.y + 2;
-        let body_bottom = limits_y;
+        let body_bottom = footer_rule_y;
         let draft_len = state
             .draft
             .as_ref()
@@ -2314,7 +2316,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             state.form_scroll.set_len(fields.len());
             state.form_scroll.set_viewport(rows.h);
             let offset = state.form_scroll.offset();
-            let label_w = 17u16;
+            let label_w = form::label_column_width(fields.iter().map(|(label, _)| *label));
             for (row, (label, control)) in
                 fields.iter().enumerate().skip(offset).take(rows.h as usize)
             {
@@ -2415,6 +2417,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         }
 
         // Global record/trigger limits row.
+        form::footer_rule(view, rect, footer_rule_y, p);
         view.print(rect.x + 2, limits_y, "Limits", st(p.muted));
         view.print(rect.x + 9, limits_y, "pre", st(p.muted));
         let pre_rect = Rect::new(rect.x + 13, limits_y, 7, 1);
@@ -2468,24 +2471,22 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         );
         let _ = danger;
         if !state.error.is_empty() {
-            view.print(
-                rect.x + 2,
+            form::footer_text(
+                view,
+                rect,
                 footer_y,
-                &TableState::clip_text(
-                    &format!(" error: {}", state.error),
-                    rect.w.saturating_sub(4),
-                ),
-                Style::new().fg(p.error).bold(),
+                &format!("error: {}", state.error),
+                form::footer_error_style(p),
+                p,
             );
         } else {
-            view.print(
-                rect.x + 2,
+            form::footer_text(
+                view,
+                rect,
                 footer_y,
-                &TableState::clip_text(
-                    "Edits apply on Save. Appearance rules latch until Re-arm; limits in ms unless noted.",
-                    rect.w.saturating_sub(4),
-                ),
-                st(p.dim),
+                "Edits apply on Save. Appearance rules latch until Re-arm; limits in ms unless noted.",
+                form::footer_hint_style(p),
+                p,
             );
         }
         (hits, list_rect_out, form_rect_out)

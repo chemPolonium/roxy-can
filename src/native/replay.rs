@@ -9,6 +9,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
+use super::form;
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
@@ -754,7 +755,6 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let accent = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
-    let error_style = Style::new().fg(p.error).bold();
 
     let hits = {
         let Some(Modal::ReplaySetup(state)) = ui.modal.as_mut() else {
@@ -789,7 +789,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             rect.x + 2,
             rect.y + 2,
             rect.w.saturating_sub(4),
-            rect.h.saturating_sub(5),
+            rect.h.saturating_sub(4),
         );
         let mut y = body.y;
         // Toolbar.
@@ -1424,25 +1424,25 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 );
             }
         }
+        let footer_y = rect.bottom().saturating_sub(1);
+        form::footer_rule(view, rect, footer_y.saturating_sub(1), p);
         if !state.error.is_empty() {
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    &format!(" error: {}", state.error),
-                    rect.w.saturating_sub(4),
-                ),
-                error_style,
+            form::footer_text(
+                view,
+                rect,
+                footer_y,
+                &format!("error: {}", state.error),
+                form::footer_error_style(p),
+                p,
             );
         } else {
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    "Click a file to preview/analyze it; double-click adds it to the playback queue. Start plays the queue.",
-                    rect.w.saturating_sub(4),
-                ),
-                st(p.dim),
+            form::footer_text(
+                view,
+                rect,
+                footer_y,
+                "Click a file to preview/analyze it; double-click adds it to the playback queue. Start plays the queue.",
+                form::footer_hint_style(p),
+                p,
             );
         }
         hits

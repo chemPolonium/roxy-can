@@ -7,6 +7,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
+use super::form;
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, WriteKind};
@@ -2051,7 +2052,6 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     view.outline(rect, Line::thin(p.border));
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
-    let error_style = Style::new().fg(p.error).bold();
     let recorder_filter_map = ui.recorder_filters.clone();
     let plan = ui.observation_plan.clone();
     let layout = ui.layout;
@@ -2120,19 +2120,20 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             &mut list_rect_out,
             &mut detail_rect_out,
         );
+        let footer_y = rect.bottom().saturating_sub(1);
+        form::footer_rule(view, rect, footer_y.saturating_sub(1), p);
         if !state.error.is_empty() {
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    &format!(" error: {}", state.error),
-                    rect.w.saturating_sub(4),
-                ),
-                error_style,
+            form::footer_text(
+                view,
+                rect,
+                footer_y,
+                &format!("error: {}", state.error),
+                form::footer_error_style(p),
+                p,
             );
         } else if plan.has_issues() {
             let style = if plan.errors() > 0 {
-                error_style
+                form::footer_error_style(p)
             } else {
                 Style::new().fg(p.warning).bold()
             };
@@ -2141,14 +2142,13 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 .first()
                 .map(|issue| issue.text())
                 .unwrap_or_default();
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    &format!(" plan: {} · {first}", plan_summary(&plan)),
-                    rect.w.saturating_sub(4),
-                ),
+            form::footer_text(
+                view,
+                rect,
+                footer_y,
+                &format!("plan: {} · {first}", plan_summary(&plan)),
                 style,
+                p,
             );
         } else {
             let hint = if state.drag_active {
@@ -2156,12 +2156,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             } else {
                 "Drag filters onto filters to nest; drag panels or recorders onto filters to assign, or onto Simulation / Replay to detach."
             };
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(hint, rect.w.saturating_sub(4)),
-                st(p.dim),
-            );
+            form::footer_text(view, rect, footer_y, hint, form::footer_hint_style(p), p);
         }
         (hits, list_rect_out, detail_rect_out)
     };
@@ -2698,7 +2693,12 @@ fn draw_pages_inspector(
             }
             y += 2;
             view.print(detail.x, y, "Name", muted);
-            let name_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+            let name_rect = Rect::new(
+                detail.x + form::INSPECTOR_LABEL_W,
+                y,
+                detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+                1,
+            );
             draw_m_field(
                 view,
                 name_rect,
@@ -2716,7 +2716,12 @@ fn draw_pages_inspector(
             );
             y += 1;
             view.print(detail.x, y, "Text", muted);
-            let text_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+            let text_rect = Rect::new(
+                detail.x + form::INSPECTOR_LABEL_W,
+                y,
+                detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+                1,
+            );
             draw_m_field(
                 view,
                 text_rect,
@@ -2734,14 +2739,14 @@ fn draw_pages_inspector(
             );
             y += 1;
             view.print(detail.x, y, "Parent", muted);
-            let max_parent = detail.w.saturating_sub(10);
+            let max_parent = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
             let parent_short = TableState::clip_text(&parent_label, max_parent.saturating_sub(2));
             let parent_display = format!("{parent_short} ▾");
             let pw = (text_width(&parent_display) as u16 + 2).min(max_parent);
             draw_m_button(
                 hits,
                 view,
-                Rect::new(detail.x + 8, y, pw, 1),
+                Rect::new(detail.x + form::INSPECTOR_LABEL_W, y, pw, 1),
                 &parent_display,
                 btn,
                 MeasureAction::FilterParentMenu(id.clone()),
@@ -2917,7 +2922,12 @@ fn draw_pages_inspector(
             y += 1;
             if key.kind.is_multi() {
                 view.print(detail.x, y, "Name", muted);
-                let name_rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+                let name_rect = Rect::new(
+                    detail.x + form::INSPECTOR_LABEL_W,
+                    y,
+                    detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+                    1,
+                );
                 draw_m_field(
                     view,
                     name_rect,
@@ -2935,14 +2945,14 @@ fn draw_pages_inspector(
                 y += 1;
             }
             view.print(detail.x, y, "Filter", muted);
-            let max_filter = detail.w.saturating_sub(10);
+            let max_filter = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
             let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
             let filter_label = format!("{assigned_short} ▾");
             let fw = (text_width(&filter_label) as u16 + 2).min(max_filter);
             draw_m_button(
                 hits,
                 view,
-                Rect::new(detail.x + 8, y, fw, 1),
+                Rect::new(detail.x + form::INSPECTOR_LABEL_W, y, fw, 1),
                 &filter_label,
                 btn,
                 MeasureAction::PanelFilterMenu(key),
@@ -2986,11 +2996,12 @@ fn draw_pages_inspector(
                 Some(slot) => format!("{slot} ▾"),
                 None => "hidden ▾".to_string(),
             };
-            let sw = (text_width(&slot_label) as u16 + 2).min(detail.w.saturating_sub(8));
+            let sw = (text_width(&slot_label) as u16 + 2)
+                .min(detail.w.saturating_sub(form::INSPECTOR_LABEL_W));
             draw_m_button(
                 hits,
                 view,
-                Rect::new(detail.x + 8, y, sw, 1),
+                Rect::new(detail.x + form::INSPECTOR_LABEL_W, y, sw, 1),
                 &slot_label,
                 btn,
                 MeasureAction::PanelSlotMenu(key),
@@ -3016,7 +3027,7 @@ fn draw_pages_inspector(
                     draw_m_button(
                         hits,
                         view,
-                        Rect::new(detail.x + 12, y, 8, 1),
+                        Rect::new(detail.right().saturating_sub(8), y, 8, 1),
                         "Delete",
                         danger,
                         MeasureAction::PanelDelete(key),
@@ -3270,7 +3281,12 @@ fn draw_recorder_inspector(
     }
     if y < bottom {
         view.print(detail.x, y, "Name", muted);
-        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        let rect = Rect::new(
+            detail.x + form::INSPECTOR_LABEL_W,
+            y,
+            detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+            1,
+        );
         draw_m_field(
             view,
             rect,
@@ -3286,7 +3302,12 @@ fn draw_recorder_inspector(
     }
     if y < bottom {
         view.print(detail.x, y, "File", muted);
-        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        let rect = Rect::new(
+            detail.x + form::INSPECTOR_LABEL_W,
+            y,
+            detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+            1,
+        );
         let display = if recorder.record_path.is_empty() {
             "Record/run_{date}_{time}.asc".to_string()
         } else {
@@ -3307,7 +3328,12 @@ fn draw_recorder_inspector(
     }
     if y < bottom {
         view.print(detail.x, y, "Ids/FR", muted);
-        let rect = Rect::new(detail.x + 8, y, detail.w.saturating_sub(9), 1);
+        let rect = Rect::new(
+            detail.x + form::INSPECTOR_LABEL_W,
+            y,
+            detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 1),
+            1,
+        );
         let display = if recorder.filter_text.is_empty() {
             "100, CAN1:3F4x, FR0:13".to_string()
         } else {
@@ -3333,14 +3359,14 @@ fn draw_recorder_inspector(
             .as_deref()
             .map(|filter_id| filter_assignment_name(&state.filters, filter_id))
             .unwrap_or_else(|| "none".to_string());
-        let max_filter = detail.w.saturating_sub(10);
+        let max_filter = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
         let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
         let filter_label = format!("{assigned_short} ▾");
         let fw = (text_width(&filter_label) as u16 + 2).min(max_filter);
         draw_m_button(
             hits,
             view,
-            Rect::new(detail.x + 8, y, fw, 1),
+            Rect::new(detail.x + form::INSPECTOR_LABEL_W, y, fw, 1),
             &filter_label,
             btn,
             MeasureAction::PanelFilterMenu(key),
@@ -3377,11 +3403,12 @@ fn draw_recorder_inspector(
             Some(slot) => format!("{slot} ▾"),
             None => "hidden ▾".to_string(),
         };
-        let sw = (text_width(&slot_label) as u16 + 2).min(detail.w.saturating_sub(8));
+        let sw = (text_width(&slot_label) as u16 + 2)
+            .min(detail.w.saturating_sub(form::INSPECTOR_LABEL_W));
         draw_m_button(
             hits,
             view,
-            Rect::new(detail.x + 8, y, sw, 1),
+            Rect::new(detail.x + form::INSPECTOR_LABEL_W, y, sw, 1),
             &slot_label,
             btn,
             MeasureAction::PanelSlotMenu(key),
@@ -3416,7 +3443,7 @@ fn draw_recorder_inspector(
         draw_m_button(
             hits,
             view,
-            Rect::new(detail.x + 19, y, 6, 1),
+            Rect::new(detail.right().saturating_sub(6), y, 6, 1),
             "Delete",
             danger,
             MeasureAction::RecorderDelete(id),

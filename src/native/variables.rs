@@ -6,6 +6,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
+use super::form;
 use super::model;
 use super::theme::{Palette, Role, role_style, st};
 use crate::app::App as Session;
@@ -1259,7 +1260,6 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
-    let error_style = Style::new().fg(p.error).bold();
     let title = format!(
         " Variables  ·  {} values · {} computed ",
         app.snap.sysvars.len(),
@@ -1322,11 +1322,13 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
             rect.w.saturating_sub(2),
             Line::thin(p.border_soft),
         );
+        let footer_y = rect.bottom().saturating_sub(1);
+        form::footer_rule(view, rect, footer_y.saturating_sub(1), p);
         let body = Rect::new(
             rect.x + 2,
             tab_y + 2,
             rect.w.saturating_sub(4),
-            rect.bottom().saturating_sub(tab_y + 3),
+            rect.bottom().saturating_sub(tab_y + 4),
         );
         ui.modal_list = Some(body);
         match state.tab {
@@ -1375,14 +1377,13 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
             );
         }
         if !state.error.is_empty() {
-            view.print(
-                rect.x + 2,
-                rect.bottom().saturating_sub(1),
-                &TableState::clip_text(
-                    &format!(" error: {}", state.error),
-                    rect.w.saturating_sub(4),
-                ),
-                error_style,
+            form::footer_text(
+                view,
+                rect,
+                footer_y,
+                &format!("error: {}", state.error),
+                form::footer_error_style(p),
+                p,
             );
         }
         hits
@@ -1442,11 +1443,11 @@ fn draw_values_tab(
                                fields: &[(&str, VariablesInput, &str, bool, u16)],
                                state: &mut VariablesModal,
                                hits: &mut Vec<(Rect, Hit)>| {
+            let label_w = form::label_column_width(fields.iter().map(|field| field.0));
             let mut x = body.x;
             for &(label, ref key, value, placeholder, width) in fields {
                 view.print(x, y + row, label, st(p.muted));
-                x += text_width(label) as u16 + 1;
-                let rect = Rect::new(x, y + row, width, 1);
+                let rect = Rect::new(x + label_w, y + row, width, 1);
                 draw_var_field(
                     view,
                     rect,
@@ -1458,7 +1459,7 @@ fn draw_values_tab(
                     ticks,
                     hits,
                 );
-                x += width + 2;
+                x += label_w + width + 2;
             }
         };
         draw_fields(
