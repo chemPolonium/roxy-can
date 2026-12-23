@@ -104,9 +104,39 @@ pub(super) struct NativeFilter {
 /// or a recorder module.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum PageItem {
+    /// The Simulation / Replay source at the root of the Pages tree.
+    Root,
     Filter(String),
     Panel(PanelKey),
     Recorder(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageDropEffect {
+    Nest,
+    AssignFilter,
+    Direct,
+    TopLevel,
+}
+
+impl PageDropEffect {
+    fn short(self) -> &'static str {
+        match self {
+            PageDropEffect::Nest => "nest",
+            PageDropEffect::AssignFilter => "assign",
+            PageDropEffect::Direct => "direct",
+            PageDropEffect::TopLevel => "top",
+        }
+    }
+
+    fn verb(self) -> &'static str {
+        match self {
+            PageDropEffect::Nest => "nest under",
+            PageDropEffect::AssignFilter => "assign to",
+            PageDropEffect::Direct => "make direct",
+            PageDropEffect::TopLevel => "move to top level",
+        }
+    }
 }
 
 /// Walks a filter's ancestors from the root down to the filter itself.
@@ -502,6 +532,7 @@ pub(super) struct MeasurementModal {
     pub drag_source: Option<PageItem>,
     pub drag_start: Option<(u16, u16)>,
     pub drag_active: bool,
+    pub drag_hover: Option<PageItem>,
 }
 
 impl MeasurementModal {
@@ -522,6 +553,7 @@ impl MeasurementModal {
             drag_source: None,
             drag_start: None,
             drag_active: false,
+            drag_hover: None,
         }
     }
 }
@@ -703,6 +735,109 @@ fn filter_choice_options(
     options
 }
 
+fn page_drop_effect(
+    source: &PageItem,
+    target: &PageItem,
+    filters: &[NativeFilter],
+    window_filters: &std::collections::HashMap<PanelKey, String>,
+    recorder_filters: &std::collections::HashMap<u32, String>,
+) -> Result<PageDropEffect, &'static str> {
+    if matches!(source, PageItem::Root) {
+        return Err("the source cannot be dragged");
+    }
+    match (source, target) {
+        (_, PageItem::Root) => match source {
+            PageItem::Filter(id) => {
+                let Some(filter) = filters.iter().find(|filter| &filter.id == id) else {
+                    return Err("filter not found");
+                };
+                if filter.parent.is_some() {
+                    Ok(PageDropEffect::TopLevel)
+                } else {
+                    Err("already at top level")
+                }
+            }
+            PageItem::Panel(key) => {
+                if window_filters.contains_key(key) {
+                    Ok(PageDropEffect::Direct)
+                } else {
+                    Err("already direct from the source")
+                }
+            }
+            PageItem::Recorder(id) => {
+                if recorder_filters.contains_key(id) {
+                    Ok(PageDropEffect::Direct)
+                } else {
+                    Err("already direct from the source")
+                }
+            }
+            PageItem::Root => Err("the source cannot be dragged"),
+        },
+        (PageItem::Filter(from), PageItem::Filter(to)) => {
+            if from == to {
+                return Err("drop on another filter");
+            }
+            if !filter_exists(filters, from) || !filter_exists(filters, to) {
+                return Err("filter not found");
+            }
+            if filter_in_branch(filters, from, to) {
+                Err("cannot nest inside its own branch")
+            } else {
+                Ok(PageDropEffect::Nest)
+            }
+        }
+        (PageItem::Filter(_), PageItem::Panel(_)) => Ok(PageDropEffect::AssignFilter),
+        (PageItem::Filter(_), PageItem::Recorder(_)) => Ok(PageDropEffect::AssignFilter),
+        (PageItem::Panel(key), PageItem::Filter(filter)) => {
+            if !filter_exists(filters, filter) {
+                Err("filter not found")
+            } else if window_filters.get(key).map(String::as_str) == Some(filter.as_str()) {
+                Err("already assigned here")
+            } else {
+                Ok(PageDropEffect::AssignFilter)
+            }
+        }
+        (PageItem::Recorder(id), PageItem::Filter(filter)) => {
+            if !filter_exists(filters, filter) {
+                Err("filter not found")
+            } else if recorder_filters.get(id).map(String::as_str) == Some(filter.as_str()) {
+                Err("already assigned here")
+            } else {
+                Ok(PageDropEffect::AssignFilter)
+            }
+        }
+        (PageItem::Panel(_), PageItem::Panel(_))
+        | (PageItem::Panel(_), PageItem::Recorder(_))
+        | (PageItem::Recorder(_), PageItem::Panel(_))
+        | (PageItem::Recorder(_), PageItem::Recorder(_)) => Err("drop on a filter or the source"),
+        (PageItem::Root, _) => Err("the source cannot be dragged"),
+    }
+}
+
+fn page_item_label(app: &Session, filters: &[NativeFilter], item: &PageItem) -> String {
+    match item {
+        PageItem::Root => "Simulation / Replay".to_string(),
+        PageItem::Filter(id) => format!("Filter \"{}\"", filter_path_name(filters, id)),
+        PageItem::Panel(key) => format!(
+            "Panel {}",
+            super::app::panel_title(
+                app,
+                PanelRef {
+                    kind: key.kind,
+                    id: key.id
+                }
+            )
+        ),
+        PageItem::Recorder(id) => app
+            .snap
+            .recorders
+            .iter()
+            .find(|recorder| recorder.id == *id)
+            .map(|recorder| format!("Recorder \"{}\"", recorder.name))
+            .unwrap_or_else(|| format!("Recorder {id}")),
+    }
+}
+
 impl NativeApp {
     fn modal_filters(&self) -> Vec<NativeFilter> {
         match &self.ui.modal {
@@ -779,6 +914,16 @@ impl NativeApp {
 
     pub(super) fn handle_measurement_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
+        if matches!(ev.key, Key::Esc)
+            && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+            && (state.drag_active || state.drag_source.is_some())
+        {
+            state.drag_source = None;
+            state.drag_start = None;
+            state.drag_active = false;
+            state.drag_hover = None;
+            return;
+        }
         let editing =
             matches!(&self.ui.modal, Some(Modal::Measurement(state)) if state.input.is_some());
         if editing {
@@ -988,6 +1133,10 @@ impl NativeApp {
                     state.tab = tab;
                     state.input = None;
                     state.error.clear();
+                    state.drag_source = None;
+                    state.drag_start = None;
+                    state.drag_active = false;
+                    state.drag_hover = None;
                     if state.selected_recorder.is_none() {
                         state.selected_recorder = self.session.snap.recorders.first().map(|r| r.id);
                     }
@@ -1094,6 +1243,18 @@ impl NativeApp {
                 }
             }
             MeasureAction::PageDrop(source, target) => match (source, target) {
+                (PageItem::Filter(from), PageItem::Root) => {
+                    self.execute_measure_action(MeasureAction::FilterSetParent(from, None));
+                }
+                (PageItem::Panel(key), PageItem::Root) => {
+                    self.execute_measure_action(MeasureAction::PanelSetFilter(key, String::new()));
+                }
+                (PageItem::Recorder(id), PageItem::Root) => {
+                    self.execute_measure_action(MeasureAction::RecorderSetFilter(
+                        id,
+                        String::new(),
+                    ));
+                }
                 (PageItem::Filter(from), PageItem::Filter(to)) if from != to => {
                     self.execute_measure_action(MeasureAction::FilterSetParent(from, Some(to)));
                 }
@@ -1485,6 +1646,7 @@ impl NativeApp {
             actions.push(action);
         };
         match item {
+            PageItem::Root => return,
             PageItem::Filter(id) => {
                 let filters = self.modal_filters();
                 let filter = filters.iter().find(|filter| filter.id == id).cloned();
@@ -1606,9 +1768,15 @@ impl NativeApp {
                 match hit {
                     Some(Hit::Measure(MeasureAction::PageSelect(item))) => {
                         if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                            state.drag_source = Some(item.clone());
-                            state.drag_start = Some((m.x, m.y));
+                            state.drag_hover = None;
                             state.drag_active = false;
+                            if item == PageItem::Root {
+                                state.drag_source = None;
+                                state.drag_start = None;
+                            } else {
+                                state.drag_source = Some(item.clone());
+                                state.drag_start = Some((m.x, m.y));
+                            }
                         }
                         self.execute_measure_action(MeasureAction::PageSelect(item));
                     }
@@ -1627,57 +1795,82 @@ impl NativeApp {
                 }
             }
             MouseKind::Drag(MouseButton::Left) => {
+                let hover = page_target_at(&self.ui, m.x, m.y);
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
                     && state.drag_source.is_some()
                     && let Some((sx, sy)) = state.drag_start
                     && (m.x != sx || m.y != sy)
                 {
                     state.drag_active = true;
+                    state.drag_hover =
+                        hover.filter(|target| Some(target) != state.drag_source.as_ref());
                 }
             }
             MouseKind::Up(MouseButton::Left) => {
-                let source = match self.ui.modal.as_mut() {
+                let hover = page_target_at(&self.ui, m.x, m.y);
+                let (source, last_hover) = match self.ui.modal.as_mut() {
                     Some(Modal::Measurement(state)) => {
                         let source = if state.drag_active {
                             state.drag_source.take()
                         } else {
                             None
                         };
+                        let last_hover = state.drag_hover.take();
                         state.drag_source = None;
                         state.drag_start = None;
                         state.drag_active = false;
-                        source
+                        (source, last_hover)
                     }
-                    _ => None,
+                    _ => (None, None),
                 };
                 if let Some(source) = source {
-                    let target = self
-                        .ui
-                        .hits
-                        .iter()
-                        .skip(self.ui.overlay_hit_start)
-                        .rev()
-                        .find_map(|(rect, hit)| match hit {
-                            Hit::Measure(MeasureAction::PageSelect(item))
-                                if rect.contains(m.x, m.y) =>
-                            {
-                                Some(item.clone())
+                    let target = hover.or(last_hover);
+                    if let Some(target) = target
+                        && target != source
+                    {
+                        let filters = self.modal_filters();
+                        let window_filters = self.ui.window_filters.clone();
+                        let recorder_filters = self.ui.recorder_filters.clone();
+                        match page_drop_effect(
+                            &source,
+                            &target,
+                            &filters,
+                            &window_filters,
+                            &recorder_filters,
+                        ) {
+                            Ok(_) => {
+                                self.execute_measure_action(MeasureAction::PageDrop(
+                                    source, target,
+                                ));
                             }
-                            Hit::Measure(MeasureAction::FilterToggle(id))
-                                if rect.contains(m.x, m.y) =>
-                            {
-                                Some(PageItem::Filter(id.clone()))
+                            Err(reason) => {
+                                if !reason.starts_with("already") {
+                                    self.set_measure_error(reason);
+                                }
                             }
-                            _ => None,
-                        });
-                    if let Some(target) = target {
-                        self.execute_measure_action(MeasureAction::PageDrop(source, target));
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
+}
+
+fn page_target_at(ui: &Ui, x: u16, y: u16) -> Option<PageItem> {
+    ui.hits
+        .iter()
+        .skip(ui.overlay_hit_start)
+        .rev()
+        .find_map(|(rect, hit)| match hit {
+            Hit::Measure(MeasureAction::PageSelect(item)) if rect.contains(x, y) => {
+                Some(item.clone())
+            }
+            Hit::Measure(MeasureAction::FilterToggle(id)) if rect.contains(x, y) => {
+                Some(PageItem::Filter(id.clone()))
+            }
+            _ => None,
+        })
 }
 
 fn draw_m_button(
@@ -1910,9 +2103,9 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             let hint = if state.tab == MeasureTab::Recorders {
                 "Each recorder has its own filter and file; Start/Stop and Connect/Disconnect apply only to it."
             } else if state.drag_active {
-                "Drop on a filter row to assign or nest; drop a filter on a panel or recorder to assign it."
+                "Drop on the outlined row · drop on Simulation / Replay to detach / top level · Esc cancels drag"
             } else {
-                "Drag filters onto filters to nest; drag panels or recorders onto filters to assign. Saved with the project."
+                "Drag filters onto filters to nest; drag panels or recorders onto filters to assign, or onto Simulation / Replay to detach."
             };
             view.print(
                 rect.x + 2,
@@ -2211,38 +2404,140 @@ fn draw_recorders_tab(
     );
 }
 
-enum PageRow {
-    Section(String),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RightKind {
+    Muted,
+    Dim,
+    Warning,
+}
+
+#[derive(Clone)]
+enum PageRowKind {
+    Root,
     Filter {
         id: String,
-        depth: usize,
-        has_children: bool,
         enabled: bool,
-        name: String,
-        text: String,
+        has_children: bool,
     },
     Panel {
         key: PanelKey,
-        title: String,
-        slot: Option<&'static str>,
-        filter: Option<String>,
-        disconnected: bool,
     },
     Recorder {
         id: u32,
-        name: String,
-        filter: Option<String>,
-        enabled: bool,
     },
 }
 
+#[derive(Clone)]
+struct PendingRow {
+    kind: PageRowKind,
+    label: String,
+    right: String,
+    right_kind: RightKind,
+    assigned: Option<String>,
+}
+
+struct PageRow {
+    kind: PageRowKind,
+    prefix: String,
+    label: String,
+    right: String,
+    right_kind: RightKind,
+}
+
 impl PageRow {
-    fn item(&self) -> Option<PageItem> {
-        match self {
-            PageRow::Section(_) => None,
-            PageRow::Filter { id, .. } => Some(PageItem::Filter(id.clone())),
-            PageRow::Panel { key, .. } => Some(PageItem::Panel(*key)),
-            PageRow::Recorder { id, .. } => Some(PageItem::Recorder(*id)),
+    fn item(&self) -> PageItem {
+        match &self.kind {
+            PageRowKind::Root => PageItem::Root,
+            PageRowKind::Filter { id, .. } => PageItem::Filter(id.clone()),
+            PageRowKind::Panel { key, .. } => PageItem::Panel(*key),
+            PageRowKind::Recorder { id, .. } => PageItem::Recorder(*id),
+        }
+    }
+}
+
+enum TreeEntry {
+    Filter(String),
+    Module(PendingRow),
+}
+
+fn push_page_tree(
+    out: &mut Vec<PageRow>,
+    entries: Vec<TreeEntry>,
+    ancestor: &str,
+    filters: &[NativeFilter],
+    filter_children: &std::collections::HashMap<Option<String>, Vec<String>>,
+    modules_by_filter: &std::collections::HashMap<String, Vec<PendingRow>>,
+    visited: &mut std::collections::HashSet<String>,
+) {
+    let count = entries.len();
+    for (index, entry) in entries.into_iter().enumerate() {
+        let last = index + 1 == count;
+        let prefix = format!("{ancestor}{}", if last { "└─ " } else { "├─ " });
+        let child_ancestor = format!("{ancestor}{}", if last { "   " } else { "│  " });
+        match entry {
+            TreeEntry::Filter(id) => {
+                if !visited.insert(id.clone()) {
+                    continue;
+                }
+                let Some(filter) = filters.iter().find(|filter| filter.id == id) else {
+                    continue;
+                };
+                let mut children = Vec::new();
+                if let Some(child_ids) = filter_children.get(&Some(id.clone())) {
+                    for child_id in child_ids {
+                        if !visited.contains(child_id) {
+                            children.push(TreeEntry::Filter(child_id.clone()));
+                        }
+                    }
+                }
+                if let Some(modules) = modules_by_filter.get(&id) {
+                    for module in modules {
+                        children.push(TreeEntry::Module(module.clone()));
+                    }
+                }
+                let has_children = !children.is_empty();
+                let branch_on = filter_branch_enabled(filters, &id);
+                let label = if filter.text.trim().is_empty() {
+                    format!("{}  (all)", filter.name)
+                } else {
+                    format!("{}  {}", filter.name, filter.text)
+                };
+                out.push(PageRow {
+                    kind: PageRowKind::Filter {
+                        id: id.clone(),
+                        enabled: filter.enabled,
+                        has_children,
+                    },
+                    prefix,
+                    label,
+                    right: if branch_on {
+                        String::new()
+                    } else {
+                        "off".to_string()
+                    },
+                    right_kind: RightKind::Warning,
+                });
+                if has_children {
+                    push_page_tree(
+                        out,
+                        children,
+                        &child_ancestor,
+                        filters,
+                        filter_children,
+                        modules_by_filter,
+                        visited,
+                    );
+                }
+            }
+            TreeEntry::Module(module) => {
+                out.push(PageRow {
+                    kind: module.kind,
+                    prefix,
+                    label: module.label,
+                    right: module.right,
+                    right_kind: module.right_kind,
+                });
+            }
         }
     }
 }
@@ -2295,7 +2590,59 @@ fn draw_pages_tab(
         MeasureAction::FilterAddChild,
         selected_filter.is_some(),
     );
-    if x + 2 < body.right() {
+    if state.drag_active
+        && let Some(source) = state.drag_source.clone()
+    {
+        let source_label = page_item_label(app, &state.filters, &source);
+        let mut banner_error = false;
+        let (banner, banner_style) = match state.drag_hover.clone() {
+            Some(target) => {
+                match page_drop_effect(
+                    &source,
+                    &target,
+                    &state.filters,
+                    window_filters,
+                    recorder_filter_map,
+                ) {
+                    Ok(effect) => {
+                        let target_label = page_item_label(app, &state.filters, &target);
+                        (
+                            format!(
+                                " DRAG  {source_label}  →  {} {target_label} ",
+                                effect.verb()
+                            ),
+                            Style::new().fg(p.background).bg(p.accent).bold(),
+                        )
+                    }
+                    Err(reason) => {
+                        banner_error = true;
+                        (
+                            format!(" DRAG  {source_label}  ✗  {reason} "),
+                            Style::new().fg(p.background).bg(p.error).bold(),
+                        )
+                    }
+                }
+            }
+            None => (
+                format!(
+                    " DRAG  {source_label}  →  drop on a filter, panel/recorder, or Simulation / Replay "
+                ),
+                Style::new().fg(p.background).bg(p.accent).bold(),
+            ),
+        };
+        let banner_x = x + 1;
+        let banner_w = body.right().saturating_sub(banner_x);
+        if banner_w > 0 {
+            let bg = if banner_error { p.error } else { p.accent };
+            view.fill_bg(Rect::new(banner_x, body.y, banner_w, 1), bg);
+            view.print(
+                banner_x,
+                body.y,
+                &TableState::clip_text(&banner, banner_w),
+                banner_style,
+            );
+        }
+    } else if x + 2 < body.right() {
         view.print(
             x + 1,
             body.y,
@@ -2360,36 +2707,20 @@ fn draw_pages_tab(
     view.fill_bg(list, p.table_row);
     view.vline(divider_x, pane_y, pane_h, Line::thin(p.border_soft));
 
-    let mut rows: Vec<PageRow> = Vec::new();
-    rows.push(PageRow::Section(format!(
-        "Filters ({})",
-        state.filters.len()
-    )));
-    let tree = filter_tree_order(&state.filters);
-    for (id, depth) in &tree {
-        let Some(filter) = state.filters.iter().find(|filter| &filter.id == id) else {
-            continue;
-        };
-        let has_children = state
+    // Tree: the Simulation / Replay source owns top-level filters and modules
+    // with no Input filter; filters own nested filters and assigned modules.
+    let mut filter_children: std::collections::HashMap<Option<String>, Vec<String>> =
+        std::collections::HashMap::new();
+    for (id, _) in filter_tree_order(&state.filters) {
+        let parent = state
             .filters
             .iter()
-            .any(|candidate| candidate.parent.as_deref() == Some(id.as_str()));
-        rows.push(PageRow::Filter {
-            id: id.clone(),
-            depth: *depth,
-            has_children,
-            enabled: filter.enabled,
-            name: filter.name.clone(),
-            text: filter.text.clone(),
-        });
+            .find(|filter| filter.id == id)
+            .and_then(|filter| filter.parent.clone())
+            .filter(|parent| parent != &id && filter_exists(&state.filters, parent));
+        filter_children.entry(parent).or_default().push(id);
     }
-    rows.push(PageRow::Section(format!(
-        "Panels ({})",
-        PanelKind::ALL
-            .iter()
-            .map(|kind| super::app::panel_instances(app, *kind).len())
-            .sum::<usize>()
-    )));
+    let mut pending_modules: Vec<PendingRow> = Vec::new();
     for kind in PanelKind::ALL {
         for (id, title) in super::app::panel_instances(app, kind) {
             let key = PanelKey { kind, id };
@@ -2398,38 +2729,90 @@ fn draw_pages_tab(
                 .take(layout.slot_count())
                 .position(|pref| pref.kind == kind && pref.id == id)
                 .map(|slot| layout.slot_labels()[slot]);
-            let filter = window_filters
+            let assigned = window_filters
                 .get(&key)
-                .map(|filter_id| filter_assignment_name(&state.filters, filter_id));
+                .filter(|filter_id| filter_exists(&state.filters, filter_id))
+                .cloned();
             let branch_off = window_filters
                 .get(&key)
                 .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
-            rows.push(PageRow::Panel {
-                key,
-                title,
-                slot,
-                filter,
-                disconnected: window_disconnected.contains(&key) || branch_off,
+            let disconnected = window_disconnected.contains(&key) || branch_off;
+            let (right, right_kind) = if disconnected {
+                ("off".to_string(), RightKind::Warning)
+            } else if let Some(slot) = slot {
+                (slot.to_string(), RightKind::Muted)
+            } else {
+                ("hidden".to_string(), RightKind::Dim)
+            };
+            pending_modules.push(PendingRow {
+                kind: PageRowKind::Panel { key },
+                label: title,
+                right,
+                right_kind,
+                assigned,
             });
         }
     }
-    rows.push(PageRow::Section(format!(
-        "Recorders ({})",
-        app.snap.recorders.len()
-    )));
     for recorder in &app.snap.recorders {
-        let filter = recorder_filter_map
+        let assigned = recorder_filter_map
             .get(&recorder.id)
-            .map(|filter_id| filter_assignment_name(&state.filters, filter_id));
-        rows.push(PageRow::Recorder {
-            id: recorder.id,
-            name: recorder.name.clone(),
-            filter,
-            enabled: recorder.enabled,
+            .filter(|filter_id| filter_exists(&state.filters, filter_id))
+            .cloned();
+        pending_modules.push(PendingRow {
+            kind: PageRowKind::Recorder { id: recorder.id },
+            label: recorder.name.clone(),
+            right: if recorder.enabled {
+                "on".to_string()
+            } else {
+                "off".to_string()
+            },
+            right_kind: if recorder.enabled {
+                RightKind::Muted
+            } else {
+                RightKind::Warning
+            },
+            assigned,
         });
     }
+    let module_count = pending_modules.len();
+    let mut modules_by_filter: std::collections::HashMap<String, Vec<PendingRow>> =
+        std::collections::HashMap::new();
+    let mut direct_modules = Vec::new();
+    for module in pending_modules {
+        match module.assigned.clone() {
+            Some(filter_id) => modules_by_filter.entry(filter_id).or_default().push(module),
+            None => direct_modules.push(module),
+        }
+    }
+    let mut rows = Vec::new();
+    rows.push(PageRow {
+        kind: PageRowKind::Root,
+        prefix: String::new(),
+        label: "Simulation / Replay".to_string(),
+        right: format!("{}f · {}m", state.filters.len(), module_count),
+        right_kind: RightKind::Muted,
+    });
+    let mut root_entries = Vec::new();
+    if let Some(top_ids) = filter_children.get(&None) {
+        for id in top_ids {
+            root_entries.push(TreeEntry::Filter(id.clone()));
+        }
+    }
+    for module in direct_modules {
+        root_entries.push(TreeEntry::Module(module));
+    }
+    push_page_tree(
+        &mut rows,
+        root_entries,
+        "",
+        &state.filters,
+        &filter_children,
+        &modules_by_filter,
+        &mut std::collections::HashSet::new(),
+    );
 
     let selection_valid = match &state.selected_page {
+        Some(PageItem::Root) => true,
         Some(PageItem::Filter(id)) => filter_exists(&state.filters, id),
         Some(PageItem::Panel(key)) => panel_exists(app, *key),
         Some(PageItem::Recorder(id)) => {
@@ -2438,12 +2821,15 @@ fn draw_pages_tab(
         None => false,
     };
     if !selection_valid {
-        state.selected_page = rows.iter().find_map(PageRow::item);
+        state.selected_page = rows.iter().find_map(|row| match row.item() {
+            PageItem::Root => None,
+            item => Some(item),
+        });
     }
-    let selected_index = state.selected_page.as_ref().and_then(|item| {
-        rows.iter()
-            .position(|row| row.item().as_ref() == Some(item))
-    });
+    let selected_index = state
+        .selected_page
+        .as_ref()
+        .and_then(|item| rows.iter().position(|row| &row.item() == item));
 
     state.list_scroll.set_len(rows.len());
     state.list_scroll.set_viewport(list.h);
@@ -2454,6 +2840,14 @@ fn draw_pages_tab(
     let visible = state.list_scroll.visible_range();
     let can_scroll = state.list_scroll.can_scroll();
     let content_w = list.w.saturating_sub(if can_scroll { 2 } else { 1 });
+    let inner_right = list.x + content_w;
+    let drag_active = state.drag_active;
+    let drag_source = state.drag_source.clone();
+    let drag_hover = state.drag_hover.clone();
+    let target_text = Style::new().fg(p.strong).bg(p.accent_bg).bold().underline();
+    let target_badge = Style::new().fg(p.background).bg(p.accent).bold();
+    let blocked_text = Style::new().fg(p.error).bold();
+    let blocked_badge = Style::new().fg(p.background).bg(p.error).bold();
     for (index, row) in rows
         .iter()
         .enumerate()
@@ -2465,149 +2859,152 @@ fn draw_pages_tab(
             break;
         }
         let row_rect = Rect::new(list.x, y, content_w, 1);
-        match row {
-            PageRow::Section(title) => {
-                view.fill_bg(Rect::new(list.x, y, list.w, 1), p.panel_alt);
-                view.print(
-                    list.x + 1,
-                    y,
-                    &TableState::clip_text(title, list.w.saturating_sub(2)),
-                    Style::new().fg(p.muted).bold(),
-                );
+        let item = row.item();
+        let selected = state.selected_page.as_ref() == Some(&item);
+        let is_source = drag_active && drag_source.as_ref() == Some(&item);
+        let hovering = drag_active && drag_hover.as_ref() == Some(&item);
+        let drop_effect = if drag_active && !is_source {
+            drag_source.as_ref().and_then(|source| {
+                page_drop_effect(
+                    source,
+                    &item,
+                    &state.filters,
+                    window_filters,
+                    recorder_filter_map,
+                )
+                .ok()
+            })
+        } else {
+            None
+        };
+        let valid_hover = hovering && drop_effect.is_some();
+        let blocked_hover = hovering && drop_effect.is_none();
+        let candidate = drag_active && !is_source && !hovering && drop_effect.is_some();
+        if valid_hover {
+            view.fill_bg(row_rect, p.accent_bg);
+        } else if selected || is_source {
+            view.fill_bg(row_rect, p.selection_row);
+        }
+        hits.push((
+            row_rect,
+            Hit::Measure(MeasureAction::PageSelect(item.clone())),
+        ));
+        let base_style = if valid_hover {
+            target_text
+        } else if blocked_hover {
+            blocked_text
+        } else if is_source || candidate {
+            Style::new().fg(p.accent).bold()
+        } else if drag_active {
+            st(p.dim)
+        } else if matches!(row.kind, PageRowKind::Root) {
+            Style::new().fg(p.accent).bold()
+        } else if selected {
+            bold
+        } else {
+            st(p.text)
+        };
+        let prefix_style = if valid_hover {
+            target_text
+        } else if blocked_hover {
+            blocked_text
+        } else if is_source || candidate {
+            Style::new().fg(p.accent).bold()
+        } else if drag_active {
+            st(p.dim)
+        } else {
+            st(p.muted)
+        };
+        let (right_text, right_style) = if is_source {
+            ("drag".to_string(), Style::new().fg(p.accent).bold())
+        } else if valid_hover {
+            (
+                drop_effect
+                    .map(PageDropEffect::short)
+                    .unwrap_or("drop")
+                    .to_string(),
+                target_badge,
+            )
+        } else if blocked_hover {
+            ("blocked".to_string(), blocked_badge)
+        } else if candidate {
+            (
+                drop_effect
+                    .map(PageDropEffect::short)
+                    .unwrap_or("drop")
+                    .to_string(),
+                Style::new().fg(p.accent).bold(),
+            )
+        } else if drag_active {
+            (row.right.clone(), st(p.dim))
+        } else {
+            let style = match row.right_kind {
+                RightKind::Muted => st(p.muted),
+                RightKind::Dim => st(p.dim),
+                RightKind::Warning => Style::new().fg(p.warning).bold(),
+            };
+            (row.right.clone(), style)
+        };
+        let right_w = text_width(&right_text);
+        let right_x = inner_right.saturating_sub(right_w);
+        let mut cx = list.x + 1;
+        if !row.prefix.is_empty() && cx < inner_right {
+            let prefix = TableState::clip_text(&row.prefix, inner_right.saturating_sub(cx));
+            view.print(cx, y, &prefix, prefix_style);
+            cx = cx.saturating_add(text_width(&prefix));
+        }
+        match &row.kind {
+            PageRowKind::Root => {
+                if cx + 2 <= inner_right {
+                    view.print(cx, y, "▾ ", base_style);
+                    cx += 2;
+                }
             }
-            PageRow::Filter {
+            PageRowKind::Filter {
                 id,
-                depth,
-                has_children,
                 enabled,
-                name,
-                text,
+                has_children,
             } => {
-                let selected = matches!(&state.selected_page, Some(PageItem::Filter(selected)) if selected == id);
-                if selected {
-                    view.fill_bg(row_rect, p.selection_row);
+                if cx + 2 <= inner_right {
+                    view.print(cx, y, if *has_children { "▾ " } else { "  " }, base_style);
+                    cx += 2;
                 }
-                hits.push((
-                    row_rect,
-                    Hit::Measure(MeasureAction::PageSelect(PageItem::Filter(id.clone()))),
-                ));
-                let indent = (1 + depth * 2) as u16;
-                let x0 = list.x.saturating_add(indent).min(list.x + content_w);
-                if *has_children && x0 + 1 < list.x + content_w {
-                    view.print(x0, y, "▾", st(p.muted));
-                }
-                let check_x = x0 + 2;
-                if check_x + 3 < list.x + content_w {
-                    view.print(
-                        check_x,
-                        y,
-                        if *enabled { "[x]" } else { "[ ]" },
-                        if *enabled {
-                            Style::new().fg(p.accent).bold()
-                        } else {
-                            st(p.dim)
-                        },
-                    );
+                if cx + 3 <= inner_right {
+                    let check_style = if valid_hover {
+                        target_text
+                    } else if blocked_hover {
+                        blocked_text
+                    } else if *enabled {
+                        Style::new().fg(p.accent).bold()
+                    } else {
+                        st(p.dim)
+                    };
+                    view.print(cx, y, if *enabled { "[x]" } else { "[ ]" }, check_style);
                     hits.push((
-                        Rect::new(check_x, y, 3, 1),
+                        Rect::new(cx, y, 3, 1),
                         Hit::Measure(MeasureAction::FilterToggle(id.clone())),
                     ));
-                    let name_x = check_x + 4;
-                    let avail = (list.x + content_w).saturating_sub(name_x);
-                    let label = if text.trim().is_empty() {
-                        format!("{name}  (all)")
-                    } else {
-                        format!("{name}  {text}")
-                    };
-                    view.print(
-                        name_x,
-                        y,
-                        &TableState::clip_text(&label, avail),
-                        if selected { bold } else { st(p.text) },
-                    );
+                    cx += 4;
                 }
             }
-            PageRow::Panel {
-                key,
-                title,
-                slot,
-                filter,
-                disconnected,
-            } => {
-                let selected = matches!(&state.selected_page, Some(PageItem::Panel(selected)) if *selected == *key);
-                if selected {
-                    view.fill_bg(row_rect, p.selection_row);
-                }
-                hits.push((
-                    row_rect,
-                    Hit::Measure(MeasureAction::PageSelect(PageItem::Panel(*key))),
-                ));
-                let right_label = if *disconnected {
-                    "off".to_string()
-                } else {
-                    slot.unwrap_or("hidden").to_string()
-                };
-                let right_style = if *disconnected {
-                    Style::new().fg(p.warning).bold()
-                } else if slot.is_some() {
-                    st(p.muted)
-                } else {
-                    st(p.dim)
-                };
-                let right_w = text_width(&right_label) as u16;
-                let right_x = list.x + content_w.saturating_sub(right_w);
-                let label = match filter {
-                    Some(filter) => format!("{title} · {filter}"),
-                    None => title.clone(),
-                };
-                let avail = right_x.saturating_sub(list.x + 2);
-                view.print(
-                    list.x + 1,
-                    y,
-                    &TableState::clip_text(&label, avail),
-                    if selected { bold } else { st(p.text) },
-                );
-                if right_x > list.x {
-                    view.print(right_x, y, &right_label, right_style);
-                }
-            }
-            PageRow::Recorder {
-                id,
-                name,
-                filter,
-                enabled,
-            } => {
-                let selected = matches!(&state.selected_page, Some(PageItem::Recorder(selected)) if *selected == *id);
-                if selected {
-                    view.fill_bg(row_rect, p.selection_row);
-                }
-                hits.push((
-                    row_rect,
-                    Hit::Measure(MeasureAction::PageSelect(PageItem::Recorder(*id))),
-                ));
-                let right_label = if *enabled { "on" } else { "off" };
-                let right_style = if *enabled {
-                    st(p.muted)
-                } else {
-                    Style::new().fg(p.warning).bold()
-                };
-                let right_w = text_width(right_label) as u16;
-                let right_x = list.x + content_w.saturating_sub(right_w);
-                let label = match filter {
-                    Some(filter) => format!("{name} · {filter}"),
-                    None => name.clone(),
-                };
-                let avail = right_x.saturating_sub(list.x + 2);
-                view.print(
-                    list.x + 1,
-                    y,
-                    &TableState::clip_text(&label, avail),
-                    if selected { bold } else { st(p.text) },
-                );
-                if right_x > list.x {
-                    view.print(right_x, y, right_label, right_style);
-                }
-            }
+            PageRowKind::Panel { .. } | PageRowKind::Recorder { .. } => {}
+        }
+        let label_right = if right_x > cx { right_x } else { inner_right };
+        if cx < inner_right {
+            view.print(
+                cx,
+                y,
+                &TableState::clip_text(&row.label, label_right.saturating_sub(cx)),
+                base_style,
+            );
+        }
+        if right_w > 0 && right_x > list.x {
+            view.print(right_x, y, &right_text, right_style);
+        }
+        if valid_hover {
+            view.outline(Rect::new(list.x, y, content_w, 1), Line::thick(p.accent));
+        } else if blocked_hover {
+            view.outline(Rect::new(list.x, y, content_w, 1), Line::thick(p.error));
         }
     }
     if can_scroll {
@@ -2835,7 +3232,7 @@ fn draw_pages_inspector(
                     detail.x,
                     y,
                     &TableState::clip_text(
-                        "Drag onto another filter to nest; drop on a panel/recorder to assign.",
+                        "Drag onto another filter to nest, a panel/recorder to assign, or the source for top level.",
                         detail.w,
                     ),
                     dim,
@@ -3018,7 +3415,7 @@ fn draw_pages_inspector(
                     detail.x,
                     y,
                     &TableState::clip_text(
-                        "Drag this row onto a filter to assign it. Hidden instances stay saved.",
+                        "Drag onto a filter to assign, or onto Simulation / Replay to make direct.",
                         detail.w,
                     ),
                     dim,
@@ -3146,10 +3543,84 @@ fn draw_pages_inspector(
                 view.print(
                     detail.x,
                     y,
-                    &TableState::clip_text("Drag this row onto a filter to assign it.", detail.w),
+                    &TableState::clip_text(
+                        "Drag onto a filter to assign, or onto Simulation / Replay to make direct.",
+                        detail.w,
+                    ),
                     dim,
                 );
             }
+        }
+        Some(PageItem::Root) => {
+            let filter_count = state.filters.len();
+            let panel_count = PanelKind::ALL
+                .iter()
+                .map(|kind| super::app::panel_instances(app, *kind).len())
+                .sum::<usize>();
+            let recorder_count = app.snap.recorders.len();
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(" Source · Simulation / Replay", detail.w),
+                bold,
+            );
+            if y + 1 < bottom {
+                view.hline(
+                    detail.x,
+                    y + 1,
+                    detail.w.saturating_sub(1),
+                    Line::thin(p.border_soft),
+                );
+            }
+            y += 2;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    &format!(
+                        " Filters: {filter_count} · Panels: {panel_count} · Recorders: {recorder_count}"
+                    ),
+                    detail.w,
+                ),
+                st(p.text),
+            );
+            y += 2;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    " Direct children have no Input filter; children under a Filter",
+                    detail.w,
+                ),
+                muted,
+            );
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    " use that branch (AND along nested filters, OR within one text).",
+                    detail.w,
+                ),
+                muted,
+            );
+            y += 2;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(
+                    " Drag a panel/recorder here to detach its filter; drag a child",
+                    detail.w,
+                ),
+                dim,
+            );
+            y += 1;
+            view.print(
+                detail.x,
+                y,
+                &TableState::clip_text(" filter here to move it to the top level.", detail.w),
+                dim,
+            );
         }
         None => {
             view.print(detail.x, y, " Select a filter, panel or recorder.", muted);

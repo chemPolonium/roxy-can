@@ -716,11 +716,12 @@ mod tests {
         let out = text(&buffer, 112, 40);
         assert!(out.contains("+ Filter"), "{out}");
         assert!(out.contains("Pages & filters"), "{out}");
+        assert!(out.contains("Simulation / Replay"), "{out}");
         assert!(out.contains("Filter 1"), "{out}");
         assert!(out.contains("Disable"), "{out}");
-        assert!(out.contains("Filters (1)"), "{out}");
-        assert!(out.contains("Panels ("), "{out}");
-        assert!(out.contains("Recorders ("), "{out}");
+        assert!(out.contains("├─") || out.contains("└─"), "{out}");
+        assert!(out.contains("Trace 1"), "{out}");
+        assert!(out.contains("Record 1"), "{out}");
         native.execute_measure_action(super::measurement::MeasureAction::FilterAddChild);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
@@ -738,6 +739,174 @@ mod tests {
         let out = text(&buffer, 112, 32);
         assert!(out.contains("Reconnect"), "{out}");
         assert!(out.contains("Disconnected"), "{out}");
+    }
+
+    #[test]
+    fn pages_drag_shows_target_feedback_and_reattaches_module_under_filter() {
+        use super::app::{Hit, Modal, PanelKey};
+        use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, PageItem};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+            MeasureTab::Pages,
+        ))));
+        native.execute_measure_action(MeasureAction::FilterAdd);
+        let filter_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters[0].id.clone(),
+            _ => unreachable!(),
+        };
+        let panel_ref = super::app::first_ref(&native.session, PanelKind::Messages);
+        let key = PanelKey {
+            kind: panel_ref.kind,
+            id: panel_ref.id,
+        };
+
+        let _ = render(&mut native, 140, 40);
+        let find_row = |native: &NativeApp, want: PageItem| {
+            native
+                .ui
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| match hit {
+                    Hit::Measure(MeasureAction::PageSelect(item)) if *item == want => Some(*rect),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("row hit for {want:?}"))
+        };
+        let panel_rect = find_row(&native, PageItem::Panel(key));
+        let filter_rect = find_row(&native, PageItem::Filter(filter_id.clone()));
+        let mouse = |x: u16, y: u16, kind| canvat::MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_measurement_mouse(mouse(
+            panel_rect.x + 2,
+            panel_rect.y,
+            canvat::MouseKind::Down(canvat::MouseButton::Left),
+        ));
+        native.handle_measurement_mouse(mouse(
+            filter_rect.x + 2,
+            filter_rect.y,
+            canvat::MouseKind::Drag(canvat::MouseButton::Left),
+        ));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("DRAG"), "{out}");
+        assert!(
+            out.contains("assign to"),
+            "drag banner names the target: {out}"
+        );
+        let target_line = out
+            .lines()
+            .find(|line| line.contains("Filter 1") && line.contains("assign"))
+            .unwrap_or_else(|| panic!("hovered filter row shows drop badge: {out}"));
+        assert!(target_line.contains("Filter 1"), "{out}");
+
+        native.handle_measurement_mouse(mouse(
+            filter_rect.x + 2,
+            filter_rect.y,
+            canvat::MouseKind::Up(canvat::MouseButton::Left),
+        ));
+        assert_eq!(
+            native.ui.window_filters.get(&key).map(String::as_str),
+            Some(filter_id.as_str())
+        );
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(
+            out.contains("└─ Messages 1") || out.contains("├─ Messages 1"),
+            "assigned panel moves under the filter branch: {out}"
+        );
+
+        // Nesting a filter under its own descendant is outlined as blocked
+        // with the reason in the banner and no assignment changes on release.
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Filter(
+            filter_id.clone(),
+        )));
+        native.execute_measure_action(MeasureAction::FilterAddChild);
+        let child_id = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.filters[1].id.clone(),
+            _ => unreachable!(),
+        };
+        let _ = render(&mut native, 140, 40);
+        let parent_rect = find_row(&native, PageItem::Filter(filter_id.clone()));
+        let child_rect = find_row(&native, PageItem::Filter(child_id));
+        native.handle_measurement_mouse(mouse(
+            parent_rect.x + 2,
+            parent_rect.y,
+            canvat::MouseKind::Down(canvat::MouseButton::Left),
+        ));
+        native.handle_measurement_mouse(mouse(
+            child_rect.x + 2,
+            child_rect.y,
+            canvat::MouseKind::Drag(canvat::MouseButton::Left),
+        ));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(
+            out.contains("cannot nest inside its own branch"),
+            "blocked drag explains why: {out}"
+        );
+        assert!(
+            out.lines()
+                .any(|line| line.contains("Filter 2") && line.contains("blocked")),
+            "blocked target shows its badge: {out}"
+        );
+        native.handle_measurement_mouse(mouse(
+            child_rect.x + 2,
+            child_rect.y,
+            canvat::MouseKind::Up(canvat::MouseButton::Left),
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Measurement(state)) if state.error.contains("own branch")
+        ));
+
+        // Dropping an assigned module on the source detaches it to a direct row.
+        let _ = render(&mut native, 140, 40);
+        let row_for = |native: &NativeApp, item: PageItem| {
+            native
+                .ui
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| match hit {
+                    Hit::Measure(MeasureAction::PageSelect(found)) if *found == item => Some(*rect),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let panel_rect = row_for(&native, PageItem::Panel(key));
+        let root_rect = row_for(&native, PageItem::Root);
+        native.handle_measurement_mouse(mouse(
+            panel_rect.x + 2,
+            panel_rect.y,
+            canvat::MouseKind::Down(canvat::MouseButton::Left),
+        ));
+        native.handle_measurement_mouse(mouse(
+            root_rect.x + 2,
+            root_rect.y,
+            canvat::MouseKind::Drag(canvat::MouseButton::Left),
+        ));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("make direct"), "{out}");
+        native.handle_measurement_mouse(mouse(
+            root_rect.x + 2,
+            root_rect.y,
+            canvat::MouseKind::Up(canvat::MouseButton::Left),
+        ));
+        assert!(!native.ui.window_filters.contains_key(&key));
     }
 
     #[test]

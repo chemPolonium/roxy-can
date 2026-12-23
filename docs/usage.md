@@ -48,12 +48,17 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
   各面板 filter 与命名筛选库保存在工程 workspace 的 `nativeFilters` 段。
 - **Input filter 与断开**：在 **Setup → Measurement setup → Pages & filters** 管理观测器
-  面板实例、Recorder 与可嵌套命名 Filter。选中 Filter 后在右侧 Inspector 编辑 Name / Text /
-  Parent，或用 `+ Filter` / `+ Child` 新建顶层/子 Filter；也可把 Filter 行拖到另一个 Filter
-  上嵌套（禁止移入自身分支，错误显示在弹窗底部）。选中面板或 Recorder 后在 Inspector 分配
-  Filter、切换 Disconnect/Connect；或直接把面板/Recorder 行拖到 Filter 行上分配。分支上每一级
-  非空 Filter 文本按 AND 生效，单级文本内仍是 OR 列表；任一级 Filter 被禁用时，该分支上的面板
-  显示 Disconnected 占位、Recorder 断开。Filter 文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
+  面板实例、Recorder 与可嵌套命名 Filter。左侧树以 `Simulation / Replay` 为数据源根节点：
+  未分配 Input filter 的面板/Recorder 直接挂在根下，Filter 作为父子树挂在其下并带上分配给
+  它的面板/Recorder。选中 Filter 后在右侧 Inspector 编辑 Name / Text / Parent，或用
+  `+ Filter` / `+ Child` 新建顶层/子 Filter；也可把 Filter 行拖到另一个 Filter 上嵌套（禁止
+  移入自身分支，错误显示在弹窗底部）。选中面板或 Recorder 后在 Inspector 分配 Filter、切换
+  Disconnect/Connect；或直接把面板/Recorder 行拖到 Filter 行上分配；拖到根节点
+  `Simulation / Replay` 上解除 Filter（子 Filter 则移到顶层）。拖拽时顶部横幅显示拖动项与
+  目标动作，可落点行显示 `nest / assign / direct / top` 短标记；当前悬停目标用高亮底色、
+  粗外框和下划线突出，非法落点用错误色外框并显示 `blocked` 与原因。分支上每一级非空 Filter
+  文本按 AND 生效，单级文本内仍是 OR 列表；任一级 Filter 被禁用时，该分支上的面板显示
+  Disconnected 占位、Recorder 断开。Filter 文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
   CAN id / 通道 / FlexRay 槽号列表（空文本表示该级匹配全部）。Filter 对 Trace / Messages 按帧
   地址过滤，对 Graphic / Values / State 按信号地址过滤；这些分配、嵌套关系和 Filter 文本随工程
   保存，旧的扁平工程按顶层 Filter 兼容加载。
@@ -142,12 +147,15 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   选中的模块可改名、改文件路径、编辑自身 Input filter、连接/断开（Enable/Disable）、Start/Stop、
   删除（至少保留一个）、用下拉菜单分配或清除命名 Filter。分配命名 Filter 或修改其文本会同步到使用该 Filter
   的 Recorder；禁用 Filter 会停用这些 Recorder。录制过滤和 Filter 文本随工程保存。
-- **Pages & filters**：左侧树分 `Filters / Panels / Recorders` 三组；右侧 Inspector 随选中项
-  切换。顶部 `+ Filter` 新建顶层 Filter，`+ Child` 为选中的 Filter 新建子级；`+ Trace` /
+- **Pages & filters**：左侧是一棵以 `Simulation / Replay` 为根的数据流树，右侧 Inspector 随
+  选中项切换。顶部 `+ Filter` 新建顶层 Filter，`+ Child` 为选中的 Filter 新建子级；`+ Trace` /
   `+ Messages` / `+ Graphic` / `+ Values` / `+ State` 新建多实例面板（新实例默认隐藏在
   当前布局之外，可在面板 Inspector 的 Slot 下拉中放入当前布局槽位或与已有槽位交换）。
-  - **Filter 树**：按父子缩进显示，行首 `[x]/[ ]` 切换启用；右键或 Inspector 可 `Disable/Enable`、
-    `+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
+  - **数据流树**：根节点下直接挂未分配 Filter 的面板/Recorder 与顶层 Filter；Filter 下挂子
+    Filter 和分配给该 Filter 的面板/Recorder，全部用 `├─ / └─ / │` 树线缩进显示。选中根节点
+    的 Inspector 显示总量与规则提示。
+  - **Filter 树**：按父子缩进显示，行首 `▾`/空格对齐、`[x]/[ ]` 切换启用；右键或 Inspector 可
+    `Disable/Enable`、`+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
     Delete 一个父 Filter 会把其子级提升到同一父级，并把直接分配给它的面板/Recorder 迁到该父级
     （顶层删除则清空分配）。选中 Filter 时 Inspector 显示路径、有效过滤文本、启用链状态与
     被多少面板/Recorder 使用。
@@ -159,8 +167,12 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
     Inspector 切换连接、分配 Filter、跳转到 Recorders 标签页（Start/Stop、路径等仍在
     Recorders 标签页编辑）。
   - **拖放与菜单**：Filter 行拖到另一个 Filter 行上嵌套；面板或 Recorder 行拖到 Filter 行上
-    分配（反过来把 Filter 拖到面板/Recorder 也可）。所有 Filter 下拉按树序显示完整路径，
-    禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表支持滚轮/Up/Down。
+    分配（反过来把 Filter 拖到面板/Recorder 也可）；把面板/Recorder 或子 Filter 拖到
+    `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。拖拽期间
+    顶部显示拖动项/目标/动作横幅，所有合法目标带 `nest / assign / direct / top` 标记；悬停
+    目标高亮底色 + 粗外框 + 下划线，非法目标错误色粗外框 + `blocked` 与原因。所有 Filter 下拉
+    按树序显示完整路径，禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表
+    支持滚轮/Up/Down。
   - 嵌套 Filter、面板分配、显式断开、Recorder 分配保存在工程 `workspace` 的 `nativeMeasurement`
     段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save 保存）。
 
