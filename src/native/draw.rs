@@ -2986,41 +2986,14 @@ fn draw_graphic_panel(
 
     // Legend in the left gutter: plotted lanes then read-only signals; when
     // stacked lanes scroll vertically the legend follows the visible lanes.
-    let max_legend = body.h.saturating_sub(axis_h) as usize;
-    let legend_entries: Vec<usize> = if let Some(lanes) = &stacked_lanes {
-        if lanes.max_scroll > 0 {
-            visible
-                .iter()
-                .skip(first_lane)
-                .take(lanes.viewport_lanes)
-                .chain(reads.iter())
-                .copied()
-                .collect()
-        } else {
-            visible.iter().chain(reads.iter()).copied().collect()
-        }
-    } else {
-        visible.iter().chain(reads.iter()).copied().collect()
-    };
-    for (row, &index) in legend_entries.iter().enumerate().take(max_legend) {
-        let entry = &series[index];
-        let lane = entry.visible;
-        let color = p.series[entry.color % p.series.len()];
-        let y = body.y + row as u16;
-        view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
-        view.print(
-            body.x,
-            y,
-            if lane { "●" } else { "◇" },
-            Style::new().fg(color),
-        );
+    let legend_value_text = |entry: &model::ChartSeries| -> String {
         let value = if let Some(cursor) = active_cursor {
             model::chart_cursor_value(app, &entry.key, cursor.t_us).or(entry.latest.map(|(_, v)| v))
         } else {
             entry.latest.map(|(_, v)| v)
         };
         let unit_space = !entry.unit.is_empty();
-        let value_text = value
+        value
             .map(|v| {
                 format!(
                     "{}{}{}",
@@ -3029,30 +3002,156 @@ fn draw_graphic_panel(
                     if unit_space { entry.unit.as_str() } else { "" }
                 )
             })
-            .unwrap_or_else(|| "—".to_string());
-        let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
-        let name_w = gutter_w.saturating_sub(value_w + 4);
-        view.print(
-            body.x + 2,
-            y,
-            &TableState::clip_text(&entry.name, name_w),
-            if lane { st(p.text) } else { st(p.muted) },
-        );
-        view.print_aligned(
-            body.x + gutter_w.saturating_sub(value_w + 1),
-            y,
-            value_w,
-            &value_text,
-            Align::Right,
-            st(p.muted),
-        );
-        ui.hits.push((
-            Rect::new(body.x, y, gutter_w, 1),
-            Hit::ChartLegend {
-                key,
-                index: entry.color,
-            },
-        ));
+            .unwrap_or_else(|| "—".to_string())
+    };
+    if let Some(lanes) = &stacked_lanes {
+        // Each stacked lane is at least two rows tall: align the signal name
+        // with the top of its lane and put the live value on the second row.
+        let legend_rows = body.h.saturating_sub(axis_h);
+        let mut used_rows = vec![false; legend_rows as usize];
+        let text_x = body.x + 2;
+        let text_w = gutter_w.saturating_sub(3);
+        for (lane, &index) in visible
+            .iter()
+            .enumerate()
+            .skip(first_lane)
+            .take(lanes.viewport_lanes)
+        {
+            let top = lane_top(lane);
+            if top < 0.0 || top >= chart_h as f32 {
+                continue;
+            }
+            let row = top.max(0.0).floor() as u16;
+            if row >= legend_rows {
+                continue;
+            }
+            let y = body.y + row;
+            let entry = &series[index];
+            let color = p.series[entry.color % p.series.len()];
+            let rows = if row + 1 < legend_rows { 2 } else { 1 };
+            view.fill_bg(Rect::new(body.x, y, gutter_w, rows), p.panel);
+            view.print(body.x, y, "●", Style::new().fg(color));
+            view.print(
+                text_x,
+                y,
+                &TableState::clip_text(&entry.name, text_w),
+                st(p.text),
+            );
+            if rows >= 2 {
+                let value_text = legend_value_text(entry);
+                view.print_aligned(
+                    text_x,
+                    y + 1,
+                    text_w,
+                    &TableState::clip_text(&value_text, text_w),
+                    Align::Right,
+                    st(p.muted),
+                );
+            }
+            ui.hits.push((
+                Rect::new(body.x, y, gutter_w, rows),
+                Hit::ChartLegend {
+                    key,
+                    index: entry.color,
+                },
+            ));
+            used_rows[row as usize] = true;
+            if rows >= 2 {
+                used_rows[row as usize + 1] = true;
+            }
+        }
+        // Read-only (hidden-lane) signals stay accessible in unused gutter
+        // rows as compact one-line entries.
+        let mut reads_iter = reads.iter();
+        for row in 0..legend_rows {
+            if used_rows[row as usize] {
+                continue;
+            }
+            let Some(&index) = reads_iter.next() else {
+                break;
+            };
+            let entry = &series[index];
+            let color = p.series[entry.color % p.series.len()];
+            let y = body.y + row;
+            let value_text = legend_value_text(entry);
+            let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
+            let name_w = gutter_w.saturating_sub(value_w + 4);
+            view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
+            view.print(body.x, y, "◇", Style::new().fg(color));
+            view.print(
+                body.x + 2,
+                y,
+                &TableState::clip_text(&entry.name, name_w),
+                st(p.muted),
+            );
+            view.print_aligned(
+                body.x + gutter_w.saturating_sub(value_w + 1),
+                y,
+                value_w,
+                &value_text,
+                Align::Right,
+                st(p.muted),
+            );
+            ui.hits.push((
+                Rect::new(body.x, y, gutter_w, 1),
+                Hit::ChartLegend {
+                    key,
+                    index: entry.color,
+                },
+            ));
+        }
+    } else {
+        let legend_entries: Vec<usize> = visible.iter().chain(reads.iter()).copied().collect();
+        let capacity = chart_h as usize;
+        let overflow = legend_entries.len().saturating_sub(capacity);
+        let visible_count = if overflow > 0 {
+            capacity.saturating_sub(1)
+        } else {
+            legend_entries.len()
+        };
+        for (row, &index) in legend_entries.iter().take(visible_count).enumerate() {
+            let entry = &series[index];
+            let color = p.series[entry.color % p.series.len()];
+            let y = body.y + row as u16;
+            view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
+            view.print(body.x, y, "●", Style::new().fg(color));
+            let value_text = legend_value_text(entry);
+            let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
+            let name_w = gutter_w.saturating_sub(value_w + 4);
+            view.print(
+                body.x + 2,
+                y,
+                &TableState::clip_text(&entry.name, name_w),
+                st(p.text),
+            );
+            view.print_aligned(
+                body.x + gutter_w.saturating_sub(value_w + 1),
+                y,
+                value_w,
+                &value_text,
+                Align::Right,
+                st(p.muted),
+            );
+            ui.hits.push((
+                Rect::new(body.x, y, gutter_w, 1),
+                Hit::ChartLegend {
+                    key,
+                    index: entry.color,
+                },
+            ));
+        }
+        if overflow > 0 && capacity > 0 {
+            let y = body.y + (capacity - 1) as u16;
+            let hidden = legend_entries.len().saturating_sub(visible_count);
+            let marker = format!("… +{hidden} more");
+            view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
+            view.print(
+                body.x + 2,
+                y,
+                &TableState::clip_text(&marker, gutter_w.saturating_sub(3)),
+                st(p.muted),
+            );
+        }
     }
 
     // Absolute measurement-time labels on the shared time axis.

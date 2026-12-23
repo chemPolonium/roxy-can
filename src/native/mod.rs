@@ -1272,6 +1272,113 @@ mod tests {
     }
 
     #[test]
+    fn stacked_graphic_legend_aligns_names_with_lane_tops_in_two_rows() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let signals = &catalog.channels[0].messages[0].signals;
+        assert!(signals.len() >= 2, "sample message needs two signals");
+        let first = signals[0].clone();
+        let second = signals[1].clone();
+        for signal in [&first, &second] {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                signal.key.clone(),
+                true,
+            );
+        }
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        native.session.graphics[0].stacked = true;
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        let plot = native
+            .ui
+            .chart_areas
+            .values()
+            .next()
+            .expect("graphic chart area")
+            .plot;
+        let lines: Vec<&str> = out.lines().collect();
+        let find_row = |name: &str| -> usize {
+            lines
+                .iter()
+                .position(|line| line.contains(name))
+                .unwrap_or_else(|| panic!("legend name {name} missing: {out}"))
+        };
+        let first_row = find_row(&first.name);
+        assert_eq!(
+            first_row as u16, plot.y,
+            "first signal name shares the top row of the plot: {out}"
+        );
+        let second_top = plot.h.div_ceil(2);
+        let second_row = find_row(&second.name);
+        assert_eq!(
+            second_row as u16,
+            plot.y + second_top,
+            "second signal name starts on its own lane top: {out}"
+        );
+        let first_value = lines[first_row + 1];
+        assert!(
+            !first_value.trim().is_empty() && !first_value.contains(&first.name),
+            "value/magnitude sits on the second legend row: {first_value:?}"
+        );
+    }
+
+    #[test]
+    fn overlay_graphic_legend_shows_overflow_marker_when_space_runs_out() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let mut keys = Vec::new();
+        for channel in &catalog.channels {
+            for message in &channel.messages {
+                for signal in &message.signals {
+                    if !keys.iter().any(|key| key == &signal.key) {
+                        keys.push(signal.key.clone());
+                    }
+                }
+            }
+        }
+        assert!(keys.len() >= 6, "sample catalog needs several signals");
+        for key in &keys {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                key.clone(),
+                true,
+            );
+        }
+        native.session.graphics[0].stacked = false;
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 120, 10);
+        let out = text(&buffer, 120, 10);
+        let plot = native
+            .ui
+            .chart_areas
+            .values()
+            .next()
+            .expect("graphic chart area")
+            .plot;
+        assert!(keys.len() > plot.h as usize, "test needs legend overflow");
+        let hidden = keys.len() - (plot.h as usize - 1);
+        assert!(
+            out.contains(&format!("… +{hidden} more")),
+            "overlay legend ends with an overflow marker: {out}"
+        );
+    }
+
+    #[test]
     fn filter_modal_and_maximized_graphic_analysis_render() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

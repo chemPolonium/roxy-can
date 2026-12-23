@@ -65,7 +65,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
-  导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，
+  导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，左侧图例按 lane 顶端对齐并用两行显示信号名称与实时值，Overlay 图例放不下时末尾显示 `… +N more`，
   lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；悬停游标线显示水平双向
   箭头，Graphic 内容区显示拖动小手；Y 轴刻度只在右侧显示，不画横向刻度网格线，Stacked lane
   之间保留一条实线分隔（竖向保留时间刻度实线）；曲线与时间网格铺满绘图区宽度，右侧仅保留 Y 轴标签列；Values 紧凑三行卡片（首行独立表头底色 + 标签 + raw/min/max/单位或 Bar，下面两行大数字）用 `canvat::View::big_text`；
