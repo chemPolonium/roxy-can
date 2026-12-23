@@ -348,7 +348,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   1/2/2.5/4/5×10ⁿ 的整刻度，因此曲线不会顶到上下边缘。图例右键可 Move up/down、Add to
   Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
   显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
-  绘制样本点。Input filter 与搜索行可过滤 lane；`Y: Auto` 按可见窗口计算，`Lock` 冻结首次
+  绘制样本点。曲线使用加粗描边（2 px）与高区分度 8 色 series 调色板，在深/浅主题下都保持对
+  表格背景的对比；Input filter 与搜索行可过滤 lane；`Y: Auto` 按可见窗口计算，`Lock` 冻结首次
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
   回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
   再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随

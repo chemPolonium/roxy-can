@@ -2675,15 +2675,15 @@ fn draw_graphic_panel(
                 pts.push((map_x(t_us), map_y(lane, value)));
             }
             if pts.len() >= 2 {
-                chart.polyline(&pts, Stroke::new(color, 1.4));
+                chart.polyline(&pts, Stroke::new(color, 2.0));
             } else if let Some(&(x, y)) = pts.first() {
-                chart_square(&mut chart, x, y, 0.5, Fill::new(color));
+                chart_square(&mut chart, x, y, 0.6, Fill::new(color));
             }
             if cfg.show_markers && !pts.is_empty() {
                 let density = plot_len as f32 / pts.len() as f32;
                 if density >= 4.0 {
                     for &(x, y) in &pts {
-                        chart_square(&mut chart, x, y, 0.24, Fill::new(color));
+                        chart_square(&mut chart, x, y, 0.30, Fill::new(color));
                     }
                 }
             }
@@ -2713,7 +2713,7 @@ fn draw_graphic_panel(
                             y,
                             0.35,
                             0.25,
-                            Stroke::new(color, 1.0).alpha(0.55),
+                            Stroke::new(color, 1.4).alpha(0.65),
                         );
                     }
                     previous = Some((x, y));
@@ -2733,7 +2733,7 @@ fn draw_graphic_panel(
                 0.0,
                 x,
                 plot_h_f,
-                Stroke::new(color, if active { 1.6 } else { 1.0 }),
+                Stroke::new(color, if active { 2.0 } else { 1.3 }),
             );
             let cell_x = plot.x + (x.round() as u16).min(plot_w.saturating_sub(1));
             cursor_titles.push((
