@@ -1304,6 +1304,7 @@ impl NativeApp {
 
     fn tick(&mut self) {
         self.session.update();
+        self.measurement_drag_scroll_tick();
         // Fast replay is a bulk drain: keep stepping without artificial
         // per-tick sleeps/budgets so it runs at the parser/core ceiling. The
         // window tick only returns once the log (or Play-for target) is

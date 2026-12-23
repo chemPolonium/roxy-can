@@ -26,7 +26,7 @@
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section`）、
-`CommandPaletteState`、`SelectState`、`SelectFolderDialog`、`ConfirmDialog` 与
+`CommandPaletteState`、`SelectState`、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`SelectFolderDialog`、`ConfirmDialog` 与
 `SplitState`。roxy-can 不再维护自定义 hex 调色板，表格、弹窗、按钮、列表滚动、分隔条与
 文件选择全部走框架原语。后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`。
 

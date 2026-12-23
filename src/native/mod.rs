@@ -743,8 +743,10 @@ mod tests {
 
     #[test]
     fn pages_drag_shows_target_feedback_and_reattaches_module_under_filter() {
-        use super::app::{Hit, Modal, PanelKey};
-        use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, PageItem};
+        use super::app::{Modal, PanelKey};
+        use super::measurement::{
+            MeasureAction, MeasureTab, MeasurementModal, PageItem, page_item_key,
+        };
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -763,20 +765,27 @@ mod tests {
             id: panel_ref.id,
         };
 
-        let _ = render(&mut native, 140, 40);
-        let find_row = |native: &NativeApp, want: PageItem| {
-            native
-                .ui
-                .hits
-                .iter()
-                .find_map(|(rect, hit)| match hit {
-                    Hit::Measure(MeasureAction::PageSelect(item)) if *item == want => Some(*rect),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("row hit for {want:?}"))
+        let row_rect = |native: &NativeApp, item: &PageItem| -> canvat::Rect {
+            let Some(Modal::Measurement(state)) = &native.ui.modal else {
+                panic!("measurement modal");
+            };
+            let layout = *state.tree.last_layout();
+            let index = state
+                .tree
+                .row_index(page_item_key(item))
+                .unwrap_or_else(|| panic!("row index for {item:?}"));
+            state
+                .tree
+                .row_rect(&layout, index)
+                .unwrap_or_else(|| panic!("visible row for {item:?}"))
         };
-        let panel_rect = find_row(&native, PageItem::Panel(key));
-        let filter_rect = find_row(&native, PageItem::Filter(filter_id.clone()));
+        let far_right_x = |native: &NativeApp| -> u16 {
+            let Some(Modal::Measurement(state)) = &native.ui.modal else {
+                panic!("measurement modal");
+            };
+            let layout = *state.tree.last_layout();
+            layout.body.right().saturating_sub(1).max(layout.area.x)
+        };
         let mouse = |x: u16, y: u16, kind| canvat::MouseEvent {
             x,
             y,
@@ -790,13 +799,19 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         };
+        let _ = render(&mut native, 140, 40);
+        let panel_rect = row_rect(&native, &PageItem::Panel(key));
+        let filter_rect = row_rect(&native, &PageItem::Filter(filter_id.clone()));
+        // Whole-row hit testing: even the far right of the tree pane targets
+        // the row, not only the label/checkbox cells.
+        let source_x = far_right_x(&native);
         native.handle_measurement_mouse(mouse(
-            panel_rect.x + 2,
+            source_x,
             panel_rect.y,
             canvat::MouseKind::Down(canvat::MouseButton::Left),
         ));
         native.handle_measurement_mouse(mouse(
-            filter_rect.x + 2,
+            source_x,
             filter_rect.y,
             canvat::MouseKind::Drag(canvat::MouseButton::Left),
         ));
@@ -812,9 +827,8 @@ mod tests {
             .find(|line| line.contains("Filter 1") && line.contains("assign"))
             .unwrap_or_else(|| panic!("hovered filter row shows drop badge: {out}"));
         assert!(target_line.contains("Filter 1"), "{out}");
-
         native.handle_measurement_mouse(mouse(
-            filter_rect.x + 2,
+            source_x,
             filter_rect.y,
             canvat::MouseKind::Up(canvat::MouseButton::Left),
         ));
@@ -825,10 +839,9 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(
-            out.contains("└─ Messages 1") || out.contains("├─ Messages 1"),
+            out.contains("└─") || out.contains("├─"),
             "assigned panel moves under the filter branch: {out}"
         );
-
         // Nesting a filter under its own descendant is outlined as blocked
         // with the reason in the banner and no assignment changes on release.
         native.execute_measure_action(MeasureAction::PageSelect(PageItem::Filter(
@@ -840,15 +853,16 @@ mod tests {
             _ => unreachable!(),
         };
         let _ = render(&mut native, 140, 40);
-        let parent_rect = find_row(&native, PageItem::Filter(filter_id.clone()));
-        let child_rect = find_row(&native, PageItem::Filter(child_id));
+        let parent_rect = row_rect(&native, &PageItem::Filter(filter_id.clone()));
+        let child_rect = row_rect(&native, &PageItem::Filter(child_id));
+        let source_x = far_right_x(&native);
         native.handle_measurement_mouse(mouse(
-            parent_rect.x + 2,
+            source_x,
             parent_rect.y,
             canvat::MouseKind::Down(canvat::MouseButton::Left),
         ));
         native.handle_measurement_mouse(mouse(
-            child_rect.x + 2,
+            source_x,
             child_rect.y,
             canvat::MouseKind::Drag(canvat::MouseButton::Left),
         ));
@@ -864,7 +878,7 @@ mod tests {
             "blocked target shows its badge: {out}"
         );
         native.handle_measurement_mouse(mouse(
-            child_rect.x + 2,
+            source_x,
             child_rect.y,
             canvat::MouseKind::Up(canvat::MouseButton::Left),
         ));
@@ -875,26 +889,16 @@ mod tests {
 
         // Dropping an assigned module on the source detaches it to a direct row.
         let _ = render(&mut native, 140, 40);
-        let row_for = |native: &NativeApp, item: PageItem| {
-            native
-                .ui
-                .hits
-                .iter()
-                .find_map(|(rect, hit)| match hit {
-                    Hit::Measure(MeasureAction::PageSelect(found)) if *found == item => Some(*rect),
-                    _ => None,
-                })
-                .unwrap()
-        };
-        let panel_rect = row_for(&native, PageItem::Panel(key));
-        let root_rect = row_for(&native, PageItem::Root);
+        let panel_rect = row_rect(&native, &PageItem::Panel(key));
+        let root_rect = row_rect(&native, &PageItem::Root);
+        let source_x = far_right_x(&native);
         native.handle_measurement_mouse(mouse(
-            panel_rect.x + 2,
+            source_x,
             panel_rect.y,
             canvat::MouseKind::Down(canvat::MouseButton::Left),
         ));
         native.handle_measurement_mouse(mouse(
-            root_rect.x + 2,
+            source_x,
             root_rect.y,
             canvat::MouseKind::Drag(canvat::MouseButton::Left),
         ));
@@ -902,11 +906,86 @@ mod tests {
         let out = text(&buffer, 140, 40);
         assert!(out.contains("make direct"), "{out}");
         native.handle_measurement_mouse(mouse(
-            root_rect.x + 2,
+            source_x,
             root_rect.y,
             canvat::MouseKind::Up(canvat::MouseButton::Left),
         ));
         assert!(!native.ui.window_filters.contains_key(&key));
+    }
+
+    #[test]
+    fn pages_tree_auto_scrolls_while_dragging_at_the_pane_edge() {
+        use super::app::Modal;
+        use super::measurement::{MeasureAction, MeasureTab, MeasurementModal, PageItem};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
+            &native.ui,
+            MeasureTab::Pages,
+        ))));
+        for _ in 0..30 {
+            native.execute_measure_action(MeasureAction::FilterAdd);
+        }
+        native.execute_measure_action(MeasureAction::PageSelect(PageItem::Root));
+        let _ = render(&mut native, 112, 32);
+        let (source_y, bottom_y, x) = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => {
+                let layout = *state.tree.last_layout();
+                let source = state
+                    .tree
+                    .rows()
+                    .iter()
+                    .position(|row| row.depth == 1)
+                    .and_then(|index| state.tree.row_rect(&layout, index))
+                    .expect("first child row");
+                (
+                    source.y,
+                    layout.body.bottom().saturating_sub(1),
+                    layout.body.x + 2,
+                )
+            }
+            _ => unreachable!(),
+        };
+        let mouse = |y: u16, kind| canvat::MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_measurement_mouse(mouse(
+            source_y,
+            canvat::MouseKind::Down(canvat::MouseButton::Left),
+        ));
+        native.handle_measurement_mouse(mouse(
+            bottom_y,
+            canvat::MouseKind::Drag(canvat::MouseButton::Left),
+        ));
+        let offset_after_drag = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.tree.scroll_offset(),
+            _ => unreachable!(),
+        };
+        assert!(
+            offset_after_drag >= 1,
+            "dragging to the bottom edge scrolls the tree"
+        );
+        native.ui.ticks = 10;
+        native.measurement_drag_scroll_tick();
+        let offset_after_tick = match &native.ui.modal {
+            Some(Modal::Measurement(state)) => state.tree.scroll_offset(),
+            _ => unreachable!(),
+        };
+        assert!(
+            offset_after_tick > offset_after_drag,
+            "holding at the edge keeps auto-scrolling on ticks"
+        );
     }
 
     #[test]

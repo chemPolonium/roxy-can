@@ -3,7 +3,8 @@
 
 use canvat::{
     Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style,
-    TableState, TextInputOptions, TextInputState, View, text_width,
+    TableState, TextInputOptions, TextInputState, TreeEvent, TreeKey, TreeNode, TreeState, View,
+    text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
@@ -109,6 +110,64 @@ pub(super) enum PageItem {
     Filter(String),
     Panel(PanelKey),
     Recorder(u32),
+}
+
+const TREE_ROOT_KEY: TreeKey = 0;
+const TREE_PANEL_TAG: u64 = 0x1000_0000_0000_0000;
+const TREE_RECORDER_TAG: u64 = 0x2000_0000_0000_0000;
+const TREE_FILTER_TAG: u64 = 0x3000_0000_0000_0000;
+const TREE_KEY_PAYLOAD: u64 = 0x0fff_ffff_ffff_ffff;
+
+fn filter_tree_key(id: &str) -> TreeKey {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    TREE_FILTER_TAG | (hash & TREE_KEY_PAYLOAD)
+}
+
+fn panel_tree_key(key: PanelKey) -> TreeKey {
+    let kind = PanelKind::ALL
+        .iter()
+        .position(|candidate| *candidate == key.kind)
+        .unwrap_or(0) as u64;
+    TREE_PANEL_TAG | (kind << 32) | u64::from(key.id)
+}
+
+fn recorder_tree_key(id: u32) -> TreeKey {
+    TREE_RECORDER_TAG | u64::from(id)
+}
+
+pub(super) fn page_item_key(item: &PageItem) -> TreeKey {
+    match item {
+        PageItem::Root => TREE_ROOT_KEY,
+        PageItem::Filter(id) => filter_tree_key(id),
+        PageItem::Panel(key) => panel_tree_key(*key),
+        PageItem::Recorder(id) => recorder_tree_key(*id),
+    }
+}
+
+fn page_item_from_key(key: TreeKey, filters: &[NativeFilter]) -> Option<PageItem> {
+    if key == TREE_ROOT_KEY {
+        return Some(PageItem::Root);
+    }
+    let tag = key & 0xf000_0000_0000_0000;
+    let payload = key & TREE_KEY_PAYLOAD;
+    if tag == TREE_PANEL_TAG {
+        let kind = *PanelKind::ALL.get((payload >> 32) as usize)?;
+        let id = (payload & 0xffff_ffff) as u32;
+        Some(PageItem::Panel(PanelKey { kind, id }))
+    } else if tag == TREE_RECORDER_TAG {
+        Some(PageItem::Recorder(payload as u32))
+    } else if tag == TREE_FILTER_TAG {
+        filters
+            .iter()
+            .find(|filter| filter_tree_key(&filter.id) == key)
+            .map(|filter| PageItem::Filter(filter.id.clone()))
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -529,8 +588,12 @@ pub(super) struct MeasurementModal {
     pub error: String,
     pub list_scroll: ScrollState,
     pub filters: Vec<NativeFilter>,
+    pub tree: TreeState,
+    pub seen_tree_keys: std::collections::HashSet<TreeKey>,
     pub drag_source: Option<PageItem>,
     pub drag_start: Option<(u16, u16)>,
+    pub drag_pointer: Option<(u16, u16)>,
+    pub last_drag_scroll_tick: u64,
     pub drag_active: bool,
     pub drag_hover: Option<PageItem>,
 }
@@ -550,8 +613,12 @@ impl MeasurementModal {
             error: String::new(),
             list_scroll: ScrollState::new(),
             filters: ui.filters.clone(),
+            tree: TreeState::new(),
+            seen_tree_keys: std::collections::HashSet::new(),
             drag_source: None,
             drag_start: None,
+            drag_pointer: None,
+            last_drag_scroll_tick: 0,
             drag_active: false,
             drag_hover: None,
         }
@@ -739,8 +806,6 @@ fn page_drop_effect(
     source: &PageItem,
     target: &PageItem,
     filters: &[NativeFilter],
-    window_filters: &std::collections::HashMap<PanelKey, String>,
-    recorder_filters: &std::collections::HashMap<u32, String>,
 ) -> Result<PageDropEffect, &'static str> {
     if matches!(source, PageItem::Root) {
         return Err("the source cannot be dragged");
@@ -748,29 +813,13 @@ fn page_drop_effect(
     match (source, target) {
         (_, PageItem::Root) => match source {
             PageItem::Filter(id) => {
-                let Some(filter) = filters.iter().find(|filter| &filter.id == id) else {
-                    return Err("filter not found");
-                };
-                if filter.parent.is_some() {
-                    Ok(PageDropEffect::TopLevel)
-                } else {
-                    Err("already at top level")
-                }
+                filters
+                    .iter()
+                    .find(|filter| &filter.id == id)
+                    .ok_or("filter not found")?;
+                Ok(PageDropEffect::TopLevel)
             }
-            PageItem::Panel(key) => {
-                if window_filters.contains_key(key) {
-                    Ok(PageDropEffect::Direct)
-                } else {
-                    Err("already direct from the source")
-                }
-            }
-            PageItem::Recorder(id) => {
-                if recorder_filters.contains_key(id) {
-                    Ok(PageDropEffect::Direct)
-                } else {
-                    Err("already direct from the source")
-                }
-            }
+            PageItem::Panel(_) | PageItem::Recorder(_) => Ok(PageDropEffect::Direct),
             PageItem::Root => Err("the source cannot be dragged"),
         },
         (PageItem::Filter(from), PageItem::Filter(to)) => {
@@ -788,22 +837,12 @@ fn page_drop_effect(
         }
         (PageItem::Filter(_), PageItem::Panel(_)) => Ok(PageDropEffect::AssignFilter),
         (PageItem::Filter(_), PageItem::Recorder(_)) => Ok(PageDropEffect::AssignFilter),
-        (PageItem::Panel(key), PageItem::Filter(filter)) => {
-            if !filter_exists(filters, filter) {
-                Err("filter not found")
-            } else if window_filters.get(key).map(String::as_str) == Some(filter.as_str()) {
-                Err("already assigned here")
-            } else {
+        (PageItem::Panel(_), PageItem::Filter(filter))
+        | (PageItem::Recorder(_), PageItem::Filter(filter)) => {
+            if filter_exists(filters, filter) {
                 Ok(PageDropEffect::AssignFilter)
-            }
-        }
-        (PageItem::Recorder(id), PageItem::Filter(filter)) => {
-            if !filter_exists(filters, filter) {
-                Err("filter not found")
-            } else if recorder_filters.get(id).map(String::as_str) == Some(filter.as_str()) {
-                Err("already assigned here")
             } else {
-                Ok(PageDropEffect::AssignFilter)
+                Err("filter not found")
             }
         }
         (PageItem::Panel(_), PageItem::Panel(_))
@@ -920,8 +959,10 @@ impl NativeApp {
         {
             state.drag_source = None;
             state.drag_start = None;
+            state.drag_pointer = None;
             state.drag_active = false;
             state.drag_hover = None;
+            let _ = state.tree.handle_key(Key::Esc);
             return;
         }
         let editing =
@@ -942,6 +983,25 @@ impl NativeApp {
                 && let Some((_, input)) = state.input.as_mut()
             {
                 input.handle_key(ev, ticks);
+            }
+            return;
+        }
+        let pages = matches!(
+            &self.ui.modal,
+            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+        );
+        if pages && !matches!(ev.key, Key::Esc) {
+            let event = match self.ui.modal.as_mut() {
+                Some(Modal::Measurement(state)) => state.tree.handle_key(ev.key),
+                _ => None,
+            };
+            if let Some(TreeEvent::Select { key })
+            | Some(TreeEvent::Activate { key })
+            | Some(TreeEvent::ContextMenu { key })
+            | Some(TreeEvent::Expanded { key })
+            | Some(TreeEvent::Collapsed { key }) = event
+            {
+                self.select_page_key(key);
             }
             return;
         }
@@ -1135,8 +1195,10 @@ impl NativeApp {
                     state.error.clear();
                     state.drag_source = None;
                     state.drag_start = None;
+                    state.drag_pointer = None;
                     state.drag_active = false;
                     state.drag_hover = None;
+                    state.tree.cancel_drag();
                     if state.selected_recorder.is_none() {
                         state.selected_recorder = self.session.snap.recorders.first().map(|r| r.id);
                     }
@@ -1207,17 +1269,22 @@ impl NativeApp {
             }
             MeasureAction::RecorderSetFilter(id, next) => {
                 let filters = self.modal_filters();
-                if next.is_empty() {
+                let expand_key = if next.is_empty() {
                     self.ui.recorder_filters.remove(&id);
                     self.sync_recorder_assignment(id, None, false);
+                    None
                 } else if filter_exists(&filters, &next) {
                     self.ui.recorder_filters.insert(id, next.clone());
                     self.sync_recorder_assignment(id, Some(&next), true);
+                    Some(filter_tree_key(&next))
                 } else {
                     self.set_measure_error("filter not found");
                     return;
-                }
+                };
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    if let Some(key) = expand_key {
+                        state.tree.expand(key);
+                    }
                     state.selected_recorder = Some(id);
                     state.selected_page = Some(PageItem::Recorder(id));
                     state.error.clear();
@@ -1297,6 +1364,7 @@ impl NativeApp {
                     self.set_measure_error("select a filter before adding a child");
                     return;
                 };
+                let parent_key = filter_tree_key(&parent);
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
                     let (id, number) = unique_filter_identity(&state.filters);
                     state.filters.push(NativeFilter {
@@ -1306,6 +1374,7 @@ impl NativeApp {
                         enabled: true,
                         parent: Some(parent),
                     });
+                    state.tree.expand(parent_key);
                     state.selected_page = Some(PageItem::Filter(id));
                     state.error.clear();
                 }
@@ -1341,10 +1410,14 @@ impl NativeApp {
                         return;
                     }
                 }
+                let expand_key = parent.as_deref().map(filter_tree_key);
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
                     && let Some(filter) = state.filters.iter_mut().find(|filter| filter.id == id)
                 {
                     filter.parent = parent;
+                    if let Some(key) = expand_key {
+                        state.tree.expand(key);
+                    }
                     state.error.clear();
                 }
                 self.sync_recorder_branch(&id, true);
@@ -1477,15 +1550,21 @@ impl NativeApp {
             }
             MeasureAction::PanelSetFilter(key, next) => {
                 let filters = self.modal_filters();
-                if next.is_empty() {
+                let expand_key = if next.is_empty() {
                     self.ui.window_filters.remove(&key);
+                    None
                 } else if filter_exists(&filters, &next) {
+                    let expand_key = filter_tree_key(&next);
                     self.ui.window_filters.insert(key, next);
+                    Some(expand_key)
                 } else {
                     self.set_measure_error("filter not found");
                     return;
-                }
+                };
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    if let Some(expand_key) = expand_key {
+                        state.tree.expand(expand_key);
+                    }
                     state.selected_page = Some(PageItem::Panel(key));
                     state.error.clear();
                 }
@@ -1752,13 +1831,228 @@ impl NativeApp {
         self.open_menu_at_size(width, height, anchor, items, actions);
     }
 
-    pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
-        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            if let Some(list) = self.ui.modal_list
-                && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
-                && list.contains(m.x, m.y)
+    fn select_page_key(&mut self, key: TreeKey) {
+        let filters = self.modal_filters();
+        if let Some(item) = page_item_from_key(key, &filters) {
+            self.execute_measure_action(MeasureAction::PageSelect(item));
+        }
+    }
+
+    fn tree_pointer_down(&mut self, list: Rect, m: MouseEvent) {
+        let event = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages => {
+                state.tree.handle_mouse(list, m)
+            }
+            _ => None,
+        };
+        match event {
+            Some(TreeEvent::Select { key }) => {
+                self.select_page_key(key);
+                let filters = self.modal_filters();
+                let Some(item) = page_item_from_key(key, &filters) else {
+                    return;
+                };
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.drag_hover = None;
+                    state.drag_active = false;
+                    if item == PageItem::Root {
+                        state.drag_source = None;
+                        state.drag_start = None;
+                        state.drag_pointer = None;
+                    } else {
+                        state.drag_source = Some(item);
+                        state.drag_start = Some((m.x, m.y));
+                        state.drag_pointer = Some((m.x, m.y));
+                        state.tree.begin_drag(key);
+                    }
+                }
+            }
+            Some(TreeEvent::Activate { key })
+            | Some(TreeEvent::Expanded { key })
+            | Some(TreeEvent::Collapsed { key }) => {
+                self.select_page_key(key);
+                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                    state.drag_source = None;
+                    state.drag_start = None;
+                    state.drag_pointer = None;
+                    state.drag_active = false;
+                    state.drag_hover = None;
+                }
+            }
+            Some(TreeEvent::ContextMenu { key }) => {
+                self.select_page_key(key);
+                let filters = self.modal_filters();
+                if let Some(item) = page_item_from_key(key, &filters) {
+                    self.open_page_context_menu(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tree_pointer_right(&mut self, list: Rect, m: MouseEvent) {
+        let event = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages => {
+                state.tree.handle_mouse(list, m)
+            }
+            _ => None,
+        };
+        if let Some(TreeEvent::ContextMenu { key }) = event {
+            self.select_page_key(key);
+            let filters = self.modal_filters();
+            if let Some(item) = page_item_from_key(key, &filters) {
+                self.open_page_context_menu(item);
+            }
+        }
+    }
+
+    fn tree_update_drag_hover(&mut self, list: Rect, x: u16, y: u16) {
+        if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+            if state.tab != MeasureTab::Pages || state.drag_source.is_none() {
+                return;
+            }
+            state.drag_pointer = Some((x, y));
+            let source_key = state.drag_source.as_ref().map(page_item_key);
+            let target_key = state.tree.update_drag(list, x, y);
+            if target_key.is_some() && target_key == source_key {
+                let _ = state.tree.end_drag();
+                if let Some(key) = source_key {
+                    state.tree.begin_drag(key);
+                }
+                state.drag_hover = None;
+            } else if let Some(key) = target_key {
+                let target = page_item_from_key(key, &state.filters);
+                if let (Some(source), Some(target)) = (state.drag_source.as_ref(), target.as_ref())
+                {
+                    let valid = page_drop_effect(source, target, &state.filters).is_ok();
+                    state.tree.set_drag_valid(valid);
+                    state.drag_hover = Some(target.clone());
+                } else {
+                    state.drag_hover = None;
+                }
+            } else {
+                state.drag_hover = None;
+            }
+        }
+    }
+
+    fn tree_pointer_drag(&mut self, list: Rect, m: MouseEvent) {
+        let scrollbar = matches!(
+            &self.ui.modal,
+            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                && state.tree.is_scrollbar_dragging()
+        );
+        if scrollbar {
+            if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                state.tree.handle_mouse(list, m);
+            }
+            return;
+        }
+        let started = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state)) => {
+                if state.tab != MeasureTab::Pages || state.drag_source.is_none() {
+                    return;
+                }
+                let Some((sx, sy)) = state.drag_start else {
+                    return;
+                };
+                if m.x == sx && m.y == sy {
+                    return;
+                }
+                state.drag_active = true;
+                state.drag_pointer = Some((m.x, m.y));
+                true
+            }
+            _ => false,
+        };
+        if started {
+            self.tree_update_drag_hover(list, m.x, m.y);
+        }
+    }
+
+    pub(super) fn measurement_drag_scroll_tick(&mut self) {
+        let Some(list) = self.ui.modal_list else {
+            return;
+        };
+        let ticks = self.ui.ticks;
+        let pointer = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state))
+                if state.tab == MeasureTab::Pages
+                    && state.drag_active
+                    && ticks >= state.last_drag_scroll_tick.saturating_add(3) =>
             {
-                state.list_scroll.handle_mouse(list, m);
+                let Some(pointer) = state.drag_pointer else {
+                    return;
+                };
+                state.last_drag_scroll_tick = ticks;
+                Some(pointer)
+            }
+            _ => None,
+        };
+        if let Some((x, y)) = pointer {
+            self.tree_update_drag_hover(list, x, y);
+        }
+    }
+
+    fn tree_pointer_up(&mut self, m: MouseEvent) {
+        let _ = m;
+        let (source, active, target_key) = match self.ui.modal.as_mut() {
+            Some(Modal::Measurement(state)) => {
+                let source = state.drag_source.clone();
+                let active = state.drag_active;
+                let target_key = if active {
+                    state.tree.end_drag().and_then(|drop| drop.target)
+                } else {
+                    state.tree.cancel_drag();
+                    None
+                };
+                state.drag_source = None;
+                state.drag_start = None;
+                state.drag_pointer = None;
+                state.drag_active = false;
+                state.drag_hover = None;
+                (source, active, target_key)
+            }
+            _ => (None, false, None),
+        };
+        if !active {
+            return;
+        }
+        let (Some(source), Some(target_key)) = (source, target_key) else {
+            return;
+        };
+        let filters = self.modal_filters();
+        let Some(target) = page_item_from_key(target_key, &filters) else {
+            return;
+        };
+        if target == source {
+            return;
+        }
+        match page_drop_effect(&source, &target, &filters) {
+            Ok(_) => {
+                self.execute_measure_action(MeasureAction::PageDrop(source, target));
+            }
+            Err(reason) => {
+                self.set_measure_error(reason);
+            }
+        }
+    }
+
+    pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
+        let list = self.ui.modal_list;
+        if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            if let Some(list) = list
+                && list.contains(m.x, m.y)
+                && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+            {
+                match state.tab {
+                    MeasureTab::Pages => {
+                        state.tree.handle_wheel(m);
+                    }
+                    MeasureTab::Recorders => {
+                        state.list_scroll.handle_mouse(list, m);
+                    }
+                }
             }
             return;
         }
@@ -1766,111 +2060,75 @@ impl NativeApp {
             MouseKind::Down(MouseButton::Left) => {
                 let hit = self.take_modal_hit(m);
                 match hit {
-                    Some(Hit::Measure(MeasureAction::PageSelect(item))) => {
-                        if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
-                            state.drag_hover = None;
-                            state.drag_active = false;
-                            if item == PageItem::Root {
-                                state.drag_source = None;
-                                state.drag_start = None;
-                            } else {
-                                state.drag_source = Some(item.clone());
-                                state.drag_start = Some((m.x, m.y));
-                            }
-                        }
-                        self.execute_measure_action(MeasureAction::PageSelect(item));
-                    }
                     Some(Hit::Measure(action)) => self.execute_measure_action(action),
                     None => {
-                        let _ = self.commit_measure_input();
+                        let in_pages_tree = list.is_some_and(|rect| rect.contains(m.x, m.y))
+                            && matches!(
+                                &self.ui.modal,
+                                Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                            );
+                        if let (true, Some(list)) = (in_pages_tree, list) {
+                            self.tree_pointer_down(list, m);
+                        } else {
+                            let _ = self.commit_measure_input();
+                        }
                     }
                     _ => {}
                 }
             }
             MouseKind::Down(MouseButton::Right) => {
-                let hit = self.take_modal_hit(m);
-                if let Some(Hit::Measure(MeasureAction::PageSelect(item))) = hit {
-                    self.execute_measure_action(MeasureAction::PageSelect(item.clone()));
-                    self.open_page_context_menu(item);
+                if list.is_some_and(|rect| rect.contains(m.x, m.y))
+                    && matches!(
+                        &self.ui.modal,
+                        Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                    )
+                    && let Some(list) = list
+                {
+                    self.tree_pointer_right(list, m);
                 }
             }
             MouseKind::Drag(MouseButton::Left) => {
-                let hover = page_target_at(&self.ui, m.x, m.y);
-                if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
-                    && state.drag_source.is_some()
-                    && let Some((sx, sy)) = state.drag_start
-                    && (m.x != sx || m.y != sy)
+                let scrolling = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                        && state.tree.is_scrollbar_dragging()
+                );
+                if let Some(list) = list
+                    && (scrolling
+                        || matches!(
+                            &self.ui.modal,
+                            Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                                && (state.drag_active || state.drag_source.is_some())
+                        ))
                 {
-                    state.drag_active = true;
-                    state.drag_hover =
-                        hover.filter(|target| Some(target) != state.drag_source.as_ref());
+                    self.tree_pointer_drag(list, m);
                 }
             }
             MouseKind::Up(MouseButton::Left) => {
-                let hover = page_target_at(&self.ui, m.x, m.y);
-                let (source, last_hover) = match self.ui.modal.as_mut() {
-                    Some(Modal::Measurement(state)) => {
-                        let source = if state.drag_active {
-                            state.drag_source.take()
-                        } else {
-                            None
-                        };
-                        let last_hover = state.drag_hover.take();
-                        state.drag_source = None;
-                        state.drag_start = None;
-                        state.drag_active = false;
-                        (source, last_hover)
-                    }
-                    _ => (None, None),
-                };
-                if let Some(source) = source {
-                    let target = hover.or(last_hover);
-                    if let Some(target) = target
-                        && target != source
+                let scrollbar = matches!(
+                    &self.ui.modal,
+                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                        && state.tree.is_scrollbar_dragging()
+                );
+                if scrollbar {
+                    if let Some(list) = list
+                        && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
                     {
-                        let filters = self.modal_filters();
-                        let window_filters = self.ui.window_filters.clone();
-                        let recorder_filters = self.ui.recorder_filters.clone();
-                        match page_drop_effect(
-                            &source,
-                            &target,
-                            &filters,
-                            &window_filters,
-                            &recorder_filters,
-                        ) {
-                            Ok(_) => {
-                                self.execute_measure_action(MeasureAction::PageDrop(
-                                    source, target,
-                                ));
-                            }
-                            Err(reason) => {
-                                if !reason.starts_with("already") {
-                                    self.set_measure_error(reason);
-                                }
-                            }
-                        }
+                        state.tree.handle_mouse(list, m);
                     }
+                    return;
+                }
+                if matches!(
+                    &self.ui.modal,
+                    Some(Modal::Measurement(state)) if state.tab == MeasureTab::Pages
+                        && (state.drag_active || state.drag_source.is_some())
+                ) {
+                    self.tree_pointer_up(m);
                 }
             }
             _ => {}
         }
     }
-}
-
-fn page_target_at(ui: &Ui, x: u16, y: u16) -> Option<PageItem> {
-    ui.hits
-        .iter()
-        .skip(ui.overlay_hit_start)
-        .rev()
-        .find_map(|(rect, hit)| match hit {
-            Hit::Measure(MeasureAction::PageSelect(item)) if rect.contains(x, y) => {
-                Some(item.clone())
-            }
-            Hit::Measure(MeasureAction::FilterToggle(id)) if rect.contains(x, y) => {
-                Some(PageItem::Filter(id.clone()))
-            }
-            _ => None,
-        })
 }
 
 fn draw_m_button(
@@ -2414,132 +2672,17 @@ enum RightKind {
 #[derive(Clone)]
 enum PageRowKind {
     Root,
-    Filter {
-        id: String,
-        enabled: bool,
-        has_children: bool,
-    },
-    Panel {
-        key: PanelKey,
-    },
-    Recorder {
-        id: u32,
-    },
+    Filter { id: String, enabled: bool },
+    Panel,
+    Recorder,
 }
 
 #[derive(Clone)]
-struct PendingRow {
+struct PageVisual {
     kind: PageRowKind,
     label: String,
     right: String,
     right_kind: RightKind,
-    assigned: Option<String>,
-}
-
-struct PageRow {
-    kind: PageRowKind,
-    prefix: String,
-    label: String,
-    right: String,
-    right_kind: RightKind,
-}
-
-impl PageRow {
-    fn item(&self) -> PageItem {
-        match &self.kind {
-            PageRowKind::Root => PageItem::Root,
-            PageRowKind::Filter { id, .. } => PageItem::Filter(id.clone()),
-            PageRowKind::Panel { key, .. } => PageItem::Panel(*key),
-            PageRowKind::Recorder { id, .. } => PageItem::Recorder(*id),
-        }
-    }
-}
-
-enum TreeEntry {
-    Filter(String),
-    Module(PendingRow),
-}
-
-fn push_page_tree(
-    out: &mut Vec<PageRow>,
-    entries: Vec<TreeEntry>,
-    ancestor: &str,
-    filters: &[NativeFilter],
-    filter_children: &std::collections::HashMap<Option<String>, Vec<String>>,
-    modules_by_filter: &std::collections::HashMap<String, Vec<PendingRow>>,
-    visited: &mut std::collections::HashSet<String>,
-) {
-    let count = entries.len();
-    for (index, entry) in entries.into_iter().enumerate() {
-        let last = index + 1 == count;
-        let prefix = format!("{ancestor}{}", if last { "└─ " } else { "├─ " });
-        let child_ancestor = format!("{ancestor}{}", if last { "   " } else { "│  " });
-        match entry {
-            TreeEntry::Filter(id) => {
-                if !visited.insert(id.clone()) {
-                    continue;
-                }
-                let Some(filter) = filters.iter().find(|filter| filter.id == id) else {
-                    continue;
-                };
-                let mut children = Vec::new();
-                if let Some(child_ids) = filter_children.get(&Some(id.clone())) {
-                    for child_id in child_ids {
-                        if !visited.contains(child_id) {
-                            children.push(TreeEntry::Filter(child_id.clone()));
-                        }
-                    }
-                }
-                if let Some(modules) = modules_by_filter.get(&id) {
-                    for module in modules {
-                        children.push(TreeEntry::Module(module.clone()));
-                    }
-                }
-                let has_children = !children.is_empty();
-                let branch_on = filter_branch_enabled(filters, &id);
-                let label = if filter.text.trim().is_empty() {
-                    format!("{}  (all)", filter.name)
-                } else {
-                    format!("{}  {}", filter.name, filter.text)
-                };
-                out.push(PageRow {
-                    kind: PageRowKind::Filter {
-                        id: id.clone(),
-                        enabled: filter.enabled,
-                        has_children,
-                    },
-                    prefix,
-                    label,
-                    right: if branch_on {
-                        String::new()
-                    } else {
-                        "off".to_string()
-                    },
-                    right_kind: RightKind::Warning,
-                });
-                if has_children {
-                    push_page_tree(
-                        out,
-                        children,
-                        &child_ancestor,
-                        filters,
-                        filter_children,
-                        modules_by_filter,
-                        visited,
-                    );
-                }
-            }
-            TreeEntry::Module(module) => {
-                out.push(PageRow {
-                    kind: module.kind,
-                    prefix,
-                    label: module.label,
-                    right: module.right,
-                    right_kind: module.right_kind,
-                });
-            }
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2596,33 +2739,25 @@ fn draw_pages_tab(
         let source_label = page_item_label(app, &state.filters, &source);
         let mut banner_error = false;
         let (banner, banner_style) = match state.drag_hover.clone() {
-            Some(target) => {
-                match page_drop_effect(
-                    &source,
-                    &target,
-                    &state.filters,
-                    window_filters,
-                    recorder_filter_map,
-                ) {
-                    Ok(effect) => {
-                        let target_label = page_item_label(app, &state.filters, &target);
-                        (
-                            format!(
-                                " DRAG  {source_label}  →  {} {target_label} ",
-                                effect.verb()
-                            ),
-                            Style::new().fg(p.background).bg(p.accent).bold(),
-                        )
-                    }
-                    Err(reason) => {
-                        banner_error = true;
-                        (
-                            format!(" DRAG  {source_label}  ✗  {reason} "),
-                            Style::new().fg(p.background).bg(p.error).bold(),
-                        )
-                    }
+            Some(target) => match page_drop_effect(&source, &target, &state.filters) {
+                Ok(effect) => {
+                    let target_label = page_item_label(app, &state.filters, &target);
+                    (
+                        format!(
+                            " DRAG  {source_label}  →  {} {target_label} ",
+                            effect.verb()
+                        ),
+                        Style::new().fg(p.background).bg(p.accent).bold(),
+                    )
                 }
-            }
+                Err(reason) => {
+                    banner_error = true;
+                    (
+                        format!(" DRAG  {source_label}  ✗  {reason} "),
+                        Style::new().fg(p.background).bg(p.error).bold(),
+                    )
+                }
+            },
             None => (
                 format!(
                     " DRAG  {source_label}  →  drop on a filter, panel/recorder, or Simulation / Replay "
@@ -2707,32 +2842,64 @@ fn draw_pages_tab(
     view.fill_bg(list, p.table_row);
     view.vline(divider_x, pane_y, pane_h, Line::thin(p.border_soft));
 
-    // Tree: the Simulation / Replay source owns top-level filters and modules
-    // with no Input filter; filters own nested filters and assigned modules.
-    let mut filter_children: std::collections::HashMap<Option<String>, Vec<String>> =
+    // Build the generic canvat tree: Simulation / Replay is the root, filters
+    // and modules are its descendants, and expansion/scroll/drag state lives
+    // in TreeState.
+    let mut nodes = Vec::new();
+    let mut visuals: std::collections::HashMap<TreeKey, PageVisual> =
         std::collections::HashMap::new();
-    for (id, _) in filter_tree_order(&state.filters) {
-        let parent = state
-            .filters
-            .iter()
-            .find(|filter| filter.id == id)
-            .and_then(|filter| filter.parent.clone())
-            .filter(|parent| parent != &id && filter_exists(&state.filters, parent));
-        filter_children.entry(parent).or_default().push(id);
+    nodes.push(TreeNode::new(TREE_ROOT_KEY).has_children(true));
+    let mut filter_keys = Vec::new();
+    for filter in &state.filters {
+        let key = filter_tree_key(&filter.id);
+        filter_keys.push(key);
+        let parent = filter
+            .parent
+            .as_deref()
+            .filter(|parent| filter_exists(&state.filters, parent))
+            .map(filter_tree_key)
+            .unwrap_or(TREE_ROOT_KEY);
+        nodes.push(TreeNode::new(key).parent(Some(parent)));
+        let label = if filter.text.trim().is_empty() {
+            format!("{}  (all)", filter.name)
+        } else {
+            format!("{}  {}", filter.name, filter.text)
+        };
+        let branch_on = filter_branch_enabled(&state.filters, &filter.id);
+        visuals.insert(
+            key,
+            PageVisual {
+                kind: PageRowKind::Filter {
+                    id: filter.id.clone(),
+                    enabled: filter.enabled,
+                },
+                label,
+                right: if branch_on {
+                    String::new()
+                } else {
+                    "off".to_string()
+                },
+                right_kind: RightKind::Warning,
+            },
+        );
     }
-    let mut pending_modules: Vec<PendingRow> = Vec::new();
+    let mut module_count = 0usize;
     for kind in PanelKind::ALL {
         for (id, title) in super::app::panel_instances(app, kind) {
             let key = PanelKey { kind, id };
+            module_count += 1;
+            let assigned = window_filters
+                .get(&key)
+                .filter(|filter_id| filter_exists(&state.filters, filter_id))
+                .map(|filter_id| filter_tree_key(filter_id))
+                .unwrap_or(TREE_ROOT_KEY);
+            let tree_key = panel_tree_key(key);
+            nodes.push(TreeNode::new(tree_key).parent(Some(assigned)));
             let slot = layout_slots
                 .iter()
                 .take(layout.slot_count())
                 .position(|pref| pref.kind == kind && pref.id == id)
                 .map(|slot| layout.slot_labels()[slot]);
-            let assigned = window_filters
-                .get(&key)
-                .filter(|filter_id| filter_exists(&state.filters, filter_id))
-                .cloned();
             let branch_off = window_filters
                 .get(&key)
                 .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
@@ -2744,276 +2911,203 @@ fn draw_pages_tab(
             } else {
                 ("hidden".to_string(), RightKind::Dim)
             };
-            pending_modules.push(PendingRow {
-                kind: PageRowKind::Panel { key },
-                label: title,
-                right,
-                right_kind,
-                assigned,
-            });
+            visuals.insert(
+                tree_key,
+                PageVisual {
+                    kind: PageRowKind::Panel,
+                    label: title,
+                    right,
+                    right_kind,
+                },
+            );
         }
     }
     for recorder in &app.snap.recorders {
+        module_count += 1;
         let assigned = recorder_filter_map
             .get(&recorder.id)
             .filter(|filter_id| filter_exists(&state.filters, filter_id))
-            .cloned();
-        pending_modules.push(PendingRow {
-            kind: PageRowKind::Recorder { id: recorder.id },
-            label: recorder.name.clone(),
-            right: if recorder.enabled {
-                "on".to_string()
-            } else {
-                "off".to_string()
+            .map(|filter_id| filter_tree_key(filter_id))
+            .unwrap_or(TREE_ROOT_KEY);
+        let tree_key = recorder_tree_key(recorder.id);
+        nodes.push(TreeNode::new(tree_key).parent(Some(assigned)));
+        visuals.insert(
+            tree_key,
+            PageVisual {
+                kind: PageRowKind::Recorder,
+                label: recorder.name.clone(),
+                right: if recorder.enabled {
+                    "on".to_string()
+                } else {
+                    "off".to_string()
+                },
+                right_kind: if recorder.enabled {
+                    RightKind::Muted
+                } else {
+                    RightKind::Warning
+                },
             },
-            right_kind: if recorder.enabled {
-                RightKind::Muted
-            } else {
-                RightKind::Warning
-            },
-            assigned,
-        });
+        );
     }
-    let module_count = pending_modules.len();
-    let mut modules_by_filter: std::collections::HashMap<String, Vec<PendingRow>> =
-        std::collections::HashMap::new();
-    let mut direct_modules = Vec::new();
-    for module in pending_modules {
-        match module.assigned.clone() {
-            Some(filter_id) => modules_by_filter.entry(filter_id).or_default().push(module),
-            None => direct_modules.push(module),
-        }
-    }
-    let mut rows = Vec::new();
-    rows.push(PageRow {
-        kind: PageRowKind::Root,
-        prefix: String::new(),
-        label: "Simulation / Replay".to_string(),
-        right: format!("{}f · {}m", state.filters.len(), module_count),
-        right_kind: RightKind::Muted,
-    });
-    let mut root_entries = Vec::new();
-    if let Some(top_ids) = filter_children.get(&None) {
-        for id in top_ids {
-            root_entries.push(TreeEntry::Filter(id.clone()));
-        }
-    }
-    for module in direct_modules {
-        root_entries.push(TreeEntry::Module(module));
-    }
-    push_page_tree(
-        &mut rows,
-        root_entries,
-        "",
-        &state.filters,
-        &filter_children,
-        &modules_by_filter,
-        &mut std::collections::HashSet::new(),
+    visuals.insert(
+        TREE_ROOT_KEY,
+        PageVisual {
+            kind: PageRowKind::Root,
+            label: "Simulation / Replay".to_string(),
+            right: format!("{}f · {}m", state.filters.len(), module_count),
+            right_kind: RightKind::Muted,
+        },
     );
-
-    let selection_valid = match &state.selected_page {
-        Some(PageItem::Root) => true,
-        Some(PageItem::Filter(id)) => filter_exists(&state.filters, id),
-        Some(PageItem::Panel(key)) => panel_exists(app, *key),
-        Some(PageItem::Recorder(id)) => {
-            app.snap.recorders.iter().any(|recorder| recorder.id == *id)
+    state.tree.set_nodes(nodes);
+    for key in std::iter::once(TREE_ROOT_KEY).chain(filter_keys.iter().copied()) {
+        if state.tree.has_children(key) && state.seen_tree_keys.insert(key) {
+            state.tree.expand(key);
         }
-        None => false,
-    };
-    if !selection_valid {
-        state.selected_page = rows.iter().find_map(|row| match row.item() {
-            PageItem::Root => None,
-            item => Some(item),
-        });
     }
-    let selected_index = state
-        .selected_page
-        .as_ref()
-        .and_then(|item| rows.iter().position(|row| &row.item() == item));
-
-    state.list_scroll.set_len(rows.len());
-    state.list_scroll.set_viewport(list.h);
-    if let Some(index) = selected_index {
-        state.list_scroll.ensure_visible(index);
+    let selected_key = state.selected_page.as_ref().map(page_item_key);
+    if let Some(key) = selected_key
+        && state.tree.row_index(key).is_some()
+    {
+        state.tree.select_key(key);
+    } else {
+        let fallback = state
+            .tree
+            .selected_key()
+            .filter(|key| state.tree.row_index(*key).is_some())
+            .or_else(|| {
+                state
+                    .tree
+                    .rows()
+                    .iter()
+                    .find(|row| !row.is_root())
+                    .map(|row| row.key)
+            })
+            .or_else(|| state.tree.rows().first().map(|row| row.key));
+        if let Some(key) = fallback {
+            state.tree.select_key(key);
+            if let Some(item) = page_item_from_key(key, &state.filters) {
+                state.selected_page = Some(item);
+            }
+        } else {
+            state.selected_page = None;
+        }
     }
-    let offset = state.list_scroll.offset();
-    let visible = state.list_scroll.visible_range();
-    let can_scroll = state.list_scroll.can_scroll();
-    let content_w = list.w.saturating_sub(if can_scroll { 2 } else { 1 });
-    let inner_right = list.x + content_w;
+    let mut tstyle = super::theme::tree_style();
+    tstyle.row_alt_style = tstyle.row_style;
+    let tree_layout = state.tree.layout(list);
+    state.tree.render(view, &tree_layout, &tstyle);
+    let row_layouts = state.tree.visible_row_layouts(&tree_layout);
     let drag_active = state.drag_active;
     let drag_source = state.drag_source.clone();
-    let drag_hover = state.drag_hover.clone();
-    let target_text = Style::new().fg(p.strong).bg(p.accent_bg).bold().underline();
     let target_badge = Style::new().fg(p.background).bg(p.accent).bold();
-    let blocked_text = Style::new().fg(p.error).bold();
     let blocked_badge = Style::new().fg(p.background).bg(p.error).bold();
-    for (index, row) in rows
-        .iter()
-        .enumerate()
-        .skip(visible.start)
-        .take(visible.len())
-    {
-        let y = list.y + (index - offset) as u16;
-        if y >= list.bottom() {
-            break;
-        }
-        let row_rect = Rect::new(list.x, y, content_w, 1);
-        let item = row.item();
-        let selected = state.selected_page.as_ref() == Some(&item);
-        let is_source = drag_active && drag_source.as_ref() == Some(&item);
-        let hovering = drag_active && drag_hover.as_ref() == Some(&item);
+    for row_layout in row_layouts {
+        let Some(visual) = visuals.get(&row_layout.key) else {
+            continue;
+        };
+        let item_key = row_layout.key;
+        let row_style = state.tree.row_style_for(row_layout.index, &tstyle);
+        let is_drop_target = state.tree.drag_target() == Some(item_key);
+        let drop_valid = state.tree.drag_valid();
+        let selected = state.tree.is_selected(item_key);
+        let is_source = drag_active && drag_source.as_ref().map(page_item_key) == Some(item_key);
+        let item = page_item_from_key(item_key, &state.filters);
         let drop_effect = if drag_active && !is_source {
-            drag_source.as_ref().and_then(|source| {
-                page_drop_effect(
-                    source,
-                    &item,
-                    &state.filters,
-                    window_filters,
-                    recorder_filter_map,
-                )
-                .ok()
-            })
+            match (&drag_source, item.as_ref()) {
+                (Some(source), Some(target)) => {
+                    page_drop_effect(source, target, &state.filters).ok()
+                }
+                _ => None,
+            }
         } else {
             None
         };
-        let valid_hover = hovering && drop_effect.is_some();
-        let blocked_hover = hovering && drop_effect.is_none();
-        let candidate = drag_active && !is_source && !hovering && drop_effect.is_some();
-        if valid_hover {
-            view.fill_bg(row_rect, p.accent_bg);
-        } else if selected || is_source {
-            view.fill_bg(row_rect, p.selection_row);
+        let candidate = drag_active && !is_source && !is_drop_target && drop_effect.is_some();
+        let mut text_style = row_style;
+        if !is_drop_target && selected {
+            text_style = text_style.bold();
         }
-        hits.push((
-            row_rect,
-            Hit::Measure(MeasureAction::PageSelect(item.clone())),
-        ));
-        let base_style = if valid_hover {
-            target_text
-        } else if blocked_hover {
-            blocked_text
-        } else if is_source || candidate {
-            Style::new().fg(p.accent).bold()
-        } else if drag_active {
-            st(p.dim)
-        } else if matches!(row.kind, PageRowKind::Root) {
-            Style::new().fg(p.accent).bold()
-        } else if selected {
-            bold
-        } else {
-            st(p.text)
-        };
-        let prefix_style = if valid_hover {
-            target_text
-        } else if blocked_hover {
-            blocked_text
-        } else if is_source || candidate {
-            Style::new().fg(p.accent).bold()
-        } else if drag_active {
-            st(p.dim)
-        } else {
-            st(p.muted)
-        };
+        if is_source || candidate {
+            text_style = text_style.fg(p.accent).bold();
+        } else if drag_active && !is_drop_target {
+            text_style = text_style.fg(p.dim);
+        } else if matches!(visual.kind, PageRowKind::Root) && !selected && !is_drop_target {
+            text_style = text_style.fg(p.accent).bold();
+        }
         let (right_text, right_style) = if is_source {
-            ("drag".to_string(), Style::new().fg(p.accent).bold())
-        } else if valid_hover {
-            (
-                drop_effect
-                    .map(PageDropEffect::short)
-                    .unwrap_or("drop")
-                    .to_string(),
-                target_badge,
-            )
-        } else if blocked_hover {
-            ("blocked".to_string(), blocked_badge)
+            ("drag".to_string(), text_style.fg(p.accent).bold())
+        } else if is_drop_target {
+            if drop_valid {
+                (
+                    drop_effect
+                        .map(PageDropEffect::short)
+                        .unwrap_or("drop")
+                        .to_string(),
+                    target_badge,
+                )
+            } else {
+                ("blocked".to_string(), blocked_badge)
+            }
         } else if candidate {
             (
                 drop_effect
                     .map(PageDropEffect::short)
                     .unwrap_or("drop")
                     .to_string(),
-                Style::new().fg(p.accent).bold(),
+                text_style.fg(p.accent).bold(),
             )
         } else if drag_active {
-            (row.right.clone(), st(p.dim))
+            (visual.right.clone(), text_style.fg(p.dim))
         } else {
-            let style = match row.right_kind {
-                RightKind::Muted => st(p.muted),
-                RightKind::Dim => st(p.dim),
-                RightKind::Warning => Style::new().fg(p.warning).bold(),
+            let style = match visual.right_kind {
+                RightKind::Muted => text_style.fg(p.muted),
+                RightKind::Dim => text_style.fg(p.dim),
+                RightKind::Warning => text_style.fg(p.warning).bold(),
             };
-            (row.right.clone(), style)
+            (visual.right.clone(), style)
         };
+        let content = row_layout.content_rect;
+        let inner_right = content.right();
+        if content.is_empty() || inner_right == 0 {
+            continue;
+        }
+        let mut cx = content.x;
+        if let PageRowKind::Filter { id, enabled } = &visual.kind
+            && cx + 3 <= inner_right
+        {
+            let check_style = if is_drop_target || candidate || is_source {
+                text_style
+            } else if *enabled {
+                text_style.fg(p.accent).bold()
+            } else {
+                text_style.fg(p.dim)
+            };
+            view.print(
+                cx,
+                content.y,
+                if *enabled { "[x]" } else { "[ ]" },
+                check_style,
+            );
+            hits.push((
+                Rect::new(cx, content.y, 3, 1),
+                Hit::Measure(MeasureAction::FilterToggle(id.clone())),
+            ));
+            cx = cx.saturating_add(4);
+        }
         let right_w = text_width(&right_text);
         let right_x = inner_right.saturating_sub(right_w);
-        let mut cx = list.x + 1;
-        if !row.prefix.is_empty() && cx < inner_right {
-            let prefix = TableState::clip_text(&row.prefix, inner_right.saturating_sub(cx));
-            view.print(cx, y, &prefix, prefix_style);
-            cx = cx.saturating_add(text_width(&prefix));
-        }
-        match &row.kind {
-            PageRowKind::Root => {
-                if cx + 2 <= inner_right {
-                    view.print(cx, y, "▾ ", base_style);
-                    cx += 2;
-                }
-            }
-            PageRowKind::Filter {
-                id,
-                enabled,
-                has_children,
-            } => {
-                if cx + 2 <= inner_right {
-                    view.print(cx, y, if *has_children { "▾ " } else { "  " }, base_style);
-                    cx += 2;
-                }
-                if cx + 3 <= inner_right {
-                    let check_style = if valid_hover {
-                        target_text
-                    } else if blocked_hover {
-                        blocked_text
-                    } else if *enabled {
-                        Style::new().fg(p.accent).bold()
-                    } else {
-                        st(p.dim)
-                    };
-                    view.print(cx, y, if *enabled { "[x]" } else { "[ ]" }, check_style);
-                    hits.push((
-                        Rect::new(cx, y, 3, 1),
-                        Hit::Measure(MeasureAction::FilterToggle(id.clone())),
-                    ));
-                    cx += 4;
-                }
-            }
-            PageRowKind::Panel { .. } | PageRowKind::Recorder { .. } => {}
-        }
         let label_right = if right_x > cx { right_x } else { inner_right };
         if cx < inner_right {
             view.print(
                 cx,
-                y,
-                &TableState::clip_text(&row.label, label_right.saturating_sub(cx)),
-                base_style,
+                content.y,
+                &TableState::clip_text(&visual.label, label_right.saturating_sub(cx)),
+                text_style,
             );
         }
-        if right_w > 0 && right_x > list.x {
-            view.print(right_x, y, &right_text, right_style);
+        if right_w > 0 && right_x > content.x {
+            view.print(right_x, content.y, &right_text, right_style);
         }
-        if valid_hover {
-            view.outline(Rect::new(list.x, y, content_w, 1), Line::thick(p.accent));
-        } else if blocked_hover {
-            view.outline(Rect::new(list.x, y, content_w, 1), Line::thick(p.error));
-        }
-    }
-    if can_scroll {
-        state.list_scroll.draw_scrollbar(
-            view,
-            Rect::new(list.right().saturating_sub(1), list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
-        );
     }
     draw_pages_inspector(
         app,

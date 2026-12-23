@@ -76,6 +76,10 @@ pub fn table_style() -> TableStyle {
     theme().table
 }
 
+pub fn tree_style() -> canvat::TreeStyle {
+    theme().tree
+}
+
 pub fn popup_style() -> PopupStyle {
     theme().popup
 }
@@ -295,6 +299,7 @@ mod tests {
             canvat::Line::thin(t.palette.border_soft)
         );
         assert_eq!(popup_style(), t.popup);
+        assert_eq!(tree_style(), t.tree);
         assert_eq!(palette(), &t.palette);
         assert_ne!(t.palette.button, t.palette.panel);
         assert_ne!(t.palette.button, t.palette.table_row);

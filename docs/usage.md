@@ -168,11 +168,13 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
     Recorders 标签页编辑）。
   - **拖放与菜单**：Filter 行拖到另一个 Filter 行上嵌套；面板或 Recorder 行拖到 Filter 行上
     分配（反过来把 Filter 拖到面板/Recorder 也可）；把面板/Recorder 或子 Filter 拖到
-    `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。拖拽期间
-    顶部显示拖动项/目标/动作横幅，所有合法目标带 `nest / assign / direct / top` 标记；悬停
-    目标高亮底色 + 粗外框 + 下划线，非法目标错误色粗外框 + `blocked` 与原因。所有 Filter 下拉
-    按树序显示完整路径，禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表
-    支持滚轮/Up/Down。
+    `Simulation / Replay` 根节点可解除 Filter 或移到顶层；`Esc` 取消正在进行的拖拽。树使用
+    canvat `TreeState`：整行（整个树窗格宽度）都是落点区域，行间空白按最近行吸附，拖到上下
+    边缘会持续自动滚动；展开/收起后可直接拖到折叠的 Filter 上分配并自动展开。拖拽期间顶部
+    显示拖动项/目标/动作横幅，所有合法目标带 `nest / assign / direct / top` 标记；悬停目标
+    高亮底色 + 粗外框 + 下划线，非法目标错误色粗外框 + `blocked` 与原因。所有 Filter 下拉按
+    树序显示完整路径，禁用分支标 `(off)`；当前分支任一祖先禁用即显示 `off` 并断开。列表支持
+    滚轮与方向键/PgUp/PgDn/Home/End/Left/Right。
   - 嵌套 Filter、面板分配、显式断开、Recorder 分配保存在工程 `workspace` 的 `nativeMeasurement`
     段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save 保存）。
 

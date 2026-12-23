@@ -79,13 +79,14 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   校验与加载失败就地显示。
 - **Measurement Setup**（`Setup → Measurement setup`）：两个标签页。Recorders 页管理多个独立
   录制模块（名称、路径、格式/输入过滤、连接/断开、Start/Stop、删除、Filter 下拉分配）；
-  Pages & filters 页是树形管理器 + Inspector：左侧从 `Simulation / Replay` 数据源根节点展开，
+  Pages & filters 页是树形管理器 + Inspector（树结构与拖拽落点走 canvat `TreeState`）：左侧从 `Simulation / Replay` 数据源根节点展开，
   直接子项是没有 Input filter 的面板/Recorder，或顶层 Filter；Filter 下再挂子 Filter 与分配给
   它的面板/Recorder（树线连接、缩进显示，含隐藏实例、当前布局槽位与断开状态）；右侧编辑选中项。
   工具条 `+ Filter` / `+ Child` 新建顶层或子 Filter，`+ Trace / + Messages / + Graphic / +
   Values / + State` 新建额外面板实例（默认隐藏，可在 Inspector 的 Slot 下拉中加入当前布局）。
-  拖拽时顶部显示当前拖动项/目标/动作横幅，所有可落点带 `nest / assign / direct / top` 标记，
-  悬停目标加粗外框与高亮，非法落点用错误色外框并给出原因；Filter 可拖到另一个 Filter 上嵌套，
+  整行/整窗格宽度都是落点区域，空白按最近行吸附，拖到上下边缘会自动滚动；拖拽时顶部显示当前
+  拖动项/目标/动作横幅，所有可落点带 `nest / assign / direct / top` 标记，悬停目标加粗外框与
+  高亮，非法落点用错误色外框并给出原因；Filter 可拖到另一个 Filter 上嵌套，
   面板或 Recorder 拖到 Filter 上分配输入过滤，拖到 `Simulation / Replay` 根节点可解除 Filter
   或把子 Filter 提到顶层；右键行有切换启用/连接、改名、删除等动作。Filter Inspector 提供 Name / Text / Parent 下拉 / 启用切换 / `+ Child Filter` /
   Delete；Panel Inspector 提供实例改名、Filter 下拉、Slot 下拉、Disconnect/Connect 与 Delete
