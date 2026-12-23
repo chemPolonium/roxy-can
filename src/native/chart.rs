@@ -8,29 +8,56 @@ pub(crate) const MIN_CHART_WINDOW_S: f64 = 0.1;
 
 /// Predefined, round Graphic time ranges. Every range change (dropdown,
 /// wheel zoom, Fit and project restore) snaps to one of these values so the
-/// axis never lands on arbitrary numbers such as 9 s.
+/// axis never lands on arbitrary numbers such as 9 s. The ladder is dense
+/// (~1.5x between neighboring steps) so a single wheel notch zooms by a
+/// comfortable amount instead of jumping from 10 s straight to 5 s.
 pub(crate) const CHART_WINDOW_PRESETS: &[(f64, &str)] = &[
     (0.1, "100 ms"),
+    (0.15, "150 ms"),
     (0.2, "200 ms"),
+    (0.3, "300 ms"),
     (0.5, "500 ms"),
+    (0.75, "750 ms"),
     (1.0, "1 s"),
+    (1.5, "1.5 s"),
     (2.0, "2 s"),
+    (3.0, "3 s"),
     (5.0, "5 s"),
+    (7.5, "7.5 s"),
     (10.0, "10 s"),
+    (15.0, "15 s"),
     (20.0, "20 s"),
     (30.0, "30 s"),
+    (45.0, "45 s"),
     (60.0, "1 min"),
+    (90.0, "90 s"),
     (120.0, "2 min"),
+    (180.0, "3 min"),
     (300.0, "5 min"),
+    (480.0, "8 min"),
     (600.0, "10 min"),
     (900.0, "15 min"),
+    (1200.0, "20 min"),
     (1800.0, "30 min"),
+    (2700.0, "45 min"),
     (3600.0, "1 h"),
+    (5400.0, "1.5 h"),
     (7200.0, "2 h"),
+    (10800.0, "3 h"),
+    (14400.0, "4 h"),
     (21600.0, "6 h"),
+    (28800.0, "8 h"),
     (43200.0, "12 h"),
+    (64800.0, "18 h"),
     (86400.0, "1 day"),
+    (129600.0, "1.5 days"),
+    (172800.0, "2 days"),
+    (259200.0, "3 days"),
+    (432000.0, "5 days"),
     (604800.0, "7 days"),
+    (864000.0, "10 days"),
+    (1296000.0, "15 days"),
+    (1728000.0, "20 days"),
     (2592000.0, "30 days"),
 ];
 
@@ -392,13 +419,13 @@ mod tests {
     #[test]
     fn graphic_window_presets_snap_zoom_and_fit() {
         assert_eq!(nearest_chart_window(9.0), 10.0);
-        assert_eq!(nearest_chart_window(0.15), 0.1);
+        assert_eq!(nearest_chart_window(0.15), 0.15);
         assert_eq!(nearest_chart_window(f64::NAN), 10.0);
         assert_eq!(chart_window_label(60.0), "1 min");
         assert_eq!(chart_window_label(1800.0), "30 min");
         assert_eq!(chart_window_label(2592000.0), "30 days");
-        assert_eq!(step_chart_window(10.0, true), 5.0);
-        assert_eq!(step_chart_window(10.0, false), 20.0);
+        assert_eq!(step_chart_window(10.0, true), 7.5);
+        assert_eq!(step_chart_window(10.0, false), 15.0);
         assert_eq!(
             step_chart_window(MIN_CHART_WINDOW_S, true),
             MIN_CHART_WINDOW_S
@@ -408,8 +435,8 @@ mod tests {
             MAX_CHART_WINDOW_S
         );
         assert_eq!(fit_chart_window_span(9.0), 10.0);
-        assert_eq!(fit_chart_window_span(0.11), 0.2);
-        assert_eq!(fit_chart_window_span(61.0), 120.0);
+        assert_eq!(fit_chart_window_span(0.11), 0.15);
+        assert_eq!(fit_chart_window_span(61.0), 90.0);
         assert_eq!(
             fit_chart_window_span(MAX_CHART_WINDOW_S * 10.0),
             MAX_CHART_WINDOW_S
