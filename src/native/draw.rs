@@ -2033,6 +2033,9 @@ fn draw_value_card(
     p: &Palette,
 ) {
     view.fill_bg(rect, p.panel_alt);
+    // Distinct header strip so the label/stats row reads separately from the
+    // big value below.
+    view.fill_bg(Rect::new(rect.x, rect.y, rect.w, 1), p.header);
     ui.hits.push((
         rect,
         Hit::Row {
