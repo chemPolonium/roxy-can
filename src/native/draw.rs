@@ -122,7 +122,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         }
         if let Some(menu) = ui.menu.as_mut() {
             view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
-            menu.menu.render(view, menu.rect, &popup_style());
+            menu.dropdown.render(view, &popup_style());
         }
         return;
     }
@@ -172,7 +172,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     }
     if let Some(menu) = ui.menu.as_mut() {
         view.cover(menu.rect, Style::new().fg(p.popup).bg(p.popup));
-        menu.menu.render(view, menu.rect, &popup_style());
+        menu.dropdown.render(view, &popup_style());
         let _ = &menu.actions;
     }
 }

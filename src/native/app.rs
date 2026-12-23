@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use canvat::{
     App as CanvatApp, CommandItem, CommandPaletteState, ConfirmDialog, Context, DialogOutcome,
-    Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem, MenuOutcome, MenuState,
+    DropdownButton, DropdownOutcome, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
     MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, SortState, SplitState,
     TableEvent, TableState, TextInputState, View,
 };
@@ -520,15 +520,9 @@ pub(super) enum ModalAction {
 }
 
 pub(super) struct PopupMenu {
-    pub(super) menu: MenuState,
+    pub(super) dropdown: DropdownButton,
     pub(super) actions: Vec<Option<MenuAction>>,
     pub(super) rect: Rect,
-    /// Trigger control rect for a left-button press that opened this menu.
-    /// Releasing on the trigger without dragging into the menu is a plain
-    /// click and keeps the dropdown open.
-    pub(super) trigger_rect: Option<Rect>,
-    /// True once a held drag from `trigger_rect` enters the menu rect.
-    pub(super) drag_in_menu: bool,
 }
 
 enum PopupMouseResult {
@@ -1723,7 +1717,7 @@ impl NativeApp {
     // -----------------------------------------------------------------------
 
     fn open_top_menu(&mut self, ctx: &mut Context, index: usize, anchor: Rect) {
-        self.open_top_menu_size(ctx.width, ctx.height, index, anchor, None);
+        self.open_top_menu_size(ctx.width, ctx.height, index, anchor, None, None);
     }
 
     fn open_top_menu_size(
@@ -1733,16 +1727,14 @@ impl NativeApp {
         index: usize,
         anchor: Rect,
         trigger_rect: Option<Rect>,
+        press: Option<MouseEvent>,
     ) {
         let bounds = Rect::new(0, 0, width, height);
         let (items, actions) = self.build_top_menu(index);
-        let mut menu = MenuState::new(items);
-        menu.open();
-        // Top menus open on hover/click; do not flash the first item until
-        // the pointer enters the dropdown or the keyboard moves the highlight.
-        menu.clear_highlight();
+        let mut dropdown = DropdownButton::new(items);
         let max_rows = height.saturating_sub(anchor.bottom()).max(4);
-        let rect = menu.layout(
+        let rect = dropdown.layout_with_anchor(
+            trigger_rect.unwrap_or_default(),
             anchor,
             bounds,
             width.saturating_sub(1),
@@ -1750,13 +1742,22 @@ impl NativeApp {
             canvat::PopupPlacement::Below,
             0,
         );
+        if let Some(m) = press {
+            let outcome = dropdown.handle_mouse(m);
+            if outcome != DropdownOutcome::Open {
+                dropdown.open();
+            }
+        } else {
+            dropdown.open();
+        }
+        // Top menus open on hover/click; do not flash the first item until
+        // the pointer enters the dropdown or the keyboard moves the highlight.
+        dropdown.menu_mut().clear_highlight();
         self.ui.menu_bar.open(index);
         self.ui.menu = Some(PopupMenu {
-            menu,
+            dropdown,
             actions,
             rect,
-            trigger_rect,
-            drag_in_menu: false,
         });
         self.ui.active_input = None;
     }
@@ -1828,16 +1829,12 @@ impl NativeApp {
         ctx: &mut Context,
         menu: ToolbarMenu,
         anchor: Rect,
-        trigger_rect: Option<Rect>,
+        press: Option<MouseEvent>,
     ) {
         let (items, actions) = self.build_toolbar_menu(menu);
-        self.open_menu_at_size_triggered(
-            ctx.width,
-            ctx.height,
-            anchor,
-            items,
-            actions,
-            trigger_rect,
+        let trigger = press.map(|_| anchor);
+        self.open_menu_triggered(
+            ctx.width, ctx.height, anchor, items, actions, trigger, press,
         );
     }
 
@@ -1863,9 +1860,10 @@ impl NativeApp {
         match self.ui.menu_bar.handle_mouse(bar, m) {
             MenuBarOutcome::Open(index) | MenuBarOutcome::Switch(index) => {
                 if let Some(anchor) = self.ui.menu_bar.item_rect(bar, index) {
-                    let trigger =
-                        matches!(m.kind, MouseKind::Down(MouseButton::Left)).then_some(anchor);
-                    self.open_top_menu_size(width, height, index, anchor, trigger);
+                    let pressed = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+                    let trigger = pressed.then_some(anchor);
+                    let press = pressed.then_some(m);
+                    self.open_top_menu_size(width, height, index, anchor, trigger, press);
                 }
             }
             MenuBarOutcome::Close => self.ui.close_menu(),
@@ -1996,7 +1994,26 @@ impl NativeApp {
         (items, actions)
     }
 
-    fn open_slot_menu(&mut self, ctx: &mut Context, slot: usize, anchor: Rect) {
+    fn open_slot_menu(
+        &mut self,
+        ctx: &mut Context,
+        slot: usize,
+        anchor: Rect,
+        trigger: Rect,
+        press: MouseEvent,
+    ) {
+        self.open_slot_menu_size(ctx.width, ctx.height, slot, anchor, trigger, Some(press));
+    }
+
+    fn open_slot_menu_size(
+        &mut self,
+        width: u16,
+        height: u16,
+        slot: usize,
+        anchor: Rect,
+        trigger: Rect,
+        press: Option<MouseEvent>,
+    ) {
         let layout = self.ui.layout;
         if slot >= layout.slot_count() {
             return;
@@ -2062,25 +2079,31 @@ impl NativeApp {
                 }
             }
         }
-        let mut menu = MenuState::new(items);
-        menu.open();
-        menu.clear_highlight();
-        let bounds = Rect::new(0, 0, ctx.width, ctx.height);
-        let rect = menu.layout(
+        let mut dropdown = DropdownButton::new(items);
+        let bounds = Rect::new(0, 0, width, height);
+        let rect = dropdown.layout_with_anchor(
+            trigger,
             anchor,
             bounds,
-            ctx.width.saturating_sub(2),
-            ctx.height.saturating_sub(2),
+            width.saturating_sub(2),
+            height.saturating_sub(2),
             canvat::PopupPlacement::Below,
             0,
         );
+        if let Some(m) = press {
+            let outcome = dropdown.handle_mouse(m);
+            if outcome != DropdownOutcome::Open {
+                dropdown.open();
+            }
+        } else {
+            dropdown.open();
+        }
+        dropdown.menu_mut().clear_highlight();
         self.ui.menu_bar.close();
         self.ui.menu = Some(PopupMenu {
-            menu,
+            dropdown,
             actions,
             rect,
-            trigger_rect: Some(anchor),
-            drag_in_menu: false,
         });
         self.ui.active_input = None;
     }
@@ -2092,7 +2115,7 @@ impl NativeApp {
         items: Vec<MenuItem>,
         actions: Vec<Option<MenuAction>>,
     ) {
-        self.open_menu_at_size_triggered(ctx.width, ctx.height, anchor, items, actions, None);
+        self.open_menu_triggered(ctx.width, ctx.height, anchor, items, actions, None, None);
     }
 
     pub(super) fn open_menu_at_size(
@@ -2103,7 +2126,7 @@ impl NativeApp {
         items: Vec<MenuItem>,
         actions: Vec<Option<MenuAction>>,
     ) {
-        self.open_menu_at_size_triggered(width, height, anchor, items, actions, Some(anchor));
+        self.open_menu_triggered(width, height, anchor, items, actions, Some(anchor), None);
     }
 
     /// Open a right-click context menu; no left-button trigger release is
@@ -2116,10 +2139,11 @@ impl NativeApp {
         items: Vec<MenuItem>,
         actions: Vec<Option<MenuAction>>,
     ) {
-        self.open_menu_at_size_triggered(width, height, anchor, items, actions, None);
+        self.open_menu_triggered(width, height, anchor, items, actions, None, None);
     }
 
-    fn open_menu_at_size_triggered(
+    #[allow(clippy::too_many_arguments)]
+    fn open_menu_triggered(
         &mut self,
         width: u16,
         height: u16,
@@ -2127,14 +2151,12 @@ impl NativeApp {
         items: Vec<MenuItem>,
         actions: Vec<Option<MenuAction>>,
         trigger_rect: Option<Rect>,
+        press: Option<MouseEvent>,
     ) {
-        let mut menu = MenuState::new(items);
-        menu.open();
-        // Opening a dropdown must not pre-highlight its first row while the
-        // pointer is still on the trigger; wait for hover or keyboard input.
-        menu.clear_highlight();
+        let mut dropdown = DropdownButton::new(items);
         let bounds = Rect::new(0, 0, width, height);
-        let rect = menu.layout(
+        let rect = dropdown.layout_with_anchor(
+            trigger_rect.unwrap_or_default(),
             anchor,
             bounds,
             width.saturating_sub(2),
@@ -2142,13 +2164,22 @@ impl NativeApp {
             canvat::PopupPlacement::Below,
             0,
         );
+        if let Some(m) = press {
+            let outcome = dropdown.handle_mouse(m);
+            if outcome != DropdownOutcome::Open {
+                dropdown.open();
+            }
+        } else {
+            dropdown.open();
+        }
+        // Opening a dropdown must not pre-highlight its first row while the
+        // pointer is still on the trigger; wait for hover or keyboard input.
+        dropdown.menu_mut().clear_highlight();
         self.ui.menu_bar.close();
         self.ui.menu = Some(PopupMenu {
-            menu,
+            dropdown,
             actions,
             rect,
-            trigger_rect,
-            drag_in_menu: false,
         });
     }
 
@@ -5434,23 +5465,9 @@ impl NativeApp {
                 .ui
                 .menu
                 .as_mut()
-                .map(|menu| menu.menu.handle_key(ev.key))
-                .unwrap_or(MenuOutcome::Ignored);
-            match outcome {
-                MenuOutcome::Activate(index) => {
-                    let action = self
-                        .ui
-                        .menu
-                        .as_ref()
-                        .and_then(|menu| menu.actions.get(index).cloned().flatten());
-                    self.ui.close_menu();
-                    if let Some(action) = action {
-                        self.execute_menu_action(ctx, action);
-                    }
-                }
-                MenuOutcome::Close => self.ui.close_menu(),
-                _ => {}
-            }
+                .map(|menu| menu.dropdown.handle_key(ev.key))
+                .unwrap_or(DropdownOutcome::Ignored);
+            self.apply_dropdown_outcome(ctx, outcome);
             return;
         }
         if self.ui.picker.is_some() {
@@ -5813,7 +5830,7 @@ impl NativeApp {
             // Forward every move to the open dropdown so leaving it clears
             // the hovered item highlight, even when over the top bar.
             if let Some(menu) = self.ui.menu.as_mut() {
-                menu.menu.handle_mouse(menu.rect, m);
+                let _ = menu.dropdown.handle_mouse(m);
             }
         }
         if self.handle_menu_bar_mouse(ctx.width, ctx.height, m) {
@@ -6124,62 +6141,13 @@ impl NativeApp {
         }
     }
 
-    /// Route a mouse event to the open popup menu using canvat's
-    /// press/drag/release `MenuState::handle_mouse` semantics. Returns `None`
-    /// when no menu is open. A plain press+release on the trigger control
-    /// keeps the dropdown open; press-drag-release onto an item activates it,
-    /// and release outside cancels.
+    /// Route a mouse event to the open popup menu through canvat's
+    /// `DropdownButton`, which owns trigger press/release, press-drag-release
+    /// selection and outside cancellation. Returns `None` when no menu is open.
     fn handle_popup_menu_mouse(&mut self, m: MouseEvent) -> Option<PopupMouseResult> {
-        let (rect, trigger, drag_in_menu) = {
-            let menu = self.ui.menu.as_ref()?;
-            (menu.rect, menu.trigger_rect, menu.drag_in_menu)
-        };
-        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && !rect.contains(m.x, m.y) {
-            self.ui.close_menu();
-            return Some(PopupMouseResult::Consumed);
-        }
-        let plain_trigger_release = matches!(m.kind, MouseKind::Up(MouseButton::Left))
-            && !rect.contains(m.x, m.y)
-            && !drag_in_menu
-            && trigger.is_some_and(|trigger| trigger.contains(m.x, m.y));
-        if plain_trigger_release {
-            if let Some(menu) = self.ui.menu.as_mut() {
-                menu.trigger_rect = None;
-                menu.drag_in_menu = false;
-            }
-            return Some(PopupMouseResult::Consumed);
-        }
-        let outcome = {
-            let Some(menu) = self.ui.menu.as_mut() else {
-                return Some(PopupMouseResult::Consumed);
-            };
-            let inside = rect.contains(m.x, m.y);
-            match m.kind {
-                MouseKind::Move => menu.menu.handle_mouse(rect, m),
-                MouseKind::Drag(MouseButton::Left) => {
-                    if inside && menu.trigger_rect.is_some() {
-                        menu.drag_in_menu = true;
-                    }
-                    menu.menu.handle_mouse(rect, m)
-                }
-                MouseKind::Down(MouseButton::Left) => {
-                    menu.trigger_rect = None;
-                    menu.drag_in_menu = false;
-                    menu.menu.handle_mouse(rect, m)
-                }
-                MouseKind::Up(MouseButton::Left) => {
-                    menu.trigger_rect = None;
-                    menu.drag_in_menu = false;
-                    menu.menu.handle_mouse(rect, m)
-                }
-                MouseKind::ScrollUp | MouseKind::ScrollDown if inside => {
-                    menu.menu.handle_mouse(rect, m)
-                }
-                _ => MenuOutcome::Ignored,
-            }
-        };
+        let outcome = self.ui.menu.as_mut()?.dropdown.handle_mouse(m);
         match outcome {
-            MenuOutcome::Activate(index) => {
+            DropdownOutcome::Activate(index) => {
                 let action = self
                     .ui
                     .menu
@@ -6191,11 +6159,31 @@ impl NativeApp {
                     None => PopupMouseResult::Consumed,
                 })
             }
-            MenuOutcome::Close => {
+            DropdownOutcome::Close => {
                 self.ui.close_menu();
                 Some(PopupMouseResult::Consumed)
             }
-            MenuOutcome::Changed | MenuOutcome::Ignored => Some(PopupMouseResult::Consumed),
+            DropdownOutcome::Ignored | DropdownOutcome::Open | DropdownOutcome::Changed => {
+                Some(PopupMouseResult::Consumed)
+            }
+        }
+    }
+
+    fn apply_dropdown_outcome(&mut self, ctx: &mut Context, outcome: DropdownOutcome) {
+        match outcome {
+            DropdownOutcome::Activate(index) => {
+                let action = self
+                    .ui
+                    .menu
+                    .as_ref()
+                    .and_then(|menu| menu.actions.get(index).cloned().flatten());
+                self.ui.close_menu();
+                if let Some(action) = action {
+                    self.execute_menu_action(ctx, action);
+                }
+            }
+            DropdownOutcome::Close => self.ui.close_menu(),
+            DropdownOutcome::Ignored | DropdownOutcome::Open | DropdownOutcome::Changed => {}
         }
     }
 
@@ -6210,7 +6198,7 @@ impl NativeApp {
         match hit {
             Hit::ToolbarMenu(menu, anchor) => {
                 if button == MouseButton::Left {
-                    self.open_toolbar_menu(ctx, menu, anchor, Some(anchor));
+                    self.open_toolbar_menu(ctx, menu, anchor, Some(m));
                 } else if button == MouseButton::Right && matches!(menu, ToolbarMenu::ReplayPlayFor)
                 {
                     self.open_toolbar_menu(ctx, menu, anchor, None);
@@ -6232,7 +6220,8 @@ impl NativeApp {
                             Rect::new(rect.x, rect.y, 1, 1)
                         })
                         .unwrap_or(Rect::new(0, 1, 1, 1));
-                    self.open_slot_menu(ctx, slot, anchor);
+                    let trigger = self.ui.last_hit_rect.unwrap_or(anchor);
+                    self.open_slot_menu(ctx, slot, anchor, trigger, m);
                 }
             }
             Hit::PanelAction { key, action } => {
@@ -11115,7 +11104,7 @@ mod tests {
         ];
         native.open_menu_at_size(80, 24, Rect::new(10, 1, 12, 1), items, actions);
         let menu = native.ui.menu.as_ref().expect("menu open");
-        assert_eq!(menu.menu.highlighted(), None);
+        assert_eq!(menu.dropdown.highlighted(), None);
     }
 
     #[test]
@@ -11178,7 +11167,19 @@ mod tests {
             wheel_y: 0,
         };
         let trigger = Rect::new(2, 1, 12, 1);
-        native.open_menu_at_size(80, 24, trigger, items(), actions());
+        native.open_menu_triggered(
+            80,
+            24,
+            trigger,
+            items(),
+            actions(),
+            Some(trigger),
+            Some(mouse(
+                trigger.x + 1,
+                trigger.y,
+                MouseKind::Down(MouseButton::Left),
+            )),
+        );
         let rect = native.ui.menu.as_ref().expect("menu").rect;
 
         // Plain click on the trigger: releasing keeps the dropdown open.
@@ -11194,8 +11195,8 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .is_some_and(|menu| menu.trigger_rect.is_none()),
-            "plain click ends the trigger gesture"
+                .is_some_and(|menu| !menu.dropdown.is_trigger_pressed()),
+            "plain click ends the trigger press"
         );
 
         // Press inside the menu highlights without activating; drag to
@@ -11210,7 +11211,7 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .and_then(|menu| menu.menu.highlighted()),
+                .and_then(|menu| menu.dropdown.highlighted()),
             Some(0),
             "press highlights without activating"
         );
@@ -11221,7 +11222,7 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .and_then(|menu| menu.menu.highlighted()),
+                .and_then(|menu| menu.dropdown.highlighted()),
             Some(1)
         );
         // Dragging outside clears highlight but keeps the menu open.
@@ -11232,7 +11233,7 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .and_then(|menu| menu.menu.highlighted()),
+                .and_then(|menu| menu.dropdown.highlighted()),
             None
         );
         assert!(native.ui.menu.is_some());
@@ -11253,7 +11254,19 @@ mod tests {
 
         // Trigger-opened drag capture: no Down inside the menu, only
         // Drag(Left)/Up(Left) forwarded from the trigger press.
-        native.open_menu_at_size(80, 24, trigger, items(), actions());
+        native.open_menu_triggered(
+            80,
+            24,
+            trigger,
+            items(),
+            actions(),
+            Some(trigger),
+            Some(mouse(
+                trigger.x + 1,
+                trigger.y,
+                MouseKind::Down(MouseButton::Left),
+            )),
+        );
         let rect = native.ui.menu.as_ref().expect("menu").rect;
         let drag_row = mouse(rect.x + 1, rect.y + 1, MouseKind::Drag(MouseButton::Left));
         native.handle_popup_menu_mouse(drag_row);
@@ -11262,7 +11275,7 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .and_then(|menu| menu.menu.highlighted()),
+                .and_then(|menu| menu.dropdown.highlighted()),
             Some(1)
         );
         let result = native.handle_popup_menu_mouse(mouse(
@@ -11292,7 +11305,19 @@ mod tests {
         assert!(native.ui.menu.is_none(), "release outside cancels the menu");
 
         // Trigger-opened drag entering the menu then leaving it also cancels.
-        native.open_menu_at_size(80, 24, trigger, items(), actions());
+        native.open_menu_triggered(
+            80,
+            24,
+            trigger,
+            items(),
+            actions(),
+            Some(trigger),
+            Some(mouse(
+                trigger.x + 1,
+                trigger.y,
+                MouseKind::Down(MouseButton::Left),
+            )),
+        );
         let rect = native.ui.menu.as_ref().expect("menu").rect;
         native.handle_popup_menu_mouse(mouse(
             rect.x + 1,
@@ -11308,6 +11333,44 @@ mod tests {
         assert!(
             native.ui.menu.is_none(),
             "dragging into the menu then releasing outside cancels"
+        );
+    }
+
+    #[test]
+    fn slot_header_menu_keeps_full_header_trigger_rect_on_release() {
+        let mut native = NativeApp::new();
+        let mouse = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let anchor = Rect::new(0, 2, 1, 1);
+        let trigger = Rect::new(0, 2, 32, 1);
+        native.open_slot_menu_size(
+            140,
+            40,
+            0,
+            anchor,
+            trigger,
+            Some(mouse(25, 2, MouseKind::Down(MouseButton::Left))),
+        );
+        let menu = native.ui.menu.as_ref().expect("slot menu open");
+        assert!(menu.dropdown.is_open());
+        assert_eq!(menu.dropdown.trigger_rect(), trigger);
+        assert!(menu.dropdown.is_trigger_pressed());
+        let result = native.handle_popup_menu_mouse(mouse(25, 2, MouseKind::Up(MouseButton::Left)));
+        assert!(matches!(result, Some(PopupMouseResult::Consumed)));
+        assert!(
+            native.ui.menu.is_some(),
+            "releasing on the slot header far from the 1x1 anchor keeps the menu open"
         );
     }
 
@@ -11341,9 +11404,20 @@ mod tests {
         assert_eq!(native.ui.menu_bar.active(), Some(0));
         assert!(native.ui.menu.is_some());
         assert_eq!(
-            native.ui.menu.as_ref().and_then(|menu| menu.trigger_rect),
+            native
+                .ui
+                .menu
+                .as_ref()
+                .map(|menu| menu.dropdown.trigger_rect()),
             Some(project),
-            "clicking a title records its trigger rect for plain-click release"
+            "clicking a title records its full trigger rect for plain-click release"
+        );
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.dropdown.is_trigger_pressed())
         );
 
         let layout = native
@@ -11353,10 +11427,13 @@ mod tests {
             .expect("Layout title");
         assert!(native.handle_menu_bar_mouse(140, 40, event(layout.x + 1, 0, MouseKind::Move)));
         assert_eq!(native.ui.menu_bar.active(), Some(1));
-        assert_eq!(
-            native.ui.menu.as_ref().and_then(|menu| menu.trigger_rect),
-            None,
-            "hover switching does not invent a trigger click"
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.dropdown.trigger_rect().is_empty()),
+            "hover switching does not invent a trigger rect or click"
         );
         assert!(
             native
@@ -11364,7 +11441,7 @@ mod tests {
                 .menu
                 .as_ref()
                 .expect("Layout dropdown")
-                .menu
+                .dropdown
                 .items()
                 .iter()
                 .any(|item| item
@@ -11377,7 +11454,7 @@ mod tests {
                 .menu
                 .as_ref()
                 .expect("Layout dropdown")
-                .menu
+                .dropdown
                 .highlighted(),
             None,
             "switching top menus does not flash the first item"
@@ -11396,7 +11473,7 @@ mod tests {
                 .menu
                 .as_ref()
                 .expect("Project dropdown")
-                .menu
+                .dropdown
                 .items()
                 .iter()
                 .any(|item| item
