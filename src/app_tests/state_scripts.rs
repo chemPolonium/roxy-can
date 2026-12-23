@@ -2091,6 +2091,15 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
     use crate::observe::GfxSignal;
     use crate::workspace::{Pick, SigScope};
     let mut app = quiet_app();
+    // The StartRecording trigger below fires on the injected frames; keep its
+    // file in the temp dir instead of the repository root.
+    let record_base = std::env::temp_dir().join(format!(
+        "roxy_can_remove_fr_{}.asc",
+        std::process::id()
+    ));
+    app.send(crate::bus::BusCommand::SetRecordPath(
+        record_base.to_string_lossy().into_owned(),
+    ));
     let (slot, _) = fr_bound_slot(&mut app);
     let db = std::sync::Arc::clone(&app.fr_buses[&0]);
     app.fr_buses.insert(1, db);
@@ -2278,6 +2287,7 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
     assert_eq!(app.next_flexray_bus(), Some(0));
     assert!(app.status.contains("FR0"), "{}", app.status);
     app.stop();
+    std::fs::remove_file(&app.recorder.last_record).ok();
 }
 
 /// What starting the tool hands you: two windows, not six.
