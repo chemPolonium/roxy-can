@@ -1268,7 +1268,9 @@ fn table_columns(kind: PanelKind) -> Vec<TableColumn> {
             right("Count", 7),
             right("Cycle", 8),
             right("Len", 4),
-            left("Data", 16),
+            // One leading cell plus eight uppercase hex bytes with spaces
+            // ("AA BB CC DD EE FF 00 11"): 8 * 2 + 7 + 1 = 24 cells.
+            left("Data", 24),
         ],
         PanelKind::Statistics => vec![
             left("Label", 20),

@@ -58,7 +58,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Recorder 作为特殊 Measurement 面板也可从
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
-  Trace 页眉只有 Clear；Messages 页眉
+  Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
