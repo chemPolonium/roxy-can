@@ -68,7 +68,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
   导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，
   lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；悬停游标线显示水平双向
-  箭头，Graphic 内容区显示拖动小手；Values 大数字用 `canvat::View::big_text`；
+  箭头，Graphic 内容区显示拖动小手；Y 轴刻度只在右侧显示，不画横向刻度网格线，Stacked lane
+  之间保留一条实线分隔（竖向仅保留时间刻度虚线）；Values 大数字用 `canvat::View::big_text`；
   Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`

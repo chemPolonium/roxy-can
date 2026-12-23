@@ -7135,16 +7135,15 @@ impl NativeApp {
                 consumed = true;
             }
         }
-        if m.kind == MouseKind::Move {
-            let shape = match hovered.or(self.ui.active_split) {
-                Some(
-                    DockSplit::SplitX
-                    | DockSplit::MainX
-                    | DockSplit::QuadLeftX
-                    | DockSplit::QuadRightX,
-                ) => PointerShape::ResizeHorizontal,
-                Some(DockSplit::MainY | DockSplit::QuadY) => PointerShape::ResizeVertical,
-                None => PointerShape::Arrow,
+        if m.kind == MouseKind::Move
+            && let Some(split) = hovered.or(self.ui.active_split)
+        {
+            let shape = match split {
+                DockSplit::SplitX
+                | DockSplit::MainX
+                | DockSplit::QuadLeftX
+                | DockSplit::QuadRightX => PointerShape::ResizeHorizontal,
+                DockSplit::MainY | DockSplit::QuadY => PointerShape::ResizeVertical,
             };
             ctx.set_cursor(shape);
         }

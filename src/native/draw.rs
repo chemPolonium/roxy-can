@@ -875,12 +875,15 @@ fn draw_panel(
         Hit::SlotHeader(slot),
     ));
     for (rect, label, action) in buttons {
+        // Header buttons use the panel surface instead of p.button: p.button
+        // is nearly identical to p.header in both themes and made panel
+        // header actions blend into the background.
         draw_button(
             ui,
             view,
             rect,
             &label,
-            Style::new().fg(p.text).bg(p.button),
+            Style::new().fg(p.strong).bg(p.panel),
             Some(Hit::PanelAction { key, action }),
         );
     }
@@ -2610,7 +2613,9 @@ fn draw_graphic_panel(
                 Stroke::new(p.warning, 1.0).alpha(0.6),
             );
         }
-        // Horizontal value rules and right-hand tick labels.
+        // Lane separators and right-hand Y tick labels. Horizontal tick
+        // gridlines are intentionally omitted so lanes stay uncluttered; the
+        // right margin labels are the value reference.
         if stacked {
             for lane in 0..visible.len() {
                 if !lane_in_view(lane) {
@@ -2619,15 +2624,7 @@ fn draw_graphic_panel(
                 let axis = y_axis(lane);
                 let top = lane_top(lane);
                 if lane > 0 && top >= 0.0 && top < plot_h_f {
-                    chart.dashed_line(
-                        0.0,
-                        top,
-                        plot_w as f32,
-                        top,
-                        1.0,
-                        1.0,
-                        Stroke::new(axis_color, 1.0),
-                    );
+                    chart.line(0.0, top, plot_w as f32, top, Stroke::new(axis_color, 1.0));
                 }
                 let mut last_row: Option<u16> = None;
                 for &value in &axis.ticks {
@@ -2635,16 +2632,6 @@ fn draw_graphic_panel(
                     if y < 0.0 || y >= plot_h_f {
                         continue;
                     }
-                    let zero = axis.low < 0.0 && axis.high > 0.0 && value.abs() < axis.step * 1e-6;
-                    chart.dashed_line(
-                        0.0,
-                        y,
-                        plot_w as f32,
-                        y,
-                        1.0,
-                        1.0,
-                        Stroke::new(if zero { p.border } else { grid_color }, 1.0),
-                    );
                     if right_axis_w > 1 {
                         let row = (plot.y + y.floor() as u16).min(plot.bottom().saturating_sub(1));
                         if last_row != Some(row) {
@@ -2663,19 +2650,11 @@ fn draw_graphic_panel(
             let mut last_row: Option<u16> = None;
             for &value in &axis.ticks {
                 let y = map_y(0, value);
-                let zero = axis.low < 0.0 && axis.high > 0.0 && value.abs() < axis.step * 1e-6;
-                chart.dashed_line(
-                    0.0,
-                    y,
-                    plot_len as f32,
-                    y,
-                    1.0,
-                    1.0,
-                    Stroke::new(if zero { p.border } else { grid_color }, 1.0),
-                );
+                if y < 0.0 || y >= plot_h_f {
+                    continue;
+                }
                 if right_axis_w > 1 {
-                    let row = (plot.y + y.floor().clamp(0.0, (plot_h_f - 1.0).max(0.0)) as u16)
-                        .min(plot.bottom().saturating_sub(1));
+                    let row = (plot.y + y.floor() as u16).min(plot.bottom().saturating_sub(1));
                     if last_row != Some(row) {
                         last_row = Some(row);
                         axis_labels.push((
