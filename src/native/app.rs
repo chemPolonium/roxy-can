@@ -2267,6 +2267,7 @@ impl NativeApp {
             }
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
+                theme::persist_theme(ctx);
             }
             MenuAction::SetShellMode(mode) => {
                 self.set_shell_mode(mode);
@@ -5518,6 +5519,7 @@ impl NativeApp {
             }
             if ev.is_ctrl('t') {
                 theme::toggle_theme();
+                theme::persist_theme(ctx);
                 return;
             }
             if ev.is_ctrl('q') {

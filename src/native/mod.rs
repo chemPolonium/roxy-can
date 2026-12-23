@@ -59,6 +59,14 @@ pub(crate) fn probe_hardware_child(target: &str) -> String {
 pub fn run(args: &[String]) -> Result<(), String> {
     #[cfg(windows)]
     {
+        let state_path = window_state_path();
+        // Restore the theme before constructing/drawing the app so the first
+        // frame already uses the persisted light/dark mode; the same
+        // window.state file also holds the window placement.
+        let persisted = canvat::PersistedState::load(&state_path);
+        if let Some(value) = persisted.value(theme::THEME_STATE_KEY) {
+            theme::restore_theme(value);
+        }
         let native = app::NativeApp::with_args(args)?;
         // build.rs embeds roxy-can.ico as resource id 1; loading from the
         // compile-time manifest path would fail on every other machine.
@@ -67,7 +75,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .borderless(true)
             .borderless_chrome(canvat::BorderlessChrome::Integrated)
             .icon_resource(1)
-            .state_path(window_state_path())
+            .state_path(state_path)
             .background(theme::palette().background)
             .tick_rate(UI_TICK);
         canvat::run_window_with(native, config)

@@ -17,6 +17,10 @@ thread_local! {
     static ACTIVE: Cell<u8> = const { Cell::new(1) };
 }
 
+/// Key used for the light/dark preference in canvat's shared window state
+/// file (`WindowConfig::state_path`, same file as window placement).
+pub const THEME_STATE_KEY: &str = "theme";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiTheme {
     Dark,
@@ -35,6 +39,24 @@ impl UiTheme {
         match code {
             0 => Self::Dark,
             _ => Self::Light,
+        }
+    }
+
+    pub const fn state_value(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_state_value(value: &str) -> Option<Self> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("dark") {
+            Some(Self::Dark)
+        } else if value.eq_ignore_ascii_case("light") {
+            Some(Self::Light)
+        } else {
+            None
         }
     }
 }
@@ -64,8 +86,30 @@ pub fn toggle_theme() -> UiTheme {
         UiTheme::Dark => UiTheme::Light,
         UiTheme::Light => UiTheme::Dark,
     };
-    ACTIVE.with(|cell| cell.set(next.code()));
+    set_theme(next);
     next
+}
+
+pub fn set_theme(theme: UiTheme) {
+    ACTIVE.with(|cell| cell.set(theme.code()));
+}
+
+/// Apply a persisted `theme` state value; unknown values leave the current
+/// theme untouched and return `false`.
+pub fn restore_theme(value: &str) -> bool {
+    match UiTheme::from_state_value(value) {
+        Some(theme) => {
+            set_theme(theme);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Save the active theme into canvat's shared window state file (written on
+/// normal window exit together with `WindowPlacement`).
+pub fn persist_theme(ctx: &mut canvat::Context) {
+    ctx.set_state_value(THEME_STATE_KEY, active_theme().state_value());
 }
 
 pub fn st(fg: Color) -> Style {
@@ -283,6 +327,20 @@ pub(super) fn render_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_state_value_round_trips_and_ignores_unknown() {
+        let before = active_theme();
+        assert_eq!(UiTheme::Dark.state_value(), "dark");
+        assert_eq!(UiTheme::Light.state_value(), "light");
+        assert!(restore_theme(" DARK "));
+        assert_eq!(active_theme(), UiTheme::Dark);
+        assert!(restore_theme("light"));
+        assert_eq!(active_theme(), UiTheme::Light);
+        assert!(!restore_theme("sepia"));
+        assert_eq!(active_theme(), UiTheme::Light);
+        set_theme(before);
+    }
 
     #[test]
     fn shell_theme_delegates_to_canvat_and_keeps_buttons_distinct() {

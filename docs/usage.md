@@ -74,12 +74,13 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   CAN id / 通道 / FlexRay 槽号列表（空文本表示该级匹配全部）。Filter 对 Trace / Messages 按帧
   地址过滤，对 Graphic / Values / State 按信号地址过滤；这些分配、嵌套关系和 Filter 文本随工程
   保存，旧的扁平工程按顶层 Filter 兼容加载。
-- **主题与窗口**：`Ctrl+T` 切换深/浅主题；颜色按语义角色分配：面板标题按面板类型着色，
+- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题，并记住选择（下次启动首帧即恢复）；
+  颜色按语义角色分配：面板标题按面板类型着色，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
   对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。
   全屏/最大化时角色网格以外的剩余像素区域也填充
-  当前主题背景色而不是黑色；窗口位置与大小写入
-  `%LOCALAPPDATA%\roxy-can\window.state`。最近打开的 8 个工程保存在
+  当前主题背景色而不是黑色；主题（`theme=light|dark`）与窗口位置/大小/最大化状态一起写入同一个
+  `%LOCALAPPDATA%\roxy-can\window.state`，共用 canvat 状态文件机制。最近打开的 8 个工程保存在
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`，可在 **Project** 菜单直接重开或清除。
   未修改时点击窗口右上角关闭立即退出；有未保存改动时先弹出 Save / Discard / Cancel。
 

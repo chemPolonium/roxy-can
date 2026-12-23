@@ -37,7 +37,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad 四种固定布局，
 槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
-`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
+`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
 快捷键提示，完整快捷键表统一放在 **Help** 页（`F1`）里；所有弹出窗口都可用键盘 Esc 或右上/底部的
 **Esc** 按钮关闭。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项。
@@ -190,8 +190,9 @@ cargo run -- --native --replay <path.asc|blf|pcap|pcapng> # 载入并开始回�
 cargo test
 ```
 
-`cargo build --release` 产出的 exe 可单独拷走运行：默认直接打开原生窗口，窗口位置/大小写入
-`%LOCALAPPDATA%\roxy-can\window.state`（环境变量缺失时回退系统临时目录，不依赖编译机源码路径）。窗口图标作为 PE 资源嵌入 exe，不依赖源码目录或外部 `.ico`；
+`cargo build --release` 产出的 exe 可单独拷走运行：默认直接打开原生窗口，窗口位置/大小与深浅主题选择
+一起写入同一个 `%LOCALAPPDATA%\roxy-can\window.state`（`x/y/cols/rows/maximized` 与 `theme=light|dark`；
+环境变量缺失时回退系统临时目录，不依赖编译机源码路径）。窗口图标作为 PE 资源嵌入 exe，不依赖源码目录或外部 `.ico`；
 目标系统是 Windows 10 / 11 x64：Direct2D / DirectWrite 等系统 DLL 由系统自带，MSVC CRT 静态链接。
 Kvaser / Vector / Npcap 驱动 DLL 只在使用对应实时硬件时需要，缺失时在对应硬件页面报错，不影响程序启动。
 Buses 打开时的硬件探测在后台线程中启动隔离子进程（每个探测超时 5 s），不会阻塞窗口事件；Buses 立即
