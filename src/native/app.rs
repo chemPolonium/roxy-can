@@ -5874,7 +5874,7 @@ impl NativeApp {
             let event = if let Some(table) = self.ui.tables.get_mut(&key) {
                 let event = table.handle_mouse(area, m);
                 let layout = table.layout(area);
-                table.apply_pointer_shape(ctx, &layout, m.x, m.y);
+                table.apply_pointer_shape_mouse(ctx, &layout, m);
                 event
             } else {
                 None
@@ -5902,7 +5902,7 @@ impl NativeApp {
             let event = if let Some(table) = self.ui.tables.get_mut(&key) {
                 let event = table.handle_mouse(area, m);
                 let layout = table.layout(area);
-                table.apply_pointer_shape(ctx, &layout, m.x, m.y);
+                table.apply_pointer_shape_mouse(ctx, &layout, m);
                 event
             } else {
                 None
@@ -7042,30 +7042,9 @@ impl NativeApp {
             return false;
         };
         // Interactive controls (panel header buttons/titles, toolbar cells)
-        // win over the thin overlay divider hit band; only an in-progress
-        // divider drag keeps capture while moving across controls.
-        if self.ui.active_split.is_none()
-            && self.pointer_over_control(m)
-            && !matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_))
-        {
-            if m.kind == MouseKind::Move {
-                let away = MouseEvent {
-                    x: 0,
-                    y: 0,
-                    x_frac: 0,
-                    y_frac: 0,
-                    ..m
-                };
-                for divider in &geometry.dividers {
-                    let _ = self
-                        .ui
-                        .splits
-                        .get_mut(divider.which)
-                        .handle_mouse(divider.layout.area, away);
-                }
-            }
-            return false;
-        }
+        // win over the thin overlay divider hit band; canvat keeps an
+        // in-progress divider drag captured while crossing controls.
+        let content_claimed = self.pointer_over_control(m);
         let mut consumed = false;
         let mut hovered = None;
         for divider in &geometry.dividers {
@@ -7074,7 +7053,7 @@ impl NativeApp {
                 continue;
             }
             let state = self.ui.splits.get_mut(divider.which);
-            let event = state.handle_mouse(divider.layout.area, m);
+            let event = state.handle_mouse_low_priority(divider.layout.area, m, content_claimed);
             let on = state.is_hovered();
             if on && m.kind == MouseKind::Move {
                 hovered = Some(divider.which);
