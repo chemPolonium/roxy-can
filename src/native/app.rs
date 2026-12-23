@@ -2094,6 +2094,9 @@ impl NativeApp {
     ) {
         let mut menu = MenuState::new(items);
         menu.open();
+        // Opening a dropdown must not pre-highlight its first row while the
+        // pointer is still on the trigger; wait for hover or keyboard input.
+        menu.clear_highlight();
         let bounds = Rect::new(0, 0, width, height);
         let rect = menu.layout(
             anchor,
@@ -10989,6 +10992,19 @@ mod tests {
             view.iter()
                 .any(|item| { item.label().is_some_and(|label| label == "● Panel page") })
         );
+    }
+
+    #[test]
+    fn dropdown_menus_open_without_initial_highlight() {
+        let mut native = NativeApp::new();
+        let items = vec![MenuItem::action("Simulation"), MenuItem::action("Replay")];
+        let actions = vec![
+            Some(MenuAction::SetRunMode(crate::app::Mode::Virtual)),
+            Some(MenuAction::SetRunMode(crate::app::Mode::Replay)),
+        ];
+        native.open_menu_at_size(80, 24, Rect::new(10, 1, 12, 1), items, actions);
+        let menu = native.ui.menu.as_ref().expect("menu open");
+        assert_eq!(menu.menu.highlighted(), None);
     }
 
     #[test]

@@ -19,7 +19,7 @@
 5. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
    适配器后续能力；行断点与行级单步已可用。
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
-   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup、Project → New project、Graphic 加密时间窗档位与弹窗的绘制；Graphic 游标/平移鼠标交互、series 配色与线宽观感仍需人工走查）。
+   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup、Project → New project、Graphic 加密时间窗档位与弹窗的绘制；Graphic 游标/平移鼠标交互、series 配色与线宽观感、顶栏/工具条下拉菜单悬停交互仍需人工走查）。
 
 ## 观测架构后续
 
