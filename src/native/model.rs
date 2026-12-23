@@ -2167,7 +2167,7 @@ pub fn parse_replay_ids(text: &str) -> Result<Vec<(u32, bool)>, String> {
     Ok(out)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct HwChannelView {
     pub driver: String,
     pub index: i32,
@@ -2175,13 +2175,13 @@ pub struct HwChannelView {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EthChannelView {
     pub device: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct HardwareView {
     pub can: Vec<HwChannelView>,
     pub fr: Vec<HwChannelView>,
@@ -2191,41 +2191,123 @@ pub struct HardwareView {
     pub eth_error: String,
 }
 
+/// Probes the hardware drivers in isolated helper processes on Windows so a
+/// crashing vendor DLL cannot take the UI down with it. The child runs the
+/// hidden `--internal-hw-probe=<vendor>` mode in `main.rs` and prints one
+/// `HardwareView` JSON object. Any crash, hang or malformed answer becomes an
+/// inline error for that driver only; the other drivers still populate.
+#[cfg(all(windows, not(test)))]
 pub fn probe_hardware() -> HardwareView {
+    let [kvaser, vector, eth] = std::thread::scope(|scope| {
+        let kvaser = scope.spawn(|| isolated_probe("kvaser"));
+        let vector = scope.spawn(|| isolated_probe("vector"));
+        let eth = scope.spawn(|| isolated_probe("eth"));
+        [
+            kvaser
+                .join()
+                .unwrap_or_else(|_| failed_probe("kvaser", "probe worker panicked")),
+            vector
+                .join()
+                .unwrap_or_else(|_| failed_probe("vector", "probe worker panicked")),
+            eth.join()
+                .unwrap_or_else(|_| failed_probe("eth", "probe worker panicked")),
+        ]
+    });
+    merge_probe_results(kvaser, vector, eth)
+}
+
+/// Direct probe for tests and non-Windows builds (and the helper process).
+#[cfg(any(not(windows), test))]
+pub fn probe_hardware() -> HardwareView {
+    probe_hardware_target("all")
+}
+
+/// One helper-process probe. `target` is `kvaser`, `vector`, `eth` or `all`.
+pub fn probe_hardware_target(target: &str) -> HardwareView {
+    match target {
+        "kvaser" => probe_kvaser(),
+        "vector" => probe_vector(),
+        "eth" => probe_eth(),
+        _ => merge_probe_results(probe_kvaser(), probe_vector(), probe_eth()),
+    }
+}
+
+fn probe_kvaser() -> HardwareView {
     let mut view = HardwareView::default();
-    match crate::hw::enumerate_all() {
+    match crate::hw::kvaser::enumerate() {
         Ok(list) => {
             view.can = list
                 .into_iter()
                 .map(|channel| HwChannelView {
-                    driver: channel.driver.word().to_string(),
+                    driver: "Kvaser".to_string(),
                     index: channel.index,
                     name: channel.name,
-                    detail: channel.detail,
+                    detail: None,
                 })
                 .collect();
         }
-        Err(error) => view.can_error = error,
+        Err(error) => view.can_error = format!("Kvaser: {error}"),
     }
-    match crate::hw::vector::enumerate_flexray() {
+    view
+}
+
+fn probe_vector() -> HardwareView {
+    let mut view = HardwareView::default();
+    match crate::hw::vector::enumerate() {
         Ok(list) => {
-            let mut counts = std::collections::BTreeMap::new();
+            let mut fr_counts = std::collections::BTreeMap::new();
             for channel in &list {
-                *counts.entry(channel.name.clone()).or_insert(0u32) += 1;
+                *fr_counts.entry(channel.name.clone()).or_insert(0u32) += 1;
             }
             view.fr = list
-                .into_iter()
+                .iter()
+                .filter(|channel| channel.flexray)
                 .map(|channel| HwChannelView {
                     driver: "Vector".to_string(),
                     index: channel.index,
                     name: channel.name.clone(),
-                    detail: (counts.get(&channel.name).copied().unwrap_or(0) > 1)
+                    detail: (fr_counts.get(&channel.name).copied().unwrap_or(0) > 1)
                         .then(|| format!("dev {}", channel.hw_index)),
                 })
                 .collect();
+            let list: Vec<_> = list
+                .into_iter()
+                .filter(|channel| !(channel.flexray && !channel.can))
+                .collect();
+            let mut counts = std::collections::BTreeMap::new();
+            for channel in &list {
+                *counts.entry(channel.name.clone()).or_insert(0u32) += 1;
+            }
+            view.can = list
+                .into_iter()
+                .map(|channel| {
+                    let detail = (counts.get(&channel.name).copied().unwrap_or(0) > 1).then(|| {
+                        if channel.serial_number != 0 {
+                            format!("S/N {}", channel.serial_number)
+                        } else {
+                            format!("dev {}", channel.hw_index)
+                        }
+                    });
+                    HwChannelView {
+                        driver: "Vector".to_string(),
+                        index: channel.index,
+                        name: channel.name,
+                        detail,
+                    }
+                })
+                .collect();
         }
-        Err(error) => view.fr_error = error,
+        Err(error) => {
+            let message = format!("Vector: {error}");
+            view.can_error = message.clone();
+            view.fr_error = message;
+        }
     }
+    view
+}
+
+fn probe_eth() -> HardwareView {
+    let mut view = HardwareView::default();
     match crate::hw::Hardware::eth_interfaces() {
         Ok(list) => {
             view.eth = list
@@ -2243,6 +2325,118 @@ pub fn probe_hardware() -> HardwareView {
         Err(error) => view.eth_error = error,
     }
     view
+}
+
+fn merge_probe_results(
+    kvaser: HardwareView,
+    vector: HardwareView,
+    eth: HardwareView,
+) -> HardwareView {
+    let mut can = kvaser.can;
+    can.extend(vector.can);
+    let can_empty = can.is_empty();
+    let can_errors: Vec<String> = [kvaser.can_error, vector.can_error]
+        .into_iter()
+        .filter(|error| !error.is_empty())
+        .collect();
+    HardwareView {
+        can,
+        fr: vector.fr,
+        eth: eth.eth,
+        can_error: if can_empty {
+            can_errors.join("；")
+        } else {
+            String::new()
+        },
+        fr_error: vector.fr_error,
+        eth_error: eth.eth_error,
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+fn failed_probe(target: &str, detail: &str) -> HardwareView {
+    let label = match target {
+        "kvaser" => "Kvaser",
+        "vector" => "Vector",
+        _ => "Ethernet",
+    };
+    let message = format!("{label}: {detail}");
+    match target {
+        "kvaser" => HardwareView {
+            can_error: message,
+            ..Default::default()
+        },
+        "vector" => HardwareView {
+            can_error: message.clone(),
+            fr_error: message,
+            ..Default::default()
+        },
+        _ => HardwareView {
+            eth_error: message,
+            ..Default::default()
+        },
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+fn isolated_probe(target: &str) -> HardwareView {
+    match run_probe_child(target) {
+        Ok(view) => view,
+        Err(error) => failed_probe(target, &error),
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+fn run_probe_child(target: &str) -> Result<HardwareView, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("cannot locate roxy-can executable: {error}"))?;
+    let mut command = Command::new(exe);
+    command
+        .arg(format!("--internal-hw-probe={target}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start probe process: {error}"))?;
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if start.elapsed() > Duration::from_secs(5) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("probe process timed out (driver hung)".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                return Err(format!("probe wait failed: {error}"));
+            }
+        }
+    };
+    let mut text = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut text);
+    }
+    if !status.success() {
+        let code = status
+            .code()
+            .map(|code| format!("{:#010X}", code as u32))
+            .unwrap_or_else(|| "unknown".to_string());
+        return Err(format!("probe process crashed (exit code {code})"));
+    }
+    serde_json::from_str(&text).map_err(|error| format!("probe returned invalid output: {error}"))
 }
 
 #[cfg(test)]
@@ -2277,6 +2471,76 @@ mod tests {
         app.advance_clock(20_000);
         app.tick(20_000);
         app
+    }
+
+    #[test]
+    fn probe_results_merge_driver_errors_without_hiding_channels() {
+        let kvaser = HardwareView {
+            can_error: "Kvaser: driver missing".to_string(),
+            ..Default::default()
+        };
+        let vector = HardwareView {
+            can: vec![HwChannelView {
+                driver: "Vector".to_string(),
+                index: 0,
+                name: "VN1610 Channel 1".to_string(),
+                detail: None,
+            }],
+            fr_error: "Vector: flexray unavailable".to_string(),
+            ..Default::default()
+        };
+        let eth = HardwareView {
+            eth_error: "Npcap missing".to_string(),
+            ..Default::default()
+        };
+        let merged = merge_probe_results(kvaser, vector, eth);
+        assert_eq!(merged.can.len(), 1);
+        assert!(
+            merged.can_error.is_empty(),
+            "one working CAN driver hides the other driver's missing error"
+        );
+        assert_eq!(merged.fr_error, "Vector: flexray unavailable");
+        assert_eq!(merged.eth_error, "Npcap missing");
+
+        let neither = merge_probe_results(
+            HardwareView {
+                can_error: "Kvaser: driver missing".to_string(),
+                ..Default::default()
+            },
+            HardwareView {
+                can_error: "Vector: driver missing".to_string(),
+                ..Default::default()
+            },
+            HardwareView::default(),
+        );
+        assert!(neither.can.is_empty());
+        assert!(neither.can_error.contains("Kvaser"));
+        assert!(neither.can_error.contains("Vector"));
+    }
+
+    #[test]
+    fn probe_views_round_trip_through_child_json() {
+        let view = HardwareView {
+            can: vec![HwChannelView {
+                driver: "Kvaser".to_string(),
+                index: 2,
+                name: "Leaf".to_string(),
+                detail: Some("dev 1".to_string()),
+            }],
+            fr: Vec::new(),
+            eth: vec![EthChannelView {
+                device: "\\Device\\NPF_{x}".to_string(),
+                name: "Ethernet".to_string(),
+            }],
+            can_error: String::new(),
+            fr_error: String::new(),
+            eth_error: String::new(),
+        };
+        let json = serde_json::to_string(&view).expect("serialize probe view");
+        let back: HardwareView = serde_json::from_str(&json).expect("parse probe view");
+        assert_eq!(back.can.len(), 1);
+        assert_eq!(back.can[0].name, "Leaf");
+        assert_eq!(back.eth[0].device, "\\Device\\NPF_{x}");
     }
 
     #[test]

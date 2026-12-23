@@ -52,6 +52,13 @@ mod test_assets_data;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(target) = args
+        .first()
+        .and_then(|arg| arg.strip_prefix("--internal-hw-probe="))
+    {
+        println!("{}", native::probe_hardware_child(target));
+        return;
+    }
     if args.is_empty() {
         run_native(&[]);
         return;

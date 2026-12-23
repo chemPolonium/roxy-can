@@ -1657,12 +1657,10 @@ pub mod flexray {
 }
 
 /// Lists the FlexRay-capable channels (a VN7640 port reports the
-/// FlexRay capability bit; virtual CAN channels never do). The first
-/// FlexRay slice is RX-only listening: these are the channels it will
-/// address, and the CAN attach dropdown excludes them for the same
-/// reason. FR-3 will surface this in the Buses dropdown; today only the
-/// probes and tests reach it.
-pub fn enumerate_flexray() -> Result<Vec<ChannelInfo>, String> {
+/// FlexRay capability bit; virtual CAN channels never do). Production
+/// probing derives the same filter directly inside the isolated helper.
+#[cfg(test)]
+fn enumerate_flexray() -> Result<Vec<ChannelInfo>, String> {
     Ok(enumerate()?.into_iter().filter(|c| c.flexray).collect())
 }
 

@@ -48,6 +48,12 @@ pub(super) fn recent_projects_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.recent-projects.json")
 }
 
+/// Hidden helper-process mode for the isolated hardware probe. Returns one
+/// JSON-encoded `model::HardwareView` for the requested vendor target.
+pub(crate) fn probe_hardware_child(target: &str) -> String {
+    serde_json::to_string(&model::probe_hardware_target(target)).unwrap_or_default()
+}
+
 /// Run the native window on the main thread.
 pub fn run(args: &[String]) -> Result<(), String> {
     #[cfg(windows)]

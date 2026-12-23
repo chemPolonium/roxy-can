@@ -56,6 +56,8 @@
 - **Vector 拔插验收**：VN1610 的 500 kbit/s / 2 Mbit/s FD 配置与双机对连已通过；物理拔插后的 PnP 复核、其他型号与同型号多台的离线判定待补。
 - **FlexRay 真实帧回环**：VN7640 FlexRay RX 口已完成枚举、FIBEX/ARXML 配置打开、TX 调用和 App attach / start / stop 自检；单口实际收帧、槽/cycle 解码与 `ab` 通道偏移仍未验收。
 - **屏幕验收**：FlexRay 下拉回显、`发送被拒 ×N`、断开后端口是否真正关闭、Vector 设备拔出后的列表刷新。
+- **Win10 同事机复核**：Buses 硬件探测已隔离到子进程（第三方驱动崩溃/超时转为内联错误）；需在触发过
+  Buses 闪退的 Windows 10 x64 同事机上确认 Buses 正常打开，并记录其 Windows 版本与 Kvaser/Vector/Npcap 版本。
 
 ## 零散
 
