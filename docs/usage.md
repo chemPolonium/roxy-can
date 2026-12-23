@@ -45,7 +45,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   主题与 Keyboard shortcuts；Start/Stop、Pause/Resume、Record 不再在顶栏菜单重复，面板 Clear 也不在
   Setup 菜单重复。
   紧接菜单的下一行同时放 Start/Pause/Resume 合并符号键（停止时 ▶、运行中 ⏸、暂停后 ▶ 恢复）、独立
-  Stop 符号键（■）、Record、Mode 工具条与实时统计（Frames / Frame rate / Trace ring / Sim time /
+  Stop 符号键（■，停止时灰显禁用且不接收点击）、Record、Mode 工具条与实时统计（Frames / Frame rate / Trace ring / Sim time /
   Bus mode）；符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
   Panel 页也保留这行工具条/统计（及回放条）。状态条不再重复 Record 状态。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
   控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ Play 1 s` 是分体按钮，
@@ -114,7 +114,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   是否上线，二者独立。
 - **测量控制**：工具条把 Start 与暂停合并为一个纯符号键：停止时显示 ▶ Start，点击开始后变为
   ⏸ Pause，点击暂停后变为 ▶ Resume，再点恢复回 ⏸；旁边独立的 ■ Stop 点击后回到停止状态（▶），
-  F5 仍切换 Start/Stop、F9 仍切换 Pause/Resume。Start/Pause/Resume/Stop 均只用符号并保留颜色。
+  F5 仍切换 Start/Stop、F9 仍切换 Pause/Resume。Start/Pause/Resume/Stop 均只用符号并保留颜色；已停止时 Stop 灰显禁用且不产生点击命中。
   Record、Mode 仍在工具条；开始前将
   系统变量复位为初值。暂停可从工具条或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
   仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，

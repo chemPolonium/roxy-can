@@ -234,11 +234,23 @@ fn draw_button(
     style: Style,
     hit: Option<Hit>,
 ) {
+    draw_button_enabled(ui, view, rect, label, style, hit, true);
+}
+
+fn draw_button_enabled(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    rect: Rect,
+    label: &str,
+    style: Style,
+    hit: Option<Hit>,
+    enabled: bool,
+) {
     if rect.is_empty() {
         return;
     }
-    super::theme::render_button(view, rect, label, style, true);
-    if let Some(hit) = hit {
+    super::theme::render_button(view, rect, label, style, enabled);
+    if enabled && let Some(hit) = hit {
         ui.hits.push((rect, hit));
     }
 }
@@ -293,9 +305,19 @@ fn draw_toolbar(
             Hit::Toolbar(MenuAction::SetPaused(true))
         });
     }
-    put(ui, view, &mut x, "■", symbol_w, stop, &|_| {
-        Hit::Toolbar(MenuAction::Stop)
-    });
+    if x + symbol_w <= w.saturating_sub(1) {
+        let rect = Rect::new(x, y, symbol_w, 1);
+        draw_button_enabled(
+            ui,
+            view,
+            rect,
+            "■",
+            stop,
+            Some(Hit::Toolbar(MenuAction::Stop)),
+            measuring,
+        );
+        x += symbol_w + 1;
+    }
     let record_label = if app.snap.recording {
         "● REC"
     } else {

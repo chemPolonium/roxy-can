@@ -32,7 +32,7 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
 Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
 （符号键保留颜色区分、不显示文字），右侧紧接 Frames / Frame rate / Trace ring / Sim time /
-Bus mode 实时统计（窄窗口自动省略放不下的项）；回放模式下第三行放
+Bus mode 实时统计；停止时 Stop 按钮灰显且不接收点击（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，

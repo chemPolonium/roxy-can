@@ -1417,9 +1417,10 @@ mod tests {
             let stop = find(native, &|hit| matches!(hit, Hit::Toolbar(MenuAction::Stop)));
             (mode, play, stop)
         };
-        let before = toolbar_rects(&mut native);
         let snap = std::sync::Arc::make_mut(&mut native.session.snap);
         snap.measuring = true;
+        let before = toolbar_rects(&mut native);
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
         snap.trace_paused = true;
         snap.recording = true;
         snap.run_mode = crate::app::Mode::Replay;
@@ -1447,9 +1448,19 @@ mod tests {
                 .iter()
                 .any(|(_, hit)| matches!(hit, Hit::Toolbar(action) if pred(action)))
         };
-        let _ = render(&mut native, 140, 40);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
         assert!(has(&native, &|action| matches!(action, MenuAction::Start)));
-        assert!(has(&native, &|action| matches!(action, MenuAction::Stop)));
+        assert!(
+            !has(&native, &|action| matches!(action, MenuAction::Stop)),
+            "Stop is disabled while simulation/replay is stopped"
+        );
+        assert!(
+            out.lines()
+                .find(|line| line.contains("Mode: Simulation"))
+                .is_some_and(|line| line.contains('■')),
+            "disabled Stop keeps its symbol: {out}"
+        );
         assert!(!has(&native, &|action| matches!(
             action,
             MenuAction::SetPaused(_)
