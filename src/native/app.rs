@@ -341,11 +341,6 @@ pub(super) enum MenuAction {
         from: usize,
         to: usize,
     },
-    SlotNew {
-        layout: LayoutId,
-        slot: usize,
-        kind: PanelKind,
-    },
     ValuesRow {
         window: usize,
         key: crate::observe::SigKey,
@@ -2047,19 +2042,6 @@ impl NativeApp {
                 );
             }
         }
-        push(MenuItem::separator(), None);
-        for kind in [
-            PanelKind::Trace,
-            PanelKind::Messages,
-            PanelKind::Graphic,
-            PanelKind::Values,
-            PanelKind::State,
-        ] {
-            push(
-                MenuItem::action(format!("New {} window", kind.label())),
-                Some(MenuAction::SlotNew { layout, slot, kind }),
-            );
-        }
         if layout.slot_count() > 1 {
             push(MenuItem::separator(), None);
             for to in 0..layout.slot_count() {
@@ -2364,25 +2346,6 @@ impl NativeApp {
             }
             MenuAction::SlotSwap { layout, from, to } => {
                 self.ui.slots[layout.index()].swap(from, to);
-                self.ui.layout = layout;
-                self.ui.maximized_slot = None;
-            }
-            MenuAction::SlotNew { layout, slot, kind } => {
-                let id = if kind == PanelKind::Recorder {
-                    self.session.send(crate::bus::BusCommand::AddRecorder {
-                        name: String::new(),
-                    });
-                    self.session
-                        .snap
-                        .recorders
-                        .iter()
-                        .map(|recorder| recorder.id)
-                        .max()
-                        .unwrap_or(1)
-                } else {
-                    create_window(&mut self.session, kind)
-                };
-                self.ui.slots[layout.index()][slot] = PanelRef { kind, id };
                 self.ui.layout = layout;
                 self.ui.maximized_slot = None;
             }
@@ -11368,6 +11331,13 @@ mod tests {
                 .and_then(|item| item.label())
                 .is_some_and(|label| !label.starts_with("Slot:")),
             "slot menu lists panels directly without a slot heading"
+        );
+        assert!(
+            menu.dropdown
+                .items()
+                .iter()
+                .all(|item| item.label().is_none_or(|label| !label.starts_with("New "))),
+            "slot menu only switches existing panels; new panels come from Measurement Setup"
         );
         assert_eq!(menu.dropdown.trigger_rect(), trigger);
         assert!(menu.dropdown.is_trigger_pressed());
