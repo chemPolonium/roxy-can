@@ -11442,6 +11442,64 @@ mod tests {
     }
 
     #[test]
+    fn long_clamped_menu_drag_away_and_back_selects_overlapping_item() {
+        let mut native = NativeApp::new();
+        let event = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let trigger = Rect::new(4, 4, 20, 1);
+        let items = (0..20)
+            .map(|i| MenuItem::action(format!("Action {i}")))
+            .collect::<Vec<_>>();
+        let actions = vec![None; items.len()];
+        native.open_menu_triggered(
+            40,
+            10,
+            trigger,
+            items,
+            actions,
+            Some(trigger),
+            Some(event(5, 4, MouseKind::Down(MouseButton::Left))),
+        );
+        assert!(native.ui.menu.is_some());
+        let result =
+            native.handle_popup_menu_mouse(event(39, 9, MouseKind::Drag(MouseButton::Left)));
+        assert!(matches!(result, Some(PopupMouseResult::Consumed)));
+        assert!(
+            native.ui.menu.as_ref().is_some_and(|menu| {
+                menu.dropdown.is_open() && menu.dropdown.highlighted().is_none()
+            }),
+            "dragging away clears highlight but keeps the menu open"
+        );
+        native.handle_popup_menu_mouse(event(5, 4, MouseKind::Drag(MouseButton::Left)));
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .and_then(|menu| menu.dropdown.highlighted())
+                .is_some(),
+            "dragging back over the overlapping item highlights it"
+        );
+        let result = native.handle_popup_menu_mouse(event(5, 4, MouseKind::Up(MouseButton::Left)));
+        assert!(matches!(result, Some(PopupMouseResult::Consumed)));
+        assert!(
+            native.ui.menu.is_none(),
+            "releasing on the item after dragging away and back activates it"
+        );
+    }
+
+    #[test]
     fn top_menu_hover_switches_open_dropdown() {
         let mut native = NativeApp::new();
         native.ui.menu_bar_rect = Rect::new(14, 0, 100, 1);
