@@ -63,13 +63,13 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
-  Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，下拉/滚轮/Fit/恢复都吸附到档位）、Overlay/Stacked 独立 Y 轴与
+  Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗显示在状态条）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
   导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，
   lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；悬停游标线显示水平双向
   箭头，Graphic 内容区显示拖动小手；Y 轴刻度只在右侧显示，不画横向刻度网格线，Stacked lane
-  之间保留一条实线分隔（竖向仅保留时间刻度虚线）；Values 大数字用 `canvat::View::big_text`；
+  之间保留一条实线分隔（竖向保留时间刻度实线）；Values 大数字用 `canvat::View::big_text`；
   Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`

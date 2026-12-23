@@ -1370,7 +1370,7 @@ mod tests {
                 .find_map(|(rect, hit)| pred(hit).then_some(*rect))
                 .expect("expected hit rect")
         };
-        let header_rects = |native: &mut NativeApp| -> [Rect; 4] {
+        let header_rects = |native: &mut NativeApp| -> [Rect; 3] {
             let _ = render(native, 140, 40);
             let panel_hit = |action: PanelAction| {
                 find(
@@ -1381,7 +1381,6 @@ mod tests {
             [
                 panel_hit(PanelAction::GraphicToggleMax),
                 panel_hit(PanelAction::GraphicToggleLive),
-                panel_hit(PanelAction::GraphicWindowMenu),
                 panel_hit(PanelAction::GraphicStackMenu),
             ]
         };

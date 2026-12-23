@@ -70,15 +70,6 @@ pub(crate) fn nearest_chart_window(seconds: f64) -> f64 {
         .unwrap_or(10.0)
 }
 
-pub(crate) fn chart_window_label(seconds: f64) -> &'static str {
-    let snapped = nearest_chart_window(seconds);
-    CHART_WINDOW_PRESETS
-        .iter()
-        .find(|(value, _)| (*value - snapped).abs() < 1e-9)
-        .map(|(_, label)| *label)
-        .unwrap_or("10 s")
-}
-
 pub(crate) fn step_chart_window(seconds: f64, zoom_in: bool) -> f64 {
     let current = nearest_chart_window(seconds);
     let index = CHART_WINDOW_PRESETS
@@ -484,9 +475,6 @@ mod tests {
         assert_eq!(nearest_chart_window(9.0), 10.0);
         assert_eq!(nearest_chart_window(0.15), 0.15);
         assert_eq!(nearest_chart_window(f64::NAN), 10.0);
-        assert_eq!(chart_window_label(60.0), "1 min");
-        assert_eq!(chart_window_label(1800.0), "30 min");
-        assert_eq!(chart_window_label(2592000.0), "30 days");
         assert_eq!(step_chart_window(10.0, true), 7.5);
         assert_eq!(step_chart_window(10.0, false), 15.0);
         assert_eq!(

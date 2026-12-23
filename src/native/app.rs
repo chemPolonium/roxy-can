@@ -464,8 +464,6 @@ pub(super) enum PanelAction {
     StateSetWindow(f64),
     StateClear,
     GraphicAdd,
-    GraphicWindowMenu,
-    GraphicSetWindow(f64),
     GraphicStackMenu,
     GraphicSetStack(bool),
     GraphicAddCursor,
@@ -2881,34 +2879,6 @@ impl NativeApp {
             PanelAction::GraphicAdd => {
                 if let Some(idx) = window_idx {
                     self.open_picker(PickTarget::Graphic(idx));
-                }
-            }
-            PanelAction::GraphicWindowMenu => {
-                let current = window_idx
-                    .and_then(|idx| self.session.graphics.get(idx))
-                    .map(|cfg| cfg.time_window_s)
-                    .unwrap_or(10.0);
-                let current = super::chart::nearest_chart_window(current);
-                self.open_dropdown(
-                    super::chart::CHART_WINDOW_PRESETS
-                        .iter()
-                        .map(|(seconds, label)| {
-                            (
-                                (*label).to_string(),
-                                (current - *seconds).abs() < 1e-9,
-                                MenuAction::Panel {
-                                    key,
-                                    action: PanelAction::GraphicSetWindow(*seconds),
-                                },
-                            )
-                        })
-                        .collect(),
-                );
-            }
-            PanelAction::GraphicSetWindow(seconds) => {
-                if let Some(idx) = window_idx {
-                    self.session.graphics[idx].time_window_s =
-                        super::chart::nearest_chart_window(seconds);
                 }
             }
             PanelAction::GraphicStackMenu => {
@@ -9049,17 +9019,6 @@ mod tests {
             &native.session,
             first_ref(&native.session, PanelKind::Graphic),
         );
-        native.panel_action(graphic_key, PanelAction::GraphicWindowMenu);
-        assert!(
-            matches!(
-                &native.ui.menu,
-                Some(menu) if menu.actions.len() == crate::native::chart::CHART_WINDOW_PRESETS.len()
-            ),
-            "graphic window opens a dropdown of round presets"
-        );
-        native.ui.close_menu();
-        native.panel_action(graphic_key, PanelAction::GraphicSetWindow(9.0));
-        assert_eq!(native.session.graphics[0].time_window_s, 10.0);
         native.panel_action(graphic_key, PanelAction::GraphicStackMenu);
         assert!(
             matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2),

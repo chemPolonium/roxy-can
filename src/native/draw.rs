@@ -725,16 +725,6 @@ fn header_button_defs(
         PanelKind::Graphic => {
             let window = instance_index(app, kind, key.id).unwrap_or(0);
             let cfg = app.graphics.get(window);
-            let seconds = cfg.map(|cfg| cfg.time_window_s).unwrap_or(10.0);
-            let label = super::chart::chart_window_label(seconds);
-            let window_label = format!("{label} ▾");
-            let window_w = super::chart::CHART_WINDOW_PRESETS
-                .iter()
-                .map(|(_, label)| text_width(&format!("{label} ▾")))
-                .max()
-                .unwrap_or(0)
-                .max(text_width(&window_label))
-                + 1;
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
                 "Stacked"
             } else {
@@ -745,7 +735,6 @@ fn header_button_defs(
                 .get(&key.id)
                 .is_some_and(|view| view.end_s.is_some());
             vec![
-                (window_label, PanelAction::GraphicWindowMenu, window_w),
                 (
                     format!("{stack} ▾"),
                     PanelAction::GraphicStackMenu,
@@ -2592,10 +2581,11 @@ fn draw_graphic_panel(
                 }
             }
         }
-        // Time grid.
+        // Time grid: solid vertical rules (dashed cell-length segments looked
+        // like half-drawn lines in the native pixel renderer).
         for tick in 0..=4u16 {
             let x = tick as f32 * plot_len as f32 / 4.0;
-            chart.dashed_line(x, 0.0, x, plot_h_f, 1.0, 1.0, Stroke::new(grid_color, 1.0));
+            chart.line(x, 0.0, x, plot_h_f, Stroke::new(grid_color, 1.0));
         }
         // Trigger markers behind the curves.
         for &marker in &app.snap.markers {

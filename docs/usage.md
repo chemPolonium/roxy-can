@@ -33,7 +33,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   每种布局各自记录槽位分配。
 - **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
-  时间窗下拉 / Clear，Graphic 的 时间窗下拉 / Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
+  时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度，点击时按钮自身和相邻按钮都不会移位。
@@ -350,12 +350,12 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 
 ### Graphic / Values / State
 
-- **Graphic**：信号通过 `+ Add` 选择；页眉切换时间窗、Overlay/Stacked、`+ Cur`（中间加游标）、
+- **Graphic**：信号通过 `+ Add` 选择；页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。状态条显示当前 `LIVE / HOLD / PAUSED / STOPPED`、
   时间窗与游标时刻/`Δt`。时间窗是一组按约 1.5 倍率加密的预设档位（100/150/200/300/500/750 ms，
   1/1.5/2/3/5/7.5/10/15/20/30/45 s，1 min、90 s、2/3/5/8/10/15/20/30/45 min，1/1.5/2/3/4/6/8/12/18 h，
-  1/1.5/2/3/5/7/10/15/20/30 days），下拉选择、滚轮逐档缩放、Fit 与工程恢复都会吸附到这些档位，
-  不会停在 9 s 这类临时数值。用页眉 `+ Cur` 或右键 `Add cursor here` 新增游标 A/B/C…，
+  1/1.5/2/3/5/7/10/15/20/30 days），滚轮逐档缩放、Fit 与工程恢复都会吸附到这些档位，
+  不会停在 9 s 这类临时数值；页眉不提供时间窗预设菜单（已去掉过长的间隔下拉），当前档位见状态条。用页眉 `+ Cur` 或右键 `Add cursor here` 新增游标 A/B/C…，
   拖动实线游标移动，拖动空白处平移时间窗（拖动只进入/保持 HOLD，到最右端也不自动回 LIVE），
   滚轮按档位逐级缩放；单击不新增游标、双击不自动回 LIVE，回到实时跟随请用页眉 `Live` 或右键
   `Fit all data`；右键游标可
@@ -366,7 +366,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   lane 太多超出一屏时 Graphic 可纵向滚动（图例/轴区直接滚轮，或任意位置 Shift+滚轮；右侧显示
   矢量滚动条），自动轴会先给曲线上下留白，再把两端吸附到
   1/2/2.5/4/5×10ⁿ 的整刻度，因此曲线不会顶到上下边缘。Y 轴刻度只在右侧显示，不画横向刻度
-  网格线（Stacked lane 之间仅一条实线分隔，竖向保留时间刻度虚线）。鼠标在 Graphic 内容区显示
+  网格线（Stacked lane 之间仅一条实线分隔，竖向保留时间刻度实线）。鼠标在 Graphic 内容区显示
   拖动小手，移到游标线上时切换为水平双向箭头以拖动游标。图例右键可 Move up/down、Add to
   Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
   显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
