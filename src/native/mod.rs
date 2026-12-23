@@ -28,24 +28,25 @@ const TITLE: &str = "roxy-can — Native Standard workspace";
 /// changing numbers stay readable; input events still repaint immediately.
 const UI_TICK: Duration = Duration::from_millis(100);
 
-fn data_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
+fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA")
         .or_else(|| std::env::var_os("APPDATA"))
-        .map(|dir| PathBuf::from(dir).join("roxy-can"))
+        .filter(|dir| !dir.is_empty())
+    {
+        return PathBuf::from(dir).join("roxy-can");
+    }
+    // Never fall back to a compile-time source path: a copied exe must not
+    // try to write into the build machine's checkout. The system temp dir is
+    // always writable and resolves independently on every machine.
+    std::env::temp_dir().join("roxy-can")
 }
 
 fn window_state_path() -> PathBuf {
-    if let Some(dir) = data_dir() {
-        return dir.join("window.state");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.window-state")
+    data_dir().join("window.state")
 }
 
 pub(super) fn recent_projects_path() -> PathBuf {
-    if let Some(dir) = data_dir() {
-        return dir.join("recent-projects.json");
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("roxy-can.recent-projects.json")
+    data_dir().join("recent-projects.json")
 }
 
 /// Hidden helper-process mode for the isolated hardware probe. Returns one

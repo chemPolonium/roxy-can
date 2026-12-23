@@ -1451,10 +1451,14 @@ impl NativeApp {
     }
 
     fn default_sample_parent() -> PathBuf {
-        std::env::var_os("USERPROFILE")
-            .map(|home| PathBuf::from(home).join("Documents"))
-            .filter(|dir| dir.exists())
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+        if let Some(home) = std::env::var_os("USERPROFILE")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+        {
+            let documents = home.join("Documents");
+            return if documents.exists() { documents } else { home };
+        }
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
     }
 
     fn create_sample_project_in(&mut self, parent: &Path) {
