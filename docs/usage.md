@@ -4,7 +4,7 @@
 各面板能做什么、数字按什么口径算、出错时说什么，下面按窗口说明。总览与快速上手见 `README.md`，
 脚本语法见 `docs/script_language.md`。
 
-原生窗口快捷键：`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
+原生窗口快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
 主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
 界面按钮、菜单、状态栏、底部提示和弹窗内不重复显示快捷键提示，完整快捷键表（含 Scripts 编辑器）
 统一放在 **Help** 页（`F1`）里。顶栏菜单打开后
@@ -13,8 +13,8 @@
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
 Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
 输入字段点击进入编辑，Enter 提交、Esc 取消；点击其他控件会先提交当前字段。所有弹出窗口都可
-用键盘 Esc 关闭，右上角或底部的可点击关闭按钮统一标为 **Esc**。未保存改动在打开工程、新建样例
-或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
+用键盘 Esc 关闭，右上角或底部的可点击关闭按钮统一标为 **Esc**。未保存改动在新建工程、打开工程、
+新建样例或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
 
 ## 工作区与布局
 
@@ -74,8 +74,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 
 ## 打开工程、样例与录制
 
-- **Project** 菜单：Open project… / Recent projects（最近工程列表，点击直接打开；不存在会
-  提示并从列表移除）/ Clear recent projects / Sample project（弹出系统文件夹选择器，在所选目录
+- **Project** 菜单：New project（Ctrl+N；丢弃/保存当前改动后重置为空白无标题工程：无总线、无 DBC，
+  恢复默认观测面板与 Main + side 布局，保留最近工程列表并清空未保存标记）/ Open project… /
+  Recent projects（最近工程列表，点击直接打开；不存在会提示并从列表移除）/
+  Clear recent projects / Sample project（弹出系统文件夹选择器，在所选目录
   下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Save / Save as… / Quit。
   样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc` 与

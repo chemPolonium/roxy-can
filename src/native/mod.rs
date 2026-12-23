@@ -267,6 +267,7 @@ mod tests {
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
         assert!(out.contains("Shortcuts"), "{out}");
+        assert!(out.contains("Ctrl+N New"), "{out}");
         assert!(out.contains("Ctrl+O Open"), "{out}");
         assert!(out.contains("F9 Pause/Resume"), "{out}");
         assert!(out.contains("Alt+/ Completions"), "{out}");

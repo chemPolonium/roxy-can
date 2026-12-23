@@ -35,7 +35,7 @@ Trace ring / Sim time / Record / Bus mode 实时统计（窄窗口自动省略�
 Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad 四种固定布局，
-槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+O` 打开工程、
+槽位页眉 **▾** 选择、新建或移动面板，分隔条可拖动。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
 快捷键提示，完整快捷键表统一放在 **Help** 页（`F1`）里；所有弹出窗口都可用键盘 Esc 或右上/底部的
@@ -160,7 +160,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   图表视图；停止时 Play / Play to 自动开始 Replay）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
   信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源/队列与通道映射、Panel 页与布局存一个
-  JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在打开工程或退出前
+  JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在新建工程、打开工程或退出前
   询问 Save / Discard / Cancel。Project 菜单保留最近 8 个工程（机器本地
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
@@ -194,7 +194,8 @@ Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 
 ## 上手
 
-1. 菜单 **Project → Open project…**（Ctrl+O）打开工程，或 **Sample project** 自己选择目标文件夹，
+1. 菜单 **Project → New project**（Ctrl+N）新建空白工程（无总线、无 DBC，使用默认观测面板与布局），
+   或 **Open project…**（Ctrl+O）打开已有工程，或 **Sample project** 自己选择目标文件夹，
    在其中的 `roxy-can-sample/` 下生成示例（两条 DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet
    和一个带控件的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。

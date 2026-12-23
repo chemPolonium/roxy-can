@@ -302,6 +302,7 @@ pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) ->
 
 #[derive(Clone, Debug)]
 pub(super) enum MenuAction {
+    NewProject,
     OpenProject,
     OpenRecentProject(String),
     ClearRecentProjects,
@@ -976,6 +977,7 @@ pub(super) enum Modal {
 pub(super) enum PendingAction {
     None,
     Close,
+    NewProject,
     OpenProject(PathBuf),
     OpenSample,
 }
@@ -1422,6 +1424,17 @@ impl NativeApp {
         }
     }
 
+    fn new_project(&mut self) {
+        if self.session.snap.measuring {
+            self.session.stop();
+        }
+        let recent_projects = std::mem::take(&mut self.session.recent_projects);
+        self.session = crate::app::App::blank();
+        self.session.recent_projects = recent_projects;
+        self.after_project_change(true);
+        self.session.status = "new project".to_string();
+    }
+
     fn sync_recent_projects(&self) {
         if let Some(store) = &self.recent_store {
             save_recent_projects(store, &self.session.recent_projects);
@@ -1618,6 +1631,7 @@ impl NativeApp {
         match pending {
             PendingAction::None => {}
             PendingAction::Close => ctx.quit(),
+            PendingAction::NewProject => self.new_project(),
             PendingAction::OpenProject(path) => self.open_project_path(&path),
             PendingAction::OpenSample => self.open_sample_project(ctx),
         }
@@ -1827,6 +1841,10 @@ impl NativeApp {
         };
         match index {
             0 => {
+                push(
+                    MenuItem::action("New project"),
+                    Some(MenuAction::NewProject),
+                );
                 push(
                     MenuItem::action("Open project…"),
                     Some(MenuAction::OpenProject),
@@ -2130,6 +2148,9 @@ impl NativeApp {
 
     fn execute_menu_action(&mut self, ctx: &mut Context, action: MenuAction) {
         match action {
+            MenuAction::NewProject => {
+                self.request_pending(ctx, PendingAction::NewProject);
+            }
             MenuAction::OpenProject => self.open_project_dialog(ctx),
             MenuAction::OpenRecentProject(path) => {
                 let target = PathBuf::from(&path);
@@ -5452,6 +5473,10 @@ impl NativeApp {
         }
         // Global shortcuts.
         if ev.ctrl && !ev.alt {
+            if ev.is_ctrl('n') {
+                self.request_pending(ctx, PendingAction::NewProject);
+                return;
+            }
             if ev.is_ctrl('o') {
                 self.open_project_dialog(ctx);
                 return;
@@ -11122,6 +11147,43 @@ mod tests {
         assert!(!app.session.graphics.is_empty());
         assert!(!app.session.values_windows.is_empty());
         assert!(!app.session.state_trackers.is_empty());
+    }
+
+    #[test]
+    fn new_project_starts_blank_workspace_and_keeps_recent_projects() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.recent_projects = vec!["C:\\recent.rxproj".to_string()];
+        native.session.project_path = Some(PathBuf::from("C:\\old.rxproj"));
+        let (project_items, project_actions) = native.build_top_menu(0);
+        assert!(
+            project_items
+                .iter()
+                .any(|item| item.label() == Some("New project"))
+        );
+        assert!(
+            project_actions
+                .iter()
+                .any(|action| matches!(action, Some(MenuAction::NewProject)))
+        );
+
+        native.new_project();
+        assert_eq!(native.session.snap.channel_count, 0);
+        assert!(native.session.project_path.is_none());
+        assert_eq!(
+            native.session.recent_projects,
+            vec!["C:\\recent.rxproj".to_string()]
+        );
+        assert_eq!(native.session.status, "new project");
+        assert!(!native.session.is_dirty());
+        assert!(!native.session.trace_windows.is_empty());
+        assert!(!native.session.msg_windows.is_empty());
+        assert_eq!(native.ui.layout, LayoutId::MainSide);
+        assert_eq!(
+            native.ui.slots[LayoutId::MainSide.index()][0].kind,
+            PanelKind::Messages
+        );
     }
 
     #[test]
