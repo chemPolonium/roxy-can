@@ -64,6 +64,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let config = canvat::WindowConfig::new(TITLE, app::DEFAULT_W, app::DEFAULT_H)
             .min_size(96, 26)
             .borderless(true)
+            .borderless_chrome(canvat::BorderlessChrome::Integrated)
             .icon_resource(1)
             .state_path(window_state_path())
             .background(theme::palette().background)
@@ -1296,6 +1297,33 @@ mod tests {
         assert!(out.contains("Filter — Signal"), "{out}");
         assert!(out.contains("+Rule"), "{out}");
         assert!(out.contains("SAVED FILTERS"), "{out}");
+    }
+
+    #[test]
+    fn top_menu_registers_window_drag_area_after_menu_titles() {
+        let mut native = NativeApp::new();
+        let buffer = render(&mut native, 140, 40);
+        let drags = buffer.window_drag_rects();
+        assert_eq!(drags.len(), 1, "{drags:?}");
+        let drag = drags[0];
+        assert_eq!((drag.y, drag.h), (0, 1));
+        let bar = native.ui.menu_bar_rect;
+        for index in 0..native.ui.menu_bar.len() {
+            let title = native
+                .ui
+                .menu_bar
+                .item_rect(bar, index)
+                .expect("menu title rect");
+            assert!(
+                title.intersect(drag).is_empty(),
+                "drag area must not cover menu title {index}: {title:?} vs {drag:?}"
+            );
+        }
+        assert_eq!(
+            drag.right(),
+            140,
+            "offscreen rendering has no controls overlay, so the drag strip reaches the right edge"
+        );
     }
 
     #[test]

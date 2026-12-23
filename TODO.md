@@ -19,7 +19,7 @@
 5. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
    适配器后续能力；行断点与行级单步已可用。
 6. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
-   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup、Project → New project、Graphic 加密时间窗档位与弹窗的绘制；Graphic 游标/平移鼠标交互、series 配色与线宽观感、顶栏/工具条/右键菜单悬停与按住拖动释放交互、无边框标题栏三键/拖动/缩放观感仍需人工走查）。
+   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup、Project → New project、Graphic 加密时间窗档位与弹窗的绘制；Graphic 游标/平移鼠标交互、series 配色与线宽观感、顶栏/工具条/右键菜单悬停与按住拖动释放交互、集成无边框顶栏合并、右上角三键/拖动到顶最大化/贴靠/缩放观感仍需人工走查）。
 
 ## 观测架构后续
 
@@ -39,7 +39,8 @@
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section` /
-按下-拖动-释放选择、`WindowConfig::borderless(true)` 无边框标题栏与最小化/最大化-还原/关闭矢量按钮、
+按下-拖动-释放选择、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
+矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与
 `Context::titlebar_rows()`）、
 `CommandPaletteState`、`SelectState`、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`SelectFolderDialog`、`ConfirmDialog` 与
 `SplitState`。roxy-can 不再维护自定义 hex 调色板，表格、弹窗、按钮、列表滚动、分隔条与

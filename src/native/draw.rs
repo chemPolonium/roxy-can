@@ -194,6 +194,9 @@ fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Pa
             .map(|title| (text_width(title) + 2) as u16)
             .sum::<u16>(),
     );
+    // Integrated borderless chrome overlays the window buttons on the
+    // top-right of row 0; keep app text left of the reserved controls rect.
+    let content_right = view.window_controls_rect().map_or(w, |rect| rect.x.min(w));
     let project = &ui.project_label;
     let dirty = if ui.project_dirty { " *" } else { "" };
     let project_text = format!("{project}{dirty}");
@@ -202,17 +205,25 @@ fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Pa
         crate::app::Mode::Replay => "Replay",
     };
     let right = format!("{mode}  ·  {project_text} ");
-    let rw = text_width(&right).min(w.saturating_sub(x + 2));
+    let rw = text_width(&right).min(content_right.saturating_sub(x + 2));
     if rw > 0 {
         let clipped = TableState::clip_text(&right, rw);
         view.print_aligned(
-            w.saturating_sub(rw + 1),
+            content_right.saturating_sub(rw + 1),
             0,
             rw,
             &clipped,
             Align::Right,
             st(p.muted),
         );
+    }
+    // Empty row-0 space between the menu titles and the window controls is
+    // the draggable window caption (native move, drag-to-top maximize, edge
+    // snap, double-click maximize/restore); menu titles stay interactive.
+    let drag_x = x.saturating_add(1).min(content_right);
+    let drag_w = content_right.saturating_sub(drag_x);
+    if drag_w > 0 {
+        view.add_window_drag_rect(Rect::new(drag_x, 0, drag_w, 1));
     }
 }
 
