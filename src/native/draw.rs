@@ -901,7 +901,22 @@ fn draw_panel(
         if body.h < 2 {
             return;
         }
-        draw_search_row(app, ui, view, key, Rect::new(body.x, body.y, body.w, 1), p);
+        let trailing = if pref.kind == PanelKind::Graphic {
+            graphic_status_text(app, ui, key, p)
+        } else {
+            None
+        };
+        draw_search_row(
+            app,
+            ui,
+            view,
+            key,
+            Rect::new(body.x, body.y, body.w, 1),
+            p,
+            trailing
+                .as_ref()
+                .map(|(text, style)| (text.as_str(), *style)),
+        );
         Rect::new(body.x, body.y + 1, body.w, body.h - 1)
     } else {
         body
@@ -1088,6 +1103,7 @@ fn draw_search_row(
     key: PanelKey,
     rect: Rect,
     p: &Palette,
+    trailing: Option<(&str, Style)>,
 ) {
     let _ = app;
     view.fill_bg(rect, p.panel_alt);
@@ -1110,11 +1126,31 @@ fn draw_search_row(
     } else {
         0
     };
-    let reserve = if filter_w > 0 { filter_w + 1 } else { 0 };
+    let mut right = rect.right();
+    if let Some((text, style)) = trailing {
+        let text_w = (text_width(text) as u16).min(rect.w);
+        if text_w > 0 && right > text_w {
+            let x = right.saturating_sub(text_w + 1);
+            view.print(
+                x,
+                rect.y,
+                &TableState::clip_text(text, rect.right().saturating_sub(x + 1)),
+                style,
+            );
+            right = x.saturating_sub(1);
+        }
+    }
+    let filter_rect = if filter_w > 0 && right > filter_w {
+        let x = right.saturating_sub(filter_w);
+        right = x.saturating_sub(1);
+        Some(Rect::new(x, rect.y, filter_w, 1))
+    } else {
+        None
+    };
     let input_rect = Rect::new(
         rect.x.saturating_add(label_w),
         rect.y,
-        rect.w.saturating_sub(label_w).saturating_sub(reserve),
+        right.saturating_sub(rect.x.saturating_add(label_w)),
         1,
     );
     if input_rect.w == 0 {
@@ -1153,8 +1189,7 @@ fn draw_search_row(
         let mut input = TextInputState::with_text(query);
         input.render(view, input_rect, ui.ticks, &options);
     }
-    if scope.is_some() && filter_w > 0 {
-        let filter_rect = Rect::new(rect.right().saturating_sub(filter_w), rect.y, filter_w, 1);
+    if let Some(filter_rect) = filter_rect {
         let style = if active_count > 0 {
             Style::new().fg(p.background).bg(p.accent).bold()
         } else {
@@ -2233,6 +2268,41 @@ fn draw_state_panel(
     }
 }
 
+fn graphic_status_text(
+    app: &Session,
+    ui: &Ui,
+    key: PanelKey,
+    p: &Palette,
+) -> Option<(String, Style)> {
+    let window = instance_index(app, PanelKind::Graphic, key.id)?;
+    let cfg = app.graphics.get(window)?;
+    let window_s = super::chart::nearest_chart_window(cfg.time_window_s)
+        .clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S);
+    let held = ui
+        .chart_views
+        .get(&key.id)
+        .is_some_and(|view| view.end_s.is_some());
+    let mode = if !app.snap.measuring {
+        "STOPPED"
+    } else if app.snap.trace_paused {
+        "PAUSED"
+    } else if held {
+        "HOLD"
+    } else {
+        "LIVE"
+    };
+    let mut text = format!("{mode} · {}", super::chart::chart_window_label(window_s));
+    if let Some(reference) = app.reference.as_ref() {
+        text.push_str(&format!(" · REF {:+.3}s", reference.offset_s));
+    }
+    let style = if mode == "LIVE" {
+        Style::new().fg(p.success).bold()
+    } else {
+        Style::new().fg(p.warning).bold()
+    };
+    Some((text, style))
+}
+
 fn draw_graphic_panel(
     app: &Session,
     ui: &mut Ui,
@@ -2265,19 +2335,12 @@ fn draw_graphic_panel(
         .unwrap_or_else(|| app.plot_now_s());
     let window_s = super::chart::nearest_chart_window(cfg.time_window_s)
         .clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S);
-    let held = view_state.end_s.is_some();
     let end_s = view_state.end_s.unwrap_or(live_end_s);
     let from_s = (end_s - window_s).max(0.0);
     let from_us = (from_s * 1e6) as u64;
     let to_us = (end_s * 1e6).max(0.0) as u64;
 
-    let status_h = if area.h >= 5 { 1u16 } else { 0 };
-    let full_body = Rect::new(
-        area.x,
-        area.y.saturating_add(status_h),
-        area.w,
-        area.h.saturating_sub(status_h),
-    );
+    let full_body = area;
     if full_body.is_empty() || full_body.w < 8 || full_body.h < 3 {
         return;
     }
@@ -2883,75 +2946,6 @@ fn draw_graphic_panel(
                 index: entry.color,
             },
         ));
-    }
-
-    // Status strip: cursor times/Δ on the left, LIVE/HOLD + window on the right.
-    if status_h > 0 {
-        let strip = Rect::new(area.x, area.y, area.w, 1);
-        view.fill_bg(strip, p.panel_alt);
-        let mut summary = if view_state.cursors.is_empty() {
-            " Drag to pan · drag cursor to move · right-click adds cursor · wheel to zoom"
-                .to_string()
-        } else {
-            let parts: Vec<String> = view_state
-                .cursors
-                .iter()
-                .take(4)
-                .enumerate()
-                .map(|(index, cursor)| {
-                    format!("{} {:.3}s", cursor_label(index), cursor.t_us as f64 / 1e6)
-                })
-                .collect();
-            let mut text = format!(" {}  ", parts.join("  "));
-            if view_state.cursors.len() >= 2 {
-                let a = view_state.cursors[0].t_us;
-                let b = view_state.cursors[1].t_us;
-                let delta = (b as i64 - a as i64) as f64 / 1e6;
-                text.push_str(&format!("Δt {delta:+.3}s"));
-            }
-            text
-        };
-        if max_lane_scroll > 0 {
-            summary.push_str(" · Shift+wheel scrolls lanes");
-        }
-        let mode = if !app.snap.measuring {
-            "STOPPED"
-        } else if app.snap.trace_paused {
-            "PAUSED"
-        } else if held {
-            "HOLD"
-        } else {
-            "LIVE"
-        };
-        let right_text = if let Some(reference) = reference {
-            format!("{mode} · {window_s:.3}s · REF {:+.3}s", reference.offset_s)
-        } else {
-            format!("{mode} · {window_s:.3}s")
-        };
-        let right_w = text_width(&right_text).min(area.w.saturating_sub(4)) as u16;
-        if area.w > right_w + 4 {
-            view.print_aligned(
-                area.right().saturating_sub(right_w + 1),
-                area.y,
-                right_w,
-                &right_text,
-                Align::Right,
-                if mode == "LIVE" {
-                    Style::new().fg(p.series[1]).bg(p.panel_alt).bold()
-                } else {
-                    Style::new().fg(p.warning).bg(p.panel_alt).bold()
-                },
-            );
-        }
-        let left_w = area.w.saturating_sub(right_w + 4);
-        if left_w > 0 {
-            view.print(
-                area.x + 1,
-                area.y,
-                &TableState::clip_text(&summary, left_w),
-                st(p.muted),
-            );
-        }
     }
 
     // Absolute measurement-time labels on the shared time axis.

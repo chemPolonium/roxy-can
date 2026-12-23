@@ -1256,10 +1256,17 @@ mod tests {
             super::app::first_ref(&native.session, PanelKind::Graphic);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("LIVE"), "{out}");
+        let search_line = out
+            .lines()
+            .find(|line| line.contains("Filter") && line.contains("LIVE"))
+            .unwrap_or_else(|| panic!("LIVE/time interval sits right of Filter: {out}"));
+        assert!(search_line.contains("10 s"), "{search_line}");
+        assert!(
+            !out.contains("Drag to pan"),
+            "the separate Graphic hint/status row is removed: {out}"
+        );
         assert!(out.contains("A 0.500s"), "{out}");
         assert!(out.contains("B 1.200s"), "{out}");
-        assert!(out.contains("Δt"), "{out}");
         assert!(out.contains("Stacked"), "{out}");
         assert!(out.contains("Fit"), "{out}");
     }
