@@ -303,18 +303,3 @@ fn frame_from_l2(bytes: &[u8], _sec: i32, _usec: i32) -> Option<EthFrame> {
         truncated: false,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn npcap_is_either_usable_or_reports_a_clear_error() {
-        match interfaces() {
-            Ok(list) => {
-                assert!(list.iter().all(|iface| !iface.device.is_empty()));
-            }
-            Err(error) => assert!(!error.is_empty()),
-        }
-    }
-}

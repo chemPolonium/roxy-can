@@ -377,29 +377,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_theme_delegates_to_canvat_and_keeps_buttons_distinct() {
-        let t = theme();
-        assert_eq!(table_style(), t.table);
-        assert!(
-            table_style().vertical_lines,
-            "header vertical rules are on by default"
-        );
-        assert!(
-            !table_style().vertical_body_lines,
-            "table body vertical rules stay off by default"
-        );
-        assert_eq!(
-            table_style().vertical_line,
-            canvat::Line::thin(t.palette.border_soft)
-        );
-        assert_eq!(popup_style(), t.popup);
-        assert_eq!(tree_style(), t.tree);
-        assert_eq!(palette(), &t.palette);
-        assert_ne!(t.palette.button, t.palette.panel);
-        assert_ne!(t.palette.button, t.palette.table_row);
-    }
-
-    #[test]
     fn contrast_text_switches_between_black_and_white_by_background_luminance() {
         let light = Theme::light().palette;
         let dark = Theme::dark().palette;

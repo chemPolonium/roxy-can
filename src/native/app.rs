@@ -11653,10 +11653,10 @@ mod tests {
         assert_eq!(slots[0].kind, PanelKind::Messages);
         assert_eq!(slots[1].kind, PanelKind::Rate);
         assert_eq!(slots[2].kind, PanelKind::Statistics);
-        assert!(!app.session.trace_windows.is_empty());
-        assert!(!app.session.graphics.is_empty());
-        assert!(!app.session.values_windows.is_empty());
-        assert!(!app.session.state_trackers.is_empty());
+        assert_eq!(app.session.trace_windows.len(), 1);
+        assert_eq!(app.session.graphics.len(), 1);
+        assert_eq!(app.session.values_windows.len(), 1);
+        assert_eq!(app.session.state_trackers.len(), 1);
     }
 
     #[test]
@@ -12357,15 +12357,6 @@ mod tests {
         assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 1);
         native.scroll_chart_lanes(7, -5);
         assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 0);
-    }
-
-    #[test]
-    fn opening_sample_like_project_keeps_default_windows() {
-        let mut app = NativeApp::new();
-        app.ensure_windows();
-        assert_eq!(app.session.trace_windows.len(), 1);
-        assert_eq!(app.session.values_windows.len(), 1);
-        assert_eq!(app.session.state_trackers.len(), 1);
     }
 
     #[test]
