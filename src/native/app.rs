@@ -178,18 +178,18 @@ pub(super) enum DockSplit {
     SplitX,
     MainX,
     MainY,
-    QuadY,
-    QuadLeftX,
-    QuadRightX,
+    QuadX,
+    QuadLeftY,
+    QuadRightY,
 }
 
 pub(super) struct DockSplits {
     pub(super) split_x: SplitState,
     pub(super) main_x: SplitState,
     pub(super) main_y: SplitState,
-    pub(super) quad_y: SplitState,
-    pub(super) quad_left: SplitState,
-    pub(super) quad_right: SplitState,
+    pub(super) quad_x: SplitState,
+    pub(super) quad_left_y: SplitState,
+    pub(super) quad_right_y: SplitState,
 }
 
 impl DockSplits {
@@ -198,9 +198,9 @@ impl DockSplits {
             split_x: SplitState::horizontal(68).min_size(30).min_other(30),
             main_x: SplitState::horizontal(84).min_size(36).min_other(28),
             main_y: SplitState::vertical(18).min_size(6).min_other(6),
-            quad_y: SplitState::vertical(18).min_size(8).min_other(8),
-            quad_left: SplitState::horizontal(68).min_size(28).min_other(28),
-            quad_right: SplitState::horizontal(68).min_size(28).min_other(28),
+            quad_x: SplitState::horizontal(68).min_size(28).min_other(28),
+            quad_left_y: SplitState::vertical(18).min_size(8).min_other(8),
+            quad_right_y: SplitState::vertical(18).min_size(8).min_other(8),
         }
     }
 
@@ -209,9 +209,9 @@ impl DockSplits {
             DockSplit::SplitX => &mut self.split_x,
             DockSplit::MainX => &mut self.main_x,
             DockSplit::MainY => &mut self.main_y,
-            DockSplit::QuadY => &mut self.quad_y,
-            DockSplit::QuadLeftX => &mut self.quad_left,
-            DockSplit::QuadRightX => &mut self.quad_right,
+            DockSplit::QuadX => &mut self.quad_x,
+            DockSplit::QuadLeftY => &mut self.quad_left_y,
+            DockSplit::QuadRightY => &mut self.quad_right_y,
         }
     }
 
@@ -220,9 +220,9 @@ impl DockSplits {
             DockSplit::SplitX => &self.split_x,
             DockSplit::MainX => &self.main_x,
             DockSplit::MainY => &self.main_y,
-            DockSplit::QuadY => &self.quad_y,
-            DockSplit::QuadLeftX => &self.quad_left,
-            DockSplit::QuadRightX => &self.quad_right,
+            DockSplit::QuadX => &self.quad_x,
+            DockSplit::QuadLeftY => &self.quad_left_y,
+            DockSplit::QuadRightY => &self.quad_right_y,
         }
     }
 }
@@ -272,23 +272,24 @@ pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) ->
             });
         }
         LayoutId::Quad => {
-            let row = splits.quad_y.layout(area);
-            let left = splits.quad_left.layout(row.first);
-            let right = splits.quad_right.layout(row.second);
+            // Split left/right first, then top/bottom inside each column.
+            let columns = splits.quad_x.layout(area);
+            let left = splits.quad_left_y.layout(columns.first);
+            let right = splits.quad_right_y.layout(columns.second);
             slots[0] = left.first;
             slots[1] = right.first;
             slots[2] = left.second;
             slots[3] = right.second;
             dividers.push(DockDivider {
-                which: DockSplit::QuadY,
-                layout: row,
+                which: DockSplit::QuadX,
+                layout: columns,
             });
             dividers.push(DockDivider {
-                which: DockSplit::QuadLeftX,
+                which: DockSplit::QuadLeftY,
                 layout: left,
             });
             dividers.push(DockDivider {
-                which: DockSplit::QuadRightX,
+                which: DockSplit::QuadRightY,
                 layout: right,
             });
         }
@@ -7098,11 +7099,12 @@ impl NativeApp {
             && let Some(split) = hovered.or(self.ui.active_split)
         {
             let shape = match split {
-                DockSplit::SplitX
-                | DockSplit::MainX
-                | DockSplit::QuadLeftX
-                | DockSplit::QuadRightX => PointerShape::ResizeHorizontal,
-                DockSplit::MainY | DockSplit::QuadY => PointerShape::ResizeVertical,
+                DockSplit::SplitX | DockSplit::MainX | DockSplit::QuadX => {
+                    PointerShape::ResizeHorizontal
+                }
+                DockSplit::MainY | DockSplit::QuadLeftY | DockSplit::QuadRightY => {
+                    PointerShape::ResizeVertical
+                }
             };
             ctx.set_cursor(shape);
         }
@@ -7955,9 +7957,9 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
             ("splitX", DockSplit::SplitX),
             ("mainX", DockSplit::MainX),
             ("mainY", DockSplit::MainY),
-            ("quadY", DockSplit::QuadY),
-            ("quadLeft", DockSplit::QuadLeftX),
-            ("quadRight", DockSplit::QuadRightX),
+            ("quadX", DockSplit::QuadX),
+            ("quadLeftY", DockSplit::QuadLeftY),
+            ("quadRightY", DockSplit::QuadRightY),
         ] {
             let Some(size) = splits
                 .get(key)
@@ -8011,9 +8013,9 @@ fn save_workspace_state(session: &mut crate::app::App, ui: &Ui) {
             "splitX": splits.split_x.size(),
             "mainX": splits.main_x.size(),
             "mainY": splits.main_y.size(),
-            "quadY": splits.quad_y.size(),
-            "quadLeft": splits.quad_left.size(),
-            "quadRight": splits.quad_right.size(),
+            "quadX": splits.quad_x.size(),
+            "quadLeftY": splits.quad_left_y.size(),
+            "quadRightY": splits.quad_right_y.size(),
         },
     });
     if !ui.panel_book.active_id.is_empty() {
@@ -11720,9 +11722,9 @@ mod tests {
         native.ui.splits.split_x.set_size(55);
         native.ui.splits.main_x.set_size(70);
         native.ui.splits.main_y.set_size(12);
-        native.ui.splits.quad_y.set_size(22);
-        native.ui.splits.quad_left.set_size(60);
-        native.ui.splits.quad_right.set_size(72);
+        native.ui.splits.quad_x.set_size(54);
+        native.ui.splits.quad_left_y.set_size(12);
+        native.ui.splits.quad_right_y.set_size(16);
         native
             .ui
             .panel_book
@@ -11758,9 +11760,9 @@ mod tests {
         assert_eq!(reopened.ui.splits.split_x.size(), 55);
         assert_eq!(reopened.ui.splits.main_x.size(), 70);
         assert_eq!(reopened.ui.splits.main_y.size(), 12);
-        assert_eq!(reopened.ui.splits.quad_y.size(), 22);
-        assert_eq!(reopened.ui.splits.quad_left.size(), 60);
-        assert_eq!(reopened.ui.splits.quad_right.size(), 72);
+        assert_eq!(reopened.ui.splits.quad_x.size(), 54);
+        assert_eq!(reopened.ui.splits.quad_left_y.size(), 12);
+        assert_eq!(reopened.ui.splits.quad_right_y.size(), 16);
         assert_eq!(reopened.ui.panel_book.active_id, "page2");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -11896,6 +11898,34 @@ mod tests {
                 assert!(area.contains(geometry.slots[slot].x, geometry.slots[slot].y));
             }
         }
+    }
+
+    #[test]
+    fn quad_layout_splits_left_right_before_top_bottom() {
+        let splits = DockSplits::new();
+        let area = Rect::new(0, 0, 100, 30);
+        let geometry = compute_dock(LayoutId::Quad, &splits, area);
+        let [top_left, top_right, bottom_left, bottom_right] = geometry.slots;
+        assert_eq!(top_left.x, bottom_left.x);
+        assert_eq!(top_left.w, bottom_left.w);
+        assert_eq!(top_right.x, bottom_right.x);
+        assert_eq!(top_right.w, bottom_right.w);
+        assert_eq!(top_left.y, top_right.y);
+        assert_eq!(top_left.h, top_right.h);
+        assert_eq!(bottom_left.y, bottom_right.y);
+        assert_eq!(bottom_left.h, bottom_right.h);
+        let divider = |which: DockSplit| {
+            geometry
+                .dividers
+                .iter()
+                .find(|divider| divider.which == which)
+                .expect("quad divider")
+                .layout
+                .divider
+        };
+        assert_eq!(divider(DockSplit::QuadX).h, area.h);
+        assert_eq!(divider(DockSplit::QuadLeftY).w, top_left.w);
+        assert_eq!(divider(DockSplit::QuadRightY).w, top_right.w);
     }
 
     #[test]
