@@ -11416,6 +11416,29 @@ mod tests {
             native.ui.menu.is_some(),
             "plain trigger release over the overlapping menu keeps it open"
         );
+        // Hovering and explicitly clicking the visible item in the overlap
+        // must target the popup, not toggle the underlying trigger closed.
+        native.handle_popup_menu_mouse(event(5, 4, MouseKind::Move));
+        assert!(
+            native
+                .ui
+                .menu
+                .as_ref()
+                .and_then(|menu| menu.dropdown.highlighted())
+                .is_some(),
+            "visible popup item under the pointer is hovered"
+        );
+        native.handle_popup_menu_mouse(event(5, 4, MouseKind::Down(MouseButton::Left)));
+        assert!(
+            native.ui.menu.is_some(),
+            "pressing the overlapping popup item does not toggle the trigger"
+        );
+        let result = native.handle_popup_menu_mouse(event(5, 4, MouseKind::Up(MouseButton::Left)));
+        assert!(matches!(result, Some(PopupMouseResult::Consumed)));
+        assert!(
+            native.ui.menu.is_none(),
+            "explicit click activates the overlapping popup item"
+        );
     }
 
     #[test]
