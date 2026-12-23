@@ -195,13 +195,22 @@ pub(super) struct DockSplits {
 impl DockSplits {
     fn new() -> Self {
         Self {
-            split_x: SplitState::horizontal(68).min_size(30).min_other(30),
-            main_x: SplitState::horizontal(84).min_size(36).min_other(28),
+            split_x: SplitState::horizontal(68)
+                .min_size(30)
+                .min_other(30)
+                .overlay_divider(true),
+            main_x: SplitState::horizontal(84)
+                .min_size(36)
+                .min_other(28)
+                .overlay_divider(true),
             main_y: SplitState::vertical(18)
                 .min_size(6)
                 .min_other(6)
                 .overlay_divider(true),
-            quad_x: SplitState::horizontal(68).min_size(28).min_other(28),
+            quad_x: SplitState::horizontal(68)
+                .min_size(28)
+                .min_other(28)
+                .overlay_divider(true),
             quad_left_y: SplitState::vertical(18)
                 .min_size(8)
                 .min_other(8)
@@ -7024,10 +7033,39 @@ impl NativeApp {
         }
     }
 
+    fn pointer_over_control(&self, m: MouseEvent) -> bool {
+        self.ui.hits.iter().any(|(rect, _)| rect.contains(m.x, m.y))
+    }
+
     fn handle_split_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
         let Some(geometry) = self.ui.dock_geometry.clone() else {
             return false;
         };
+        // Interactive controls (panel header buttons/titles, toolbar cells)
+        // win over the thin overlay divider hit band; only an in-progress
+        // divider drag keeps capture while moving across controls.
+        if self.ui.active_split.is_none()
+            && self.pointer_over_control(m)
+            && !matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_))
+        {
+            if m.kind == MouseKind::Move {
+                let away = MouseEvent {
+                    x: 0,
+                    y: 0,
+                    x_frac: 0,
+                    y_frac: 0,
+                    ..m
+                };
+                for divider in &geometry.dividers {
+                    let _ = self
+                        .ui
+                        .splits
+                        .get_mut(divider.which)
+                        .handle_mouse(divider.layout.area, away);
+                }
+            }
+            return false;
+        }
         let mut consumed = false;
         let mut hovered = None;
         for divider in &geometry.dividers {
@@ -11873,6 +11911,30 @@ mod tests {
     }
 
     #[test]
+    fn divider_hover_yields_to_interactive_controls() {
+        let mut native = NativeApp::new();
+        native
+            .ui
+            .hits
+            .push((Rect::new(10, 5, 6, 1), Hit::SlotHeader(0)));
+        let event = |x: u16, y: u16| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Move,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        assert!(native.pointer_over_control(event(12, 5)));
+        assert!(!native.pointer_over_control(event(12, 6)));
+    }
+
+    #[test]
     fn quad_layout_splits_left_right_before_top_bottom() {
         let splits = DockSplits::new();
         let area = Rect::new(0, 0, 100, 30);
@@ -11896,6 +11958,7 @@ mod tests {
                 .divider
         };
         assert_eq!(divider(DockSplit::QuadX).h, area.h);
+        assert_eq!(divider(DockSplit::QuadX).w, 0);
         assert_eq!(divider(DockSplit::QuadLeftY).w, top_left.w);
         assert_eq!(divider(DockSplit::QuadRightY).w, top_right.w);
         assert_eq!(divider(DockSplit::QuadLeftY).h, 0);
