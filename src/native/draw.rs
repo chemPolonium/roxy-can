@@ -102,7 +102,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let workspace_h = status_y.saturating_sub(workspace_y);
     let workspace = Rect::new(0, workspace_y, w, workspace_h);
 
-    draw_top_menu(app, ui, view, w, &p);
+    draw_top_menu(ui, view, w, &p);
     if ui.shell_mode == super::panel::ShellMode::Panel {
         super::panel::draw_panel_shell(app, ui, view, Rect::new(0, 1, w, h.saturating_sub(2)), &p);
         draw_status_bar(app, ui, view, h.saturating_sub(1), w, &p);
@@ -182,7 +182,7 @@ fn show_replay_bar(app: &Session) -> bool {
         || !app.log_path.is_empty()
 }
 
-fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Palette) {
+fn draw_top_menu(ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Palette) {
     view.fill_bg(Rect::new(0, 0, w, 1), p.header);
     let bar = Rect::new(1, 0, w.saturating_sub(17), 1);
     ui.menu_bar_rect = bar;
@@ -199,12 +199,9 @@ fn draw_top_menu(app: &Session, ui: &mut Ui, view: &mut View<'_>, w: u16, p: &Pa
     let content_right = view.window_controls_rect().map_or(w, |rect| rect.x.min(w));
     let project = &ui.project_label;
     let dirty = if ui.project_dirty { " *" } else { "" };
-    let project_text = format!("{project}{dirty}");
-    let mode = match app.snap.run_mode {
-        crate::app::Mode::Virtual => "Simulation",
-        crate::app::Mode::Replay => "Replay",
-    };
-    let right = format!("{mode}  ·  {project_text} ");
+    // Mode is already shown in the toolbar Mode dropdown, so the titlebar
+    // only carries the project name and dirty marker.
+    let right = format!(" {project}{dirty} ");
     let rw = text_width(&right).min(content_right.saturating_sub(x + 2));
     if rw > 0 {
         let clipped = TableState::clip_text(&right, rw);
@@ -337,13 +334,6 @@ fn draw_stats_bar(
 ) {
     let snap = &app.snap;
     let trace_len = snap.trace.len() + snap.fr_trace.len() + snap.eth_trace.len();
-    let recording = if snap.recording {
-        "REC"
-    } else if snap.recorders.iter().any(|r| r.enabled) {
-        "Armed"
-    } else {
-        "Off"
-    };
     let attached = snap.hw.len();
     let bus_mode = if snap.mode == crate::app::Mode::Replay {
         "Wire-free".to_string()
@@ -359,7 +349,7 @@ fn draw_stats_bar(
     } else {
         0.0
     };
-    let items: [(&str, String, Color); 6] = [
+    let items: [(&str, String, Color); 5] = [
         (
             "Frames",
             snap.frame_counter.to_string(),
@@ -379,15 +369,6 @@ fn draw_stats_bar(
             "Sim time",
             format!("{:.2} s", snap.sim_t_us as f64 / 1e6),
             p.text,
-        ),
-        (
-            "Record",
-            recording.to_string(),
-            if snap.recording {
-                role_color(p, Role::StatusError)
-            } else {
-                p.text
-            },
         ),
         (
             "Bus mode",

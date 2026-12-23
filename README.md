@@ -1,6 +1,6 @@
 # roxy-can
 
-基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。窗口使用 canvat 集成无边框模式：不额外占用行，第 0 行同时是菜单栏与窗口标题栏——左侧是 Project / Run / ... 菜单和项目/模式文字，右上角最右 9 格由 canvat 覆盖最小化 / 最大化-还原 / 关闭矢量按钮（正常态保留顶栏底色并融入菜单栏，悬停/按下有反馈，关闭悬停为红色）；菜单标题仍可悬停点击，其后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或左右边缘贴靠、双击切换最大化/还原，四边/四角按整格缩放。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
+基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。窗口使用 canvat 集成无边框模式：不额外占用行，第 0 行同时是菜单栏与窗口标题栏——左侧是 Project / Layout / Setup / View 菜单，右侧在窗口三键前只显示项目名与未保存 `*` 标记，最右 9 格由 canvat 覆盖最小化 / 最大化-还原 / 关闭矢量按钮（正常态保留顶栏底色并融入菜单栏，悬停/按下有反馈，关闭悬停为红色）；菜单标题仍可悬停点击，其后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或左右边缘贴靠、双击切换最大化/还原，四边/四角按整格缩放。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
 ![赞美洛琪希](Roxy.jpg)
 
@@ -29,9 +29,10 @@ Bus load / Spec / SOME/IP / Write / Recorder），总线按 CAN / FlexRay / Ethe
 
 ## 功能
 
-默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Run / Layout / Setup / View /
-Help 菜单；下一行左侧是 Start/Stop、Pause/Resume、Record、Mode 工具条，右侧紧接 Frames / Frame rate /
-Trace ring / Sim time / Record / Bus mode 实时统计（窄窗口自动省略放不下的项）；回放模式下第三行放
+默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Layout / Setup / View 菜单（Project
+把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
+Start/Stop、Pause/Resume、Record、Mode 工具条，右侧紧接 Frames / Frame rate / Trace ring / Sim time /
+Bus mode 实时统计（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad 四种固定布局，
@@ -51,13 +52,15 @@ Start/Stop、Pause/Resume、Record、Mode、回放速度/时长、面板页眉
 预留固定宽度，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的
 Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时长都是各自范围独立的下拉菜单。
+整场测量控制只在工具条（以及 F5 / F9），顶栏不重复 Run 菜单；面板 Clear 只在各面板页眉，Setup 不再
+重复 Clear 项；状态条不再重复 Record，顶栏项目名旁也不再重复 Mode。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Recorder 作为特殊 Measurement 面板也可从
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
   Trace 页眉只有 Clear；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
-  Pause/Resume、Run 菜单或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
+  Pause/Resume 或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，下拉/滚轮/Fit/恢复都吸附到档位）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV

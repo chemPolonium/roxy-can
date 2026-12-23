@@ -1,9 +1,9 @@
 # 使用说明
 
 界面是 **canvat 原生窗口**（Direct2D/DirectWrite）。窗口采用 canvat 集成无边框模式，不额外占用行：
-应用第 0 行同时是菜单栏和窗口标题栏，左侧是 Project / Run / Layout / Setup / View / Help 菜单与项目/模式
-文字，右上角最右 9 格是最小化 / 最大化-还原 / 关闭三个按钮（按钮正常态保留顶栏底色，悬停/按下有反馈，
-关闭悬停为红色）。菜单标题保持悬停/点击；菜单后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或
+应用第 0 行同时是菜单栏和窗口标题栏，左侧是 Project / Layout / Setup / View 菜单，右侧在窗口三键前只显示
+项目名与未保存 `*` 标记；最右 9 格是最小化 / 最大化-还原 / 关闭三个按钮（按钮正常态保留顶栏底色，
+悬停/按下有反馈，关闭悬停为红色）。菜单标题保持悬停/点击；菜单后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或
 左右边缘贴靠、双击切换最大化/还原；拖动窗口四边或四角按整格缩放。关闭仍会走未保存改动的
 Save / Discard / Cancel 确认。
 各面板能做什么、数字按什么口径算、出错时说什么，下面按窗口说明。总览与快速上手见 `README.md`，
@@ -12,7 +12,7 @@ Save / Discard / Cancel 确认。
 原生窗口快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
 主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。
 界面按钮、菜单、状态栏、底部提示和弹窗内不重复显示快捷键提示，完整快捷键表（含 Scripts 编辑器）
-统一放在 **Help** 页（`F1`）里。顶栏菜单打开后
+统一放在 **Help** 弹窗（`F1` 或 **View → Keyboard shortcuts**）里。顶栏菜单打开后
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉打开时不会预亮第一项（鼠标移入或键盘选择后才高亮），所有菜单支持按住并拖动到启用项后松开选中（拖出菜单或菜单外松开取消），仅点击触发按钮时松开后菜单保持打开；选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
@@ -42,8 +42,11 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   按住标题或工具条按钮拖到菜单项松开即选中，拖出菜单松开取消；点击标题/按钮后直接松开仍保持菜单打开。
   顶栏最右 9 格是窗口控制按钮；空白顶栏可拖动移动窗口，拖到屏幕顶部最大化、左右边缘贴靠，双击切换最大化/还原，
   拖动窗口四边或四角按整格缩放。
+  顶栏菜单只保留 Project / Layout / Setup / View：Project 把新建 / 打开 / 保存放在最前，View 合并工作区、
+  主题与 Keyboard shortcuts；Start/Stop、Pause/Resume、Record 不再在顶栏菜单重复，面板 Clear 也不在
+  Setup 菜单重复。
   紧接菜单的下一行同时放 Start/Stop、Pause/Resume、Record、Mode 工具条与实时统计（Frames / Frame rate /
-  Trace ring / Sim time / Record / Bus mode）；回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
+  Trace ring / Sim time / Bus mode）；状态条不再重复 Record 状态。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
   控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ Play 1 s` 是分体按钮，
   点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`Play to…` 打开目标时间输入
   弹窗，确认后播放到该时刻；Replay setup 不在回放条中，统一在 **Setup → Replay setup**。
@@ -83,10 +86,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 ## 打开工程、样例与录制
 
 - **Project** 菜单：New project（Ctrl+N；丢弃/保存当前改动后重置为空白无标题工程：无总线、无 DBC，
-  恢复默认观测面板与 Main + side 布局，保留最近工程列表并清空未保存标记）/ Open project… /
-  Recent projects（最近工程列表，点击直接打开；不存在会提示并从列表移除）/
-  Clear recent projects / Sample project（弹出系统文件夹选择器，在所选目录
-  下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Save / Save as… / Quit。
+  恢复默认观测面板与 Main + side 布局，保留最近工程列表并清空未保存标记）/ Open project… / Save /
+  Save as… / Recent projects（最近工程列表，点击直接打开；不存在会提示并从列表移除；含
+  Clear recent projects）/ Sample project（弹出系统文件夹选择器，在所选目录
+  下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Quit。
   样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc` 与
   `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
@@ -102,17 +105,17 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 ## 运行模式与测量状态
 
 - **Run mode**：Simulation 由发生器/脚本/硬件供流量；Replay 由当前录制供流量。工具条 **Mode**
-  菜单只切换 Simulation / Replay；录制来源统一在 **Setup → Replay setup** 选择。**Run** 菜单只
-  保留 Start/Stop 与 Start/Stop recording，不再重复模式、录制来源或回放倍速入口。
+  菜单只切换 Simulation / Replay；录制来源统一在 **Setup → Replay setup** 选择。Start/Stop、
+  Pause/Resume 与 Record 只在工具条（及 F5 / F9 快捷键）提供，顶栏不再保留重复的 Run 菜单。
 - **Bus mode**（Buses 内）：Local only 保持挂载但不收不发；Real bus 让挂载的 CAN/FlexRay/
   Ethernet 端口真正收发；Replay 固定为 Wire-free。Run mode 决定数据来源，Bus mode 决定硬件
   是否上线，二者独立。
 - **测量控制**：工具条 Start/Stop（F5）、Pause/Resume（F9）、Record、Mode；开始前将
-  系统变量复位为初值。暂停可从工具条、Run 菜单或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
+  系统变量复位为初值。暂停可从工具条或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
   仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，
   硬件接收也不轮询；恢复后从原时刻继续并跳过暂停墙钟区间。回放的 Play for / To 完成时仍按核心语义
   自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
-  Sim time / Record / Bus mode。
+  Sim time / Bus mode（Record 状态只由工具条 Record 按钮显示）。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 选中 Recorder 的 Inspector，或放在布局槽位里的 Recorder 面板上。回放模式不录制。
 
@@ -284,7 +287,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 - 顶栏：`Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；按键按用途分组：Prev / Next / + Page /
   Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
   `+ Add ▾` 下拉菜单：展开后选择 Button / Value / Bar / Lamp / Toggle / Setpoint 会直接创建
-  对应控件。这里没有名为 Run 的模式，避免与顶栏测量用的 Run 菜单混淆。
+  对应控件。这里没有名为 Run 的模式，与测量工具条的 Mode（Simulation / Replay）区分。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
@@ -324,7 +327,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   收起全部已解码信号行；展开的信号子行跨整行显示 `信号 = 值 单位  raw  label`，不按列宽截断；
   数值按信号声明的 min/max 与 factor 精度固定宽度右对齐，同一消息的展开子行再按弹性制表符列对齐
   `=`、值、单位、raw 与 label（不同展开消息各自成组），后面的单位列不会随数字位数变化而左右跳动。
-  整场仿真暂停在工具条 / Run 菜单 / F9，不占用 Trace 页眉。
+  整场仿真暂停在工具条 / F9，不占用 Trace 页眉。
   Trace 混合 CAN / FlexRay / Ethernet 行，FD / BRS 带徽标；Messages 按报文/槽/flow 聚合计数、
   周期、末帧载荷，展开行可看已解码信号；两者搜索行都有高级 Filter 树。
 - SOME/IP 表显示时间、ETH 路、方向、service/method、类型、端点、字段摘要与 SD 信息，支持

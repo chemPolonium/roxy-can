@@ -35,7 +35,7 @@ use crate::observation::ObservationPlan;
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
-pub(super) const MENU_TITLES: [&str; 6] = ["Project", "Run", "Layout", "Setup", "View", "Help"];
+pub(super) const MENU_TITLES: [&str; 4] = ["Project", "Layout", "Setup", "View"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,8 +329,6 @@ pub(super) enum MenuAction {
     Scripts,
     Variables,
     Triggers,
-    ClearTrace,
-    ClearMessages,
     Help,
     SlotSet {
         layout: LayoutId,
@@ -1884,26 +1882,6 @@ impl NativeApp {
                     MenuItem::action("Open project…"),
                     Some(MenuAction::OpenProject),
                 );
-                if !self.session.recent_projects.is_empty() {
-                    push(MenuItem::section("Recent projects"), None);
-                    for path in self.session.recent_projects.iter().take(8) {
-                        let (label, hint) = recent_project_menu_text(path);
-                        push(
-                            MenuItem::action(label).hint(hint),
-                            Some(MenuAction::OpenRecentProject(path.clone())),
-                        );
-                    }
-                    push(
-                        MenuItem::action("Clear recent projects"),
-                        Some(MenuAction::ClearRecentProjects),
-                    );
-                    push(MenuItem::separator(), None);
-                }
-                push(
-                    MenuItem::action("Sample project").hint("Choose folder and create demo"),
-                    Some(MenuAction::SampleProject),
-                );
-                push(MenuItem::separator(), None);
                 push(
                     if self.session.project_path.is_some() {
                         MenuItem::action("Save")
@@ -1916,34 +1894,30 @@ impl NativeApp {
                     MenuItem::action("Save as…"),
                     Some(MenuAction::SaveProjectAs),
                 );
+                if !self.session.recent_projects.is_empty() {
+                    push(MenuItem::separator(), None);
+                    push(MenuItem::section("Recent projects"), None);
+                    for path in self.session.recent_projects.iter().take(8) {
+                        let (label, hint) = recent_project_menu_text(path);
+                        push(
+                            MenuItem::action(label).hint(hint),
+                            Some(MenuAction::OpenRecentProject(path.clone())),
+                        );
+                    }
+                    push(
+                        MenuItem::action("Clear recent projects"),
+                        Some(MenuAction::ClearRecentProjects),
+                    );
+                }
+                push(MenuItem::separator(), None);
+                push(
+                    MenuItem::action("Sample project").hint("Choose folder and create demo"),
+                    Some(MenuAction::SampleProject),
+                );
                 push(MenuItem::separator(), None);
                 push(MenuItem::action("Quit"), Some(MenuAction::Quit));
             }
             1 => {
-                let measuring = self.session.snap.measuring;
-                let paused = self.session.snap.trace_paused;
-                push(
-                    MenuItem::action(if measuring { "Stop" } else { "Start" }),
-                    Some(if measuring {
-                        MenuAction::Stop
-                    } else {
-                        MenuAction::Start
-                    }),
-                );
-                push(
-                    MenuItem::action(if paused { "Resume" } else { "Pause" }),
-                    Some(MenuAction::SetPaused(!paused)),
-                );
-                push(
-                    MenuItem::action(if self.session.snap.recording {
-                        "Stop recording"
-                    } else {
-                        "Start recording"
-                    }),
-                    Some(MenuAction::ToggleRecord),
-                );
-            }
-            2 => {
                 for layout in LayoutId::ALL {
                     let active = self.ui.layout == layout;
                     push(
@@ -1965,7 +1939,7 @@ impl NativeApp {
                     Some(MenuAction::ResetLayouts),
                 );
             }
-            3 => {
+            2 => {
                 push(MenuItem::section("Bus & replay"), None);
                 push(MenuItem::action("Buses"), Some(MenuAction::Buses));
                 push(MenuItem::action("Generator"), Some(MenuAction::Generator));
@@ -1982,17 +1956,8 @@ impl NativeApp {
                 push(MenuItem::action("Scripts"), Some(MenuAction::Scripts));
                 push(MenuItem::action("Variables"), Some(MenuAction::Variables));
                 push(MenuItem::action("Triggers"), Some(MenuAction::Triggers));
-                push(MenuItem::separator(), None);
-                push(
-                    MenuItem::action("Clear Trace"),
-                    Some(MenuAction::ClearTrace),
-                );
-                push(
-                    MenuItem::action("Clear Messages"),
-                    Some(MenuAction::ClearMessages),
-                );
             }
-            4 => {
+            _ => {
                 push(MenuItem::section("Workspace"), None);
                 let standard = self.ui.shell_mode == ShellMode::Standard;
                 push(
@@ -2012,8 +1977,7 @@ impl NativeApp {
                     UiTheme::Dark => "Theme: Dark",
                 };
                 push(MenuItem::action(theme_label), Some(MenuAction::ToggleTheme));
-            }
-            _ => {
+                push(MenuItem::separator(), None);
                 push(
                     MenuItem::action("Keyboard shortcuts"),
                     Some(MenuAction::Help),
@@ -2328,13 +2292,6 @@ impl NativeApp {
             }
             MenuAction::Triggers => {
                 self.ui.modal = Some(Modal::Triggers(Box::new(TriggersModal::new(&self.session))));
-            }
-            MenuAction::ClearTrace => {
-                self.session.send(crate::bus::BusCommand::ClearTrace);
-                self.ui.trace_cache.clear();
-            }
-            MenuAction::ClearMessages => {
-                self.session.clear_messages();
             }
             MenuAction::Help => self.ui.modal = Some(Modal::Help),
             MenuAction::Panel { key, action } => self.panel_action(key, action),
@@ -8902,26 +8859,19 @@ mod tests {
     }
 
     #[test]
-    fn simulation_pause_toggles_from_run_menu_and_shortcut_state() {
+    fn simulation_pause_state_toggles_without_duplicate_run_menu() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
         assert!(!native.session.snap.trace_paused);
         native.set_simulation_paused(true);
         assert!(native.session.snap.trace_paused);
-        let (run, _) = native.build_top_menu(1);
-        let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
-        assert!(
-            labels.iter().any(|label| label.contains("Resume")),
-            "{labels:?}"
-        );
         native.set_simulation_paused(false);
         assert!(!native.session.snap.trace_paused);
-        let (run, _) = native.build_top_menu(1);
-        let labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
+        assert_eq!(MENU_TITLES, ["Project", "Layout", "Setup", "View"]);
         assert!(
-            labels.iter().any(|label| label.contains("Pause")),
-            "{labels:?}"
+            !MENU_TITLES.contains(&"Run") && !MENU_TITLES.contains(&"Help"),
+            "high-frequency run controls stay in the toolbar and Help opens from View/F1"
         );
     }
 
@@ -11031,17 +10981,30 @@ mod tests {
     fn every_top_menu_builds_actions() {
         let mut native = NativeApp::new();
         native.session.recent_projects = vec!["C:\\demo.rxproj".into()];
-        for index in 0..6 {
+        for index in 0..MENU_TITLES.len() {
             let (items, actions) = native.build_top_menu(index);
             assert_eq!(items.len(), actions.len());
             assert!(!items.is_empty());
             assert!(actions.iter().any(|action| action.is_some()));
         }
         let (project, _) = native.build_top_menu(0);
+        let project_labels: Vec<&str> = project.iter().filter_map(|item| item.label()).collect();
         assert!(
             project
                 .iter()
                 .any(|item| { item.is_section() && item.label() == Some("Recent projects") })
+        );
+        let save_at = project_labels
+            .iter()
+            .position(|label| *label == "Save")
+            .expect("Save entry");
+        let recent_at = project_labels
+            .iter()
+            .position(|label| *label == "Recent projects")
+            .expect("Recent section");
+        assert!(
+            save_at < recent_at,
+            "frequent Save comes before recent list"
         );
         assert!(
             project.iter().all(|item| {
@@ -11051,34 +11014,21 @@ mod tests {
             }),
             "recordings are managed by Replay setup"
         );
-        let (run, run_actions) = native.build_top_menu(1);
-        let run_labels: Vec<&str> = run.iter().filter_map(|item| item.label()).collect();
-        assert!(run_labels.iter().any(|label| label.contains("Start")));
+
+        let (layout, _) = native.build_top_menu(1);
+        let layout_labels: Vec<&str> = layout.iter().filter_map(|item| item.label()).collect();
         assert!(
-            run_labels.iter().any(|label| label.contains("Pause")),
-            "{run_labels:?}"
-        );
-        assert!(
-            run_labels
+            layout_labels
                 .iter()
-                .any(|label| label.contains("Start recording"))
+                .any(|label| label.contains("Main + side"))
         );
         assert!(
-            run_labels.iter().all(|label| {
-                !label.contains("Choose recording")
-                    && !label.contains("Replay")
-                    && !label.contains("Speed")
-            }),
-            "{run_labels:?}"
-        );
-        assert!(run_actions.iter().all(Option::is_some));
-        assert_eq!(
-            run.len(),
-            3,
-            "Run menu is Start/Stop, Pause/Resume and recording"
+            layout_labels
+                .iter()
+                .any(|label| label == &"Reset all layouts")
         );
 
-        let (setup, _) = native.build_top_menu(3);
+        let (setup, _) = native.build_top_menu(2);
         for heading in ["Bus & replay", "Measurement", "Automation"] {
             assert!(
                 setup
@@ -11086,8 +11036,14 @@ mod tests {
                     .any(|item| item.is_section() && item.label() == Some(heading))
             );
         }
+        assert!(
+            setup
+                .iter()
+                .all(|item| { !matches!(item.label(), Some("Clear Trace" | "Clear Messages")) }),
+            "panel Clear buttons own clearing; Setup must not duplicate them"
+        );
 
-        let (view, _) = native.build_top_menu(4);
+        let (view, view_actions) = native.build_top_menu(3);
         assert!(
             view.iter()
                 .any(|item| item.is_section() && item.label() == Some("Workspace"))
@@ -11098,17 +11054,26 @@ mod tests {
         }));
         assert!(
             view.iter()
-                .any(|item| { item.label().is_some_and(|label| label == "  Panel page") })
+                .any(|item| item.label().is_some_and(|label| label == "  Panel page"))
+        );
+        assert!(
+            view_actions
+                .iter()
+                .any(|action| matches!(action, Some(MenuAction::Help)))
+        );
+        assert!(
+            view.iter()
+                .any(|item| item.label() == Some("Keyboard shortcuts"))
         );
         native.ui.shell_mode = ShellMode::Panel;
-        let (view, _) = native.build_top_menu(4);
+        let (view, _) = native.build_top_menu(3);
         assert!(view.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label == "  Standard workspace")
         }));
         assert!(
             view.iter()
-                .any(|item| { item.label().is_some_and(|label| label == "● Panel page") })
+                .any(|item| item.label().is_some_and(|label| label == "● Panel page"))
         );
     }
 
@@ -11353,12 +11318,12 @@ mod tests {
             "clicking a title records its trigger rect for plain-click release"
         );
 
-        let run = native
+        let layout = native
             .ui
             .menu_bar
             .item_rect(native.ui.menu_bar_rect, 1)
-            .expect("Run title");
-        assert!(native.handle_menu_bar_mouse(140, 40, event(run.x + 1, 0, MouseKind::Move)));
+            .expect("Layout title");
+        assert!(native.handle_menu_bar_mouse(140, 40, event(layout.x + 1, 0, MouseKind::Move)));
         assert_eq!(native.ui.menu_bar.active(), Some(1));
         assert_eq!(
             native.ui.menu.as_ref().and_then(|menu| menu.trigger_rect),
@@ -11370,20 +11335,20 @@ mod tests {
                 .ui
                 .menu
                 .as_ref()
-                .expect("Run dropdown")
+                .expect("Layout dropdown")
                 .menu
                 .items()
                 .iter()
                 .any(|item| item
                     .label()
-                    .is_some_and(|label| label.contains("Start recording")))
+                    .is_some_and(|label| label.contains("Main + side")))
         );
         assert_eq!(
             native
                 .ui
                 .menu
                 .as_ref()
-                .expect("Run dropdown")
+                .expect("Layout dropdown")
                 .menu
                 .highlighted(),
             None,
@@ -11411,21 +11376,21 @@ mod tests {
                     .is_some_and(|label| label.contains("Open project")))
         );
 
-        let run = native
+        let layout = native
             .ui
             .menu_bar
             .item_rect(native.ui.menu_bar_rect, 1)
-            .expect("Run title");
+            .expect("Layout title");
         assert!(native.handle_menu_bar_mouse(
             140,
             40,
-            event(run.x + 1, 0, MouseKind::Down(MouseButton::Left))
+            event(layout.x + 1, 0, MouseKind::Down(MouseButton::Left))
         ));
         assert_eq!(native.ui.menu_bar.active(), Some(1));
         assert!(native.handle_menu_bar_mouse(
             140,
             40,
-            event(run.x + 1, 0, MouseKind::Down(MouseButton::Left))
+            event(layout.x + 1, 0, MouseKind::Down(MouseButton::Left))
         ));
         assert_eq!(native.ui.menu_bar.active(), None);
         assert!(native.ui.menu.is_none());
