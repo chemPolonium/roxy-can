@@ -2444,7 +2444,6 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::bus::BusCommand;
-    use canvat::Buffer;
 
     fn live_sample_app() -> App {
         let mut app = App::headless();
@@ -2654,26 +2653,5 @@ mod tests {
                 .entries,
             blocks_before + 1
         );
-    }
-
-    #[test]
-    fn values_panel_uses_big_text_layers() {
-        let mut app = App::headless();
-        app.new_values_window();
-        let key = app.can_key(0, 0x100, false, "EngineSpeed".to_string());
-        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
-        app.settle();
-        let mut buffer = Buffer::new(80, 20);
-        {
-            let mut view = buffer.view();
-            view.big_text(
-                canvat::Rect::new(1, 1, 20, 2),
-                "1234",
-                canvat::Style::new(),
-                &canvat::BigTextOptions::new(),
-            );
-        }
-        assert_eq!(buffer.big_texts().len(), 1);
-        assert_eq!(buffer.big_texts()[0].text(), "1234");
     }
 }

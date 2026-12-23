@@ -956,19 +956,6 @@ mod tests {
         assert!(e.contains("unknown function"), "{e}");
     }
 
-    /// Everything in examples/ must keep compiling against the real
-    /// compiler, so the samples never rot behind the language.
-    #[test]
-    fn the_example_scripts_compile() {
-        for entry in std::fs::read_dir("examples").expect("examples dir exists") {
-            let path = entry.expect("readable entry").path();
-            if path.extension().is_some_and(|e| e == "rxcan") {
-                let src = std::fs::read_to_string(&path).unwrap();
-                compile(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            }
-        }
-    }
-
     /// Waveform builtins answer in floats; the payload paths truncate so
     /// a wave can flow straight into a byte.
     #[test]

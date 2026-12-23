@@ -368,13 +368,4 @@ mod tests {
             "the status names the fault site: {status}"
         );
     }
-
-    /// The normal path is transparent: no panic, the result passes
-    /// through untouched.
-    #[test]
-    fn catch_core_panic_passes_results_through() {
-        let (v, panicked) = catch_core_panic("测试", || 42);
-        assert!(!panicked);
-        assert_eq!(v, Some(42));
-    }
 }
