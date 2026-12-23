@@ -1970,7 +1970,7 @@ fn draw_values_panel(
     } else {
         1
     };
-    let card_h = if area.h >= 9 { 4 } else { 3 };
+    let card_h = 3;
     let groups: Vec<Vec<(usize, &ValueCard)>> = data
         .rows
         .iter()
@@ -2040,30 +2040,11 @@ fn draw_value_card(
             index: card_index,
         },
     ));
-    // Header line: label left, unit right; path/bus line when height allows.
     let label = if card.label.is_empty() {
         &card.name
     } else {
         &card.label
     };
-    let unit_w = text_width(&card.unit).min(rect.w / 3) as u16;
-    let label_w = rect.w.saturating_sub(unit_w + 2);
-    view.print(
-        rect.x + 1,
-        rect.y,
-        &TableState::clip_text(label, label_w),
-        Style::new().fg(p.strong).bold(),
-    );
-    if !card.unit.is_empty() && unit_w > 0 {
-        view.print_aligned(
-            rect.x + rect.w.saturating_sub(unit_w + 1),
-            rect.y,
-            unit_w,
-            &card.unit,
-            Align::Right,
-            st(p.muted),
-        );
-    }
     let value_color = if card.has_value {
         card.band_slot()
             .map(|slot| p.series[slot % p.series.len()])
@@ -2076,9 +2057,76 @@ fn draw_value_card(
     } else {
         "-"
     };
-    if rect.h >= 4 {
-        // Big value over two rows, stats/bar on the last row.
-        let value_rect = Rect::new(rect.x + 1, rect.y + 1, rect.w.saturating_sub(2), 2);
+    if rect.h >= 3 {
+        // Compact three-row card: header line carries the label plus either
+        // raw/min/max with unit or the value bar; the two rows below hold
+        // the big number.
+        let inner_x = rect.x + 1;
+        let inner_w = rect.w.saturating_sub(2);
+        let has_bar = card.bar != ValueBar::None && card.has_value;
+        let mut label_right = inner_x + inner_w;
+        if has_bar {
+            let bar_w = (inner_w / 3).clamp(8, 14).min(inner_w.saturating_sub(8));
+            if bar_w >= 6 {
+                let bar_x = inner_x + inner_w - bar_w;
+                draw_value_bar(
+                    view,
+                    Rect::new(bar_x, rect.y, bar_w, 1),
+                    card,
+                    value_color,
+                    p,
+                );
+                label_right = bar_x.saturating_sub(1);
+            }
+            if !card.unit.is_empty() && label_right > inner_x {
+                let unit_w = text_width(&card.unit).min(inner_w / 4) as u16;
+                let budget = label_right.saturating_sub(inner_x);
+                if unit_w > 0 && budget > unit_w + 4 {
+                    let unit_x = label_right - unit_w;
+                    view.print_aligned(
+                        unit_x,
+                        rect.y,
+                        unit_w,
+                        &card.unit,
+                        Align::Right,
+                        st(p.muted),
+                    );
+                    label_right = unit_x.saturating_sub(1);
+                }
+            }
+        } else {
+            let meta = match card.unit.is_empty() {
+                true => format!("raw {}  min {}  max {}", card.raw, card.min, card.max),
+                false => format!(
+                    "raw {}  min {}  max {}  {}",
+                    card.raw, card.min, card.max, card.unit
+                ),
+            };
+            let max_meta = inner_w.saturating_sub(8);
+            let meta_w = text_width(&meta).min(max_meta) as u16;
+            if meta_w > 0 {
+                let meta_x = inner_x + inner_w - meta_w;
+                view.print_aligned(
+                    meta_x,
+                    rect.y,
+                    meta_w,
+                    &TableState::clip_text(&meta, meta_w),
+                    Align::Right,
+                    st(p.muted),
+                );
+                label_right = meta_x.saturating_sub(1);
+            }
+        }
+        let label_w = label_right.saturating_sub(inner_x + 1);
+        if label_w > 0 {
+            view.print(
+                inner_x,
+                rect.y,
+                &TableState::clip_text(label, label_w),
+                Style::new().fg(p.strong).bold(),
+            );
+        }
+        let value_rect = Rect::new(inner_x, rect.y + 1, inner_w, rect.h - 1);
         if value_rect.w > 3 {
             view.big_text(
                 value_rect,
@@ -2089,19 +2137,27 @@ fn draw_value_card(
                     .valign(VAlign::Middle),
             );
         }
-        let bottom = Rect::new(rect.x + 1, rect.y + rect.h - 1, rect.w.saturating_sub(2), 1);
-        if card.bar != ValueBar::None && card.has_value {
-            draw_value_bar(view, bottom, card, value_color, p);
-        } else {
-            let stats = format!("raw {}  min {}  max {}", card.raw, card.min, card.max);
-            view.print(
-                bottom.x,
-                bottom.y,
-                &TableState::clip_text(&stats, bottom.w),
+        return;
+    }
+    if rect.h == 2 {
+        let unit_w = text_width(&card.unit).min(rect.w / 3) as u16;
+        let label_w = rect.w.saturating_sub(unit_w + 2);
+        view.print(
+            rect.x + 1,
+            rect.y,
+            &TableState::clip_text(label, label_w),
+            Style::new().fg(p.strong).bold(),
+        );
+        if !card.unit.is_empty() && unit_w > 0 {
+            view.print_aligned(
+                rect.x + rect.w.saturating_sub(unit_w + 1),
+                rect.y,
+                unit_w,
+                &card.unit,
+                Align::Right,
                 st(p.muted),
             );
         }
-    } else {
         let value = format!("{value_text} {}", card.unit);
         view.print_aligned(
             rect.x,
@@ -2111,7 +2167,27 @@ fn draw_value_card(
             Align::Right,
             Style::new().fg(value_color).bold(),
         );
+        return;
     }
+    let value = format!("{value_text} {}", card.unit);
+    let value_w = text_width(&value) as u16;
+    let label_w = rect.w.saturating_sub(value_w + 2);
+    if label_w > 0 {
+        view.print(
+            rect.x + 1,
+            rect.y,
+            &TableState::clip_text(label, label_w),
+            Style::new().fg(p.strong).bold(),
+        );
+    }
+    view.print_aligned(
+        rect.x,
+        rect.y,
+        rect.w.saturating_sub(1),
+        &TableState::clip_text(&value, rect.w),
+        Align::Right,
+        Style::new().fg(value_color).bold(),
+    );
 }
 
 fn draw_value_bar(view: &mut View<'_>, rect: Rect, card: &ValueCard, color: Color, p: &Palette) {
