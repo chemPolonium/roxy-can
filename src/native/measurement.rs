@@ -1672,7 +1672,7 @@ impl NativeApp {
             .unwrap_or_else(|| Rect::new(1, 1, 1, 1));
         let width = self.ui.view_width;
         let height = self.ui.view_height;
-        self.open_menu_at_size(width, height, anchor, items, actions);
+        self.open_context_menu_at_size(width, height, anchor, items, actions);
     }
 
     fn select_page_key(&mut self, key: TreeKey) {
