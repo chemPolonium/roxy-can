@@ -35,9 +35,9 @@ use super::model::{
 };
 use super::replay::ReplayBarAction;
 use super::theme::{
-    Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, max_label_width,
-    menu_bar_style, palette, panel_role, popup_style, role_color, role_fill_style, role_style, st,
-    table_style,
+    Palette, Role, bus_color, bus_kind_color, bus_role, contrast_text_color, dialog_style,
+    max_label_width, menu_bar_style, palette, panel_role, popup_style, role_color, role_fill_style,
+    role_style, st, table_style,
 };
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -801,7 +801,8 @@ fn draw_panel(
         id: pref.id,
     };
     let header = Rect::new(slot_rect.x, slot_rect.y, slot_rect.w, 1);
-    view.fill_bg(header, p.header);
+    let header_color = role_color(p, panel_role(pref.kind));
+    view.fill_bg(header, header_color);
     if slot_rect.y < slot_rect.bottom() {
         view.hline(
             slot_rect.x,
@@ -852,7 +853,7 @@ fn draw_panel(
         slot_rect.x,
         slot_rect.y,
         &title_clip,
-        role_style(p, panel_role(pref.kind)),
+        Style::new().fg(contrast_text_color(header_color)).bold(),
     );
     ui.hits.push((
         Rect::new(

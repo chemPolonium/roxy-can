@@ -274,6 +274,27 @@ pub(super) fn role_style(p: &Palette, role: Role) -> Style {
     Style::new().fg(role_color(p, role)).bold()
 }
 
+fn srgb_linear(channel: u8) -> f32 {
+    let c = channel as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Pick black or white text for a solid colored background using WCAG
+/// relative luminance (threshold where black and white contrast are equal).
+pub(super) fn contrast_text_color(bg: Color) -> Color {
+    let (r, g, b) = bg.resolve((0, 0, 0));
+    let luminance = 0.2126 * srgb_linear(r) + 0.7152 * srgb_linear(g) + 0.0722 * srgb_linear(b);
+    if luminance > 0.179 {
+        Color::rgb(0, 0, 0)
+    } else {
+        Color::rgb(255, 255, 255)
+    }
+}
+
 /// Widest label among a set of toggling button captions. Buttons use this to
 /// keep a fixed width when their text changes on click.
 pub(super) fn max_label_width(labels: &[&str]) -> u16 {
@@ -363,6 +384,34 @@ mod tests {
         assert_eq!(palette(), &t.palette);
         assert_ne!(t.palette.button, t.palette.panel);
         assert_ne!(t.palette.button, t.palette.table_row);
+    }
+
+    #[test]
+    fn contrast_text_switches_between_black_and_white_by_background_luminance() {
+        let light = Theme::light().palette;
+        let dark = Theme::dark().palette;
+        assert_eq!(
+            contrast_text_color(Color::rgb(0, 0, 0)),
+            Color::rgb(255, 255, 255)
+        );
+        assert_eq!(
+            contrast_text_color(Color::rgb(255, 255, 255)),
+            Color::rgb(0, 0, 0)
+        );
+        for color in light.series {
+            assert_eq!(
+                contrast_text_color(color),
+                Color::rgb(255, 255, 255),
+                "light theme series color {color:?} uses white title text"
+            );
+        }
+        for color in dark.series {
+            assert_eq!(
+                contrast_text_color(color),
+                Color::rgb(0, 0, 0),
+                "dark theme series color {color:?} uses black title text"
+            );
+        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   Trace / Messages / Graphic / Values / State 多实例；Recorder 是特殊的 Measurement 面板，可在
   Measurement Setup 的 Slot 下拉中放入槽位（也可在槽位菜单中直接选择已有 Recorder）；其余为单例。
   每种布局各自记录槽位分配。
-- **面板页眉**：各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
+- **面板页眉**：槽位标题栏底色使用该面板类型的观测器配色，标题文字按底色亮度自动取黑/白；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
@@ -76,7 +76,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   地址过滤，对 Graphic / Values / State 按信号地址过滤；这些分配、嵌套关系和 Filter 文本随工程
   保存，旧的扁平工程按顶层 Filter 兼容加载。
 - **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题，并记住选择（下次启动首帧即恢复）；
-  颜色按语义角色分配：面板标题按面板类型着色，
+  颜色按语义角色分配：槽位标题栏按面板类型着色、标题文字自动取黑/白，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
   对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。
   全屏/最大化时角色网格以外的剩余像素区域也填充
