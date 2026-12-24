@@ -282,8 +282,8 @@ mod tests {
                 let grip = state.grip_rect(&divider.layout).expect("split resize grip");
                 assert_eq!(
                     buffer.cell(grip.x, grip.y).ch,
-                    '■',
-                    "layout {layout:?} split {:?} draws the single square grip",
+                    '█',
+                    "layout {layout:?} split {:?} draws the single block grip",
                     divider.which
                 );
                 assert!(
