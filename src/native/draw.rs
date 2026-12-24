@@ -2492,12 +2492,10 @@ fn graphic_status_text(
     Some((text, style))
 }
 
-fn merge_exact_window(
+fn merge_exact_window_into(
     series: &mut [model::ChartSeries],
     window: &crate::exact::ExactWindow,
-    requested_count: usize,
-    status: &mut super::exact::ExactPanelStatus,
-) {
+) -> usize {
     let mut exact_count = 0usize;
     for entry in series.iter_mut() {
         if let Some(exact) = window.series.get(&entry.key) {
@@ -2508,13 +2506,17 @@ fn merge_exact_window(
             exact_count += 1;
         }
     }
-    *status = if exact_count == 0 {
+    exact_count
+}
+
+fn exact_status_for(covered: usize, requested: usize) -> super::exact::ExactPanelStatus {
+    if covered == 0 {
         super::exact::ExactPanelStatus::Sampled
-    } else if exact_count >= requested_count {
+    } else if covered >= requested {
         super::exact::ExactPanelStatus::Exact
     } else {
         super::exact::ExactPanelStatus::Mixed
-    };
+    }
 }
 
 fn draw_graphic_panel(
@@ -2640,6 +2642,9 @@ fn draw_graphic_panel(
         && !app.replay_generators
         && !app.log_path.trim().is_empty()
         && std::path::Path::new(&app.log_path).is_file();
+    let exact_context = (!requested_keys.is_empty())
+        .then(|| crate::exact::capture_context(app))
+        .flatten();
     let mut exact_status = super::exact::ExactPanelStatus::Sampled;
     if !log_exact_mode {
         let inputs: Vec<crate::exact::RecentWindowInput<'_>> = requested_keys
@@ -2661,17 +2666,12 @@ fn draw_graphic_panel(
             cursors: cursors.clone(),
             stats_range,
         };
-        let window = crate::exact::query_recent_window(&request, &inputs);
-        merge_exact_window(
-            &mut series,
-            &window,
-            requested_keys.len(),
-            &mut exact_status,
-        );
+        let window = crate::exact::query_recent_window(&request, &inputs, exact_context.as_ref());
+        let covered = merge_exact_window_into(&mut series, &window);
+        exact_status = exact_status_for(covered, requested_keys.len());
     } else if !requested_keys.is_empty() {
         let (file_len, file_modified_ns) = super::exact::file_stamp(&app.log_path);
-        let context = crate::exact::capture_context(app);
-        let context_signature = context.as_ref().map_or(0, |ctx| ctx.signature());
+        let context_signature = exact_context.as_ref().map_or(0, |ctx| ctx.signature());
         let view_key = super::exact::ExactViewKey {
             scope: cfg.id,
             path: app.log_path.clone(),
@@ -2690,17 +2690,52 @@ fn draw_graphic_panel(
             to_us,
             point_budget,
             keys: requested_keys.clone(),
-            cursors,
+            cursors: cursors.clone(),
             stats_range,
         };
-        match ui.exact.lookup_or_request(view_key, request, context) {
+        match ui
+            .exact
+            .lookup_or_request(view_key, request, exact_context.clone())
+        {
             super::exact::ExactLookup::Ready(window) => {
-                merge_exact_window(
-                    &mut series,
-                    &window,
-                    requested_keys.len(),
-                    &mut exact_status,
-                );
+                let mut covered = merge_exact_window_into(&mut series, &window);
+                // A log cannot contain runtime-only streams (emit_value,
+                // system variables) or a derived chain whose source is one.
+                // Fill those columns from the full-rate recent rings when they
+                // cover the requested window; older/evicted data stays sampled.
+                let missing: Vec<crate::observe::SigKey> = series
+                    .iter()
+                    .filter(|entry| !entry.exact)
+                    .map(|entry| entry.key.clone())
+                    .collect();
+                if !missing.is_empty() {
+                    let inputs: Vec<crate::exact::RecentWindowInput<'_>> = missing
+                        .iter()
+                        .filter_map(|key| {
+                            let sub = app.snap.subs.iter().find(|sub| &sub.key == key)?;
+                            Some(crate::exact::RecentWindowInput {
+                                key: key.clone(),
+                                recent: sub.recent.as_ref(),
+                                complete: sub.recent_complete,
+                            })
+                        })
+                        .collect();
+                    let fallback = crate::exact::ExactRequest {
+                        from_us,
+                        to_us,
+                        point_budget,
+                        keys: missing,
+                        cursors,
+                        stats_range,
+                    };
+                    let window = crate::exact::query_recent_window(
+                        &fallback,
+                        &inputs,
+                        exact_context.as_ref(),
+                    );
+                    covered += merge_exact_window_into(&mut series, &window);
+                }
+                exact_status = exact_status_for(covered, requested_keys.len());
             }
             super::exact::ExactLookup::Loading => {
                 exact_status = super::exact::ExactPanelStatus::Loading;

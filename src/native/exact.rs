@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::exact::{ExactContext, ExactRequest, ExactWindow, query_exact_window};
+use crate::exact::{
+    DerivedPrefixSnapshot, ExactContext, ExactRequest, ExactWindow, query_exact_window_cached,
+};
 use crate::log::time_index::LogTimeIndex;
 use crate::observe::SigKey;
 
@@ -67,6 +69,12 @@ struct CachedIndex {
     index: Arc<LogTimeIndex>,
 }
 
+struct CachedDerivedPrefixes {
+    index_key: (String, u64, u128),
+    context_signature: u64,
+    snapshots: VecDeque<DerivedPrefixSnapshot>,
+}
+
 /// File identity used in cache keys so editing/replacing the log rebuilds
 /// both the sparse index and exact results.
 pub(super) fn file_stamp(path: &str) -> (u64, u128) {
@@ -83,6 +91,7 @@ pub(super) fn file_stamp(path: &str) -> (u64, u128) {
 
 fn worker(job_rx: Receiver<ExactJob>, result_tx: Sender<ExactJobResult>) {
     let mut indexes: VecDeque<CachedIndex> = VecDeque::new();
+    let mut prefixes: VecDeque<CachedDerivedPrefixes> = VecDeque::new();
     while let Ok(job) = job_rx.recv() {
         if job.cancel.load(Ordering::Relaxed) {
             let _ = result_tx.send(ExactJobResult {
@@ -137,7 +146,32 @@ fn worker(job_rx: Receiver<ExactJob>, result_tx: Sender<ExactJobResult>) {
                 }
             }
         };
-        let result = query_exact_window(&index, &job.context, &job.request, Some(&job.cancel));
+        if !prefixes.iter().any(|entry| {
+            entry.index_key == index_key && entry.context_signature == job.key.context_signature
+        }) {
+            prefixes.push_back(CachedDerivedPrefixes {
+                index_key: index_key.clone(),
+                context_signature: job.key.context_signature,
+                snapshots: VecDeque::new(),
+            });
+            while prefixes.len() > 4 {
+                prefixes.pop_front();
+            }
+        }
+        let snapshots = prefixes
+            .iter_mut()
+            .find(|entry| {
+                entry.index_key == index_key && entry.context_signature == job.key.context_signature
+            })
+            .map(|entry| &mut entry.snapshots)
+            .expect("prefix cache inserted");
+        let result = query_exact_window_cached(
+            &index,
+            &job.context,
+            &job.request,
+            Some(&job.cancel),
+            snapshots,
+        );
         let cancelled = job.cancel.load(Ordering::Relaxed)
             || result.as_ref().err().is_some_and(|e| e == "cancelled");
         let _ = result_tx.send(ExactJobResult {

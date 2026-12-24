@@ -7336,12 +7336,35 @@ impl NativeApp {
             let indexed = crate::log::time_index::LogTimeIndex::build(&self.session.log_path);
             match (context, indexed) {
                 (Some(context), Ok(index)) => {
+                    let snapshot = self.session.snap.clone();
+                    let sampled: Vec<crate::exact::SampledCsvColumn<'_>> = keys
+                        .iter()
+                        .filter_map(|key| {
+                            let sub = snapshot.subs.iter().find(|sub| &sub.key == key)?;
+                            Some(crate::exact::SampledCsvColumn {
+                                key: key.clone(),
+                                samples: sub.history.as_ref(),
+                            })
+                        })
+                        .collect();
                     match crate::exact::export_exact_window_csv(
-                        &index, &context, &request, &labels, &path_text,
+                        &index, &context, &request, &labels, &sampled, &path_text,
                     ) {
-                        Ok((rows, columns)) => {
+                        Ok((rows, columns, 0)) => {
                             self.session.status = format!(
                                 "exported {rows} exact samples × {columns} signals to {path_text}"
+                            );
+                            return;
+                        }
+                        Ok((rows, columns, sampled_cols)) => {
+                            self.session.status = format!(
+                                "exported {rows} rows × {columns} signals ({sampled_cols} sampled) to {path_text}"
+                            );
+                            self.session.log_status(
+                                crate::bus::WriteKind::Warning,
+                                format!(
+                                    "range CSV: {sampled_cols} column(s) marked [sampled] from Graphic history"
+                                ),
                             );
                             return;
                         }

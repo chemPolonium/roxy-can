@@ -2,11 +2,6 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
-## 精确窗口后续（Graphic）
-
-1. **合成流与实时派生的精确回退**：日志回放的派生通道、PCAP/PCAPNG 索引、实时未录制输入的近期满帧率环形缓冲与概览 min/max 包络已接通；无日志的实时派生通道、脚本 `emit_value` 与系统变量合成流仍只能按 sampled 回退（混合窗口逐曲线标 `[sampled]`）。含这些列的 A/B 区间 CSV 目前整表回退 sampled 对齐网格，尚未逐列混排精确列与 sampled 列；如需要可补离线脚本重放或逐列导出。
-2. **状态型派生的大日志前缀**：`integral`/`lowpass` 的精确窗口从日志起点流式解码以恢复状态；长日志可考虑按稀疏 checkpoint 缓存派生状态快照，让状态型派生也能从最近 checkpoint 起步（纯表达式与窗口函数已无需全量前缀）。窗口函数仍按每个输出点扫描源缓冲，增量聚合尚未实现。
-
 ## 原生界面后续
 
 1. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑。

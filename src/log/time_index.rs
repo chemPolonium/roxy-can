@@ -86,43 +86,26 @@ impl LogTimeIndex {
     }
 }
 
-/// Opens a stream positioned near `from_us`. The caller still filters frames
-/// before `from_us`, because a checkpoint may contain early frames in the
-/// same ASC block or BLF container.
-pub(crate) fn open_stream_near(
+/// Opens a stream at one exact sparse checkpoint (used by derived-prefix
+/// snapshot resumes so the byte position and parser state are unambiguous).
+pub(crate) fn open_stream_at(
     index: &LogTimeIndex,
-    from_us: u64,
+    checkpoint: TimeCheckpoint,
 ) -> Result<Box<dyn crate::source::FrameStream>, LogError> {
     let path = Path::new(&index.path);
     match index.kind {
-        TimeIndexKind::Asc => {
-            let checkpoint = index.checkpoint_for(from_us).unwrap_or(TimeCheckpoint {
-                t_us: 0,
-                pos: 0,
-                aux: 16,
-            });
-            Ok(Box::new(super::asc::AscStream::open_at(
-                path,
-                checkpoint.pos,
-                checkpoint.aux as u32,
-            )?))
-        }
-        TimeIndexKind::Blf => {
-            let checkpoint = index.checkpoint_for(from_us).unwrap_or(TimeCheckpoint {
-                t_us: 0,
-                pos: 0,
-                aux: 0,
-            });
-            Ok(Box::new(super::blf::BlfStream::open_at(
-                path,
-                checkpoint.pos,
-                index.base_raw_us,
-            )?))
-        }
+        TimeIndexKind::Asc => Ok(Box::new(super::asc::AscStream::open_at(
+            path,
+            checkpoint.pos,
+            checkpoint.aux as u32,
+        )?)),
+        TimeIndexKind::Blf => Ok(Box::new(super::blf::BlfStream::open_at(
+            path,
+            checkpoint.pos,
+            index.base_raw_us,
+        )?)),
         TimeIndexKind::Pcap => {
-            if let Some(checkpoint) = index.checkpoint_for(from_us)
-                && let Some(state) = index.pcap_states.get(checkpoint.aux as usize)
-            {
+            if let Some(state) = index.pcap_states.get(checkpoint.aux as usize) {
                 Ok(Box::new(super::pcap::PcapWindowStream::open_at(
                     path,
                     checkpoint.pos,
@@ -133,6 +116,36 @@ pub(crate) fn open_stream_near(
                 open_stream(path)
             }
         }
+    }
+}
+
+/// Opens a stream positioned near `from_us`. The caller still filters frames
+/// before `from_us`, because a checkpoint may contain early frames in the
+/// same ASC block or BLF container.
+pub(crate) fn open_stream_near(
+    index: &LogTimeIndex,
+    from_us: u64,
+) -> Result<Box<dyn crate::source::FrameStream>, LogError> {
+    let checkpoint = index.checkpoint_for(from_us);
+    match (index.kind, checkpoint) {
+        (TimeIndexKind::Asc, checkpoint) => open_stream_at(
+            index,
+            checkpoint.unwrap_or(TimeCheckpoint {
+                t_us: 0,
+                pos: 0,
+                aux: 16,
+            }),
+        ),
+        (TimeIndexKind::Blf, checkpoint) => open_stream_at(
+            index,
+            checkpoint.unwrap_or(TimeCheckpoint {
+                t_us: 0,
+                pos: 0,
+                aux: 0,
+            }),
+        ),
+        (TimeIndexKind::Pcap, Some(checkpoint)) => open_stream_at(index, checkpoint),
+        (TimeIndexKind::Pcap, None) => open_stream(Path::new(&index.path)),
     }
 }
 
