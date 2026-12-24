@@ -266,7 +266,6 @@ mod tests {
     #[test]
     fn split_resize_grips_render_at_the_top_right_corner() {
         use super::app::LayoutId;
-        use canvat::SplitOrientation;
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -281,16 +280,19 @@ mod tests {
             for divider in &geometry.dividers {
                 let state = native.ui.splits.get(divider.which);
                 let grip = state.grip_rect(&divider.layout).expect("split resize grip");
-                let expected = match state.orientation() {
-                    SplitOrientation::Horizontal => '↔',
-                    SplitOrientation::Vertical => '↕',
-                };
+                let layer = buffer
+                    .vectors()
+                    .iter()
+                    .find(|layer| layer.rect() == grip)
+                    .expect("framed-square grip vector layer");
                 assert_eq!(
-                    buffer.cell(grip.x, grip.y).ch,
-                    expected,
-                    "layout {layout:?} split {:?}",
+                    layer.op_count(),
+                    3,
+                    "layout {layout:?} split {:?} draws frame + inner square",
                     divider.which
                 );
+                assert_ne!(buffer.cell(grip.x, grip.y).ch, '↔');
+                assert_ne!(buffer.cell(grip.x, grip.y).ch, '↕');
             }
         }
     }

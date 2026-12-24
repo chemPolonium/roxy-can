@@ -7238,18 +7238,17 @@ impl NativeApp {
         if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
             self.ui.active_split = None;
         }
-        if m.kind == MouseKind::Move
+        if matches!(m.kind, MouseKind::Move | MouseKind::Drag(MouseButton::Left))
             && let Some(split) = hovered.or(self.ui.active_split)
         {
-            let shape = match split {
-                DockSplit::SplitX | DockSplit::MainX | DockSplit::QuadX => {
-                    PointerShape::ResizeHorizontal
-                }
-                DockSplit::MainY | DockSplit::QuadLeftY | DockSplit::QuadRightY => {
-                    PointerShape::ResizeVertical
-                }
-            };
-            ctx.set_cursor(shape);
+            let shape = self
+                .ui
+                .splits
+                .get(split)
+                .grip_pointer_shape(m.ctrl, m.shift);
+            if shape != PointerShape::Arrow {
+                ctx.set_cursor(shape);
+            }
         }
         if matches!(m.kind, MouseKind::Drag(MouseButton::Left)) && self.ui.active_split.is_some() {
             consumed = true;
@@ -12098,6 +12097,51 @@ mod tests {
             }
         }
 
+        // Hovering the grip requests the axis-appropriate resize cursor;
+        // single-axis splits ignore Ctrl/Shift locks.
+        for layout in [LayoutId::Split, LayoutId::MainSide, LayoutId::Quad] {
+            let geometry = compute_dock(layout, &splits, area);
+            for divider in &geometry.dividers {
+                let state = splits.get_mut(divider.which);
+                let grip = state.grip_rect(&divider.layout).expect("grip");
+                let expected = match state.orientation() {
+                    SplitOrientation::Horizontal => PointerShape::ResizeHorizontal,
+                    SplitOrientation::Vertical => PointerShape::ResizeVertical,
+                };
+                let hover = MouseEvent {
+                    x: grip.x,
+                    y: grip.y,
+                    x_frac: 0,
+                    y_frac: 0,
+                    kind: MouseKind::Move,
+                    clicks: 0,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                    wheel_x: 0,
+                    wheel_y: 0,
+                };
+                let _ = state.handle_mouse_low_priority(divider.layout.area, hover, false);
+                assert_eq!(
+                    state.grip_pointer_shape(false, false),
+                    expected,
+                    "layout {layout:?} split {:?}",
+                    divider.which
+                );
+                assert_eq!(state.grip_pointer_shape(true, false), expected);
+                assert_eq!(state.grip_pointer_shape(false, true), expected);
+                let leave = MouseEvent {
+                    x: divider.layout.area.x,
+                    y: divider.layout.area.y,
+                    ..hover
+                };
+                let _ = state.handle_mouse_low_priority(divider.layout.area, leave, false);
+                assert_eq!(state.grip_pointer_shape(false, false), PointerShape::Arrow);
+            }
+        }
+        // Put the states back to a clean hover-free state after the loop above.
+        splits = DockSplits::new();
+
         let geometry = compute_dock(LayoutId::Split, &splits, area);
         let divider = geometry
             .dividers
@@ -12131,6 +12175,12 @@ mod tests {
             None
         );
         assert!(splits.get(DockSplit::SplitX).is_dragging());
+        assert_eq!(
+            splits
+                .get(DockSplit::SplitX)
+                .grip_pointer_shape(false, false),
+            PointerShape::ResizeHorizontal
+        );
         let drag = mouse(
             grip.x.saturating_sub(4),
             grip.y,
