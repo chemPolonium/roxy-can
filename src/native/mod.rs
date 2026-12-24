@@ -1480,6 +1480,136 @@ mod tests {
     }
 
     #[test]
+    fn stacked_graphic_hidden_lanes_use_read_only_slots_after_plotted_lanes() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let mut keys = Vec::new();
+        for key in catalog
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.messages)
+            .flat_map(|message| &message.signals)
+            .map(|signal| signal.key.clone())
+        {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+            if keys.len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(keys.len(), 3, "catalog needs three distinct signals");
+        for key in &keys {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                key.clone(),
+                true,
+            );
+        }
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        native.session.graphics[0].stacked = true;
+        native.session.graphics[0].signals[2].visible = false;
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        let area = *native
+            .ui
+            .chart_areas
+            .values()
+            .next()
+            .expect("graphic chart area");
+        let lanes = super::chart::stacked_lane_layout(area.plot.h, 3);
+        let lines: Vec<&str> = out.lines().collect();
+        let names: Vec<String> = native.session.graphics[0]
+            .signals
+            .iter()
+            .map(|signal| signal.key.name().to_string())
+            .collect();
+        for (slot, name) in names.iter().enumerate() {
+            let expected = area.plot.y + lanes.tops[slot];
+            let row = lines
+                .iter()
+                .position(|line| line.contains(name))
+                .unwrap_or_else(|| panic!("legend name {name} missing: {out}"));
+            assert_eq!(
+                row as u16, expected,
+                "slot {slot} ({name}) aligns with its lane/read-only slot: {out}"
+            );
+        }
+        assert_eq!(
+            buffer.cell(area.body.x + 1, area.plot.y + lanes.tops[2]).ch,
+            '◇',
+            "hidden signal gets the read-only marker in its own slot"
+        );
+        assert_ne!(
+            buffer.cell(area.body.x + 1, area.plot.y + 1).ch,
+            '◇',
+            "read-only rows are not scattered into a plotted lane's spare row"
+        );
+    }
+
+    #[test]
+    fn stacked_graphic_overflow_scrollbar_renders_offscreen() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let mut keys = Vec::new();
+        for key in catalog
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.messages)
+            .flat_map(|message| &message.signals)
+            .map(|signal| signal.key.clone())
+        {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        assert!(
+            keys.len() >= 6,
+            "sample catalog needs enough lanes to overflow"
+        );
+        for key in &keys {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                key.clone(),
+                true,
+            );
+        }
+        native.session.graphics[0].stacked = true;
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        let buffer = render(&mut native, 120, 16);
+        let area = *native
+            .ui
+            .chart_areas
+            .values()
+            .next()
+            .expect("graphic chart area");
+        assert!(
+            area.max_lane_scroll > 0,
+            "small chart height must overflow with {} lanes",
+            keys.len()
+        );
+        let bar = canvat::Rect::new(area.body.right() - 1, area.plot.y, 1, area.plot.h);
+        assert!(
+            buffer.vectors().iter().any(|layer| layer.rect() == bar),
+            "overflowing stacked lanes draw the vector scrollbar offscreen"
+        );
+    }
+
+    #[test]
     fn overlay_graphic_legend_shows_overflow_marker_when_space_runs_out() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

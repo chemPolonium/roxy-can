@@ -8882,15 +8882,6 @@ mod tests {
         native.ui.maximized_slot = Some(0);
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].time_window_s = 9.0;
-        for name in ["EngSpeed", "WheelSpeedFL", "WheelSpeedRR"] {
-            if let Some(signal) = native.session.graphics[0]
-                .signals
-                .iter_mut()
-                .find(|signal| signal.key.name() == name)
-            {
-                signal.visible = false;
-            }
-        }
         let last_s = model::chart_data_bounds(&native.session, 0)
             .map(|(_, last)| last as f64 / 1e6)
             .unwrap_or(40.0);

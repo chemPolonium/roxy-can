@@ -2581,7 +2581,10 @@ fn draw_graphic_panel(
     let stacked = cfg.stacked;
     let axis_h = if body.h >= 3 { 1u16 } else { 0 };
     let chart_h = body.h.saturating_sub(axis_h);
-    let stacked_lanes = stacked.then(|| super::chart::stacked_lane_layout(chart_h, visible.len()));
+    // Visible lanes occupy the first slots; hidden lanes stay in the legend as
+    // read-only lanes after them, sharing the same integer-cell layout/scroll.
+    let lane_entries = visible.len().saturating_add(reads.len());
+    let stacked_lanes = stacked.then(|| super::chart::stacked_lane_layout(chart_h, lane_entries));
     let max_lane_scroll = stacked_lanes.as_ref().map_or(0, |lanes| lanes.max_scroll) as u16;
     let first_lane = stacked_lanes
         .as_ref()
@@ -2801,7 +2804,7 @@ fn draw_graphic_panel(
         let mut chart = view.vector(plot);
         // Lane stripe backgrounds.
         if stacked {
-            for lane in 1..visible.len() {
+            for lane in 1..lane_entries {
                 if lane % 2 == 1 && lane_in_view(lane) {
                     let top = lane_top(lane);
                     chart.fill_rect(
@@ -2840,15 +2843,18 @@ fn draw_graphic_panel(
         // gridlines are intentionally omitted so lanes stay uncluttered; the
         // right margin labels are the value reference.
         if stacked {
-            for lane in 0..visible.len() {
+            for lane in 0..lane_entries {
                 if !lane_in_view(lane) {
                     continue;
                 }
-                let axis = y_axis(lane);
                 let top = lane_top(lane);
                 if lane > 0 && top >= 0.0 && top < plot_h_f {
                     chart.line(0.0, top, plot_w as f32, top, Stroke::new(axis_color, 1.0));
                 }
+                if lane >= visible.len() {
+                    continue;
+                }
+                let axis = y_axis(lane);
                 let mut last_row: Option<u16> = None;
                 for &value in &axis.ticks {
                     let y = map_y(lane, value);
@@ -3071,12 +3077,14 @@ fn draw_graphic_panel(
     if let Some(lanes) = &stacked_lanes {
         // Each stacked lane is at least two rows tall: align the signal name
         // with the top of its lane and put the live value on the second row.
+        // Hidden (read-only) signals occupy dedicated lane slots after the
+        // plotted lanes instead of being scattered into lane whitespace.
         let legend_rows = body.h.saturating_sub(axis_h);
-        let mut used_rows = vec![false; legend_rows as usize];
         let text_x = body.x + 2;
         let text_w = gutter_w.saturating_sub(3);
         for (lane, &index) in visible
             .iter()
+            .chain(reads.iter())
             .enumerate()
             .skip(first_lane)
             .take(lanes.viewport_lanes)
@@ -3092,14 +3100,20 @@ fn draw_graphic_panel(
             let y = body.y + row;
             let entry = &series[index];
             let color = p.series[entry.color % p.series.len()];
+            let plotted = lane < visible.len();
             let rows = if row + 1 < legend_rows { 2 } else { 1 };
             view.fill_bg(Rect::new(body.x, y, gutter_w, rows), p.panel);
-            view.print(body.x + 1, y, "●", Style::new().fg(color));
+            view.print(
+                body.x + 1,
+                y,
+                if plotted { "●" } else { "◇" },
+                Style::new().fg(color),
+            );
             view.print(
                 text_x,
                 y,
                 &TableState::clip_text(&entry.name, text_w),
-                st(p.text),
+                if plotted { st(p.text) } else { st(p.muted) },
             );
             if rows >= 2 {
                 let value_text = legend_value_text(entry);
@@ -3114,50 +3128,6 @@ fn draw_graphic_panel(
             }
             ui.hits.push((
                 Rect::new(body.x, y, gutter_w, rows),
-                Hit::ChartLegend {
-                    key,
-                    index: entry.color,
-                },
-            ));
-            used_rows[row as usize] = true;
-            if rows >= 2 {
-                used_rows[row as usize + 1] = true;
-            }
-        }
-        // Read-only (hidden-lane) signals stay accessible in unused gutter
-        // rows as compact one-line entries.
-        let mut reads_iter = reads.iter();
-        for row in 0..legend_rows {
-            if used_rows[row as usize] {
-                continue;
-            }
-            let Some(&index) = reads_iter.next() else {
-                break;
-            };
-            let entry = &series[index];
-            let color = p.series[entry.color % p.series.len()];
-            let y = body.y + row;
-            let value_text = legend_value_text(entry);
-            let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
-            let name_w = gutter_w.saturating_sub(value_w + 4);
-            view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
-            view.print(body.x + 1, y, "◇", Style::new().fg(color));
-            view.print(
-                body.x + 2,
-                y,
-                &TableState::clip_text(&entry.name, name_w),
-                st(p.muted),
-            );
-            view.print_aligned(
-                body.x + gutter_w.saturating_sub(value_w + 1),
-                y,
-                value_w,
-                &value_text,
-                Align::Right,
-                st(p.muted),
-            );
-            ui.hits.push((
-                Rect::new(body.x, y, gutter_w, 1),
                 Hit::ChartLegend {
                     key,
                     index: entry.color,
