@@ -693,6 +693,7 @@ fn panel_has_filter(kind: PanelKind) -> bool {
             | PanelKind::Values
             | PanelKind::State
             | PanelKind::Statistics
+            | PanelKind::Write
     )
 }
 
@@ -1266,6 +1267,7 @@ fn draw_search_row(
             PanelKind::Graphic => "filter: name unit bus path",
             PanelKind::Messages => "filter: name id bus data",
             PanelKind::SomeIp => "filter: service method endpoint payload",
+            PanelKind::Write => "filter: kind:error 0x100 text",
             PanelKind::Values | PanelKind::State => "filter: signal label bus path unit",
             PanelKind::Statistics => "filter: label bus count avg jitter",
             _ => "filter: id:0x100 name:Engine bus:0 -tx",
@@ -3895,8 +3897,8 @@ fn draw_write_panel(
     area: Rect,
     p: &Palette,
 ) {
-    let rows: Vec<WriteRow> = model::write_rows(app);
-    if rows.is_empty() {
+    let all_rows: Vec<WriteRow> = model::write_rows(app);
+    if all_rows.is_empty() {
         draw_empty(
             view,
             area,
@@ -3904,6 +3906,22 @@ fn draw_write_panel(
             "Command results, node output and bus events land here.",
             p,
         );
+        return;
+    }
+    let query = panel_queries(ui, key);
+    let rows: Vec<&WriteRow> = all_rows
+        .iter()
+        .filter(|row| model::write_row_matches(row, &query))
+        .collect();
+    if rows.is_empty() {
+        draw_empty(
+            view,
+            area,
+            "No Write lines match the filter",
+            "Try kind:error, kind:warn, -script or a 0x address.",
+            p,
+        );
+        ui.hits.push((area, Hit::WriteArea { key }));
         return;
     }
     let lines: Vec<(String, Style)> = rows
@@ -3934,6 +3952,7 @@ fn draw_write_panel(
         scroll.scroll_to(scroll.max_offset());
     }
     view.fill_bg(area, p.table_row);
+    ui.hits.push((area, Hit::WriteArea { key }));
     let visible = scroll.visible_range();
     let viewport_h = area.h;
     for (index, (text, style)) in lines
@@ -3943,7 +3962,15 @@ fn draw_write_panel(
         .take(visible.len())
     {
         let y = area.y + (index - visible.start) as u16;
-        view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
+        let clipped = TableState::clip_text(text, area.w);
+        view.print(area.x, y, &clipped, *style);
+        ui.hits.push((
+            Rect::new(area.x, y, area.w, 1),
+            Hit::WriteLine {
+                key,
+                text: text.clone(),
+            },
+        ));
     }
     if scroll.can_scroll() && viewport_h > 0 {
         scroll.draw_scrollbar(

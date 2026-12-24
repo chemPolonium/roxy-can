@@ -56,7 +56,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 重复 Clear 项；状态条不再重复 Record，顶栏项目名旁也不再重复 Mode。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-  Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Recorder 作为特殊 Measurement 面板也可从
+  Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Write 支持按类别/文本/`0x…` 过滤、
+  行右键复制/导出 CSV 与点击 `0x` 地址跳转 Trace 查询；Recorder 作为特殊 Measurement 面板也可从
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
@@ -191,8 +192,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑、Write
-分类过滤 / 导出 / 0x 跳转等）按 [TODO.md](TODO.md) 推进。
+剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑等）
+按 [TODO.md](TODO.md) 推进。
 
 ## 构建与运行
 

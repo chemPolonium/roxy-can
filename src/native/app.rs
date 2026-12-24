@@ -325,6 +325,12 @@ pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) ->
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WriteLineAction {
+    Copy,
+    Jump(u32),
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum MenuAction {
     NewProject,
@@ -403,6 +409,13 @@ pub(super) enum MenuAction {
         action: ChartReferenceAction,
     },
     ChartExportPng {
+        key: PanelKey,
+    },
+    WriteLine {
+        text: String,
+        action: WriteLineAction,
+    },
+    WriteExport {
         key: PanelKey,
     },
     ChartSliceLog {
@@ -531,6 +544,8 @@ pub(super) enum Hit {
     PanelFilter { key: PanelKey },
     Search { key: PanelKey },
     Row { key: PanelKey, index: usize },
+    WriteArea { key: PanelKey },
+    WriteLine { key: PanelKey, text: String },
     ChartLegend { key: PanelKey, index: usize },
     ModalAction(ModalAction),
     ValueRow(ValueRowAction),
@@ -2623,6 +2638,14 @@ impl NativeApp {
             },
             MenuAction::ChartExportPng { key } => self.export_chart_png(ctx, key),
             MenuAction::ChartSliceLog { window } => self.slice_chart_range_log(ctx, window),
+            MenuAction::WriteLine { text, action } => match action {
+                WriteLineAction::Copy => {
+                    ctx.set_clipboard(text);
+                    self.session.status = "copied Write line".to_string();
+                }
+                WriteLineAction::Jump(id) => self.jump_to_trace_id(id),
+            },
+            MenuAction::WriteExport { key } => self.export_write_log_csv(ctx, key),
         }
     }
 
@@ -6811,6 +6834,20 @@ impl NativeApp {
                 }
                 self.context_row_hit(ctx, key, index, m, button);
             }
+            Hit::WriteLine { key, text } => {
+                if button == MouseButton::Right {
+                    self.open_write_context_menu(ctx, key, Some(&text), m);
+                } else if button == MouseButton::Left && m.clicks >= 2 {
+                    if let Some(id) = super::model::write_hex_ids(&text).first().copied() {
+                        self.jump_to_trace_id(id);
+                    } else {
+                        self.session.status = "Write line has no 0x address to jump to".to_string();
+                    }
+                }
+            }
+            Hit::WriteArea { key } if button == MouseButton::Right => {
+                self.open_write_context_menu(ctx, key, None, m);
+            }
             Hit::ChartLegend { key, index } if button == MouseButton::Right => {
                 self.open_chart_legend_menu(ctx, key, index, m);
             }
@@ -7418,6 +7455,90 @@ impl NativeApp {
             Err(error) => {
                 self.session.fail(error);
             }
+        }
+    }
+
+    fn open_write_context_menu(
+        &mut self,
+        ctx: &mut Context,
+        key: PanelKey,
+        text: Option<&str>,
+        m: MouseEvent,
+    ) {
+        let (items, actions) = write_context_items(key, text);
+        self.open_context_menu(ctx, Rect::new(m.x, m.y, 1, 1), items, actions);
+    }
+
+    /// Focuses a Trace panel and applies the quick query for a CAN id from a
+    /// Write line (`id:0x…`). If the current layout has no Trace slot, the
+    /// first slot is pointed at the Trace window; a different maximized panel
+    /// is restored so the filtered Trace is actually visible.
+    fn jump_to_trace_id(&mut self, id: u32) {
+        let query = format!("id:0x{id:X}");
+        let trace_ref = first_ref(&self.session, PanelKind::Trace);
+        let layout = self.ui.layout;
+        let slot = self.ui.slots[layout.index()]
+            .iter()
+            .take(layout.slot_count())
+            .position(|pref| pref.kind == PanelKind::Trace);
+        let target_slot = if let Some(slot) = slot {
+            slot
+        } else {
+            self.ui.slots[layout.index()][0] = trace_ref;
+            0
+        };
+        if self.ui.maximized_slot.is_some() && self.ui.maximized_slot != Some(target_slot) {
+            self.ui.maximized_slot = None;
+        }
+        let key = PanelKey {
+            kind: PanelKind::Trace,
+            id: trace_ref.id,
+        };
+        self.ui.queries.insert(key, query.clone());
+        self.ui.trace_cache.remove(&key);
+        self.ui.active_input = None;
+        self.session.status = format!("Write jump: {query} in Trace");
+    }
+
+    fn write_write_log_to(&self, key: PanelKey, path: &str) -> Result<usize, String> {
+        let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+        let rows = model::write_rows_filtered(&self.session, &query);
+        if rows.is_empty() {
+            return Err(if query.trim().is_empty() {
+                "Write log is empty".to_string()
+            } else {
+                "Write filter matches no lines".to_string()
+            });
+        }
+        let text = model::write_log_csv(&rows);
+        std::fs::write(path, text).map_err(|error| format!("Write export failed: {error}"))?;
+        Ok(rows.len())
+    }
+
+    fn export_write_log_csv(&mut self, ctx: &mut Context, key: PanelKey) {
+        let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
+        if model::write_rows_filtered(&self.session, &query).is_empty() {
+            self.session.fail(if query.trim().is_empty() {
+                "Write log is empty"
+            } else {
+                "Write filter matches no lines"
+            });
+            return;
+        }
+        let initial = if query.trim().is_empty() {
+            "write-log.csv".to_string()
+        } else {
+            "write-log-filtered.csv".to_string()
+        };
+        let Some(path) = pick_save_path(ctx, "Export Write log CSV", &initial, "csv") else {
+            return;
+        };
+        let path_text = path.to_string_lossy().into_owned();
+        match self.write_write_log_to(key, &path_text) {
+            Ok(lines) => {
+                self.session.status = format!("exported {lines} Write lines to {path_text}");
+            }
+            Err(error) => self.session.fail(error),
         }
     }
 
@@ -8172,6 +8293,33 @@ impl NativeApp {
             .map(|cache| cache.rows.as_slice())
             .unwrap_or(&[])
     }
+}
+
+fn write_context_items(
+    key: PanelKey,
+    text: Option<&str>,
+) -> (Vec<MenuItem>, Vec<Option<MenuAction>>) {
+    let mut items = Vec::new();
+    let mut actions = Vec::new();
+    if let Some(text) = text {
+        items.push(MenuItem::action("Copy line"));
+        actions.push(Some(MenuAction::WriteLine {
+            text: text.to_string(),
+            action: WriteLineAction::Copy,
+        }));
+        for id in super::model::write_hex_ids(text).into_iter().take(3) {
+            items.push(MenuItem::action(format!("Jump to 0x{id:X} in Trace")));
+            actions.push(Some(MenuAction::WriteLine {
+                text: text.to_string(),
+                action: WriteLineAction::Jump(id),
+            }));
+        }
+        items.push(MenuItem::separator());
+        actions.push(None);
+    }
+    items.push(MenuItem::action("Export Write log…"));
+    actions.push(Some(MenuAction::WriteExport { key }));
+    (items, actions)
 }
 
 fn parse_spec_rules(tolerance: &str, grace: &str) -> Result<(u64, u64), String> {
@@ -14407,5 +14555,146 @@ mod tests {
             .apply(&mut restored);
         assert_eq!(restored.spec_tol_pct, 25);
         assert_eq!(restored.spec_grace, 8);
+    }
+    #[test]
+    fn write_panel_filters_exports_and_jumps_to_trace() {
+        use crate::bus::WriteKind;
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native
+            .session
+            .write_push(WriteKind::Info, "system ready".to_string());
+        native
+            .session
+            .write_push(WriteKind::Warning, "bad frame 0x100 from node".to_string());
+        native
+            .session
+            .write_push(WriteKind::Error, "handler failed, \"quoted\"".to_string());
+        native
+            .session
+            .write_push(WriteKind::Script, "node output 0x3F4 value".to_string());
+        native.session.refresh_snapshot();
+        let write_ref = first_ref(&native.session, PanelKind::Write);
+        let write_key = panel_key(&native.session, write_ref);
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] = write_ref;
+        native.ui.maximized_slot = Some(0);
+        native
+            .ui
+            .queries
+            .insert(write_key, "kind:error".to_string());
+        let render = |native: &mut NativeApp| -> String {
+            let mut buffer = canvat::Buffer::new(120, 34);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..34u16 {
+                for x in 0..120u16 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        };
+        let out = render(&mut native);
+        assert!(out.contains("kind:error"), "filter query is visible: {out}");
+        assert!(out.contains("handler failed"), "{out}");
+        assert!(
+            !out.contains("system ready") && !out.contains("bad frame 0x100"),
+            "classification filter hides other kinds: {out}"
+        );
+        native.ui.queries.insert(write_key, "kind:warn".to_string());
+        let _ = render(&mut native);
+        assert!(
+            native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                Hit::WriteLine { key, text }
+                    if *key == write_key && text.contains("0x100")
+            )),
+            "Write row is hit-testable for copy/jump/export"
+        );
+        let (items, actions) = write_context_items(write_key, Some("bad drain 0x100 and 0x3F4"));
+        let labels: Vec<String> = items
+            .iter()
+            .filter_map(|item| item.label().map(str::to_string))
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                "Copy line",
+                "Jump to 0x100 in Trace",
+                "Jump to 0x3F4 in Trace",
+                "Export Write log…"
+            ]
+        );
+        assert!(matches!(
+            actions.get(1),
+            Some(Some(MenuAction::WriteLine {
+                action: WriteLineAction::Jump(0x100),
+                ..
+            }))
+        ));
+        assert!(matches!(
+            actions.last(),
+            Some(Some(MenuAction::WriteExport { .. }))
+        ));
+
+        native.jump_to_trace_id(0x100);
+        let trace_key = PanelKey {
+            kind: PanelKind::Trace,
+            id: first_ref(&native.session, PanelKind::Trace).id,
+        };
+        assert_eq!(
+            native.ui.queries.get(&trace_key).map(String::as_str),
+            Some("id:0x100")
+        );
+        assert!(
+            native.session.status.contains("id:0x100"),
+            "{}",
+            native.session.status
+        );
+        assert_eq!(
+            native.ui.slots[LayoutId::Focus.index()][0].kind,
+            PanelKind::Trace,
+            "a layout without Trace slots swaps the first slot to Trace so the jump is visible"
+        );
+        let trace_out = render(&mut native);
+        assert!(trace_out.contains("id:0x100"), "{trace_out}");
+
+        native
+            .ui
+            .queries
+            .insert(write_key, "kind:error".to_string());
+        let csv =
+            std::env::temp_dir().join(format!("roxy_can_write_export_{}.csv", std::process::id()));
+        let path = csv.to_string_lossy().into_owned();
+        let exported = native
+            .write_write_log_to(write_key, &path)
+            .expect("filtered Write export");
+        assert_eq!(exported, 1);
+        let text = std::fs::read_to_string(&csv).expect("export file");
+        assert!(text.starts_with("wall_time,kind,text\n"), "{text}");
+        assert!(
+            text.contains("error,\"handler failed, \"\"quoted\"\"\""),
+            "{text}"
+        );
+        assert!(!text.contains("system ready"), "{text}");
+        let _ = std::fs::remove_file(&csv);
+        native
+            .ui
+            .queries
+            .insert(write_key, "no-such-token".to_string());
+        assert!(
+            native
+                .write_write_log_to(write_key, &path)
+                .expect_err("empty filtered export is an error")
+                .contains("matches no lines")
+        );
     }
 }

@@ -1535,6 +1535,104 @@ pub fn write_rows(app: &App) -> Vec<WriteRow> {
         .collect()
 }
 
+fn write_kind_matches(kind: &str, token: &str) -> bool {
+    match token {
+        "warn" | "warning" => kind == "warn",
+        "err" | "error" => kind == "error",
+        "info" | "information" => kind == "info",
+        "script" => kind == "script",
+        "all" | "any" => true,
+        _ => false,
+    }
+}
+
+/// Filters Write lines for the panel's search row / export: tokens are ANDed,
+/// `kind:<name[,name]>` selects classes, a bare token matches kind aliases or
+/// the payload text, and a leading `-` negates the token. Empty means all.
+pub fn write_row_matches(row: &WriteRow, query: &str) -> bool {
+    for raw in query.split_whitespace() {
+        let (negate, token) = raw
+            .strip_prefix('-')
+            .map_or((false, raw), |rest| (true, rest));
+        if token.is_empty() {
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        let hit = if let Some(kinds) = lower.strip_prefix("kind:") {
+            kinds
+                .split(',')
+                .filter(|part| !part.trim().is_empty())
+                .any(|part| write_kind_matches(row.kind, part.trim()))
+        } else {
+            write_kind_matches(row.kind, &lower) || row.text.to_ascii_lowercase().contains(&lower)
+        };
+        if hit == negate {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn write_rows_filtered(app: &App, query: &str) -> Vec<WriteRow> {
+    write_rows(app)
+        .into_iter()
+        .filter(|row| write_row_matches(row, query))
+        .collect()
+}
+
+/// Distinct `0x…` hexadecimal ids mentioned in a Write line, in order.
+pub fn write_hex_ids(text: &str) -> Vec<u32> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index + 2 < bytes.len() {
+        if bytes[index] == b'0' && matches!(bytes[index + 1], b'x' | b'X') {
+            let start = index + 2;
+            let mut end = start;
+            while end < bytes.len() && (bytes[end] as char).is_ascii_hexdigit() {
+                end += 1;
+            }
+            if end > start
+                && let Ok(id) = u32::from_str_radix(&text[start..end], 16)
+                && !out.contains(&id)
+            {
+                out.push(id);
+            }
+            index = end.max(index + 2);
+        } else {
+            index += 1;
+        }
+    }
+    out
+}
+
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_string()
+    }
+}
+
+/// Serialises the currently filtered Write rows to CSV with local wall time,
+/// class and message text (RFC 4180 quoting).
+pub fn write_log_csv(rows: &[WriteRow]) -> String {
+    let mut out = String::from("wall_time,kind,text\n");
+    for row in rows {
+        let total_ms = row.wall_us / 1000;
+        let h = (total_ms / 3_600_000) % 24;
+        let m = (total_ms / 60_000) % 60;
+        let s = (total_ms / 1000) % 60;
+        let ms = total_ms % 1000;
+        out.push_str(&format!(
+            "{h:02}:{m:02}:{s:02}.{ms:03},{},{}\n",
+            row.kind,
+            csv_field(&row.text)
+        ));
+    }
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct SomeIpRow {
     pub t_us: u64,
@@ -2590,6 +2688,46 @@ mod tests {
         assert_eq!(back.can.len(), 1);
         assert_eq!(back.can[0].name, "Leaf");
         assert_eq!(back.eth[0].device, "\\Device\\NPF_{x}");
+    }
+
+    #[test]
+    fn write_filters_hex_ids_and_csv_escape() {
+        let rows = vec![
+            WriteRow {
+                wall_us: 3_661_234,
+                kind: "warn",
+                text: "bad frame 0x100 from node".to_string(),
+            },
+            WriteRow {
+                wall_us: 3_662_000,
+                kind: "error",
+                text: "handler failed, \"quoted\" 0x3F4".to_string(),
+            },
+            WriteRow {
+                wall_us: 3_663_000,
+                kind: "script",
+                text: "debug output".to_string(),
+            },
+        ];
+        assert!(write_row_matches(&rows[0], ""));
+        assert!(write_row_matches(&rows[0], "kind:warn 0x100"));
+        assert!(write_row_matches(&rows[0], "warning"));
+        assert!(!write_row_matches(&rows[0], "error"));
+        assert!(write_row_matches(&rows[1], "kind:error,script -debug"));
+        assert!(write_row_matches(&rows[2], "-kind:warn -0x100"));
+        assert_eq!(
+            write_hex_ids("reload 0x100, 0X3f4 and 0x100 then 0x1ABCDEF"),
+            vec![0x100, 0x3F4, 0x1AB_CDEF]
+        );
+        assert!(write_hex_ids("no address here").is_empty());
+        let csv = write_log_csv(&rows);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines[0], "wall_time,kind,text");
+        assert_eq!(lines[1], "00:00:03.661,warn,bad frame 0x100 from node");
+        assert_eq!(
+            lines[2],
+            "00:00:03.662,error,\"handler failed, \"\"quoted\"\" 0x3F4\""
+        );
     }
 
     #[test]
