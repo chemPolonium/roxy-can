@@ -665,6 +665,11 @@ pub(super) struct BusPending {
     pub(super) path: String,
     pub(super) clusters: Vec<String>,
     pub(super) error: String,
+    /// Remaining files from a multi-file Add description selection, drained
+    /// after this cluster choice succeeds or fails.
+    pub(super) remaining: Vec<String>,
+    /// Errors collected from earlier files in the same multi-file selection.
+    pub(super) prior_errors: Vec<String>,
 }
 
 impl BusPending {
@@ -1562,6 +1567,26 @@ impl NativeApp {
 
     fn pick_open_path(ctx: &Context, title: &str, filters: Vec<(&str, &str)>) -> Option<PathBuf> {
         Self::pick_open_path_owner(ctx.raw_window_handle(), title, filters)
+    }
+
+    pub(super) fn pick_open_paths_owner(
+        owner: Option<usize>,
+        title: &str,
+        filters: Vec<(&str, &str)>,
+    ) -> Vec<PathBuf> {
+        #[cfg(windows)]
+        {
+            let mut dialog = OpenFileDialog::new().title(title).multiple(true);
+            for (name, pattern) in filters {
+                dialog = dialog.filter(name, pattern);
+            }
+            dialog.show(owner).ok().flatten().unwrap_or_default()
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (owner, title, filters);
+            Vec::new()
+        }
     }
 
     pub(super) fn pick_open_path_owner(
@@ -3584,6 +3609,91 @@ impl NativeApp {
         }
     }
 
+    /// Bind one or more selected description files to the selected bus. Any
+    /// multi-cluster ARXML pauses on the existing cluster picker and keeps the
+    /// rest of the queue in `BusPending::remaining`.
+    fn drain_bus_description_queue(
+        &mut self,
+        kind: &'static str,
+        bus: u8,
+        mut queue: std::collections::VecDeque<String>,
+        mut errors: Vec<String>,
+    ) {
+        while let Some(path) = queue.pop_front() {
+            let lower = path.to_ascii_lowercase();
+            let result = if lower.ends_with(".fibex") {
+                if kind == "can" {
+                    Err("FIBEX binds to a FlexRay or Ethernet bus, not CAN".to_string())
+                } else {
+                    self.bind_bus_description(kind, bus, &path, None)
+                }
+            } else if lower.ends_with(".dbc") {
+                if kind != "can" {
+                    Err("DBC files only bind to a CAN bus".to_string())
+                } else {
+                    self.session.add_can_dbc(bus, &path);
+                    Ok(())
+                }
+            } else {
+                // ARXML (or .xml): scan clusters for the bus kind.
+                self.session.scan_arxml(&path);
+                let scan = self.session.arxml_scan.clone();
+                let mut clusters: Vec<String> = scan
+                    .filter(|scan| scan.path == path)
+                    .map(|scan| {
+                        scan.clusters
+                            .into_iter()
+                            .filter(|(cluster_kind, _)| cluster_kind == kind)
+                            .map(|(_, name)| name)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                clusters.dedup();
+                if clusters.is_empty() {
+                    Err(format!(
+                        "{}: no {} cluster found in this ARXML",
+                        short_name(&path),
+                        bus_kind_label(kind)
+                    ))
+                } else if clusters.len() == 1 {
+                    let cluster = clusters.remove(0);
+                    self.bind_bus_description(kind, bus, &path, Some(&cluster))
+                } else {
+                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+                        state.pending = Some(BusPending {
+                            kind,
+                            bus,
+                            path,
+                            clusters,
+                            error: String::new(),
+                            remaining: queue.drain(..).collect(),
+                            prior_errors: errors,
+                        });
+                        state.error.clear();
+                    }
+                    return;
+                }
+            };
+            if let Err(error) = result {
+                errors.push(error);
+            }
+        }
+        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+            state.pending = None;
+            if errors.is_empty() {
+                state.error.clear();
+            }
+        }
+        if !errors.is_empty() {
+            let message = if errors.len() == 1 {
+                errors.remove(0)
+            } else {
+                format!("{} ({} files failed)", errors[0], errors.len())
+            };
+            self.bus_error(message);
+        }
+    }
+
     fn execute_bus_action(&mut self, action: BusHit) {
         if !matches!(action, BusHit::RenameStart | BusHit::Close)
             && matches!(&self.ui.modal, Some(Modal::Buses(state)) if state.edit_name.is_some())
@@ -3805,89 +3915,26 @@ impl NativeApp {
                     .iter()
                     .map(|(name, pattern)| (name.as_str(), pattern.as_str()))
                     .collect();
-                let Some(path) = Self::pick_open_path_owner(
+                let paths = Self::pick_open_paths_owner(
                     self.ui.window_handle,
                     &format!("Bind description to {}", bus.label),
                     filter_refs,
-                ) else {
+                );
+                if paths.is_empty() {
                     return;
-                };
+                }
                 if self.session.snap.measuring {
                     self.session.stop();
                 }
-                let path_text = path.to_string_lossy().into_owned();
-                let lower = path_text.to_ascii_lowercase();
-                if lower.ends_with(".fibex") {
-                    if bus.kind == "can" {
-                        self.bus_error("FIBEX binds to a FlexRay or Ethernet bus, not CAN");
-                        return;
-                    }
-                    if let Err(error) =
-                        self.bind_bus_description(bus.kind, bus.index, &path_text, None)
-                    {
-                        self.bus_error(error);
-                    } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        state.error.clear();
-                        state.pending = None;
-                    }
-                    return;
-                }
-                if lower.ends_with(".dbc") {
-                    if bus.kind != "can" {
-                        self.bus_error("DBC files only bind to a CAN bus");
-                        return;
-                    }
-                    self.session.add_can_dbc(bus.index, &path_text);
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        state.error.clear();
-                        state.pending = None;
-                    }
-                    return;
-                }
-                // ARXML (or .xml): scan clusters for the bus kind.
-                self.session.scan_arxml(&path_text);
-                let scan = self.session.arxml_scan.clone();
-                let mut clusters: Vec<String> = scan
-                    .filter(|scan| scan.path == path_text)
-                    .map(|scan| {
-                        scan.clusters
-                            .into_iter()
-                            .filter(|(kind, _)| kind == bus.kind)
-                            .map(|(_, name)| name)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                clusters.dedup();
-                if clusters.is_empty() {
-                    self.bus_error(format!(
-                        "{}: no {} cluster found in this ARXML",
-                        short_name(&path_text),
-                        bus_kind_label(bus.kind)
-                    ));
-                    return;
-                }
-                if clusters.len() == 1 {
-                    let cluster = clusters.remove(0);
-                    if let Err(error) =
-                        self.bind_bus_description(bus.kind, bus.index, &path_text, Some(&cluster))
-                    {
-                        self.bus_error(error);
-                    } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        state.error.clear();
-                        state.pending = None;
-                    }
-                    return;
-                }
                 if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                    state.pending = Some(BusPending {
-                        kind: bus.kind,
-                        bus: bus.index,
-                        path: path_text,
-                        clusters,
-                        error: String::new(),
-                    });
+                    state.pending = None;
                     state.error.clear();
                 }
+                let queue = paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                self.drain_bus_description_queue(bus.kind, bus.index, queue, Vec::new());
             }
             BusHit::BindCluster(index) => {
                 let pending = match &self.ui.modal {
@@ -3907,9 +3954,20 @@ impl NativeApp {
                     Some(&cluster),
                 ) {
                     Ok(()) => {
+                        let remaining: std::collections::VecDeque<String> =
+                            pending.remaining.clone().into();
+                        let errors = pending.prior_errors.clone();
                         if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                             state.pending = None;
                             state.error.clear();
+                        }
+                        if !remaining.is_empty() || !errors.is_empty() {
+                            self.drain_bus_description_queue(
+                                pending.kind,
+                                pending.bus,
+                                remaining,
+                                errors,
+                            );
                         }
                     }
                     Err(error) => {
@@ -9385,6 +9443,131 @@ mod tests {
         let before = native.session.eth_length_includes_header;
         native.execute_bus_action(BusHit::ToggleEthHeader);
         assert_eq!(native.session.eth_length_includes_header, !before);
+    }
+
+    #[test]
+    fn bus_add_description_binds_multiple_files_and_queues_arxml_choice() {
+        let dir = std::env::temp_dir().join(format!("roxy_bus_multi_desc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let a = dir.join("a.dbc");
+        let b = dir.join("b.dbc");
+        let extra = dir.join("extra.dbc");
+        let arxml = dir.join("multi.arxml");
+        std::fs::write(&a, crate::sample_data::SAMPLE_DBC).expect("write a.dbc");
+        std::fs::write(&b, crate::sample_data::SAMPLE_DBC).expect("write b.dbc");
+        std::fs::write(&extra, crate::sample_data::MOTBUS_DBC).expect("write extra.dbc");
+        std::fs::write(&arxml, crate::test_assets::CAN_ARXML_SAMPLE).expect("write multi.arxml");
+        let a_text = a.to_string_lossy().into_owned();
+        let b_text = b.to_string_lossy().into_owned();
+        let extra_text = extra.to_string_lossy().into_owned();
+        let arxml_text = arxml.to_string_lossy().into_owned();
+
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.modal = Some(Modal::Buses(Box::new(BusModal::new(
+            model::HardwareView::default(),
+        ))));
+        native.execute_bus_action(BusHit::Select(0));
+        let before = model::bus_views(&native.session)[0].descriptions.len();
+        native.drain_bus_description_queue(
+            "can",
+            0,
+            [a_text.clone(), b_text.clone()].into_iter().collect(),
+            Vec::new(),
+        );
+        let bus = &model::bus_views(&native.session)[0];
+        assert_eq!(
+            bus.descriptions.len(),
+            before + 2,
+            "both selected DBC files bind to the same bus"
+        );
+        assert!(bus.descriptions.iter().any(|desc| desc.path == a_text));
+        assert!(bus.descriptions.iter().any(|desc| desc.path == b_text));
+
+        let before = bus.descriptions.len();
+        native.drain_bus_description_queue(
+            "can",
+            0,
+            [arxml_text.clone(), extra_text.clone()]
+                .into_iter()
+                .collect(),
+            Vec::new(),
+        );
+        let pending = match &native.ui.modal {
+            Some(Modal::Buses(state)) => state.pending.clone(),
+            _ => None,
+        }
+        .expect("multi-cluster ARXML waits for cluster choice");
+        assert_eq!(pending.path, arxml_text);
+        assert_eq!(pending.clusters.len(), 2);
+        assert!(pending.clusters.iter().any(|name| name == "CanA"));
+        assert!(pending.clusters.iter().any(|name| name == "CanB"));
+        assert_eq!(pending.remaining, vec![extra_text.clone()]);
+        assert_eq!(pending.prior_errors.len(), 0);
+
+        native.execute_bus_action(BusHit::BindCluster(0));
+        let bus = &model::bus_views(&native.session)[0];
+        assert_eq!(
+            bus.descriptions.len(),
+            before + 2,
+            "cluster choice binds ARXML and continues with remaining files"
+        );
+        assert!(
+            bus.descriptions.iter().any(|desc| desc.kind == "arxml"
+                && desc.path == arxml_text
+                && desc.cluster == "CanA")
+        );
+        assert!(
+            bus.descriptions
+                .iter()
+                .any(|desc| desc.kind == "dbc" && desc.path == extra_text)
+        );
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::Buses(state)) if state.pending.is_none() && state.error.is_empty()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_add_files_accepts_multiple_recordings() {
+        let dir = std::env::temp_dir().join(format!("roxy_replay_multi_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let a = dir.join("a.asc");
+        let b = dir.join("b.asc");
+        std::fs::write(
+            &a,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n",
+        )
+        .expect("write a.asc");
+        std::fs::write(
+            &b,
+            "base hex  timestamps absolute\n0.000000 1 101 Rx d 2 CC DD\n",
+        )
+        .expect("write b.asc");
+        let a_text = a.to_string_lossy().into_owned();
+        let b_text = b.to_string_lossy().into_owned();
+        let mut app = crate::app::App::headless();
+        let scan = app
+            .add_replay_files(vec![a_text.clone(), b_text.clone()])
+            .expect("multi-select replay files added");
+        assert_eq!(scan, 2);
+        assert!(app.replay_files.iter().any(|path| path == &a_text));
+        assert!(app.replay_scan.iter().any(|file| file.path == a_text));
+        assert!(app.replay_scan.iter().any(|file| file.path == b_text));
+        let mut bad = crate::app::App::headless();
+        assert!(
+            bad.add_replay_files(vec![a_text.clone(), "not-a-recording.txt".into()])
+                .is_err()
+        );
+        assert!(
+            bad.replay_files.is_empty(),
+            "invalid selection does not partially add files"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

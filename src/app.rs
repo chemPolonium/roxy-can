@@ -1080,17 +1080,29 @@ impl App {
 
     /// Adds one replay log file to the list.
     pub fn add_replay_file(&mut self, path: String) -> Result<usize, String> {
-        let path = path.trim().to_string();
-        let p = std::path::Path::new(&path);
-        if !p.is_file() || !is_replay_log(p) {
-            return Err(format!("not an ASC/BLF/PCAP recording: {path}"));
+        self.add_replay_files(vec![path])
+    }
+
+    /// Validates and adds several replay log files at once (multi-select
+    /// dialog); duplicates are ignored and validation is all-or-nothing.
+    pub fn add_replay_files(&mut self, paths: Vec<String>) -> Result<usize, String> {
+        let mut validated = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path = path.trim().to_string();
+            let p = std::path::Path::new(&path);
+            if !p.is_file() || !is_replay_log(p) {
+                return Err(format!("not an ASC/BLF/PCAP recording: {path}"));
+            }
+            validated.push(path);
         }
-        if !self
-            .replay_files
-            .iter()
-            .any(|existing| path_key(existing) == path_key(&path))
-        {
-            self.replay_files.push(path);
+        for path in validated {
+            if !self
+                .replay_files
+                .iter()
+                .any(|existing| path_key(existing) == path_key(&path))
+            {
+                self.replay_files.push(path);
+            }
         }
         self.refresh_replay_sources();
         Ok(self.replay_scan.len())

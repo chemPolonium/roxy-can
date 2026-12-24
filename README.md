@@ -77,7 +77,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
-  CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，ARXML 多 cluster 可选）、
+  CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，文件选择器支持多选，可一次绑定多个文件；ARXML 多 cluster 依次选择并继续处理余下文件）、
   切换 CAN 节点模拟（`sim` / `off` 为带矢量细边框的状态徽标，节点行文字整体可点击）、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port（与 Bitrate / FD data phase 共用同一款 canvat `DropdownButton` 风格按钮与下拉菜单，菜单锚定在按钮下方）、Detach、
   `FRAME-LENGTH` 开关、Bus mode Local only / Real bus、刷新硬件；硬件探测结果收进下拉菜单而非
   平铺列表；移除总线前确认，错误内联显示。
@@ -104,7 +104,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 标题在环形缓冲/FR 历史发生丢弃时追加 `N dropped`。Measurement Setup 根节点与底栏显示观测计划校验摘要（错误/警告
   与首条原因），Start 前会把全部问题写入 Write 窗口，不阻塞启动。
 - **Replay setup**（`Setup → Replay setup`）：管理回放源与
-  录制——`Add file…` / `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
+  录制——`Add file…`（文件选择器支持多选，一次加入多个录制）/ `Add folder…`（系统文件夹选择器）/ `Refresh`、已保存来源逐个移除、Analyze（后台读取进度条，
   完成后显示时长/帧数/CAN·FR·ETH 通道数）、编号的 Sources（文件夹/文件来源）、**Recording files**
   （File / Source 编号 / Modified / Size，来自上面来源的录制文件，长列表带滚动条；单击当前行高亮
   用于 Analyze/Channel map 预览，双击直接加入 Playback queue，不直接决定播放）、**Playback queue**

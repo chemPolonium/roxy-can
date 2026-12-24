@@ -139,7 +139,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   与 Remove bus 直接显示为带底色和强调色的可点击按钮；节点行的 `sim` / `off` 用 canvat `View::outline`
   画小边框徽标，后面的节点名与条目数保持普通文字但整行可点击，点击切换 `sim` / `off`（行为不变）。
 - CAN：Bitrate / FD data phase 的值显示为带 `▾` 的按钮，点击后菜单紧贴按钮下方展开；
-  DBC/ARXML 绑定/移除（ARXML 多 cluster 选择，`+ Add description…` 为按钮），节点 Simulated/Offline 开关，
+  DBC/ARXML 绑定/移除（`+ Add description…` 为按钮，文件选择器支持多选，一次绑定多个 DBC/ARXML/FIBEX；ARXML 多 cluster 逐个选择后自动继续处理剩余文件），节点 Simulated/Offline 开关，
   硬件通道通过 **Adapter** 下拉菜单选择或 Detach，Bus mode 选择。
 - FlexRay：FIBEX/ARXML 描述绑定/移除，端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
 - Ethernet：ARXML/FIBEX 矩阵绑定，live port 通过 **Port** 下拉菜单选择或 Detach，`FRAME-LENGTH`
@@ -221,7 +221,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 `Setup → Replay setup`：
 
-- **Sources**：`Add file…` 用文件对话框选录制；`Add folder…` 用系统文件夹选择器选目录；
+- **Sources**：`Add file…` 用文件对话框多选录制（可一次加入多个 ASC/BLF/PCAP/PCAPNG）；`Add folder…` 用系统文件夹选择器选目录；
   `Refresh` 重新扫描；`Analyze` 对当前预览文件后台读取，按钮和进度条显示百分比，完成后在
   Preview 摘要显示时长、帧数以及 CAN / FlexRay / Ethernet 通道数。已保存的文件夹和文件来源
   按 1..N 编号逐行列出并可 `×` 移除，随工程保存。

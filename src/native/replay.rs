@@ -445,22 +445,31 @@ impl NativeApp {
                     ("BLF (*.blf)", "*.blf"),
                     ("PCAP (*.pcap *.pcapng)", "*.pcap;*.pcapng"),
                 ];
-                let Some(path) = NativeApp::pick_open_path_owner(
+                let paths = NativeApp::pick_open_paths_owner(
                     self.ui.window_handle,
                     "Add replay recording",
                     filters.to_vec(),
-                ) else {
+                );
+                if paths.is_empty() {
                     return;
-                };
-                match self
-                    .session
-                    .add_replay_file(path.to_string_lossy().into_owned())
-                {
+                }
+                let selected = paths.len();
+                let paths: Vec<String> = paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                match self.session.add_replay_files(paths) {
                     Ok(count) => {
                         if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                             state.error.clear();
                         }
-                        self.session.status = format!("replay source added · {count} recording(s)");
+                        self.session.status = if selected == 1 {
+                            format!("replay source added · {count} recording(s)")
+                        } else {
+                            format!(
+                                "replay sources added · {selected} files · {count} recording(s)"
+                            )
+                        };
                     }
                     Err(error) => self.replay_error(error),
                 }
