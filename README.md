@@ -198,8 +198,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑等）
-按 [TODO.md](TODO.md) 推进。
+剩余能力缺口、低优先暂缓项与界面增强见 [TODO.md](TODO.md)。
 
 ## 构建与运行
 

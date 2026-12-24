@@ -4,18 +4,15 @@
 
 ## 原生界面后续
 
-1. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑。
-2. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、
+1. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、
    Edit/Operate、字符格画布拖动缩放与严格 `.rxpanel` 导入导出；尚未接入每个
-   Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、已知
-   CAN/FR/ETH 帧的物理值编码（当前 Send message 填 hex / 目标地址）、面板内多重撤销/重做
-   与控件复制/粘贴；文本字段自身已支持鼠标选区与复制/剪切/粘贴/全选快捷键。
-3. **Generator 缺口**：FlexRay 激励源与纯 CAN ARXML 静态物理值（当前 Static values 通过 DBC
+   Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、已知 CAN/FR 帧的物理值编码（当前
+   Send message 填 hex / 目标地址）、面板内多重撤销/重做与控件复制/粘贴；文本字段自身已支持
+   鼠标选区与复制/剪切/粘贴/全选快捷键。（SOME/IP 字段列表录入与 ETH 物理值编码见末尾暂缓项。）
+2. **Generator 缺口**：FlexRay 激励源与纯 CAN ARXML 静态物理值（当前 Static values 通过 DBC
    编码）。
-4. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
+3. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
    适配器后续能力；行断点与行级单步已可用。
-5. **窗口实机走查**：1280×800 与 1024×768 下全部标签页/弹窗无横向溢出的人工核对，以及高频
-   刷新性能压测（原生离屏渲染测试已覆盖主要面板、Recorder 槽位面板、统一 Measurement Setup、Project → New project、Graphic 加密时间窗档位、短数据/Live 固定跨度时间轴（从 0 向右延伸、满窗随播放头平移且回放不提前显示未来帧）与弹窗的绘制；Messages Data 列 8 字节显示、Graphic 游标/平移鼠标交互、series 配色与线宽观感、顶栏/工具条/右键菜单悬停与按住拖动释放交互、集成无边框顶栏合并、原生圆角/阴影/边框、精简菜单与项目名显示、主题与窗口状态共用持久化、纯符号播放键与停止时禁用 Stop 状态、Panel 页保留播放条、Graphic lane 滚动、Stacked 两行图例对齐 lane 顶端、Overlay 图例溢出 `… +N more`、绘图区右边缘铺满、仅游标线显示水平调整光标与图例色点右移一格/槽位标题栏按观测器语义配色/黑白标题文字、统一弹窗表单底部细分隔线/标签列宽与禁用态反馈、Buses 详情动作按钮与 sim/off 边框徽标、费率/硬件统一下拉按钮、深色主题 1280×800/1024×768 主面板与弹窗渲染审计、Values 紧凑三行卡片（首行独立表头色）/Quad 先左右再上下的列/行分隔条（零厚度细线 + 固定右上角 1 格竖向实心块 `█` 拖动把手，悬停/拖动显示方向双向箭头，双击重置，小方块优先于页眉/内容）/右上角三键/拖动到顶最大化/贴靠/缩放观感仍需人工走查）。
 
 ## 观测架构后续
 
@@ -44,8 +41,6 @@
 
 ## 能力缺口
 
-- **Ethernet 实时口台架验证**：Npcap 收发已接；多口/时序、VLAN offload、驱动缺失与断线恢复仍需台架验证。
-- **真实语料回归**：仍缺真实 CANoe 的以太网 BLF/PCAP 与 SOME/IP ARXML 语料；现有 BLF Ethernet 布局按 `vector_blf` 参考实现并用合成对象验证。
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
 - **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
 
@@ -65,3 +60,10 @@
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
 - CSV 口径细化（State Tracker 等）等明确诉求。
 - **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；增量窗口聚合和编辑器 Recompute 直接扫描未回放日志仍未实现（Graphic 精确窗口已按原始日志重算）。
+
+## 暂缓（低优先，等实际需求再做）
+
+- **SOME/IP 主面板增强**：Services / Availability / Database 标签与字段编辑先不着急；数据库的查看与编辑交给 roxy-arxml（类似 CANoe 借助 CANdb++、AUTOSAR Explorer），本工具不重复做数据库编辑器。以后有实际 SOME/IP 调试需求时，再考虑在现有事件表上补只读 Services 目录、发送字段表单或 SD Availability；不做数据库定义编辑。
+- **车载以太网能力缺口**：Ethernet 实时口台架验证（Npcap 收发已接；多口/时序、VLAN offload、驱动缺失与断线恢复仍需台架验证）；真实 CANoe 以太网 BLF/PCAP 与 SOME/IP ARXML 语料回归（现有 BLF Ethernet 布局按 `vector_blf` 参考实现并用合成对象验证）。
+- **Panel 的 SOME/IP 字段列表录入与 ETH 物理值编码**：当前 Panel Send message 的 SOME/IP 只填 hex、ETH 按帧/hex 发送；随车载以太网相关能力一起暂缓。
+- **实机走查与性能压测**：1280×800 / 1024×768 人工走查与高频刷新压测当前不需要；离屏渲染测试已覆盖主要面板与弹窗，等实际出现卡顿或布局溢出时再做。
