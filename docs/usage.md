@@ -305,7 +305,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
   `Rename` 在底栏编辑页名，`Delete` 至少保留一页。
 - **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
-  取消选中；点击并拖动控件移动，拖右下角减号形手柄（◢）缩放，位置/尺寸按字符格取整并夹在
+  取消选中；点击并拖动控件移动，拖右下角实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
   画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar /
   Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，默认尺寸为 Button 12×1 /
   Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。

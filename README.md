@@ -129,7 +129,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
   Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；
   Edit 下额外出现 `+ Add ▾` 下拉菜单，选择 Button / Value / Bar / Lamp / Toggle / Setpoint
-  即可直接按该类型创建控件。画布上拖动移动、拖右下角缩放（按字符格吸附），
+  即可直接按该类型创建控件。画布上拖动移动、拖右下角 `█` 手柄缩放（按字符格吸附），
   右侧 inspector 编辑属性并 Duplicate / Delete。控件有
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、

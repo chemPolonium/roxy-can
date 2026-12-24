@@ -2124,6 +2124,7 @@ pub(super) fn draw_panel_shell(
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
     ui.panel_inspector = None;
+    ui.panel_canvas = None;
     ui.panel_add_popup = None;
 
     let hits = {
@@ -2274,7 +2275,6 @@ pub(super) fn draw_panel_shell(
             area.w,
             area.bottom().saturating_sub(toolbar_y + 3),
         );
-        ui.panel_canvas = Some(canvas_rect);
         view.fill_bg(canvas_rect, p.background);
         view.outline(canvas_rect, Line::thin(p.border));
         let inner = Rect::new(
@@ -2300,6 +2300,7 @@ pub(super) fn draw_panel_shell(
             page.width.min(canvas_w),
             page.height.min(inner.h),
         );
+        ui.panel_canvas = Some(canvas);
         view.fill_bg(canvas, p.panel);
         view.outline(canvas, Line::thin(p.border_soft));
         if page.widgets.is_empty() {
@@ -2552,7 +2553,7 @@ pub(super) fn draw_panel_shell(
                 ));
                 if selected && rect.w > 0 && rect.h > 0 {
                     let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
-                    view.print(handle.x, handle.y, "◢", Style::new().fg(p.accent).bold());
+                    view.print(handle.x, handle.y, "█", Style::new().fg(p.accent).bold());
                 }
             } else if matches!(kind, "button" | "toggle" | "setpoint") {
                 hits.push((
@@ -2685,7 +2686,7 @@ pub(super) fn draw_panel_shell(
             let notice = if !ui.panel_notice.is_empty() {
                 format!(" {}", ui.panel_notice)
             } else if ui.panel_edit {
-                " Drag a control to move; drag its ◢ corner to resize; arrow keys scroll the inspector."
+                " Drag a control to move; drag its █ corner to resize; arrow keys scroll the inspector."
                     .to_string()
             } else {
                 format!(
@@ -2828,6 +2829,89 @@ mod tests {
         let back = parse_import_page(&value, 0).expect("round trip");
         assert_eq!(back.widgets.len(), 1);
         assert_eq!(widget_id(&back.widgets[0]), "button1");
+    }
+
+    #[test]
+    fn edit_mode_grips_page_canvas_and_bottom_right_block_resizes() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
+        let id = native.ui.panel_selected.clone().expect("selected widget");
+        let mut buffer = canvat::Buffer::new(112, 40);
+        {
+            let mut view = buffer.view();
+            crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let canvas = native.ui.panel_canvas.expect("page canvas stored");
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .expect("page")
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .expect("widget");
+        let rect = widget_rect(&widget, canvas);
+        let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
+        assert_eq!(
+            buffer.cell(handle.x, handle.y).ch,
+            '█',
+            "resize handle fills the bottom-right cell with a block"
+        );
+        let (w0, h0) = (widget_u16(&widget, "w", 0), widget_u16(&widget, "h", 0));
+        let mouse = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_panel_mouse(mouse(
+            handle.x,
+            handle.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        assert!(
+            native
+                .ui
+                .panel_drag
+                .as_ref()
+                .is_some_and(|drag| drag.resize),
+            "pressing the bottom-right block starts a resize drag"
+        );
+        native.handle_panel_mouse(mouse(
+            handle.x + 2,
+            handle.y + 1,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        native.handle_panel_mouse(mouse(
+            handle.x + 2,
+            handle.y + 1,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(native.ui.panel_drag.is_none());
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .expect("page")
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .expect("widget");
+        assert_eq!(widget_u16(widget, "w", 0), w0 + 2);
+        assert_eq!(widget_u16(widget, "h", 0), h0 + 1);
     }
 
     #[test]
