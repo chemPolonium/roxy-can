@@ -8,7 +8,7 @@ use canvat::{
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
 use super::form;
-use super::theme::{Palette, Role, role_style, st};
+use super::theme::{self, Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, WriteKind};
 use crate::observation::{
@@ -2568,7 +2568,7 @@ fn draw_pages_tab(
         }
         let mut cx = content.x;
         if let PageRowKind::Filter { id, enabled } = &visual.kind
-            && cx + 3 <= inner_right
+            && cx + canvat::CHOICE_GLYPH_WIDTH <= inner_right
         {
             let check_style = if is_drop_target || candidate || is_source {
                 text_style
@@ -2577,17 +2577,13 @@ fn draw_pages_tab(
             } else {
                 text_style.fg(p.dim)
             };
-            view.print(
-                cx,
-                content.y,
-                if *enabled { "[x]" } else { "[ ]" },
-                check_style,
-            );
+            let check_rect = Rect::new(cx, content.y, canvat::CHOICE_GLYPH_WIDTH, 1);
+            theme::render_checkbox(view, check_rect, "", *enabled, check_style, true);
             hits.push((
-                Rect::new(cx, content.y, 3, 1),
+                check_rect,
                 Hit::Measure(MeasureAction::FilterToggle(id.clone())),
             ));
-            cx = cx.saturating_add(4);
+            cx = cx.saturating_add(canvat::CHOICE_LABEL_X);
         }
         let right_w = text_width(&right_text);
         let right_x = inner_right.saturating_sub(right_w);
@@ -2753,19 +2749,25 @@ fn draw_pages_inspector(
                 true,
             );
             y += 1;
-            let toggle_label = if filter.enabled { "Disable" } else { "Enable" };
-            let toggle_style = if filter.enabled { btn } else { primary };
-            draw_m_button(
-                hits,
+            let toggle_label = "Enabled";
+            let toggle_w = theme::checkbox_width(toggle_label).min(detail.w);
+            let toggle_rect = Rect::new(detail.x, y, toggle_w, 1);
+            theme::render_checkbox(
                 view,
-                Rect::new(detail.x, y, 9, 1),
+                toggle_rect,
                 toggle_label,
-                toggle_style,
-                MeasureAction::FilterToggle(id.clone()),
+                filter.enabled,
+                Style::new()
+                    .fg(if filter.enabled { p.accent } else { p.muted })
+                    .bg(p.panel),
                 true,
             );
+            hits.push((
+                toggle_rect,
+                Hit::Measure(MeasureAction::FilterToggle(id.clone())),
+            ));
             view.print(
-                detail.x + 10,
+                detail.x + toggle_w + 1,
                 y,
                 &TableState::clip_text(
                     &format!(
@@ -2774,7 +2776,7 @@ fn draw_pages_inspector(
                         if children == 1 { "" } else { "s" },
                         if chain_active { "active" } else { "off" }
                     ),
-                    detail.w.saturating_sub(10),
+                    detail.w.saturating_sub(toggle_w + 1),
                 ),
                 if chain_active { muted } else { warning },
             );

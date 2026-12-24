@@ -1601,21 +1601,27 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             st(p.muted),
         );
         mx += text_width(&bind_text) as u16 + 2;
-        if mx + 12 < right_x + right_w {
-            let enabled_text = format!("[{}] Enabled", if current.enabled { "x" } else { " " });
-            let enabled_w = text_width(&enabled_text) as u16 + 2;
-            draw_script_button(
-                &mut hits,
+        let enabled_label = "Enabled";
+        let enabled_w = theme::checkbox_width(enabled_label);
+        if mx + enabled_w < right_x + right_w {
+            let rect = Rect::new(mx, top_y, enabled_w, 1);
+            theme::render_checkbox(
                 view,
-                Rect::new(mx, top_y, enabled_w, 1),
-                &enabled_text,
-                if current.enabled { primary } else { btn },
-                ScriptsAction::ToggleEnabled {
-                    id,
-                    on: !current.enabled,
-                },
+                rect,
+                enabled_label,
+                current.enabled,
+                Style::new()
+                    .fg(if current.enabled { p.accent } else { p.text })
+                    .bg(p.panel),
                 true,
             );
+            hits.push((
+                rect,
+                Hit::Scripts(ScriptsAction::ToggleEnabled {
+                    id,
+                    on: !current.enabled,
+                }),
+            ));
         }
 
         // Debug bar.

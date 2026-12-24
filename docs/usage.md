@@ -16,7 +16,7 @@ Save / Discard / Cancel 确认。
 指针悬停到另一个标题会直接切换下拉，`Left`/`Right`
 也能切换，`Esc` 或再次点击当前标题关闭；下拉打开时不会预亮第一项（鼠标移入或键盘选择后才高亮），所有菜单支持按住并拖动到启用项后松开选中（先拖走再拖回任意可见菜单项松开仍选中，拖出菜单或菜单外松开取消），仅点击触发按钮或仅在触发区内轻微抖动时松开后菜单保持打开；长菜单被窗口边缘夹取后即使弹窗压在光标下，普通点击松开也不会误选光标下的菜单项，只有显式拖离触发区并拖到菜单项再松开才选中；菜单保持打开后，重叠区域里的可见菜单项仍可正常悬停、显式点击或滚轮选择；任一菜单打开时在菜单外右键会直接关闭当前菜单并把该次右键交给新目标（右键另一行/图例/曲线可直接打开新的上下文菜单），菜单内右键不误触；选中/高亮项为连续整行底色，分组用强调色小标题
 （如 Project 的 Recent projects、Setup 的 Bus & replay / Measurement / Automation）和分隔线区分。
-Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
+Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项统一走 canvat `CheckboxState`：原生窗口与离屏渲染在共享 2×1 格槽位绘制矢量圆角框/对勾，终端/`--dump` 自动回退 `☐`/`☑`；命中区域和动作仍由宿主映射到对应命令。面板搜索框激活时按键归输入框；弹窗或菜单打开时全局快捷键暂停。
 输入字段点击进入编辑，Enter 提交、Esc 取消；点击其他控件会先提交当前字段。所有弹出窗口都可
 用键盘 Esc 关闭，右上角或底部的可点击关闭按钮统一标为 **Esc**。未保存改动在新建工程、打开工程、
 新建样例或退出前询问 **Save / Discard / Cancel**（无工程路径时 Save 先走另存为）。
@@ -60,7 +60,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   右侧有 **Filter** 按钮（有激活条件时显示数量并高亮），打开弹窗编辑共享的 AND / OR / NOT
   条件树：可添加规则或嵌套组（最多 3 层）、通过下拉菜单选择字段、操作符与 AND/OR（文本字段支持 contains /
   does not contain / equals / is not，数值字段支持 equals / is not / ≥ / ≤ / > / <）、
-  点值直接输入、删除节点；空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
+  点值直接输入、删除节点；组行的 NOT 也使用勾选框。空规则和空组自动忽略。左侧 Saved filters 可按 scope 载入、改名
   保存或更新、删除命名筛选。Apply 后与快速搜索及 Measurement Input filter 叠加生效；
   各面板 filter 与命名筛选库保存在工程 workspace 的 `nativeFilters` 段。
 - **Input filter 与断开**：在 **Setup → Measurement setup** 管理观测器面板实例、Recorder 与可嵌套命名 Filter。左侧树以 `Simulation / Replay` 为数据源根节点：
@@ -156,7 +156,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   Node / Flags；Replay blocks：On / Name / Bus / Node / IDs / Frames / File），当前行高亮并用
   `▸` 标记；下方是选中条目的紧凑详情/编辑区。点击行选中条目，`Up/Down` 切换分组，
   `PgUp/PgDn` 在条目间移动，滚轮分别滚动分组、条目表和详情。
-- CAN / FlexRay 条目：表格内直接点击 On / FD / BRS；详情区编辑 Cycle/Every、Hex、Sources
+- CAN / FlexRay 条目：表格内直接点击 On / FD / BRS 勾选框（canvat `CheckboxState`）；详情区编辑 Cycle/Every、Hex、Sources
   展开后的激励参数（lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；
   每个激励源的波形种类（Ramp / Sine / Step / Random / Triangle / Counter）用下拉菜单选择，不再点一次换一种；
   All on / All off、Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
@@ -180,8 +180,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   根节点下直接挂未分配 Filter 的面板/Recorder 与顶层 Filter；Filter 下挂子 Filter 和分配给该
   Filter 的面板/Recorder，全部用 `├─ / └─ / │` 树线缩进显示。行右侧显示当前布局槽位（或 `hidden`）、
   `off`（断开/禁用）或 Recorder 的 `REC`。选中根节点的 Inspector 显示总量、规则提示与观测计划。
-- **Filter 树**：按父子缩进显示，行首 `▾`/空格对齐、`[x]/[ ]` 切换启用；右键或 Inspector 可
-  `Disable/Enable`、`+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
+- **Filter 树**：按父子缩进显示，行首 `▾`/空格对齐、canvat `CheckboxState` 勾选框切换启用；右键或 Inspector 的
+  `Enabled` 勾选框可切换启用状态，并提供 `+ Child Filter`、Edit Name/Text、用 Parent 下拉改父级（不能选自身或后代）、Delete。
   Delete 一个父 Filter 会把其子级提升到同一父级，并把直接分配给它的面板/Recorder 迁到该父级
   （顶层删除则清空分配）。选中 Filter 时 Inspector 显示路径、有效过滤文本、启用链状态与
   被多少面板/Recorder 使用。
@@ -226,7 +226,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
   录制文件；`Source` 列显示它对应的来源编号，长列表用滚动条/滚轮查看。单击一行只把该文件设为
   当前预览（行底色变化 + `●` 标记，其他行留一个空格），用于 Analyze、Channel map 与摘要查看，
   不自动播放，也不作为 Start 的回放来源；双击某个文件会直接把它追加到 Playback queue。
-  `Run generators during replay` 默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持
+  `Run generators during replay` 勾选框默认关闭，测量中禁用；日志骨架已有的 ID 对应发生器条目保持
   静音。加载/校验错误留在弹窗底栏。
 - **Playback queue**：录制列表下方的有序回放队列，也是 Replay 模式**唯一**的播放来源，编号
   1..N；`+ File` 把当前预览文件追加到队尾，`+ All` 把当前列表里的录制按显示顺序全部追加
@@ -260,8 +260,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 `Setup → Triggers`：
 
 - 规则表格 + Inspector 编辑器；标题行下方独立工具栏放条件类型下拉菜单 / **Add** / Re-arm all / Export /
-  Import；表格列对齐显示 On / 编号 / Condition → Action / fired / last / 文本操作（rearm / copy /
-  edit / ×），选中编辑行高亮，表单与 limits 行使用紧凑输入框和文本控件；表单里的条件、动作、
+  Import；表格列对齐显示 On 勾选框 / 编号 / Condition → Action / fired / last / 文本操作（rearm / copy /
+  edit / ×），选中编辑行高亮，表单与 limits 行使用紧凑输入框和文本控件；表单里 Ext / Edge up 等布尔项用勾选框；表单里的条件、动作、
   Recorder（选中/全部）与 SOME/IP Transport 都用下拉菜单选择。支持的条件涵盖 CAN 信号越阈、
   ID 出现、错误帧、周期超时、FlexRay 帧/信号/槽超时、系统变量越阈、派生信号、CAN 载荷字节、
   E2E 与 SOME/IP；动作涵盖录制启停、发送 CAN/FR/ETH/SOME/IP 消息、写系统变量、脚本动作、
@@ -275,7 +275,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。面板搜�
 
 `Setup → Scripts`：
 
-- 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点，总线与绑定节点用下拉菜单选择），可 Rename；Enabled 是独立运行时
+- 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点，总线与绑定节点用下拉菜单选择），可 Rename；Enabled 勾选框是独立运行时
   开关；Remove 前确认。
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或

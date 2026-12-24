@@ -10,7 +10,7 @@ use canvat::{
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::form;
-use super::theme::{Palette, Role, role_style, st};
+use super::theme::{self, Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, ReplayAnalysisView};
 use crate::replay_map::{LogBusKind, ReplayMap, ReplayTarget};
@@ -1237,31 +1237,29 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
 
         // Generators option.
         if y < body.bottom() {
-            let gen_label = format!(
-                "{} Run generators during replay",
-                if app.replay_generators { "[x]" } else { "[ ]" }
-            );
-            let gen_w = (text_width(&gen_label) + 2) as u16;
+            let gen_label = "Run generators during replay";
+            let gen_w = theme::checkbox_width(gen_label).min(body.w);
             let can_toggle = !app.snap.measuring;
-            let style = if !can_toggle {
-                Style::new().fg(p.dim).bg(p.button)
-            } else if app.replay_generators {
-                primary
-            } else {
-                btn
-            };
+            let rect = Rect::new(body.x, y, gen_w, 1);
+            theme::render_checkbox(
+                view,
+                rect,
+                gen_label,
+                app.replay_generators,
+                Style::new()
+                    .fg(if app.replay_generators {
+                        p.accent
+                    } else {
+                        p.text
+                    })
+                    .bg(p.panel),
+                can_toggle,
+            );
             if can_toggle {
-                draw_r_button(
-                    &mut hits,
-                    view,
-                    Rect::new(body.x, y, gen_w.min(body.w), 1),
-                    &gen_label,
-                    style,
-                    ReplayAction::ToggleGenerators(!app.replay_generators),
-                    true,
-                );
-            } else {
-                view.print(body.x, y, &TableState::clip_text(&gen_label, body.w), style);
+                hits.push((
+                    rect,
+                    Hit::Replay(ReplayAction::ToggleGenerators(!app.replay_generators)),
+                ));
             }
             y += 1;
         }

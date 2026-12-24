@@ -2,13 +2,13 @@
 //! `.rxtriggers` import/export.
 
 use canvat::{
-    Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState, Style, TableState,
-    TextInputOptions, TextInputState, View, text_width,
+    CHOICE_GLYPH_WIDTH, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState,
+    Style, TableState, TextInputOptions, TextInputState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::form;
-use super::theme::{Palette, Role, role_style, st};
+use super::theme::{self, Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
 
@@ -2178,25 +2178,33 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 if ry >= list.bottom() {
                     break;
                 }
-                if state
+                let editing = state
                     .draft
                     .as_ref()
-                    .is_some_and(|draft| draft.index == Some(index))
-                {
+                    .is_some_and(|draft| draft.index == Some(index));
+                if editing {
                     view.fill_bg(Rect::new(list.x, ry, list.w, 1), p.selection_row);
                 }
-                view.print(
-                    list.x,
-                    ry,
-                    if trigger.enabled { "[x]" } else { "[ ]" },
+                let row_bg = if editing {
+                    p.selection_row
+                } else {
+                    p.table_row
+                };
+                let check_rect = Rect::new(list.x, ry, CHOICE_GLYPH_WIDTH, 1);
+                theme::render_checkbox(
+                    view,
+                    check_rect,
+                    "",
+                    trigger.enabled,
                     if trigger.enabled {
-                        Style::new().fg(p.accent).bold()
+                        Style::new().fg(p.accent).bg(row_bg).bold()
                     } else {
-                        st(p.dim)
+                        Style::new().fg(p.dim).bg(row_bg)
                     },
+                    true,
                 );
                 hits.push((
-                    Rect::new(list.x, ry, 3, 1),
+                    check_rect,
                     Hit::Triggers(TriggersAction::ToggleEnabled(index, !trigger.enabled)),
                 ));
                 let last = if trigger.last_fire_t_us == 0 {
@@ -2364,22 +2372,20 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                         );
                     }
                     Control::Toggle(value, action) => {
-                        let label = if *value { "[x] yes" } else { "[ ] no" };
-                        let w = text_width(label) as u16;
-                        view.print(
-                            control_rect.x,
-                            ry,
+                        let label = if *value { "yes" } else { "no" };
+                        let w = theme::checkbox_width(label).min(control_rect.w);
+                        let rect = Rect::new(control_rect.x, ry, w, 1);
+                        theme::render_checkbox(
+                            view,
+                            rect,
                             label,
-                            if *value {
-                                Style::new().fg(p.accent).bold()
-                            } else {
-                                st(p.muted)
-                            },
+                            *value,
+                            Style::new()
+                                .fg(if *value { p.accent } else { p.muted })
+                                .bg(p.panel),
+                            true,
                         );
-                        hits.push((
-                            Rect::new(control_rect.x, ry, w, 1),
-                            Hit::Triggers(action.clone()),
-                        ));
+                        hits.push((rect, Hit::Triggers(action.clone())));
                     }
                     Control::Select(value, action) => {
                         let label = format!("{value} ▾");

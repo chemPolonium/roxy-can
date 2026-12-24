@@ -36,7 +36,7 @@ use super::model::{
 };
 use super::replay::ReplayBarAction;
 use super::theme::{
-    Palette, Role, bus_color, bus_kind_color, bus_role, contrast_text_color, dialog_style,
+    self, Palette, Role, bus_color, bus_kind_color, bus_role, contrast_text_color, dialog_style,
     max_label_width, menu_bar_style, palette, panel_role, popup_style, role_color, role_fill_style,
     role_style, st, table_style,
 };
@@ -5106,6 +5106,8 @@ struct GenSpan {
     style: Style,
     hit: Option<GenAction>,
     input: Option<GenInput>,
+    checkbox: Option<bool>,
+    fixed_width: Option<u16>,
 }
 
 impl GenSpan {
@@ -5115,6 +5117,8 @@ impl GenSpan {
             style,
             hit: None,
             input: None,
+            checkbox: None,
+            fixed_width: None,
         }
     }
 
@@ -5124,6 +5128,8 @@ impl GenSpan {
             style,
             hit: Some(action),
             input: None,
+            checkbox: None,
+            fixed_width: None,
         }
     }
 }
@@ -5152,19 +5158,32 @@ fn gen_field(text: impl Into<String>, placeholder: bool, p: &Palette, key: GenIn
             .bg(p.input),
         hit: Some(GenAction::StartInput(key.clone())),
         input: Some(key),
+        checkbox: None,
+        fixed_width: None,
     }
 }
 
 fn gen_check(label: &str, checked: bool, p: &Palette, action: GenAction) -> GenSpan {
-    GenSpan {
-        text: format!("[{}] {label}", if checked { "x" } else { " " }),
-        style: if checked {
+    gen_check_styled(
+        label,
+        checked,
+        if checked {
             Style::new().fg(p.accent).bg(p.button).bold()
         } else {
             Style::new().fg(p.muted).bg(p.button)
         },
+        action,
+    )
+}
+
+fn gen_check_styled(label: &str, checked: bool, style: Style, action: GenAction) -> GenSpan {
+    GenSpan {
+        text: label.to_string(),
+        style,
         hit: Some(action),
         input: None,
+        checkbox: Some(checked),
+        fixed_width: None,
     }
 }
 
@@ -5200,24 +5219,26 @@ fn gen_cell(text: &str, width: u16, style: Style) -> GenSpan {
 }
 
 fn gen_box_cell(checked: bool, p: &Palette, action: GenAction) -> GenSpan {
-    GenSpan {
-        text: format!("[{}] ", if checked { "x" } else { " " }),
-        style: if checked {
+    gen_checkbox_cell(
+        checked,
+        4,
+        if checked {
             Style::new().fg(p.accent).bold()
         } else {
             Style::new().fg(p.dim)
         },
-        hit: Some(action),
-        input: None,
-    }
+        action,
+    )
 }
 
-fn gen_flag_cell(text: &str, width: u16, style: Style, action: Option<GenAction>) -> GenSpan {
+fn gen_checkbox_cell(checked: bool, width: u16, style: Style, action: GenAction) -> GenSpan {
     GenSpan {
-        text: gen_pad(text, width),
+        text: String::new(),
         style,
-        hit: action,
+        hit: Some(action),
         input: None,
+        checkbox: Some(checked),
+        fixed_width: Some(width),
     }
 }
 
@@ -5324,25 +5345,25 @@ fn build_gen_can_table(
                 cycle_w,
                 st(p.muted),
             ),
-            gen_flag_cell(
-                if entry.fd { " x " } else { " . " },
+            gen_checkbox_cell(
+                entry.fd,
                 fd_w,
                 fd_style,
-                Some(GenAction::ToggleFd {
+                GenAction::ToggleFd {
                     ch,
                     id: entry.id,
                     fd: !entry.fd,
-                }),
+                },
             ),
-            gen_flag_cell(
-                if entry.brs { " x  " } else { " .  " },
+            gen_checkbox_cell(
+                entry.brs,
                 brs_w,
                 brs_style,
-                Some(GenAction::ToggleBrs {
+                GenAction::ToggleBrs {
                     ch,
                     id: entry.id,
                     brs: !entry.brs,
-                }),
+                },
             ),
             gen_cell(&entry.srcs.len().to_string(), src_w, st(p.muted)),
             gen_cell(flag, flag_w, warn),
@@ -5563,15 +5584,20 @@ fn draw_gen_table_row(
     p: &Palette,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
-    if line.header {
-        view.fill_bg(row, p.panel_alt);
+    let row_bg = if line.header {
+        p.panel_alt
     } else if line.selected {
-        view.fill_bg(row, p.selection_row);
+        p.selection_row
+    } else {
+        p.table_row
+    };
+    if line.header || line.selected {
+        view.fill_bg(row, row_bg);
     }
     if let Some(hit) = &line.row_hit {
         hits.push((row, Hit::Gen(hit.clone())));
     }
-    draw_gen_line_spans(view, row, &line.spans, None, None, 0, p, hits);
+    draw_gen_line_spans(view, row, &line.spans, None, None, 0, p, row_bg, hits);
 }
 
 fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
@@ -5756,6 +5782,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             None,
             ticks,
             p,
+            p.panel,
             &mut pending_hits,
         );
         if has_toolbar {
@@ -5826,6 +5853,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                 None,
                 ticks,
                 p,
+                p.panel,
                 &mut pending_hits,
             );
         }
@@ -5977,6 +6005,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             state,
             ticks,
             p,
+            p.panel,
             &mut pending_hits,
         );
     }
@@ -6143,6 +6172,7 @@ fn draw_gen_line_spans(
     mut state: Option<&mut GenModal>,
     ticks: u64,
     p: &Palette,
+    row_bg: Color,
     hits: &mut Vec<(Rect, Hit)>,
 ) {
     let mut x = row.x;
@@ -6152,6 +6182,32 @@ fn draw_gen_line_spans(
             break;
         }
         let avail = max_x - x;
+        if let Some(checked) = span.checkbox {
+            let width = span
+                .fixed_width
+                .unwrap_or_else(|| theme::checkbox_width(&span.text));
+            if width == 0 {
+                continue;
+            }
+            let clipped = width > avail;
+            let draw_w = width.min(avail);
+            if draw_w > 0 {
+                let mut style = span.style;
+                if style.bg == Color::Reset {
+                    style.bg = row_bg;
+                }
+                let rect = Rect::new(x, row.y, draw_w, 1);
+                theme::render_checkbox(view, rect, &span.text, checked, style, true);
+                if let Some(hit) = &span.hit {
+                    hits.push((rect, Hit::Gen(hit.clone())));
+                }
+                x += draw_w;
+            }
+            if clipped {
+                break;
+            }
+            continue;
+        }
         if let Some(input_key) = &span.input
             && active.is_some_and(|key| key == input_key)
         {
@@ -6331,16 +6387,16 @@ fn build_gen_can_lines(
                     },
                 ),
                 GenSpan::text("  ", st(p.text)),
-                GenSpan {
-                    text: format!("[{}] BRS", if entry.brs { "x" } else { " " }),
-                    style: brs_style,
-                    hit: Some(GenAction::ToggleBrs {
+                gen_check_styled(
+                    "BRS",
+                    entry.brs,
+                    brs_style,
+                    GenAction::ToggleBrs {
                         ch,
                         id: entry.id,
                         brs: !entry.brs,
-                    }),
-                    input: None,
-                },
+                    },
+                ),
                 GenSpan::text("  ", st(p.text)),
                 GenSpan::button(
                     sources_label,
@@ -7152,19 +7208,23 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Some(Hit::Filter(FilterAction::LogicMenu(row.path.clone()))),
             );
             x += logic_w + 1;
-            let not_w = 5u16;
-            draw_button(
-                ui,
+            let not_label = "NOT";
+            let not_w = theme::checkbox_width(not_label);
+            let not_rect = Rect::new(x, y, not_w, 1);
+            theme::render_checkbox(
                 view,
-                Rect::new(x, y, not_w, 1),
-                "NOT",
-                if negate {
-                    Style::new().fg(p.background).bg(p.accent).bold()
-                } else {
-                    Style::new().fg(p.muted).bg(p.button)
-                },
-                Some(Hit::Filter(FilterAction::ToggleNegate(row.path.clone()))),
+                not_rect,
+                not_label,
+                negate,
+                Style::new()
+                    .fg(if negate { p.accent } else { p.muted })
+                    .bg(p.panel),
+                true,
             );
+            ui.hits.push((
+                not_rect,
+                Hit::Filter(FilterAction::ToggleNegate(row.path.clone())),
+            ));
             x += not_w + 1;
             for (label, action) in [
                 ("+Rule", Some(FilterAction::AddRule(row.path.clone()))),

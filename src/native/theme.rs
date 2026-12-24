@@ -6,8 +6,8 @@
 //! are thin views over the shared framework palette.
 
 use canvat::{
-    ButtonState, Color, ControlStyle, PopupStyle, Style, TableStyle, Theme, ThemePalette, View,
-    text_width,
+    ButtonState, CheckboxState, Color, ControlStyle, PopupStyle, Style, TableStyle, Theme,
+    ThemePalette, View, text_width,
 };
 use std::cell::Cell;
 
@@ -387,6 +387,38 @@ pub(super) fn render_button(
     state.render(view, rect, label, &control);
 }
 
+/// Width in cells for one checkbox glyph plus a label.
+pub(super) fn checkbox_width(label: &str) -> u16 {
+    canvat::CHOICE_LABEL_X + text_width(label) as u16
+}
+
+/// Render a checkbox through canvat's [`CheckboxState`]. Native/off-screen
+/// views draw the vector rounded square/check in the shared 2-cell slot;
+/// terminal/`--dump` buffers fall back to Unicode glyphs.
+pub(super) fn render_checkbox(
+    view: &mut View<'_>,
+    rect: canvat::Rect,
+    label: &str,
+    checked: bool,
+    style: Style,
+    enabled: bool,
+) {
+    if rect.is_empty() {
+        return;
+    }
+    let mut state = CheckboxState::new();
+    let _ = state.set_checked(checked);
+    state.set_enabled(enabled);
+    let p = palette();
+    let normal = if style.bg == Color::Reset {
+        style.bg(p.panel)
+    } else {
+        style
+    };
+    let control = ControlStyle::new(normal).disabled(Style::new().fg(p.dim).bg(normal.bg));
+    state.render(view, rect, label, &control);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,5 +535,47 @@ mod tests {
         let style = role_style(&light, Role::PanelGraphic);
         assert_eq!(style.fg, role_color(&light, Role::PanelGraphic));
         assert!(style.mods.contains(canvat::Mods::BOLD));
+    }
+
+    #[test]
+    fn checkboxes_use_canvat_vector_and_unicode_glyphs() {
+        let normal = Style::new()
+            .fg(Color::rgb(200, 210, 220))
+            .bg(Color::rgb(10, 12, 16));
+        let mut buffer = canvat::Buffer::new(12, 1);
+        {
+            let mut view = buffer.view();
+            render_checkbox(
+                &mut view,
+                canvat::Rect::new(0, 0, 12, 1),
+                "On",
+                true,
+                normal,
+                true,
+            );
+        }
+        assert!(
+            !buffer.vectors().is_empty(),
+            "native checkbox uses vector glyph"
+        );
+        assert_eq!(buffer.cell(0, 0).ch, ' ');
+        assert_eq!(buffer.cell(canvat::CHOICE_LABEL_X, 0).ch, 'O');
+
+        let mut plain = canvat::Buffer::new(12, 1);
+        plain.set_vector_glyphs(false);
+        {
+            let mut view = plain.view();
+            render_checkbox(
+                &mut view,
+                canvat::Rect::new(0, 0, 12, 1),
+                "Off",
+                false,
+                normal,
+                true,
+            );
+        }
+        assert_eq!(plain.cell(0, 0).ch, '☐');
+        assert!(plain.vectors().is_empty());
+        assert_eq!(plain.cell(canvat::CHOICE_LABEL_X, 0).ch, 'O');
     }
 }
