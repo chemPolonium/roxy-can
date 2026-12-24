@@ -350,6 +350,7 @@ pub(super) enum MenuAction {
     Buses,
     Generator,
     Measurement,
+    SpecRules,
     ReplaySetup,
     Scripts,
     Variables,
@@ -562,6 +563,9 @@ pub(super) enum ModalAction {
     ReferenceOffsetCancel,
     ReplayPlayToApply,
     ReplayPlayToCancel,
+    SpecFocus(usize),
+    SpecRulesApply,
+    SpecRulesCancel,
 }
 
 pub(super) struct PopupMenu {
@@ -1013,6 +1017,12 @@ pub(super) enum Modal {
     ValueRow(Box<ValueRowModal>),
     ReferenceOffset {
         input: TextInputState,
+        error: String,
+    },
+    SpecRules {
+        tolerance: TextInputState,
+        grace: TextInputState,
+        focus: usize,
         error: String,
     },
     ReplayPlayTo {
@@ -2039,6 +2049,11 @@ impl NativeApp {
                     MenuItem::action("Measurement setup"),
                     Some(MenuAction::Measurement),
                 );
+                push(
+                    MenuItem::action("Spec rules…")
+                        .hint("Tolerance percent and missing-message grace cycles"),
+                    Some(MenuAction::SpecRules),
+                );
                 push(MenuItem::section("Automation"), None);
                 push(MenuItem::action("Scripts"), Some(MenuAction::Scripts));
                 push(MenuItem::action("Variables"), Some(MenuAction::Variables));
@@ -2384,6 +2399,7 @@ impl NativeApp {
                     &self.ui,
                 ))));
             }
+            MenuAction::SpecRules => self.open_spec_rules_modal(),
             MenuAction::ReplaySetup => self.open_replay_setup_modal(),
             MenuAction::Scripts => {
                 self.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
@@ -3501,12 +3517,66 @@ impl NativeApp {
         self.ui.close_menu();
     }
 
+    /// Opens the Spec monitor's threshold editor. Tolerance and grace are
+    /// project-level policy knobs on `App`, applied by the next measurement
+    /// step and persisted with the project.
+    pub(super) fn open_spec_rules_modal(&mut self) {
+        let mut tolerance = TextInputState::with_text(self.session.spec_tol_pct.to_string());
+        tolerance.move_line_edge(1, true, false);
+        let mut grace = TextInputState::with_text(self.session.spec_grace.to_string());
+        grace.move_line_edge(1, true, false);
+        self.ui.modal = Some(Modal::SpecRules {
+            tolerance,
+            grace,
+            focus: 0,
+            error: String::new(),
+        });
+        self.ui.active_input = None;
+        self.ui.close_menu();
+    }
+
+    fn apply_spec_rules(&mut self) -> bool {
+        let parsed = match &self.ui.modal {
+            Some(Modal::SpecRules {
+                tolerance, grace, ..
+            }) => parse_spec_rules(tolerance.text(), grace.text()),
+            _ => return false,
+        };
+        let (tol_pct, grace_cycles) = match parsed {
+            Ok(values) => values,
+            Err(error) => {
+                if let Some(Modal::SpecRules { error: slot, .. }) = self.ui.modal.as_mut() {
+                    *slot = error;
+                }
+                return false;
+            }
+        };
+        self.session.spec_tol_pct = tol_pct;
+        self.session.spec_grace = grace_cycles;
+        self.session.status = format!("spec rules: tolerance {tol_pct}% · grace {grace_cycles}x");
+        self.ui.modal = None;
+        true
+    }
+
     fn execute_modal_action(&mut self, ctx: &mut Context, action: ModalAction) {
         match action {
             ModalAction::ReferenceOffsetApply => {
                 self.apply_reference_offset();
             }
             ModalAction::ReferenceOffsetCancel => {
+                self.ui.modal = None;
+            }
+            ModalAction::SpecFocus(index) => {
+                if let Some(Modal::SpecRules { focus, error, .. }) = self.ui.modal.as_mut() {
+                    *focus = index.min(1);
+                    error.clear();
+                }
+                self.position_started_text_input();
+            }
+            ModalAction::SpecRulesApply => {
+                self.apply_spec_rules();
+            }
+            ModalAction::SpecRulesCancel => {
                 self.ui.modal = None;
             }
             ModalAction::ReplayPlayToApply => {
@@ -5703,6 +5773,12 @@ impl NativeApp {
                     }
                 }
                 Modal::ReferenceOffset { input, .. } => Some(input),
+                Modal::SpecRules {
+                    tolerance,
+                    grace,
+                    focus,
+                    ..
+                } => Some(if *focus == 0 { tolerance } else { grace }),
                 Modal::ReplayPlayTo { input, .. } => Some(input),
                 _ => None,
             };
@@ -5796,6 +5872,7 @@ impl NativeApp {
                 Some(Modal::Measurement(state)) => state.error.clear(),
                 Some(Modal::Filter(modal)) => modal.error.clear(),
                 Some(Modal::ReferenceOffset { error, .. })
+                | Some(Modal::SpecRules { error, .. })
                 | Some(Modal::ReplayPlayTo { error, .. }) => error.clear(),
                 _ => {}
             }
@@ -6035,6 +6112,30 @@ impl NativeApp {
             Some(Modal::Filter(_)) => {
                 self.handle_filter_key(ev);
             }
+            Some(Modal::SpecRules { .. }) => match ev.key {
+                Key::Esc => self.ui.modal = None,
+                Key::Enter => self.execute_modal_action(ctx, ModalAction::SpecRulesApply),
+                Key::Tab => {
+                    if let Some(Modal::SpecRules { focus, error, .. }) = self.ui.modal.as_mut() {
+                        *focus = 1 - (*focus).min(1);
+                        error.clear();
+                    }
+                }
+                _ => {
+                    if let Some(Modal::SpecRules {
+                        tolerance,
+                        grace,
+                        focus,
+                        error,
+                    }) = self.ui.modal.as_mut()
+                    {
+                        let input = if *focus == 0 { tolerance } else { grace };
+                        if input.handle_key(ev, self.ui.ticks) {
+                            error.clear();
+                        }
+                    }
+                }
+            },
             Some(Modal::ReferenceOffset { .. }) => match ev.key {
                 Key::Esc => self.ui.modal = None,
                 Key::Enter => self.execute_modal_action(ctx, ModalAction::ReferenceOffsetApply),
@@ -8073,6 +8174,22 @@ impl NativeApp {
     }
 }
 
+fn parse_spec_rules(tolerance: &str, grace: &str) -> Result<(u64, u64), String> {
+    let tolerance = tolerance
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value <= 100)
+        .ok_or_else(|| "Tolerance must be a whole number from 0 to 100 percent".to_string())?;
+    let grace = grace
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|value| (1..=1000).contains(value))
+        .ok_or_else(|| "Grace must be a whole number from 1 to 1000 cycles".to_string())?;
+    Ok((tolerance, grace))
+}
+
 impl CanvatApp for NativeApp {
     fn update(&mut self, ctx: &mut Context, event: Event) {
         // Blink phases advance only with real window ticks. Advancing them on
@@ -8160,6 +8277,16 @@ impl CanvatApp for NativeApp {
                 {
                     input.insert(&text);
                     error.clear();
+                } else if let Some(Modal::SpecRules {
+                    tolerance,
+                    grace,
+                    focus,
+                    error,
+                }) = self.ui.modal.as_mut()
+                {
+                    let input = if *focus == 0 { tolerance } else { grace };
+                    input.insert(&text);
+                    error.clear();
                 } else if let Some(Modal::ReplayPlayTo { input, error }) = self.ui.modal.as_mut() {
                     input.insert(&text);
                     error.clear();
@@ -8243,6 +8370,18 @@ impl CanvatApp for NativeApp {
                         }
                     }
                 } else if let Some(Modal::ReferenceOffset { input, .. }) = self.ui.modal.as_mut() {
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some(Modal::SpecRules {
+                    tolerance,
+                    grace,
+                    focus,
+                    ..
+                }) = self.ui.modal.as_mut()
+                {
+                    let input = if *focus == 0 { tolerance } else { grace };
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
@@ -14148,5 +14287,125 @@ mod tests {
             "A/B stats came from the final 920-950 ms window, not an older cancelled request: {output}"
         );
         let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn spec_rules_modal_validates_applies_and_is_in_setup_menu() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let (_, actions) = native.build_top_menu(2);
+        assert!(
+            actions
+                .iter()
+                .any(|action| matches!(action, Some(MenuAction::SpecRules))),
+            "Setup menu exposes Spec rules…"
+        );
+        native.open_spec_rules_modal();
+        assert!(matches!(
+            native.ui.modal,
+            Some(Modal::SpecRules { focus: 0, .. })
+        ));
+        let render = |native: &mut NativeApp| -> (String, canvat::Buffer) {
+            let mut buffer = canvat::Buffer::new(112, 32);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..32u16 {
+                for x in 0..112u16 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            (out, buffer)
+        };
+        let (out, _) = render(&mut native);
+        assert!(out.contains("Spec rules"), "{out}");
+        assert!(
+            out.contains("Tolerance %") && out.contains("Grace cycles"),
+            "{out}"
+        );
+        assert!(out.contains("Apply") && out.contains("Esc"), "{out}");
+        for index in 0..2usize {
+            assert!(
+                native.ui.hits.iter().any(|(_, hit)| matches!(
+                    hit,
+                    Hit::ModalAction(ModalAction::SpecFocus(found)) if *found == index
+                )),
+                "both threshold fields are focusable"
+            );
+        }
+        if let Some(Modal::SpecRules {
+            tolerance,
+            grace,
+            focus,
+            error,
+        }) = native.ui.modal.as_mut()
+        {
+            tolerance.set_text("101");
+            grace.set_text("3");
+            *focus = 0;
+            error.clear();
+        }
+        assert!(!native.apply_spec_rules());
+        assert_eq!(
+            native.session.spec_tol_pct,
+            crate::spec::TOLERANCE_PERCENT,
+            "an invalid tolerance never changes the project"
+        );
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::SpecRules { error, .. }) if error.contains("0 to 100")
+        ));
+        if let Some(Modal::SpecRules {
+            tolerance,
+            grace,
+            error,
+            ..
+        }) = native.ui.modal.as_mut()
+        {
+            tolerance.set_text("25");
+            grace.set_text("0");
+            error.clear();
+        }
+        assert!(!native.apply_spec_rules());
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::SpecRules { error, .. }) if error.contains("1 to 1000")
+        ));
+        if let Some(Modal::SpecRules {
+            tolerance, grace, ..
+        }) = native.ui.modal.as_mut()
+        {
+            tolerance.set_text("25");
+            grace.set_text("8");
+        }
+        assert!(native.apply_spec_rules());
+        assert_eq!(native.session.spec_tol_pct, 25);
+        assert_eq!(native.session.spec_grace, 8);
+        assert!(native.ui.modal.is_none());
+        assert!(
+            native.session.status.contains("tolerance 25%")
+                && native.session.status.contains("grace 8x"),
+            "{}",
+            native.session.status
+        );
+        assert!(
+            native.session.is_dirty(),
+            "changing rules marks the project dirty"
+        );
+        // Project save carries the values through the existing SpecCfg path.
+        let json = serde_json::to_string(&crate::model::ProjectV2::from_app(&native.session, None))
+            .unwrap();
+        let mut restored = crate::app::App::headless();
+        serde_json::from_str::<crate::model::ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        assert_eq!(restored.spec_tol_pct, 25);
+        assert_eq!(restored.spec_grace, 8);
     }
 }

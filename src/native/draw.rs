@@ -1887,7 +1887,7 @@ fn draw_spec_panel(
         }
     };
     let hint = format!(
-        "Tolerance {}% · grace {}x: rules judge unknown ids, DLC, cycle and dropped periodic messages.",
+        "Tolerance {}% · grace {}x · Setup → Spec rules… edits thresholds.",
         app.spec_tol_pct, app.spec_grace
     );
     draw_data_table(
@@ -4150,6 +4150,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::ReplaySetup(_)) => 10,
         Some(Modal::ReplayPlayTo { .. }) => 11,
         Some(Modal::ValueRow(_)) => 12,
+        Some(Modal::SpecRules { .. }) => 13,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -4166,7 +4167,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         9 => draw_reference_offset_modal(app, ui, view, p),
         10 => super::replay::draw_replay_modal(app, ui, view, p),
         11 => draw_replay_play_to_modal(ui, view, p),
-        _ => draw_value_row_modal(app, ui, view, p),
+        12 => draw_value_row_modal(app, ui, view, p),
+        _ => draw_spec_rules_modal(ui, view, p),
     }
 }
 
@@ -7550,6 +7552,115 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         x = x.saturating_sub(1);
     }
     ui.modal = Some(Modal::ReferenceOffset { input, error });
+}
+
+fn draw_spec_rules_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(Modal::SpecRules {
+        mut tolerance,
+        mut grace,
+        focus,
+        error,
+    }) = ui.modal.take()
+    else {
+        return;
+    };
+    let width = view.width().saturating_sub(8).clamp(52, 72);
+    let height = view.height().saturating_sub(4).clamp(9, 11);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(
+        rect.x + 1,
+        rect.y,
+        " Spec rules ",
+        role_style(p, Role::Section),
+    );
+    view.print(
+        rect.x + 2,
+        rect.y + 1,
+        &TableState::clip_text(
+            "Tolerance is the allowed cycle deviation in percent; grace is how many declared periods may pass in silence before a dropped-message finding.",
+            rect.w.saturating_sub(4),
+        ),
+        st(p.muted),
+    );
+    let field_rects = [
+        Rect::new(rect.x + 2, rect.y + 3, rect.w.saturating_sub(4), 1),
+        Rect::new(rect.x + 2, rect.y + 4, rect.w.saturating_sub(4), 1),
+    ];
+    let labels = [" Tolerance % ", " Grace cycles "];
+    let inputs = [&mut tolerance, &mut grace];
+    for (line, input) in inputs.into_iter().enumerate() {
+        view.fill_bg(field_rects[line], p.panel_alt);
+        let label = labels[line];
+        let label_w = text_width(label) as u16;
+        view.print(rect.x + 2, rect.y + 3 + line as u16, label, st(p.muted));
+        let input_rect = Rect::new(
+            rect.x + 2 + label_w,
+            rect.y + 3 + line as u16,
+            rect.w.saturating_sub(4 + label_w),
+            1,
+        );
+        if input_rect.w > 0 {
+            let options = TextInputOptions::default()
+                .styles(
+                    Style::new().fg(p.text),
+                    Style::new().fg(p.strong).bg(p.accent_bg),
+                    Style::new().fg(p.dim),
+                    Style::new().fg(p.background).bg(p.accent),
+                )
+                .placeholder(if line == 0 { "0..100" } else { "1..1000" })
+                .background(Style::new().fg(p.text).bg(p.input))
+                .show_cursor(focus == line);
+            input.render(view, input_rect, ui.ticks, &options);
+            ui.hits
+                .push((input_rect, Hit::ModalAction(ModalAction::SpecFocus(line))));
+        }
+    }
+    if !error.is_empty() {
+        view.print(
+            rect.x + 2,
+            rect.y + 6,
+            &TableState::clip_text(&error, rect.w.saturating_sub(4)),
+            Style::new().fg(p.error),
+        );
+    }
+    let y = rect.y + rect.h.saturating_sub(2);
+    let mut x = rect.right().saturating_sub(1);
+    for (label, action) in [
+        ("Esc", ModalAction::SpecRulesCancel),
+        ("Apply", ModalAction::SpecRulesApply),
+    ] {
+        let btn_w = (text_width(label) + 2) as u16;
+        if x < rect.x + btn_w {
+            break;
+        }
+        x = x.saturating_sub(btn_w);
+        draw_button(
+            ui,
+            view,
+            Rect::new(x, y, btn_w, 1),
+            label,
+            if matches!(action, ModalAction::SpecRulesApply) {
+                Style::new().fg(p.background).bg(p.accent).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.button)
+            },
+            Some(Hit::ModalAction(action)),
+        );
+        x = x.saturating_sub(1);
+    }
+    ui.modal = Some(Modal::SpecRules {
+        tolerance,
+        grace,
+        focus,
+        error,
+    });
 }
 
 fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {

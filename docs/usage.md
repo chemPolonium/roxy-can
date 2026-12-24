@@ -360,7 +360,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - Rate 用 12 s 滚动窗画帧率曲线；Messages stats 列出标签/总线/计数/周期/Jitter/负载占比等，
   支持搜索、高级 Filter、排序与 Clear；Bus load 按线上占时加权计算 1 s 窗口负载（FlexRay
   按静态槽长度，无描述时不报占用率）；Spec 把实测流量与数据库声明对账为 Unknown / Dlc /
-  Cycle / Missing，支持 Clear。
+  Cycle / Missing，支持 Clear。**Setup → Spec rules…** 打开阈值弹窗：Tolerance %（整数
+  0–100）控制周期偏差容差，Grace cycles（整数 1–1000）控制丢失报文静默多长声明周期后判
+  Dropped；Tab 切换字段、Enter 应用、Esc 取消，非法输入在弹窗内提示且保留原值；Applied
+  后从下一步测量开始生效并随工程保存。
 
 ### Graphic / Values / State
 
@@ -495,8 +498,9 @@ roxy-can -h                               完整帮助
   滚动窗只由新帧推进，错误帧计数并计占时；FlexRay 按静态槽长度 × 宏 tick，动态段不计，缺
   描述/槽时长只计帧不报占用率。
 - **Spec**：逐步区间判周期，不受运行平均影响；Unknown / Dlc / Cycle / Missing 四类，持续
-  违规只加深计数；FlexRay 用调度表作前提，Dlc 只判载荷短于声明。容差/宽限编辑尚未提供入口，
-  当前使用核心默认值（见 TODO）。
+  违规只加深计数；FlexRay 用调度表作前提，Dlc 只判载荷短于声明。容差（默认 10%）与宽限
+  （默认 3 个周期）可在 **Setup → Spec rules…** 编辑，保存于工程 `spec` 配置并在下一步测量
+  生效；Clear 只清违规记录，不重置区间记忆。
 - **Stats**：Messages stats 清空只清逐报文计数，不影响负载/规格记忆与过滤器。
 
 ## State Tracker / 派生信号 / 系统变量

@@ -9,8 +9,8 @@
 
 ## 原生界面后续
 
-1. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑，Spec
-   容差/宽限编辑，Write 分类过滤 / 导出 / 0x 跳转。
+1. **主面板剩余能力**：SOME/IP Services / Availability / Database 标签与字段编辑，Write
+   分类过滤 / 导出 / 0x 跳转。
 2. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、
    Edit/Operate、字符格画布拖动缩放与严格 `.rxpanel` 导入导出；尚未接入每个
    Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、已知

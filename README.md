@@ -158,7 +158,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **帧模型**：经典 CAN、CAN FD（变长载荷至 64 字节、BRS / ESI）、错误帧、远程帧；Trace 在
   ID 列标 `FD` / `FD·B` 徽标。
 - **总线负载与规格**：按总线给出加权负载与帧率、12 s 曲线、错误帧计数；Spec 对照数据库声明
-  判定 Unknown / Dlc / Cycle / Missing，容差与宽限来自核心当前值，支持 Clear。
+  判定 Unknown / Dlc / Cycle / Missing，容差与宽限在 **Setup → Spec rules…** 编辑并随工程保存，
+  支持 Clear。
 - **FlexRay**：可同时监听多路，每路独立 FIBEX / AUTOSAR ARXML 集群描述；帧与信号按该路描述
   解码，与 CAN 帧在 Trace 按时间混排；生成器、脚本、触发器与 Panel 可发送，硬件 TX 已接，
   单口回环仍待第二节点验证。
@@ -190,8 +191,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`），可一键重开或清除。
 - **命令行**：无头仿真、回放、脚本检查、日志转码、信号 CSV 导出与硬件探测见下方。
 
-剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑、Spec
-容差/宽限编辑、Write 分类过滤 / 导出 / 0x 跳转等）按 [TODO.md](TODO.md) 推进。
+剩余能力缺口与界面增强（SOME/IP Services / Availability / Database 标签与字段编辑、Write
+分类过滤 / 导出 / 0x 跳转等）按 [TODO.md](TODO.md) 推进。
 
 ## 构建与运行
 
