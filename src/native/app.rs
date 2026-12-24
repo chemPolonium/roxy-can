@@ -5986,14 +5986,9 @@ impl NativeApp {
                 .chart_areas
                 .values()
                 .find(|chart| chart.body.contains(m.x, m.y))
+            && let Some(shape) = self.chart_hover_cursor(chart, m)
         {
-            let over_cursor = chart.plot.contains(m.x, m.y)
-                && self.chart_cursor_at(chart, m.fx(), m.fy()).is_some();
-            if over_cursor {
-                ctx.set_cursor(PointerShape::ResizeHorizontal);
-            } else {
-                ctx.set_cursor(PointerShape::Hand);
-            }
+            ctx.set_cursor(shape);
         }
         // Chart cursor/pan drags keep receiving events outside the plot.
         if self.handle_chart_drag(m) {
@@ -6488,6 +6483,11 @@ impl NativeApp {
         let rel = ((fx - chart.plot.x as f32) / plot_w).clamp(0.0, 1.0);
         (chart.from_us as f64 + f64::from(rel) * chart.to_us.saturating_sub(chart.from_us) as f64)
             as u64
+    }
+
+    fn chart_hover_cursor(&self, chart: &ChartArea, m: MouseEvent) -> Option<PointerShape> {
+        (chart.plot.contains(m.x, m.y) && self.chart_cursor_at(chart, m.fx(), m.fy()).is_some())
+            .then_some(PointerShape::ResizeHorizontal)
     }
 
     fn chart_cursor_at(&self, chart: &ChartArea, fx: f32, fy: f32) -> Option<u64> {
@@ -12480,6 +12480,59 @@ mod tests {
         assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 1);
         native.scroll_chart_lanes(7, -5);
         assert_eq!(native.ui.chart_views.get(&7).unwrap().lane_scroll, 0);
+    }
+
+    #[test]
+    fn graphic_hover_only_shows_resize_on_cursor_lines() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            ChartView {
+                cursors: vec![ChartCursor { id: 1, t_us: 0 }],
+                next_cursor: 2,
+                active_cursor: Some(1),
+                ..Default::default()
+            },
+        );
+        let chart = ChartArea {
+            plot: Rect::new(4, 1, 10, 4),
+            body: Rect::new(0, 1, 20, 5),
+            from_us: 0,
+            to_us: 1_000_000,
+            window_id,
+            max_lane_scroll: 0,
+        };
+        let mouse = |x: u16, y: u16| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Move,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        assert_eq!(
+            native.chart_hover_cursor(&chart, mouse(1, 2)),
+            None,
+            "legend hover keeps the default arrow"
+        );
+        assert_eq!(
+            native.chart_hover_cursor(&chart, mouse(6, 2)),
+            None,
+            "plot hover does not show a hand cursor away from cursors"
+        );
+        assert_eq!(
+            native.chart_hover_cursor(&chart, mouse(4, 2)),
+            Some(PointerShape::ResizeHorizontal),
+            "cursor line keeps the horizontal resize cursor"
+        );
     }
 
     #[test]

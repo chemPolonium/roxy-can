@@ -66,8 +66,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
   导出、游标/视图/Y Lock 持久化与 PNG 导出；Stacked 每 lane 高度为字符整数倍且最小 2 字符，左侧图例按 lane 顶端对齐并用两行显示信号名称与实时值，Overlay 图例放不下时末尾显示 `… +N more`，
-  lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；悬停游标线显示水平双向
-  箭头，Graphic 内容区显示拖动小手；Y 轴刻度只在右侧显示，不画横向刻度网格线，Stacked lane
+  lane 过多时可纵向滚动（图例/轴区滚轮或 Shift+滚轮，右侧矢量滚动条）；仅悬停游标线时显示水平双向
+  箭头，其他位置保持默认箭头（绘图区仍可拖动平移）；Y 轴刻度只在右侧显示，不画横向刻度网格线，Stacked lane
   之间保留一条实线分隔（竖向保留时间刻度实线）；曲线与时间网格铺满绘图区宽度，右侧仅保留 Y 轴标签列；Values 紧凑三行卡片（首行独立表头底色 + 标签 + raw/min/max/单位或 Bar，下面两行大数字；数值按行设置的小数位固定显示，整数也补足小数位）用 `canvat::View::big_text`；
   Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 支持每实例快速搜索，
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级

@@ -3094,7 +3094,7 @@ fn draw_graphic_panel(
             let color = p.series[entry.color % p.series.len()];
             let rows = if row + 1 < legend_rows { 2 } else { 1 };
             view.fill_bg(Rect::new(body.x, y, gutter_w, rows), p.panel);
-            view.print(body.x, y, "●", Style::new().fg(color));
+            view.print(body.x + 1, y, "●", Style::new().fg(color));
             view.print(
                 text_x,
                 y,
@@ -3141,7 +3141,7 @@ fn draw_graphic_panel(
             let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
             let name_w = gutter_w.saturating_sub(value_w + 4);
             view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
-            view.print(body.x, y, "◇", Style::new().fg(color));
+            view.print(body.x + 1, y, "◇", Style::new().fg(color));
             view.print(
                 body.x + 2,
                 y,
@@ -3178,7 +3178,7 @@ fn draw_graphic_panel(
             let color = p.series[entry.color % p.series.len()];
             let y = body.y + row as u16;
             view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
-            view.print(body.x, y, "●", Style::new().fg(color));
+            view.print(body.x + 1, y, "●", Style::new().fg(color));
             let value_text = legend_value_text(entry);
             let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
             let name_w = gutter_w.saturating_sub(value_w + 4);

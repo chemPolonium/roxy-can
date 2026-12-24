@@ -1393,13 +1393,23 @@ mod tests {
             super::app::first_ref(&native.session, PanelKind::Graphic);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        let plot = native
+        let area = *native
             .ui
             .chart_areas
             .values()
             .next()
-            .expect("graphic chart area")
-            .plot;
+            .expect("graphic chart area");
+        let plot = area.plot;
+        assert_eq!(
+            buffer.cell(area.body.x + 1, plot.y).ch,
+            '●',
+            "legend colour dot sits one cell in from the panel edge"
+        );
+        assert_ne!(
+            buffer.cell(area.body.x, plot.y).ch,
+            '●',
+            "legend dot moves right one cell"
+        );
         let lines: Vec<&str> = out.lines().collect();
         let find_row = |name: &str| -> usize {
             lines
