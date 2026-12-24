@@ -690,9 +690,29 @@ mod tests {
         let out = text(&buffer, 112, 40);
         assert!(out.contains("+ Band set"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::BandNew);
+        native
+            .execute_variables_action(super::variables::VariablesAction::BandSetColor(0, Some(2)));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Apply"), "{out}");
+        assert!(
+            out.contains("Amber"),
+            "band colours use readable names: {out}"
+        );
+        assert!(!out.contains("c2"), "raw colour slots are not shown: {out}");
+        native.execute_variables_action(super::variables::VariablesAction::BandColorMenu(0));
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        for name in [
+            "Blue", "Green", "Amber", "Red", "Purple", "Cyan", "Magenta", "Slate",
+        ] {
+            assert!(
+                out.contains(name),
+                "colour {name} is offered by name: {out}"
+            );
+        }
+        assert!(!out.contains("c0"), "raw colour slots are gone: {out}");
+        native.ui.close_menu();
         native.execute_variables_action(super::variables::VariablesAction::Tab(
             super::variables::VariablesTab::Computed,
         ));
@@ -700,6 +720,54 @@ mod tests {
         let out = text(&buffer, 140, 40);
         assert!(out.contains("Computed channel"), "{out}");
         assert!(out.contains("Signals (click to insert"), "{out}");
+    }
+
+    #[test]
+    fn values_row_settings_modal_renders_band_binding() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.band_sets.push(crate::band::BandSet {
+            id: "zones".into(),
+            name: "Zones".into(),
+            bands: vec![
+                crate::band::Band {
+                    upper: Some(50.0),
+                    inclusive: true,
+                    text: "low".into(),
+                    color: Some(1),
+                },
+                crate::band::Band::final_band(Some(3)),
+            ],
+        });
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Values);
+        native.ui.modal = Some(super::app::Modal::ValueRow(Box::new(
+            super::app::ValueRowModal {
+                window: 0,
+                key,
+                label: "EngineSpeed".into(),
+                digits: 2,
+                band_set_id: Some("zones".into()),
+                error: String::new(),
+            },
+        )));
+        for (w, h) in [(140u16, 40u16), (112, 32)] {
+            let buffer = render(&mut native, w, h);
+            let out = text(&buffer, w, h);
+            assert!(out.contains("Values row"), "{out}");
+            assert!(out.contains("Bands"), "{out}");
+            assert!(out.contains("Zones"), "{out}");
+            assert!(out.contains("Decimals"), "{out}");
+            assert!(out.contains("Apply"), "{out}");
+            assert!(out.contains("Cancel"), "{out}");
+        }
     }
 
     #[test]

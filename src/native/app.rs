@@ -364,6 +364,7 @@ pub(super) enum MenuAction {
         key: crate::observe::SigKey,
         action: RowAction,
     },
+    ValueRowCmd(ValueRowAction),
     StateRow {
         window: usize,
         key: crate::observe::SigKey,
@@ -430,9 +431,28 @@ pub(super) enum ChartReferenceAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
     ToggleBar,
+    Settings,
     MoveUp,
     MoveDown,
     Remove,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ValueRowAction {
+    BandSetMenu,
+    SetBandSet(String),
+    SetDigits(u8),
+    Apply,
+    Cancel,
+}
+
+pub(super) struct ValueRowModal {
+    pub(super) window: usize,
+    pub(super) key: crate::observe::SigKey,
+    pub(super) label: String,
+    pub(super) digits: u8,
+    pub(super) band_set_id: Option<String>,
+    pub(super) error: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,6 +522,7 @@ pub(super) enum Hit {
     Row { key: PanelKey, index: usize },
     ChartLegend { key: PanelKey, index: usize },
     ModalAction(ModalAction),
+    ValueRow(ValueRowAction),
     Bus(BusHit),
     Gen(GenAction),
     Scripts(ScriptsAction),
@@ -981,6 +1002,7 @@ pub(super) enum Modal {
     Measurement(Box<MeasurementModal>),
     ReplaySetup(Box<ReplayModal>),
     Filter(Box<FilterModal>),
+    ValueRow(Box<ValueRowModal>),
     ReferenceOffset {
         input: TextInputState,
         error: String,
@@ -2374,6 +2396,9 @@ impl NativeApp {
             } => {
                 self.values_row_action(window, key, action);
             }
+            MenuAction::ValueRowCmd(action) => {
+                self.execute_value_row_action(action);
+            }
             MenuAction::StateRow { window, key } => {
                 if let Some(cfg) = self.session.state_trackers.get_mut(window) {
                     cfg.signals.retain(|signal| signal.key != key);
@@ -2539,8 +2564,127 @@ impl NativeApp {
         }
     }
 
+    fn open_values_row_modal(&mut self, window: usize, key: crate::observe::SigKey) {
+        let Some(row) = self
+            .session
+            .values_windows
+            .get(window)
+            .and_then(|cfg| cfg.rows.iter().find(|row| row.key == key))
+        else {
+            return;
+        };
+        let label = if row.label.trim().is_empty() {
+            key.name().to_string()
+        } else {
+            row.label.clone()
+        };
+        self.ui.modal = Some(Modal::ValueRow(Box::new(ValueRowModal {
+            window,
+            key,
+            label,
+            digits: row.digits.min(3) as u8,
+            band_set_id: row.band_set_id.clone(),
+            error: String::new(),
+        })));
+        self.ui.active_input = None;
+        self.ui.close_menu();
+    }
+
+    fn handle_value_row_key(&mut self, ev: KeyEvent) {
+        match ev.key {
+            Key::Esc => self.execute_value_row_action(ValueRowAction::Cancel),
+            Key::Enter => self.execute_value_row_action(ValueRowAction::Apply),
+            _ => {}
+        }
+    }
+
+    fn execute_value_row_action(&mut self, action: ValueRowAction) {
+        if matches!(action, ValueRowAction::Cancel) {
+            self.ui.modal = None;
+            return;
+        }
+        if matches!(action, ValueRowAction::BandSetMenu) {
+            let current = match &self.ui.modal {
+                Some(Modal::ValueRow(state)) => state.band_set_id.clone(),
+                _ => return,
+            };
+            let mut options = vec![(
+                "No bands".to_string(),
+                current.is_none(),
+                MenuAction::ValueRowCmd(ValueRowAction::SetBandSet(String::new())),
+            )];
+            for set in self.session.band_sets.clone() {
+                let active = current.as_deref() == Some(set.id.as_str());
+                options.push((
+                    format!("{}  [{}]", set.name, set.id),
+                    active,
+                    MenuAction::ValueRowCmd(ValueRowAction::SetBandSet(set.id)),
+                ));
+            }
+            self.open_dropdown(options);
+            return;
+        }
+        if let ValueRowAction::SetBandSet(id) = action {
+            if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
+                state.band_set_id = if id.is_empty() { None } else { Some(id) };
+                state.error.clear();
+            }
+            return;
+        }
+        if let ValueRowAction::SetDigits(digits) = action {
+            if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
+                state.digits = digits.min(3);
+                state.error.clear();
+            }
+            return;
+        }
+        if !matches!(action, ValueRowAction::Apply) {
+            return;
+        }
+        let Some((window, key, digits, band_set_id)) = (match &self.ui.modal {
+            Some(Modal::ValueRow(state)) => Some((
+                state.window,
+                state.key.clone(),
+                state.digits.min(3),
+                state.band_set_id.clone(),
+            )),
+            _ => None,
+        }) else {
+            return;
+        };
+        if let Some(id) = band_set_id.as_deref()
+            && !self.session.band_sets.iter().any(|set| set.id == id)
+        {
+            if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
+                state.error = format!("band set \"{id}\" no longer exists");
+            }
+            return;
+        }
+        let Some(row) = self
+            .session
+            .values_windows
+            .get_mut(window)
+            .and_then(|cfg| cfg.rows.iter_mut().find(|row| row.key == key))
+        else {
+            if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
+                state.error = "row is no longer in this Values window".into();
+            }
+            return;
+        };
+        row.digits = usize::from(digits);
+        row.band_set_id = band_set_id;
+        if row.band_set_id.is_none() {
+            row.bands = vec![crate::band::Band::final_band(Some(0))];
+        }
+        self.ui.modal = None;
+        self.session.status = "Values row settings applied".into();
+    }
+
     fn values_row_action(&mut self, window: usize, key: crate::observe::SigKey, action: RowAction) {
         match action {
+            RowAction::Settings => {
+                self.open_values_row_modal(window, key);
+            }
             RowAction::ToggleBar => {
                 if let Some(cfg) = self.session.values_windows.get_mut(window)
                     && let Some(row) = cfg.rows.iter_mut().find(|row| row.key == key)
@@ -5589,6 +5733,9 @@ impl NativeApp {
             Some(Modal::ReplaySetup(_)) => {
                 self.handle_replay_key(ev);
             }
+            Some(Modal::ValueRow(_)) => {
+                self.handle_value_row_key(ev);
+            }
             Some(Modal::Filter(_)) => {
                 self.handle_filter_key(ev);
             }
@@ -6122,6 +6269,17 @@ impl NativeApp {
     /// `DropdownButton`, which owns trigger press/release, press-drag-release
     /// selection and outside cancellation. Returns `None` when no menu is open.
     fn handle_popup_menu_mouse(&mut self, m: MouseEvent) -> Option<PopupMouseResult> {
+        let restart_context = {
+            let menu = self.ui.menu.as_ref()?;
+            matches!(m.kind, MouseKind::Down(MouseButton::Right)) && !menu.rect.contains(m.x, m.y)
+        };
+        if restart_context {
+            // A right click elsewhere dismisses the current menu and falls
+            // through to the clicked target so its own context menu opens in
+            // one action instead of needing a separate dismissal click.
+            self.ui.close_menu();
+            return None;
+        }
         let outcome = self.ui.menu.as_mut()?.dropdown.handle_mouse(m);
         match outcome {
             DropdownOutcome::Activate(index) => {
@@ -6269,6 +6427,7 @@ impl NativeApp {
                 };
                 if button == MouseButton::Right {
                     let items = vec![
+                        MenuItem::action("Settings… (Bands, decimals)"),
                         MenuItem::action("Toggle bar (none / range / bands)"),
                         MenuItem::action("Move up"),
                         MenuItem::action("Move down"),
@@ -6276,6 +6435,11 @@ impl NativeApp {
                         MenuItem::action("Remove row").danger(),
                     ];
                     let actions = vec![
+                        Some(MenuAction::ValuesRow {
+                            window,
+                            key: card.key.clone(),
+                            action: RowAction::Settings,
+                        }),
                         Some(MenuAction::ValuesRow {
                             window,
                             key: card.key.clone(),
@@ -7257,6 +7421,9 @@ impl NativeApp {
             match hit {
                 Some(Hit::ModalAction(action)) if button == MouseButton::Left => {
                     self.execute_modal_action(ctx, action);
+                }
+                Some(Hit::ValueRow(action)) if button == MouseButton::Left => {
+                    self.execute_value_row_action(action);
                 }
                 Some(Hit::Filter(action)) if button == MouseButton::Left => {
                     self.execute_filter_action(action);
@@ -8860,6 +9027,59 @@ mod tests {
         assert_eq!(native.session.values_windows[0].rows[0].key, key_b);
         native.values_row_action(0, key_b, RowAction::Remove);
         assert_eq!(native.session.values_windows[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn values_row_settings_bind_band_set_and_digits() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.band_sets.push(crate::band::BandSet {
+            id: "zones".into(),
+            name: "Zones".into(),
+            bands: vec![
+                crate::band::Band {
+                    upper: Some(50.0),
+                    inclusive: true,
+                    text: "low".into(),
+                    color: Some(1),
+                },
+                crate::band::Band::final_band(Some(3)),
+            ],
+        });
+        let key = native
+            .session
+            .can_key(0, 0x100, false, "EngineSpeed".to_string());
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
+        native.values_row_action(0, key.clone(), RowAction::Settings);
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ValueRow(state)) if state.digits == 1 && state.band_set_id.is_none()
+        ));
+        native.execute_value_row_action(ValueRowAction::BandSetMenu);
+        assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 2));
+        native.ui.close_menu();
+        native.execute_value_row_action(ValueRowAction::SetBandSet("zones".into()));
+        native.execute_value_row_action(ValueRowAction::SetDigits(3));
+        native.execute_value_row_action(ValueRowAction::Apply);
+        assert!(native.ui.modal.is_none());
+        let row = &native.session.values_windows[0].rows[0];
+        assert_eq!(row.digits, 3);
+        assert_eq!(row.band_set_id.as_deref(), Some("zones"));
+        let view = model::values_view(&native.session, 0, "");
+        assert_eq!(view.rows[0].bands.len(), 2);
+        assert_eq!(crate::band::band_index(&view.rows[0].bands, 25.0), Some(0));
+        assert_eq!(crate::band::band_index(&view.rows[0].bands, 75.0), Some(1));
+
+        native.values_row_action(0, key, RowAction::Settings);
+        native.execute_value_row_action(ValueRowAction::SetBandSet(String::new()));
+        native.execute_value_row_action(ValueRowAction::Apply);
+        let row = &native.session.values_windows[0].rows[0];
+        assert!(row.band_set_id.is_none());
+        assert_eq!(row.bands.len(), 1);
+        assert!(row.bands[0].upper.is_none());
     }
 
     #[test]
@@ -11310,6 +11530,51 @@ mod tests {
             native.ui.menu.is_none(),
             "dragging into the menu then releasing outside cancels"
         );
+    }
+
+    #[test]
+    fn right_click_outside_open_menu_dismisses_and_lets_new_context_open() {
+        let mut native = NativeApp::new();
+        let mouse = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let items = || vec![MenuItem::action("One"), MenuItem::action("Two")];
+        let actions = || vec![None, None];
+        let anchor = Rect::new(4, 4, 1, 1);
+        native.open_context_menu_at_size(80, 24, anchor, items(), actions());
+        let rect = native.ui.menu.as_ref().expect("menu open").rect;
+        // Right-click inside the menu is ignored and keeps it open.
+        let inside = mouse(rect.x + 1, rect.y, MouseKind::Down(MouseButton::Right));
+        assert!(matches!(
+            native.handle_popup_menu_mouse(inside),
+            Some(PopupMouseResult::Consumed)
+        ));
+        assert!(native.ui.menu.is_some());
+        // Right-click elsewhere closes the menu and is not consumed, so the
+        // host continues dispatching the click to the new target.
+        let outside = mouse(
+            rect.right().saturating_add(2),
+            rect.bottom().saturating_add(2),
+            MouseKind::Down(MouseButton::Right),
+        );
+        assert!(native.handle_popup_menu_mouse(outside).is_none());
+        assert!(native.ui.menu.is_none(), "old context menu is dismissed");
+        // A fresh context menu can open at the new location immediately.
+        let next = Rect::new(30, 12, 1, 1);
+        native.open_context_menu_at_size(80, 24, next, items(), actions());
+        let menu = native.ui.menu.as_ref().expect("new context menu open");
+        assert_eq!(menu.rect.x, next.x);
+        assert!(menu.rect.y >= next.y);
     }
 
     #[test]

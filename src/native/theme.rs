@@ -163,6 +163,17 @@ pub(super) enum ColorSlot {
 }
 
 impl ColorSlot {
+    pub(super) const ALL: [Self; 8] = [
+        Self::Blue,
+        Self::Green,
+        Self::Amber,
+        Self::Red,
+        Self::Purple,
+        Self::Cyan,
+        Self::Magenta,
+        Self::Slate,
+    ];
+
     const fn index(self) -> usize {
         match self {
             ColorSlot::Blue => 0,
@@ -175,10 +186,28 @@ impl ColorSlot {
             ColorSlot::Slate => 7,
         }
     }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            ColorSlot::Blue => "Blue",
+            ColorSlot::Green => "Green",
+            ColorSlot::Amber => "Amber",
+            ColorSlot::Red => "Red",
+            ColorSlot::Purple => "Purple",
+            ColorSlot::Cyan => "Cyan",
+            ColorSlot::Magenta => "Magenta",
+            ColorSlot::Slate => "Slate",
+        }
+    }
 }
 
 pub(super) fn slot_color(p: &Palette, slot: ColorSlot) -> Color {
     p.series[slot.index() % p.series.len()]
+}
+
+/// Human-readable palette name for a persisted band/Lamp colour slot.
+pub(super) fn color_slot_name(slot: u8) -> &'static str {
+    ColorSlot::ALL[usize::from(slot) % ColorSlot::ALL.len()].name()
 }
 
 /// Semantic UI roles. Controls and panels ask for a role, never a raw color;
@@ -440,10 +469,14 @@ mod tests {
             ColorSlot::Magenta,
             ColorSlot::Slate,
         ];
+        assert_eq!(slots, ColorSlot::ALL);
         for (index, slot) in slots.into_iter().enumerate() {
             assert_eq!(slot_color(&light, slot), light.series[index]);
             assert_eq!(slot_color(&dark, slot), dark.series[index]);
         }
+        assert_eq!(color_slot_name(0), "Blue");
+        assert_eq!(color_slot_name(7), "Slate");
+        assert_eq!(color_slot_name(8), "Blue");
         // Bus kinds are distinct and stable across themes.
         assert_ne!(
             bus_kind_color(&light, "can"),

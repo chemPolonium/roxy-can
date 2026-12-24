@@ -972,13 +972,13 @@ impl NativeApp {
                     return;
                 };
                 let mut options = vec![(
-                    "none".to_string(),
+                    "None".to_string(),
                     current.is_none(),
                     MenuAction::VariablesCmd(VariablesAction::BandSetColor(index, None)),
                 )];
                 for color in 0u8..8 {
                     options.push((
-                        format!("c{color}"),
+                        super::theme::color_slot_name(color).to_string(),
                         current == Some(color),
                         MenuAction::VariablesCmd(VariablesAction::BandSetColor(index, Some(color))),
                     ));
@@ -1720,7 +1720,11 @@ fn draw_bands_tab(
             VariablesAction::BandAddRow,
         );
         y += 1;
-        view.print(body.x, y, " #  Upper       Op  Color  Text", st(p.muted));
+        view.print(body.x, y, "#", st(p.muted));
+        view.print(body.x + 4, y, "Upper", st(p.muted));
+        view.print(body.x + 16, y, "Op", st(p.muted));
+        view.print(body.x + 20, y, "Color", st(p.muted));
+        view.print(body.x + 32, y, "Text", st(p.muted));
         y += 1;
         let rows = draft.bands.len().min(6);
         for index in 0..rows {
@@ -1754,19 +1758,25 @@ fn draw_bands_tab(
                 btn,
                 VariablesAction::BandOpMenu(index),
             );
-            let color = band
-                .color
-                .map(|c| format!("c{c} ▾"))
-                .unwrap_or_else(|| "none ▾".into());
+            let (color, color_style) = match band.color {
+                Some(slot) => (
+                    format!("{} ▾", super::theme::color_slot_name(slot)),
+                    Style::new()
+                        .fg(p.series[usize::from(slot) % p.series.len()])
+                        .bg(p.button)
+                        .bold(),
+                ),
+                None => ("None ▾".to_string(), btn),
+            };
             draw_var_button(
                 hits,
                 view,
-                Rect::new(body.x + 20, ry, 6, 1),
+                Rect::new(body.x + 20, ry, 11, 1),
                 &color,
-                btn,
+                color_style,
                 VariablesAction::BandColorMenu(index),
             );
-            let text_rect = Rect::new(body.x + 27, ry, body.w.saturating_sub(36), 1);
+            let text_rect = Rect::new(body.x + 32, ry, body.w.saturating_sub(41), 1);
             draw_var_field(
                 view,
                 text_rect,

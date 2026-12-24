@@ -45,7 +45,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 顶栏菜单打开后，鼠标悬停到其他标题会直接切换下拉菜单；`Left`/`Right` 也可切换，`Esc` 或再次
 点击当前标题关闭（使用 canvat `MenuBarState`）。所有下拉菜单（顶栏、工具条、槽位页眉、弹窗选择器与
 右键菜单）支持原生按下-拖动-释放选择：在启用项按下并拖到目标项后松开即选中，拖出菜单或菜单外松开
-取消；直接点击触发按钮后松开仍保持菜单打开，由 canvat `MenuState::handle_mouse` 统一处理。打开顶栏
+取消；直接点击触发按钮后松开仍保持菜单打开，由 canvat `MenuState::handle_mouse` 统一处理。任一菜单打开时在菜单外右键会直接关闭当前菜单并把这次右键交给新位置（可立刻弹出新目标的上下文菜单），在菜单内右键保持忽略。打开顶栏
 或工具条下拉菜单时不会先预亮第一项，移出菜单栏或下拉菜单后悬停高亮会清除，不会残留。
 Start/Pause/Resume 与 Stop 符号按钮、Record、Mode、回放速度/时长、面板页眉
 （Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文案/符号的按钮按最长候选
@@ -113,7 +113,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Run generators during replay（测量中禁用，日志已有的 ID 静音）与 Channel map（按录制通道逐行用下拉菜单选择
   As-is / 工程总线 / No replay，立即生效并随工程保存）。
 - **Variables**（`Setup → Variables`）：TUI 标签页 + 表格 + 紧凑多行 Inspector；System Variables
-  增删改、校验、实时值编辑与 BandSet 下拉绑定；Band sets 带表头的区段编辑（边界与颜色下拉菜单）；
+  增删改、校验、实时值编辑与 BandSet 下拉绑定；Band sets 带表头的区段编辑（边界与按名称/颜色显示的颜色下拉菜单）；Values 卡片右键 Settings… 可绑定 BandSet 与小数位；
   Computed channels 表达式编辑、引用插入、Recompute 与删除。
 - **Triggers**（`Setup → Triggers`）：独立工具栏 + 对齐规则表格 + Inspector 表单；条件类型下拉
   添加、全部条件/动作/限制编辑（条件、动作、Recorder、Transport 下拉选择）、复制、删除、启用/停用、

@@ -16,8 +16,8 @@ use crate::observe::ValueBar;
 use super::app::{
     BusHit, BusHwChoice, BusModal, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction,
     MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout,
-    SourceField, ToolbarMenu, TraceCache, Ui, center_dialog_rect, compute_dock, fmt_num,
-    instance_index, message_display_rows, ms_text, panel_queries, panel_title,
+    SourceField, ToolbarMenu, TraceCache, Ui, ValueRowAction, center_dialog_rect, compute_dock,
+    fmt_num, instance_index, message_display_rows, ms_text, panel_queries, panel_title,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -4004,6 +4004,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Some(Modal::ReferenceOffset { .. }) => 9,
         Some(Modal::ReplaySetup(_)) => 10,
         Some(Modal::ReplayPlayTo { .. }) => 11,
+        Some(Modal::ValueRow(_)) => 12,
         None => return,
     };
     view.darken(view.rect(), 0.45);
@@ -4019,7 +4020,8 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         8 => draw_filter_modal(ui, view, p),
         9 => draw_reference_offset_modal(app, ui, view, p),
         10 => super::replay::draw_replay_modal(app, ui, view, p),
-        _ => draw_replay_play_to_modal(ui, view, p),
+        11 => draw_replay_play_to_modal(ui, view, p),
+        _ => draw_value_row_modal(app, ui, view, p),
     }
 }
 
@@ -7393,6 +7395,156 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         x = x.saturating_sub(1);
     }
     ui.modal = Some(Modal::ReferenceOffset { input, error });
+}
+
+fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let (label, digits, band_set_id, error) = match ui.modal.as_ref() {
+        Some(Modal::ValueRow(state)) => (
+            state.label.clone(),
+            state.digits.min(3),
+            state.band_set_id.clone(),
+            state.error.clone(),
+        ),
+        _ => return,
+    };
+    let width = view.width().saturating_sub(4).clamp(54, 76);
+    let height = view.height().saturating_sub(2).clamp(8, 10);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    let title = format!(
+        " Values row — {} ",
+        TableState::clip_text(&label, rect.w.saturating_sub(16))
+    );
+    view.print(
+        rect.x + 1,
+        rect.y,
+        &title,
+        role_style(p, Role::ModalVariables),
+    );
+    draw_button(
+        ui,
+        view,
+        Rect::new(rect.right().saturating_sub(6), rect.y, 5, 1),
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::ValueRow(ValueRowAction::Cancel)),
+    );
+
+    let field_x = rect.x + 2;
+    let field_label_w = form::INSPECTOR_LABEL_W;
+    view.print(
+        field_x,
+        rect.y + 2,
+        &TableState::clip_text(
+            "Pick a project BandSet for this row's colour, or keep the numeric value.",
+            rect.w.saturating_sub(4),
+        ),
+        st(p.muted),
+    );
+    let bands_y = rect.y + 4;
+    view.print(field_x, bands_y, "Bands", st(p.muted));
+    let selected = band_set_id
+        .as_deref()
+        .and_then(|id| app.band_sets.iter().find(|set| set.id == id));
+    let band_label = match (&band_set_id, selected) {
+        (Some(_id), Some(set)) => set.name.clone(),
+        (Some(id), None) => format!("missing: {id}"),
+        (None, _) => "No bands".to_string(),
+    };
+    let btn_w = 28.min(rect.right().saturating_sub(field_x + field_label_w + 2));
+    let btn_text = format!(
+        "{} ▾",
+        TableState::clip_text(&band_label, btn_w.saturating_sub(4))
+    );
+    draw_button(
+        ui,
+        view,
+        Rect::new(field_x + field_label_w, bands_y, btn_w, 1),
+        &btn_text,
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::ValueRow(ValueRowAction::BandSetMenu)),
+    );
+    let summary = selected
+        .map(|set| format!("{} bands · {}", set.bands.len(), set.id))
+        .unwrap_or_else(|| match &band_set_id {
+            Some(id) => format!("[{id}]"),
+            None => "plain value".into(),
+        });
+    let summary_x = field_x + field_label_w + btn_w + 2;
+    if summary_x < rect.right().saturating_sub(2) {
+        view.print(
+            summary_x,
+            bands_y,
+            &TableState::clip_text(&summary, rect.right().saturating_sub(summary_x + 2)),
+            st(p.dim),
+        );
+    }
+
+    let digits_y = rect.y + 5;
+    view.print(field_x, digits_y, "Decimals", st(p.muted));
+    let mut dx = field_x + field_label_w;
+    for digit in 0u8..=3 {
+        let active = digits == digit;
+        draw_button(
+            ui,
+            view,
+            Rect::new(dx, digits_y, 3, 1),
+            &digit.to_string(),
+            if active {
+                Style::new().fg(p.background).bg(p.accent).bold()
+            } else {
+                Style::new().fg(p.text).bg(p.button)
+            },
+            Some(Hit::ValueRow(ValueRowAction::SetDigits(digit))),
+        );
+        dx += 4;
+    }
+
+    let footer_y = rect.bottom().saturating_sub(1);
+    form::footer_rule(view, rect, footer_y.saturating_sub(1), p);
+    if rect.h >= 10 {
+        let info = if error.is_empty() {
+            "Bands use < or ≤ upper bounds; edit sets in Variables → Band sets.".to_string()
+        } else {
+            format!("error: {error}")
+        };
+        view.print(
+            field_x,
+            footer_y.saturating_sub(2),
+            &TableState::clip_text(&info, rect.w.saturating_sub(4)),
+            if error.is_empty() {
+                form::footer_hint_style(p)
+            } else {
+                form::footer_error_style(p)
+            },
+        );
+    }
+    let cancel_w = (text_width("Cancel") + 2) as u16;
+    let apply_w = (text_width("Apply") + 2) as u16;
+    let cancel_x = rect.right().saturating_sub(cancel_w + 1);
+    let apply_x = cancel_x.saturating_sub(apply_w + 1);
+    draw_button(
+        ui,
+        view,
+        Rect::new(apply_x, footer_y, apply_w, 1),
+        "Apply",
+        Style::new().fg(p.background).bg(p.accent).bold(),
+        Some(Hit::ValueRow(ValueRowAction::Apply)),
+    );
+    draw_button(
+        ui,
+        view,
+        Rect::new(cancel_x, footer_y, cancel_w, 1),
+        "Cancel",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::ValueRow(ValueRowAction::Cancel)),
+    );
 }
 
 fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
