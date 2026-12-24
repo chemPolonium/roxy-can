@@ -17,8 +17,9 @@
 截图来自原生 canvat 窗口，使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是
 Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与区间
 读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
-深/浅主题。主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗与
-图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
+深/浅主题。浅色主题采用 Plan 9 Acme 风格：暖奶油底 `#FFFFEA`、黑色正文、克制的暖灰边框与柔和的
+鼠尾草蓝选区/高亮；深色主题保持深蓝高对比。主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：
+按钮、面板、表格、输入框、弹窗与图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
 三层：槽位标题栏按观测器语义配色（Trace 蓝 / Messages 绿 / Rate 琥珀 / Graphic 紫 / Values 青 / State 品红 / Messages stats 天蓝 / Bus load 灰 / Spec 警示橙 / SOME/IP 亮蓝 / Write 错误红 / Recorder 珊瑚红），标题文字按底色自动取黑或白，总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、
 弹窗标题与 Buses 详情使用语义角色；控件只请求角色，不直接写颜色，深浅主题各自映射到可读 RGB。
 截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
@@ -90,7 +91,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界（左右各半格命中）显示水平调整光标）。Values 的 Range/Bands 进度条、
-  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.11.0 `BarStyle` 像素矢量条；
+  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.12.0 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
@@ -144,7 +145,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.11.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.12.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
