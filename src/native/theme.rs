@@ -394,7 +394,7 @@ pub(super) fn checkbox_width(label: &str) -> u16 {
 
 /// Render a checkbox through canvat's [`CheckboxState`]. Native/off-screen
 /// views draw the vector rounded square/check in the shared 2-cell slot;
-/// terminal/`--dump` buffers fall back to Unicode glyphs.
+/// plain-text/`--dump` buffers fall back to Unicode glyphs.
 pub(super) fn render_checkbox(
     view: &mut View<'_>,
     rect: canvat::Rect,
