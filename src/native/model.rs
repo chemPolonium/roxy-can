@@ -1674,6 +1674,33 @@ pub fn chart_data_bounds(app: &App, window: usize) -> Option<(u64, u64)> {
     first.zip(last)
 }
 
+/// Picks the overview curve for a live signal: the per-stride min/max
+/// envelope keeps short peaks that the sparse sampled history skipped, with
+/// the newest sampled tail appended until the current bucket is sealed.
+fn chart_overview_points(
+    sub: &SubView,
+    from_us: u64,
+    to_us: u64,
+    point_budget: usize,
+) -> Vec<(u64, f64)> {
+    let envelope_in_range = sub.envelope.last_t().is_some_and(|last| last >= from_us);
+    if !envelope_in_range {
+        return sub.history.range_thin(from_us, to_us, point_budget);
+    }
+    let mut points = sub.envelope.range_thin(from_us, to_us, point_budget);
+    if points.is_empty() {
+        return sub.history.range_thin(from_us, to_us, point_budget);
+    }
+    let last_env_t = points.last().map(|(t, _)| *t).unwrap_or(from_us);
+    if sub.history.last_t().is_some_and(|last| last > last_env_t) {
+        let tail = sub
+            .history
+            .range_thin(last_env_t.saturating_add(1), to_us, 256);
+        points.extend(tail);
+    }
+    points
+}
+
 pub fn chart_series(
     app: &App,
     window: usize,
@@ -1688,7 +1715,7 @@ pub fn chart_series(
     for (color, signal) in cfg.signals.iter().enumerate() {
         let sub = signal_sub(app, &signal.key);
         let points = sub
-            .map(|sub| sub.history.range_thin(from_us, to_us, point_budget))
+            .map(|sub| chart_overview_points(sub, from_us, to_us, point_budget))
             .unwrap_or_default();
         let latest = sub.and_then(|sub| sub.history.last_t().map(|t| (t, sub.latest)));
         out.push(ChartSeries {

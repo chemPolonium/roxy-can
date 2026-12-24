@@ -278,6 +278,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 `Setup → Scripts`：
 
+- 脚本内建提供文本文件 I/O（`file_exists` / `file_read` / `file_write` / `file_append`）与
+  按区间原始日志切片 `slice_log(source, out, from_s, to_s)`，可在循环里批量落盘；详见
+  `docs/script_language.md`。
 - 左侧脚本/节点列表与 `+ New` 表单（名称、总线、绑定节点，总线与绑定节点用下拉菜单选择），可 Rename；Enabled 勾选框是独立运行时
   开关；Remove 前确认。
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
@@ -385,19 +388,23 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。回放已加载日志（非 generator
   注入）时，Graphic 用原始日志做精确窗口：缩放、平移、切换时间窗或移动游标会异步取消旧查询，
   只读取当前查看窗口并解码当前可见的 CAN / FlexRay / Ethernet 信号；ASC 按行偏移、BLF 按
-  LOG_CONTAINER 的稀疏索引直接接近目标时间，1000 Hz / 0.1 ms 时间戳保持微秒精度。查询中
-  先显示 `sampled` 概览并标 `loading exact`，完成后切换为 `EXACT`（派生信号等不支持精确解码
-  的曲线存在时标 `exact/sampled`，失败原因裁剪显示在状态行）；结果缓存按 LRU/点数上限淘汰，
-  不把整份日志或全部信号历史驻留内存。精确窗口内只在显示点预算不足时对真实采样做 min/max
-  分桶（保留短峰，不插值、不按毫秒取整），游标取值与 A/B 统计来自同一精确全量窗口，不受
-  `SampleCache` 1–10 ms 概览步长影响。未录制的实时输入没有可回源日志，仍显示 `sampled` 历史；
-  PCAP/PCAPNG 暂走顺序读取回退，精确但不如 ASC/BLF 索引快，派生/脚本 `emit_value`/系统变量流
-  暂不参与精确解码。页眉 **Max/Restore** 把当前
+  LOG_CONTAINER、PCAP/PCAPNG 按 packet block 与接口/段状态的稀疏索引直接接近目标时间，
+  1000 Hz / 0.1 ms 时间戳保持微秒精度。查询中先显示 `sampled` 概览并标 `loading exact`，
+  完成后切换为 `EXACT`（派生通道按依赖源重算，含窗口函数与累计积分/低通的状态边界；脚本
+  `emit_value`/系统变量等无法从日志回源的合成流仍走 sampled，混合窗口标 `exact/sampled` 并在
+  对应曲线名后标 `[sampled]`，失败原因裁剪显示在状态行）；结果缓存按 LRU/点数上限淘汰，不把
+  整份日志或全部信号历史驻留内存。精确窗口内只在显示点预算不足时对真实采样做 min/max 分桶
+  （保留短峰，不插值、不按毫秒取整），游标取值与 A/B 统计来自同一精确全量窗口，不受
+  `SampleCache` 1–10 ms 概览步长影响。未录制的实时输入用每个订阅的近期满帧率环形缓冲
+  （默认 8192 点，受总内存预算约束）提供可覆盖窗口的精确读数；概览曲线改用每采样桶的
+  min/max 包络保留短峰，环形缓冲淘汰到窗口起点之后时回退 `sampled` 历史。页眉 **Max/Restore** 把当前
   Graphic 占满工作区并在图下方显示 **Live values / Cursor values / A/B analysis**：有 A、B
   两游标时列出每条 lane 在 A/B 处的值、`Δ` 以及区间内 min / avg / max / σ / 点数，并可点
   **Export CSV…**：回放精确模式按真实采样时间戳输出每个事件时刻的宽表 CSV（`time_s` 6 位小数
-  秒，不按 10 ms 对齐网格；不支持精确解码的派生信号会回退到 sampled 对齐网格并在 Write 告警），
-  单游标显示该时刻读数。
+  秒，不按 10 ms 对齐网格；派生列同样按精确源重算，无法回源的合成流会回退到 sampled 对齐网格
+  并在 Write 告警），单游标显示该时刻读数。绘图区右键在回放日志且已有 A/B 游标时提供
+  **Slice raw log to A/B…**，把区间内原始帧按源格式切片为 ASC/BLF/PCAP（复用同一稀疏索引与
+  流式读取，不新增第二套扫描器）。
   页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前 Graphic 面板画面离屏渲染并裁剪为 PNG
   （canvat `render_buffer` / `save_png`，保存对话框选路径）。
 - **Values**：每个信号一张紧凑三行卡片：首行使用独立表头底色，左侧标签、右侧 raw/min/max 与单位（启用 Bar 时右侧改为进度条），下面两行用 `big_text` 显示大数字；搜索行支持快速
@@ -490,7 +497,8 @@ roxy-can -h                               完整帮助
 - **State Tracker**：值不变的历史区段成带，含枚举标签、二进制方波、会话稳定配色与自定义
   Bands（`<` / `≤` 上限区段，编辑器用下拉菜单选择边界与颜色槽位）；默认取 `VAL_` 标签，颜色槽位来自调色板；时间窗页眉用下拉菜单选择预设。
 - **派生信号**：详见 README；表达式源以 pinned key 保存，缺失时按当前订阅/总线名回退；缺失
-  样本与非有限结果丢点，不填 0；Recompute 从已加载源历史重建，不支持离线扫描未回放文件。
+  样本与非有限结果丢点，不填 0；Recompute 从已加载源历史重建；Graphic 精确窗口会按原始日志
+  依赖源重算派生曲线（含窗口函数与累计积分/低通状态边界）。
 - **系统变量**：`sys_get("ns::name")` / `sys_set(...)` 脚本读写，发布为可观测流；写入夹在
   界限内；开始测量全部复位初值；值仍是数值型。Bands 由工程级 BandSet 引用，最后一段无上限。
 

@@ -1215,16 +1215,20 @@ fn draw_search_row(
     };
     let mut right = rect.right();
     if let Some((text, style)) = trailing {
-        let text_w = (text_width(text) as u16).min(rect.w);
-        if text_w > 0 && right > text_w {
-            let x = right.saturating_sub(text_w + 1);
+        // Keep one cell of breathing room and never start left of the panel:
+        // narrow slots clip the status inside their own search row instead of
+        // spilling over the neighbouring panel.
+        let max_text_w = rect.w.saturating_sub(1);
+        let text_w = (text_width(text) as u16).min(max_text_w);
+        if text_w > 0 && right > rect.x.saturating_add(text_w) {
+            let x = right.saturating_sub(text_w + 1).max(rect.x);
             view.print(
                 x,
                 rect.y,
-                &TableState::clip_text(text, rect.right().saturating_sub(x + 1)),
+                &TableState::clip_text(text, rect.right().saturating_sub(x)),
                 style,
             );
-            right = x.saturating_sub(1);
+            right = x.saturating_sub(1).max(rect.x);
         }
     }
     let filter_rect = if filter_w > 0 && right > filter_w {
@@ -2484,6 +2488,31 @@ fn graphic_status_text(
     Some((text, style))
 }
 
+fn merge_exact_window(
+    series: &mut [model::ChartSeries],
+    window: &crate::exact::ExactWindow,
+    requested_count: usize,
+    status: &mut super::exact::ExactPanelStatus,
+) {
+    let mut exact_count = 0usize;
+    for entry in series.iter_mut() {
+        if let Some(exact) = window.series.get(&entry.key) {
+            entry.points = exact.points.clone();
+            entry.exact_cursor_values = exact.cursor_values.clone();
+            entry.exact_stats = exact.stats.clone();
+            entry.exact = true;
+            exact_count += 1;
+        }
+    }
+    *status = if exact_count == 0 {
+        super::exact::ExactPanelStatus::Sampled
+    } else if exact_count >= requested_count {
+        super::exact::ExactPanelStatus::Exact
+    } else {
+        super::exact::ExactPanelStatus::Mixed
+    };
+}
+
 fn draw_graphic_panel(
     app: &Session,
     ui: &mut Ui,
@@ -2603,11 +2632,39 @@ fn draw_graphic_panel(
         let b = view_state.cursors[1].t_us;
         (a.min(b), a.max(b))
     });
-    let exact_mode = matches!(app.snap.run_mode, crate::app::Mode::Replay)
+    let log_exact_mode = matches!(app.snap.run_mode, crate::app::Mode::Replay)
+        && !app.replay_generators
         && !app.log_path.trim().is_empty()
         && std::path::Path::new(&app.log_path).is_file();
     let mut exact_status = super::exact::ExactPanelStatus::Sampled;
-    if exact_mode && !requested_keys.is_empty() {
+    if !log_exact_mode {
+        let inputs: Vec<crate::exact::RecentWindowInput<'_>> = requested_keys
+            .iter()
+            .filter_map(|key| {
+                let sub = app.snap.subs.iter().find(|sub| &sub.key == key)?;
+                Some(crate::exact::RecentWindowInput {
+                    key: key.clone(),
+                    recent: sub.recent.as_ref(),
+                    complete: sub.recent_complete,
+                })
+            })
+            .collect();
+        let request = crate::exact::ExactRequest {
+            from_us,
+            to_us,
+            point_budget,
+            keys: requested_keys.clone(),
+            cursors: cursors.clone(),
+            stats_range,
+        };
+        let window = crate::exact::query_recent_window(&request, &inputs);
+        merge_exact_window(
+            &mut series,
+            &window,
+            requested_keys.len(),
+            &mut exact_status,
+        );
+    } else if !requested_keys.is_empty() {
         let (file_len, file_modified_ns) = super::exact::file_stamp(&app.log_path);
         let context = crate::exact::capture_context(app);
         let context_signature = context.as_ref().map_or(0, |ctx| ctx.signature());
@@ -2634,23 +2691,12 @@ fn draw_graphic_panel(
         };
         match ui.exact.lookup_or_request(view_key, request, context) {
             super::exact::ExactLookup::Ready(window) => {
-                let mut exact_count = 0usize;
-                for entry in &mut series {
-                    if let Some(exact) = window.series.get(&entry.key) {
-                        entry.points = exact.points.clone();
-                        entry.exact_cursor_values = exact.cursor_values.clone();
-                        entry.exact_stats = exact.stats.clone();
-                        entry.exact = true;
-                        exact_count += 1;
-                    }
-                }
-                exact_status = if exact_count == 0 {
-                    super::exact::ExactPanelStatus::Sampled
-                } else if exact_count == requested_keys.len() {
-                    super::exact::ExactPanelStatus::Exact
-                } else {
-                    super::exact::ExactPanelStatus::Mixed
-                };
+                merge_exact_window(
+                    &mut series,
+                    &window,
+                    requested_keys.len(),
+                    &mut exact_status,
+                );
             }
             super::exact::ExactLookup::Loading => {
                 exact_status = super::exact::ExactPanelStatus::Loading;
@@ -2660,7 +2706,15 @@ fn draw_graphic_panel(
             }
         }
     }
+    let mark_sampled_curves = matches!(&exact_status, super::exact::ExactPanelStatus::Mixed);
     ui.exact.set_panel_status(cfg.id, exact_status);
+    let display_name = |entry: &model::ChartSeries| -> String {
+        if mark_sampled_curves && !entry.exact {
+            format!("{} [sampled]", entry.name)
+        } else {
+            entry.name.clone()
+        }
+    };
 
     let stacked = cfg.stacked;
     let axis_h = if body.h >= 3 { 1u16 } else { 0 };
@@ -3208,7 +3262,7 @@ fn draw_graphic_panel(
             view.print(
                 text_x,
                 y,
-                &TableState::clip_text(&entry.name, text_w),
+                &TableState::clip_text(&display_name(entry), text_w),
                 if plotted { st(p.text) } else { st(p.muted) },
             );
             if rows >= 2 {
@@ -3251,7 +3305,7 @@ fn draw_graphic_panel(
             view.print(
                 body.x + 2,
                 y,
-                &TableState::clip_text(&entry.name, name_w),
+                &TableState::clip_text(&display_name(entry), name_w),
                 st(p.text),
             );
             view.print_aligned(
@@ -7742,4 +7796,54 @@ fn draw_unsaved_modal(ui: &mut Ui, view: &mut View<'_>) {
     let style = dialog_style();
     view.cover(rect, style.background);
     dialog.render(view, rect, &style);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::native::app::{NativeApp, PanelKey, PanelKind};
+    use canvat::Buffer;
+
+    #[test]
+    fn graphic_status_trailing_text_clips_inside_a_narrow_search_row() {
+        let mut native = NativeApp::new();
+        native.session = App::headless();
+        let key = PanelKey {
+            kind: PanelKind::Graphic,
+            id: 1,
+        };
+        let p = palette();
+        for (x, w) in [(0u16, 28u16), (5, 28), (40, 28)] {
+            let mut buffer = Buffer::new(80, 4);
+            {
+                let mut view = buffer.view();
+                view.fill_bg(Rect::new(0, 0, 80, 4), p.background);
+                view.print(0, 1, &"X".repeat(80), Style::default());
+                draw_search_row(
+                    &native.session,
+                    &mut native.ui,
+                    &mut view,
+                    key,
+                    Rect::new(x, 1, w, 1),
+                    p,
+                    Some((
+                        "PAUSED · 100 ms · exact failed: a very long cannot fit error message",
+                        Style::new().fg(p.error),
+                    )),
+                );
+            }
+            for cx in 0..80u16 {
+                if cx < x || cx >= x + w {
+                    assert_eq!(
+                        buffer.cell(cx, 1).ch,
+                        'X',
+                        "status text must stay inside panel x={x} w={w}, leaked at {cx}"
+                    );
+                }
+            }
+            let text: String = (x..x + w).map(|cx| buffer.cell(cx, 1).ch).collect();
+            assert!(text.contains("PAUSED"), "{text:?}");
+        }
+    }
 }

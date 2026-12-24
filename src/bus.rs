@@ -1381,6 +1381,12 @@ pub struct SubView {
     /// shared by Arc and rebuilt only when the cache actually changed,
     /// never deep-copied per frame.
     pub history: std::sync::Arc<crate::observe::SampleCache>,
+    /// Per-stride min/max envelope for overview curves.
+    pub envelope: std::sync::Arc<crate::observe::SampleCache>,
+    /// Recent full-update ring for exact live windows (no log file).
+    pub recent: std::sync::Arc<crate::observe::SampleCache>,
+    /// True while the recent ring has never evicted a sample of this run.
+    pub recent_complete: bool,
 }
 
 /// What each log carries, so a generator entry whose traffic the replay

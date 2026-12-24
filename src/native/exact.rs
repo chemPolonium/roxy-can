@@ -316,3 +316,107 @@ impl ExactGraphicState {
         self.panel_status.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::exact::capture_context;
+
+    fn view_key(scope: u32, from_us: u64, to_us: u64) -> ExactViewKey {
+        ExactViewKey {
+            scope,
+            path: "missing-exact-test.asc".to_string(),
+            file_len: 0,
+            file_modified_ns: 0,
+            context_signature: 0,
+            from_us,
+            to_us,
+            point_budget: 100,
+            keys: Vec::new(),
+            cursors: Vec::new(),
+            stats_range: None,
+        }
+    }
+
+    fn request(from_us: u64, to_us: u64) -> ExactRequest {
+        ExactRequest {
+            from_us,
+            to_us,
+            point_budget: 100,
+            keys: Vec::new(),
+            cursors: Vec::new(),
+            stats_range: None,
+        }
+    }
+
+    #[test]
+    fn switching_the_viewport_cancels_the_previous_pending_query() {
+        let app = App::headless();
+        let context = capture_context(&app).expect("manual headless context");
+        let mut state = ExactGraphicState::default();
+        let old_cancel = Arc::new(AtomicBool::new(false));
+        state
+            .pending
+            .insert(1, (view_key(7, 0, 100), Arc::clone(&old_cancel)));
+        let newer = view_key(7, 200, 300);
+        let lookup = state.lookup_or_request(newer, request(200, 300), Some(context));
+        assert!(matches!(lookup, ExactLookup::Loading));
+        assert!(
+            old_cancel.load(Ordering::Relaxed),
+            "the superseded viewport is cancelled before the new job starts"
+        );
+        let other_scope_cancel = Arc::new(AtomicBool::new(false));
+        state
+            .pending
+            .insert(99, (view_key(8, 0, 100), Arc::clone(&other_scope_cancel)));
+        let newer_again = view_key(7, 400, 500);
+        let _ = state.lookup_or_request(newer_again, request(400, 500), capture_context(&app));
+        assert!(
+            !other_scope_cancel.load(Ordering::Relaxed),
+            "a different Graphic panel keeps its independent query"
+        );
+        state.clear();
+        let remaining: Vec<Arc<AtomicBool>> = state
+            .pending
+            .values()
+            .map(|(_, cancel)| Arc::clone(cancel))
+            .collect();
+        assert!(remaining.is_empty(), "clear drops every pending job");
+    }
+
+    #[test]
+    fn cancelled_or_stale_results_never_enter_the_cache() {
+        let mut state = ExactGraphicState::default();
+        let key = view_key(3, 0, 100);
+        let (result_tx, result_rx) = channel::<ExactJobResult>();
+        state.result_rx = Some(result_rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.pending.insert(11, (key.clone(), Arc::clone(&cancel)));
+        result_tx
+            .send(ExactJobResult {
+                id: 11,
+                key: key.clone(),
+                result: Ok(ExactWindow::default()),
+                cancelled: true,
+            })
+            .expect("send cancelled result");
+        let cancel = Arc::new(AtomicBool::new(true));
+        state.pending.insert(12, (key.clone(), Arc::clone(&cancel)));
+        result_tx
+            .send(ExactJobResult {
+                id: 12,
+                key: key.clone(),
+                result: Ok(ExactWindow::default()),
+                cancelled: false,
+            })
+            .expect("send stale result");
+        state.poll();
+        assert!(state.pending.is_empty(), "both jobs are retired");
+        assert!(
+            state.cache.is_empty(),
+            "neither cancelled nor stale result is cached"
+        );
+        assert!(state.failures.is_empty(), "cancellation is not a failure");
+    }
+}

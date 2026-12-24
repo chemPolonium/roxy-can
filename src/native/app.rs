@@ -404,6 +404,9 @@ pub(super) enum MenuAction {
     ChartExportPng {
         key: PanelKey,
     },
+    ChartSliceLog {
+        window: usize,
+    },
     Panel {
         key: PanelKey,
         action: PanelAction,
@@ -2603,6 +2606,7 @@ impl NativeApp {
                 }
             },
             MenuAction::ChartExportPng { key } => self.export_chart_png(ctx, key),
+            MenuAction::ChartSliceLog { window } => self.slice_chart_range_log(ctx, window),
         }
     }
 
@@ -6404,6 +6408,15 @@ impl NativeApp {
                     } else {
                         let t_us = Self::chart_time_us_at(&chart, m.fx());
                         let window_index = window.unwrap_or(0);
+                        let slice_ready =
+                            matches!(self.session.snap.run_mode, crate::app::Mode::Replay)
+                                && !self.session.log_path.trim().is_empty()
+                                && std::path::Path::new(&self.session.log_path).is_file()
+                                && self
+                                    .ui
+                                    .chart_views
+                                    .get(&chart.window_id)
+                                    .is_some_and(|view| view.cursors.len() >= 2);
                         let mut items = vec![
                             MenuItem::action("Add cursor here"),
                             MenuItem::action("Fit all data"),
@@ -6425,6 +6438,12 @@ impl NativeApp {
                             }),
                             Some(MenuAction::ChartExportPng { key: panel_key }),
                         ];
+                        if slice_ready {
+                            items.push(MenuItem::action("Slice raw log to A/B…"));
+                            actions.push(Some(MenuAction::ChartSliceLog {
+                                window: window_index,
+                            }));
+                        }
                         items.push(MenuItem::separator());
                         actions.push(None);
                         if self.session.reference.is_some() {
@@ -7214,6 +7233,70 @@ impl NativeApp {
         }
         self.session
             .export_signals_keys_csv(&keys, &path_text, Some((from_us, to_us)));
+    }
+
+    /// Slices raw frames in the A/B interval from the active replay log into
+    /// a new ASC/BLF/PCAP file using the same sparse index and stream reader
+    /// as the exact chart window. Keeps the output format matching the source.
+    fn slice_chart_range_log(&mut self, ctx: &mut Context, window: usize) {
+        let Some(cfg) = self.session.graphics.get(window) else {
+            return;
+        };
+        let Some(view) = self.ui.chart_views.get(&cfg.id) else {
+            self.session
+                .fail("raw log slice needs cursors A and B on the chart");
+            return;
+        };
+        let (Some(a), Some(b)) = (view.cursors.first(), view.cursors.get(1)) else {
+            self.session
+                .fail("raw log slice needs cursors A and B on the chart");
+            return;
+        };
+        let from_us = a.t_us.min(b.t_us);
+        let to_us = a.t_us.max(b.t_us);
+        if to_us <= from_us {
+            self.session
+                .fail("raw log slice: cursor B must differ from cursor A");
+            return;
+        }
+        let source = self.session.log_path.trim().to_string();
+        if !matches!(self.session.snap.run_mode, crate::app::Mode::Replay)
+            || source.is_empty()
+            || !std::path::Path::new(&source).is_file()
+        {
+            self.session
+                .fail("raw log slice needs a loaded replay log file");
+            return;
+        }
+        let ext = std::path::Path::new(&source)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .filter(|ext| matches!(ext.as_str(), "asc" | "blf" | "pcap"))
+            .unwrap_or_else(|| "asc".to_string());
+        let initial = format!(
+            "slice-{:.3}-{:.3}.{}",
+            from_us as f64 / 1e6,
+            to_us as f64 / 1e6,
+            ext
+        );
+        let Some(path) = pick_save_path(ctx, "Slice raw log to A/B", &initial, &ext) else {
+            return;
+        };
+        let text = path.to_string_lossy().into_owned();
+        match crate::log::time_index::LogTimeIndex::build(&source) {
+            Ok(index) => {
+                match crate::log::time_index::slice_log_window(&index, from_us, to_us, &text) {
+                    Ok(frames) => {
+                        self.session.status = format!("sliced {frames} raw frames to {text}");
+                    }
+                    Err(error) => self.session.fail(format!("raw log slice failed: {error}")),
+                }
+            }
+            Err(error) => self
+                .session
+                .fail(format!("raw log slice index failed: {error}")),
+        }
     }
 
     fn load_chart_reference_csv(&mut self, ctx: &mut Context, window: usize) {
@@ -13708,6 +13791,352 @@ mod tests {
         );
         assert!(!native.session.snap.measuring);
         assert_eq!(native.session.snap.frame_counter, FRAMES as u64);
+        let _ = std::fs::remove_file(&path);
+    }
+    #[test]
+    fn graphic_pause_cursor_drag_and_rapid_live_switches_stay_exact() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native.session.set_win_signal(
+            crate::workspace::PopupTarget::Graphics(0),
+            key.clone(),
+            true,
+        );
+        native.session.start_virtual();
+        // Feed the live subscription directly so the recent full-update ring
+        // and envelope hold known 100 ms samples with no recording file.
+        {
+            let sub = native.session.subs.get_mut(&key).expect("subscribed");
+            for step in 0..=30u64 {
+                let t_us = step * 100_000;
+                let value = 10.0 + step as f64;
+                sub.latest = value;
+                sub.last_update_us = t_us;
+                sub.push_sample(t_us, value, 1);
+            }
+        }
+        native.session.advance_clock(3_100_000);
+        native.session.tick(3_100_000);
+        native.session.refresh_snapshot();
+        let window_id = native.session.graphics[0].id;
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].time_window_s = 2.0;
+        native.ui.chart_views.insert(
+            window_id,
+            ChartView {
+                end_s: Some(3.0),
+                cursors: vec![
+                    ChartCursor {
+                        id: 1,
+                        t_us: 1_000_000,
+                    },
+                    ChartCursor {
+                        id: 2,
+                        t_us: 2_000_000,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: HashMap::new(),
+                lane_scroll: 0,
+            },
+        );
+        let graphic_key = PanelKey {
+            kind: PanelKind::Graphic,
+            id: window_id,
+        };
+        let render_text =
+            |native: &mut NativeApp| -> (String, super::super::exact::ExactPanelStatus) {
+                let mut buffer = canvat::Buffer::new(140, 40);
+                {
+                    let mut view = buffer.view();
+                    super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+                }
+                let mut out = String::new();
+                for y in 0..40u16 {
+                    for x in 0..140u16 {
+                        let ch = buffer.cell(x, y).ch;
+                        if ch != '\0' {
+                            out.push(ch);
+                        }
+                    }
+                    out.push('\n');
+                }
+                (out, native.ui.exact.panel_status(window_id))
+            };
+
+        // The search row is drawn before the panel body updates the exact
+        // status, so render one priming frame and then the visible frame.
+        let _ = render_text(&mut native);
+        let (out, status) = render_text(&mut native);
+        assert_eq!(
+            status,
+            super::super::exact::ExactPanelStatus::Exact,
+            "{out}"
+        );
+        assert!(out.contains("HOLD") && out.contains("EXACT"), "{out}");
+        assert!(
+            out.contains("A/B analysis") && out.contains("pts"),
+            "live full-rate recent ring feeds exact cursor and A/B readouts: {out}"
+        );
+
+        native.set_simulation_paused(true);
+        native.session.refresh_snapshot();
+        let (out, status) = render_text(&mut native);
+        assert_eq!(
+            status,
+            super::super::exact::ExactPanelStatus::Exact,
+            "{out}"
+        );
+        assert!(out.contains("PAUSED") && out.contains("EXACT"), "{out}");
+        native.set_simulation_paused(false);
+        native.session.refresh_snapshot();
+
+        let _ = render_text(&mut native);
+        let chart = *native
+            .ui
+            .chart_areas
+            .get(&graphic_key)
+            .expect("graphic chart area rendered");
+        let plot_w = chart.plot.w.saturating_sub(1).max(1) as f32;
+        let span = chart.to_us.saturating_sub(chart.from_us).max(1) as f64;
+        let cursor_x = chart.plot.x as f32
+            + ((2_000_000u64.saturating_sub(chart.from_us) as f64 / span) as f32 * plot_w);
+        assert_eq!(
+            native.chart_cursor_at(&chart, cursor_x, chart.plot.y as f32),
+            Some(2),
+            "hover hit sees cursor B under the pointer"
+        );
+        let hover = MouseEvent {
+            x: cursor_x.round() as u16,
+            y: chart.plot.y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Move,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        assert_eq!(
+            native.chart_hover_cursor(&chart, hover),
+            Some(PointerShape::ResizeHorizontal)
+        );
+
+        native.ui.chart_drag = Some(ChartDrag {
+            window_id,
+            mode: ChartDragMode::Cursor(2),
+        });
+        let drag_x = chart.plot.x + (chart.plot.w.saturating_sub(1) * 3 / 4);
+        let drag = MouseEvent {
+            x: drag_x,
+            y: chart.plot.y + 1,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Drag(MouseButton::Left),
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        assert!(native.handle_chart_drag(drag));
+        let moved_to = native.ui.chart_views[&window_id]
+            .cursors
+            .iter()
+            .find(|cursor| cursor.id == 2)
+            .map(|cursor| cursor.t_us)
+            .expect("cursor B survives the drag");
+        assert!(
+            moved_to > 2_000_000,
+            "cursor B follows the pointer: {moved_to}"
+        );
+        assert!(
+            native.ui.chart_drag.is_some(),
+            "drag capture stays until release"
+        );
+        let mut release = drag;
+        release.kind = MouseKind::Up(MouseButton::Left);
+        assert!(native.handle_chart_drag(release));
+        assert!(
+            native.ui.chart_drag.is_none(),
+            "release ends cursor drag capture"
+        );
+        let (out, status) = render_text(&mut native);
+        assert_eq!(
+            status,
+            super::super::exact::ExactPanelStatus::Exact,
+            "{out}"
+        );
+
+        for (window_s, end_s) in [
+            (0.1, 2.05),
+            (10.0, 3.0),
+            (0.5, 2.5),
+            (30.0, 3.0),
+            (1.0, 2.0),
+        ] {
+            native.session.graphics[0].time_window_s = window_s;
+            native.ui.chart_views.get_mut(&window_id).unwrap().end_s = Some(end_s);
+            let (out, status) = render_text(&mut native);
+            assert_eq!(
+                status,
+                super::super::exact::ExactPanelStatus::Exact,
+                "window {window_s}s at {end_s}s: {out}"
+            );
+            assert!(out.contains("EXACT"), "{out}");
+        }
+        // 1280x800 and 1024x768 character grids: the exact status line stays
+        // inside the Graphic panel and remains readable at both sizes.
+        for (w, h) in [(140u16, 40u16), (112u16, 32u16)] {
+            let mut buffer = canvat::Buffer::new(w, h);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            assert!(
+                out.lines().any(|line| line.contains("EXACT")),
+                "exact status visible at {w}x{h}: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn rapid_viewport_switches_settle_on_the_final_exact_log_window() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_rapid_exact_{}.asc",
+            std::process::id()
+        ));
+        {
+            let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).unwrap();
+            for i in 0..5_000u32 {
+                let mut frame = CanFrame {
+                    t_us: u64::from(i) * 1_000,
+                    channel: 0,
+                    id: 0x200,
+                    extended: false,
+                    len: 8,
+                    data: [0; MAX_CAN_FD_LEN],
+                    dir: Direction::Rx,
+                    flags: FrameFlags::NONE,
+                };
+                frame.data[..2].copy_from_slice(&(i as u16).to_le_bytes());
+                writer.write(&frame).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = crate::observe::SigKey::Can {
+            cluster: native.session.can_cluster_ids[0],
+            id: 0x200,
+            ext: false,
+            name: "VehicleSpeed".to_string(),
+        };
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].time_window_s = 0.1;
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            ChartView {
+                end_s: Some(0.2),
+                cursors: Vec::new(),
+                next_cursor: 1,
+                active_cursor: None,
+                y_locks: HashMap::new(),
+                lane_scroll: 0,
+            },
+        );
+        native.open_recording_path(&path, false);
+        let render_frame = |native: &mut NativeApp| -> String {
+            let mut buffer = canvat::Buffer::new(140, 36);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..36u16 {
+                for x in 0..140u16 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        };
+        // Rapid viewport switches queue several worker requests; each newer
+        // one cancels its superseded request for this panel.
+        for end_s in [0.2, 0.4, 0.6, 0.8, 0.3, 0.7] {
+            native.ui.chart_views.get_mut(&window_id).unwrap().end_s = Some(end_s);
+            let _ = render_frame(&mut native);
+        }
+        {
+            let view = native.ui.chart_views.get_mut(&window_id).unwrap();
+            view.end_s = Some(1.0);
+            view.cursors = vec![
+                ChartCursor {
+                    id: 1,
+                    t_us: 920_000,
+                },
+                ChartCursor {
+                    id: 2,
+                    t_us: 950_000,
+                },
+            ];
+            view.active_cursor = Some(2);
+        }
+        let mut output = String::new();
+        let mut status = super::super::exact::ExactPanelStatus::Sampled;
+        for _ in 0..300 {
+            output = render_frame(&mut native);
+            status = native.ui.exact.panel_status(window_id);
+            if status == super::super::exact::ExactPanelStatus::Exact {
+                // The search row is drawn before the body computes the exact
+                // status, so paint the frame that displays EXACT.
+                output = render_frame(&mut native);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            status,
+            super::super::exact::ExactPanelStatus::Exact,
+            "final viewport resolved after rapid switches: {output}"
+        );
+        assert!(output.contains("EXACT"), "{output}");
+        assert!(
+            output.contains("avg 9.35") && output.contains("31 pts"),
+            "A/B stats came from the final 920-950 ms window, not an older cancelled request: {output}"
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -424,6 +424,9 @@ impl BusCore {
                     min: s.min,
                     max: s.max,
                     history: s.published.clone(),
+                    envelope: s.published_envelope.clone(),
+                    recent: s.published_recent.clone(),
+                    recent_complete: !s.recent_evicted,
                 })
                 .collect(),
             markers: self.markers.clone(),

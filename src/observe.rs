@@ -113,7 +113,6 @@ impl Clone for SampleCache {
 }
 
 impl SampleCache {
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.total
     }
@@ -556,6 +555,19 @@ impl<'a> Iterator for Samples<'a> {
 
 impl ExactSizeIterator for Samples<'_> {}
 
+/// Full-update recent ring size per signal (bounded and independent of the
+/// whole-run memory budget). The newest samples feed live exact windows when
+/// there is no log file to re-read; older history stays on the sampled path.
+pub(crate) const RECENT_POINTS_PER_SIGNAL: usize = 8_192;
+
+#[derive(Clone, Copy)]
+pub(crate) struct EnvelopeBucket {
+    slot: u64,
+    gap_us: u64,
+    min: (u64, f64),
+    max: (u64, f64),
+}
+
 pub struct Subscription {
     pub latest: f64,
     /// The raw integer the latest frame carried for this signal, before
@@ -581,11 +593,21 @@ pub struct Subscription {
     /// Time of the last seen value change, whether or not it became a sample.
     pub(crate) last_change_us: u64,
     pub history: SampleCache,
-    /// The published view of `history`, shared with the UI by Arc
-    /// and rebuilt only when sampling actually changed the cache -- the
-    /// same discipline as the trace ring's `publish_trace`.
-    /// Core-side only; the snapshot carries `published`.
+    /// Per-stride-bucket min/max envelope built from every incoming sample,
+    /// including values the sparse `history` stride rejected. Drives the
+    /// lightweight overview curve when an exact window is unavailable.
+    pub(crate) envelope: SampleCache,
+    /// Recent full-update ring (up to `RECENT_POINTS_PER_SIGNAL` finite
+    /// samples) for exact windows on unrecorded live input.
+    pub(crate) recent: SampleCache,
+    pub(crate) recent_seen: u64,
+    pub(crate) recent_evicted: bool,
+    pub(crate) envelope_bucket: Option<EnvelopeBucket>,
+    /// Published views of the caches, shared with the UI by Arc and rebuilt
+    /// only when sampling actually changed one of them.
     pub(crate) published: Arc<SampleCache>,
+    pub(crate) published_envelope: Arc<SampleCache>,
+    pub(crate) published_recent: Arc<SampleCache>,
     pub(crate) history_dirty: bool,
 }
 
@@ -594,6 +616,15 @@ impl Subscription {
     /// memory budget says otherwise; `BusCore` trims the oldest points then,
     /// so a long run is not cut at a fixed hour or point count.
     pub(crate) fn push_sample(&mut self, t_us: u64, v: f64, min_gap: u64) {
+        if v.is_finite() {
+            self.recent_seen = self.recent_seen.saturating_add(1);
+            self.recent.push_single(t_us, v, 1);
+            self.recent.trim_to(RECENT_POINTS_PER_SIGNAL);
+            self.recent_evicted =
+                self.recent_evicted || self.recent_seen as usize > self.recent.len();
+            self.record_envelope(t_us, v, min_gap);
+            self.history_dirty = true;
+        }
         // A one-off value change is real bus data even when it lands inside
         // the downsampling stride; keeping only the periodic frame makes a
         // Button-triggered message disappear. But a signal that changes on
@@ -633,6 +664,40 @@ impl Subscription {
         self.history_dirty = true;
     }
 
+    fn record_envelope(&mut self, t_us: u64, value: f64, min_gap: u64) {
+        let gap = min_gap.max(1);
+        let slot = t_us / gap;
+        if let Some(bucket) = self.envelope_bucket.as_mut()
+            && bucket.slot == slot
+            && bucket.gap_us == gap
+        {
+            if value < bucket.min.1 {
+                bucket.min = (t_us, value);
+            }
+            if value > bucket.max.1 {
+                bucket.max = (t_us, value);
+            }
+            return;
+        }
+        if let Some(bucket) = self.envelope_bucket.take() {
+            self.flush_envelope(bucket);
+        }
+        self.envelope_bucket = Some(EnvelopeBucket {
+            slot,
+            gap_us: gap,
+            min: (t_us, value),
+            max: (t_us, value),
+        });
+    }
+
+    fn flush_envelope(&mut self, bucket: EnvelopeBucket) {
+        let mut points = [bucket.min, bucket.max];
+        points.sort_by_key(|(at, _)| *at);
+        for (at, value) in points {
+            self.envelope.push_single(at, value, 1);
+        }
+    }
+
     /// Folds one sampled value into the running statistics.
     pub(crate) fn observe(&mut self, v: f64) {
         if v < self.min {
@@ -652,6 +717,11 @@ impl Subscription {
     /// of the trace going missing.
     pub(crate) fn reset_measurement(&mut self) {
         self.history.clear();
+        self.envelope.clear();
+        self.recent.clear();
+        self.recent_seen = 0;
+        self.recent_evicted = false;
+        self.envelope_bucket = None;
         self.clear_accumulators();
         self.history_dirty = true;
     }
@@ -662,6 +732,8 @@ impl Subscription {
     pub(crate) fn refresh_published_history(&mut self) {
         if self.history_dirty {
             self.published = Arc::new(self.history.clone());
+            self.published_envelope = Arc::new(self.envelope.clone());
+            self.published_recent = Arc::new(self.recent.clone());
             self.history_dirty = false;
         }
     }

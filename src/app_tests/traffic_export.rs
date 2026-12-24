@@ -362,7 +362,14 @@ fn blank_sub() -> Subscription {
         consecutive_changes: 0,
         last_change_us: 0,
         history: SampleCache::default(),
+        envelope: SampleCache::default(),
+        recent: SampleCache::default(),
+        recent_seen: 0,
+        recent_evicted: false,
+        envelope_bucket: None,
         published: std::sync::Arc::new(SampleCache::default()),
+        published_envelope: std::sync::Arc::new(SampleCache::default()),
+        published_recent: std::sync::Arc::new(SampleCache::default()),
         history_dirty: false,
     }
 }
@@ -386,6 +393,38 @@ fn the_head_of_the_curve_survives_past_the_old_point_cap() {
 
 /// A 100 Hz log jitters around 10 ms. The 10 ms stride must keep a 9 ms
 /// frame instead of rejecting it as "inside the gap" and halving the curve.
+#[test]
+fn the_overview_envelope_keeps_a_short_peak_between_sparse_samples() {
+    let mut sub = blank_sub();
+    // A waveform changing on every 10 ms frame has its sparse samples taken
+    // at the 50 ms stride (with the 80% jitter tolerance). Put a one-frame
+    // spike halfway between two accepted samples: the sampled history misses
+    // it, while the per-bucket min/max envelope must retain the true peak.
+    for i in 0..101u64 {
+        let t = i * 10_000;
+        let value = if i == 54 {
+            99.0
+        } else {
+            ((i * 7) % 11) as f64
+        };
+        sub.push_sample(t, value, 50_000);
+    }
+    assert!(
+        !sub.history.iter().any(|(_, value)| *value == 99.0),
+        "the sparse sampled history misses the one-frame spike"
+    );
+    assert!(
+        sub.envelope.iter().any(|(t, value)| *t == 540_000 && *value == 99.0),
+        "the min/max envelope preserves the spike timestamp and value"
+    );
+    assert!(
+        sub.recent.iter().any(|(t, value)| *t == 540_000 && *value == 99.0),
+        "the recent full-update ring retains the spike for exact live windows"
+    );
+    assert_eq!(sub.recent.len(), 101, "every finite frame is retained");
+    assert!(!sub.recent_evicted);
+}
+
 #[test]
 fn a_jittered_100_hz_signal_keeps_its_nine_ms_frames() {
     let mut sub = blank_sub();

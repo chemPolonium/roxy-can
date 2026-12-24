@@ -685,6 +685,38 @@ on timer 50 {
 }
 ```
 
+### 文件与日志切片内建
+
+脚本可以读写文本文件，并直接对录制日志做区间切片（复用 Graphic 精确窗口的稀疏索引与流式读取，
+不把整份日志载入内存）：
+
+| 内建 | 说明 |
+|------|------|
+| `file_exists(path)` | 文件是否存在（bool） |
+| `file_read(path)` | 读取 UTF-8 文本（单文件上限 16 MiB）；失败是运行时错误 |
+| `file_write(path, text)` | 覆盖写入文本，返回写入字节数（上限 16 MiB） |
+| `file_append(path, text)` | 追加写入文本（不存在则创建），返回写入字节数 |
+| `slice_log(source, out, from_s, to_s)` | 把 `source` 中 `[from_s, to_s]` 秒的原始帧写入 `out`（按扩展名 `.asc` / `.blf` / `.pcap`），返回写入帧数；同一源在节点运行期间复用已建索引 |
+
+路径按进程当前工作目录解析；`slice_log` 的源格式支持 ASC / BLF / PCAP / PCAPNG，输出为
+ASC/BLF 时保留 CAN/FlexRay/Ethernet 帧，输出为 PCAP 时只支持 Ethernet 帧。批量按区间落盘可以
+在脚本里循环调用，例如：
+
+```c
+on panel_action("Slice intervals") {
+    let source = "C:/logs/run.asc";
+    let manifest = "C:/logs/slices.txt";
+    file_write(manifest, "");
+    for (let i = 0; i < 10; i = i + 1) {
+        let from = i * 1.0;
+        let to = from + 1.0;
+        let out = format("C:/logs/slice_%02d.asc", i);
+        let frames = slice_log(source, out, from, to);
+        file_append(manifest, format("%s %d\n", out, frames));
+    }
+}
+```
+
 ### test("name", condition)
 
 记录一条测试断言。名字相同的调用聚合成一条结果：执行次数、失败次数、最后一次

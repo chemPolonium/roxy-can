@@ -178,6 +178,9 @@ pub struct Vm {
     /// once the window is full, and shifting a thousand entries per frame
     /// made a long replay quadratic in the window size.
     pub frame_events: std::collections::VecDeque<(u32, f64)>,
+    /// One cached sparse index for repeated `slice_log` calls against the
+    /// same source, so batch interval slicing builds the index once per run.
+    slice_index: Option<(String, crate::log::time_index::LogTimeIndex)>,
 }
 
 impl Vm {
@@ -231,6 +234,7 @@ impl Vm {
             edge_counts: std::collections::HashMap::new(),
             windows: std::collections::HashMap::new(),
             frame_events: std::collections::VecDeque::new(),
+            slice_index: None,
         }
     }
 
@@ -1749,6 +1753,121 @@ impl Vm {
                 };
                 self.sys_sets.push((key.clone(), v));
             }
+            // Small explicit text-file I/O for scripts: write/read interval
+            // lists, reports and slice manifests without a bus dependency.
+            "file_exists" => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(VmError("file_exists(path) needs a string path".into()));
+                };
+                if path.is_empty() {
+                    return Err(VmError("file_exists: path must not be empty".into()));
+                }
+                self.stack
+                    .push(Value::Bool(std::path::Path::new(path).is_file()));
+                return Ok(());
+            }
+            "file_read" => {
+                let Value::Str(path) = &args[0] else {
+                    return Err(VmError("file_read(path) needs a string path".into()));
+                };
+                if path.is_empty() {
+                    return Err(VmError("file_read: path must not be empty".into()));
+                }
+                const MAX_READ: u64 = 16 * 1024 * 1024;
+                match std::fs::metadata(path) {
+                    Ok(meta) if meta.len() > MAX_READ => {
+                        return Err(VmError(format!(
+                            "file_read: {} is {} bytes (limit {MAX_READ})",
+                            path,
+                            meta.len()
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        return Err(VmError(format!("file_read: {path}: {error}")));
+                    }
+                }
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| VmError(format!("file_read: {path}: {e}")))?;
+                self.stack.push(Value::Str(text));
+                return Ok(());
+            }
+            "file_write" | "file_append" => {
+                let (Value::Str(path), Value::Str(text)) = (&args[0], &args[1]) else {
+                    return Err(VmError(format!("{name}(path, text) needs two strings")));
+                };
+                if path.is_empty() {
+                    return Err(VmError(format!("{name}: path must not be empty")));
+                }
+                const MAX_WRITE: usize = 16 * 1024 * 1024;
+                if text.len() > MAX_WRITE {
+                    return Err(VmError(format!(
+                        "{name}: text is {} bytes (limit {MAX_WRITE})",
+                        text.len()
+                    )));
+                }
+                let written = if name == "file_write" {
+                    std::fs::write(path, text.as_bytes()).map(|_| text.len())
+                } else {
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                        .and_then(|mut file| {
+                            use std::io::Write;
+                            file.write_all(text.as_bytes())?;
+                            Ok(text.len())
+                        })
+                };
+                let written = written.map_err(|e| VmError(format!("{name}: {path}: {e}")))?;
+                self.stack.push(Value::Int(written as i64));
+                return Ok(());
+            }
+            "slice_log" => {
+                let (Value::Str(source), Value::Str(out), raw_from, raw_to) =
+                    (&args[0], &args[1], &args[2], &args[3])
+                else {
+                    return Err(VmError(
+                        "slice_log(source, out, from_s, to_s) needs two strings and two numbers"
+                            .into(),
+                    ));
+                };
+                if source.is_empty() || out.is_empty() {
+                    return Err(VmError(
+                        "slice_log: source and output paths must not be empty".into(),
+                    ));
+                }
+                let second_to_us = |value: &Value, which: &str| -> Result<u64, VmError> {
+                    let Some(seconds) = Self::number(value) else {
+                        return Err(VmError(format!("slice_log: {which} must be a number")));
+                    };
+                    if !seconds.is_finite() || seconds < 0.0 || seconds > 1.0e12 {
+                        return Err(VmError(format!(
+                            "slice_log: {which} must be a finite non-negative number of seconds"
+                        )));
+                    }
+                    Ok((seconds * 1_000_000.0).round() as u64)
+                };
+                let from_us = second_to_us(raw_from, "from_s")?;
+                let to_us = second_to_us(raw_to, "to_s")?;
+                if to_us < from_us {
+                    return Err(VmError("slice_log: to_s must not precede from_s".into()));
+                }
+                let reuse = self
+                    .slice_index
+                    .as_ref()
+                    .is_some_and(|(path, _)| path == source);
+                if !reuse {
+                    let index = crate::log::time_index::LogTimeIndex::build(source)
+                        .map_err(|e| VmError(format!("slice_log: {e}")))?;
+                    self.slice_index = Some((source.clone(), index));
+                }
+                let index = &self.slice_index.as_ref().expect("slice index installed").1;
+                let written = crate::log::time_index::slice_log_window(index, from_us, to_us, out)
+                    .map_err(VmError)?;
+                self.stack.push(Value::Int(written as i64));
+                return Ok(());
+            }
             // Stimulus math: floats in and out; `now()` reads the same
             // clock, so e.g. sin(now()) animates with the bus.
             "abs" | "floor" | "ceil" | "round" | "sin" | "cos" => {
@@ -3029,5 +3148,89 @@ mod tests {
             let e = vm.run().unwrap_err();
             assert!(e.to_string().contains(want), "{src}: {e}");
         }
+    }
+    fn temp_script_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("roxy_can_script_{}_{}", std::process::id(), name))
+    }
+
+    fn quoted(path: &std::path::Path) -> String {
+        path.to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+    }
+
+    #[test]
+    fn file_io_builtins_read_write_and_append_text() {
+        let path = temp_script_path("file_io.txt");
+        let _ = std::fs::remove_file(&path);
+        let src = format!(
+            r#"
+            let p = "{}";
+            print(file_exists(p));
+            print(file_write(p, "alpha\n"));
+            print(file_append(p, "beta\n"));
+            print(file_exists(p));
+            print(file_read(p));
+        "#,
+            quoted(&path)
+        );
+        let lines = out(&src);
+        assert_eq!(lines.first().map(String::as_str), Some("false"));
+        assert_eq!(lines.get(1).map(String::as_str), Some("6"));
+        assert_eq!(lines.get(2).map(String::as_str), Some("5"));
+        assert_eq!(lines.get(3).map(String::as_str), Some("true"));
+        assert_eq!(lines.get(4).map(String::as_str), Some("alpha\nbeta\n"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn slice_log_builtin_writes_the_requested_interval() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        let source = temp_script_path("slice_source.asc");
+        let output = temp_script_path("slice_out.asc");
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&output);
+        let source_text = source.to_string_lossy().into_owned();
+        let mut writer = crate::log::AscWriter::new(&source_text).expect("create source ASC");
+        for (t_us, byte) in [(0u64, 1u8), (200_000, 2), (800_000, 3)] {
+            let mut frame = CanFrame {
+                t_us,
+                channel: 0,
+                id: 0x100,
+                extended: false,
+                len: 1,
+                data: [0; MAX_CAN_FD_LEN],
+                dir: Direction::Rx,
+                flags: FrameFlags::NONE,
+            };
+            frame.data[0] = byte;
+            writer.write(&frame).expect("write source frame");
+        }
+        writer.finish().expect("finish source ASC");
+        let src = format!(
+            r#"print(slice_log("{}", "{}", 0.1, 0.5));"#,
+            quoted(&source),
+            quoted(&output)
+        );
+        let lines = out(&src);
+        assert_eq!(
+            lines,
+            vec!["1"],
+            "only the 200 ms frame is inside [0.1, 0.5] s"
+        );
+        let text = std::fs::read_to_string(&output).expect("slice output exists");
+        let data_lines: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains(" Rx ") && line.contains("100"))
+            .collect();
+        assert_eq!(
+            data_lines.len(),
+            1,
+            "only the in-range raw frame lands: {text}"
+        );
+        assert!(data_lines[0].contains("0.200000"), "{text}");
+        assert!(data_lines[0].ends_with("02"), "{text}");
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&output);
     }
 }

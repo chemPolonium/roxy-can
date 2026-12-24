@@ -618,6 +618,13 @@ pub const HOST_FNS: &[(&str, usize, usize)] = &[
     ("expect_signal", 5, 5),
     ("expect_frame", 3, 3),
     ("expect_count", 4, 4),
+    // Script file I/O and indexed raw-log slicing. Appended last so existing
+    // stored bytecode keeps its host-function ids.
+    ("file_exists", 1, 1),
+    ("file_read", 1, 1),
+    ("file_write", 2, 2),
+    ("file_append", 2, 2),
+    ("slice_log", 4, 4),
 ];
 
 /// Human-facing call shapes for the editor's completion popup. Kept beside
@@ -739,6 +746,11 @@ pub const SCRIPT_HELP: &[(&str, &str)] = &[
     ("set_fr_sig", "set_fr_sig(bus, slot, \"Name\", value)"),
     ("set_sig", "set_sig(buffer, id, \"Name\", value)"),
     ("get_sig", "get_sig(buffer, id, \"Name\")"),
+    ("file_exists", "file_exists(path)"),
+    ("file_read", "file_read(path)"),
+    ("file_write", "file_write(path, text)"),
+    ("file_append", "file_append(path, text)"),
+    ("slice_log", "slice_log(source, out, from_s, to_s)"),
 ];
 
 /// What the host publishes for a script to read between events: the bus

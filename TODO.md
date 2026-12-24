@@ -2,26 +2,6 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
-## 最高优先级（可信度）
-
-1. **Graphic 精确时间窗剩余缺口**：回放 ASC/BLF 的主链路已接通——稀疏时间索引、后台精确窗口
-   查询（旧请求取消、24 窗口/60 万点 LRU）、逐帧真实 min/max 渲染桶、精确游标值与 A/B 统计、
-   精确事件时间戳区间 CSV，以及原始日志区间切片读取器 `slice_log_window`；单测覆盖 1000 Hz /
-   100 µs、短峰保留、BLF 索引、CSV 与切片对照。仍需补齐的可信度缺口（按影响排序）：
-   1. **PCAP/PCAPNG 稀疏块索引**：目前精确查询会顺序调用 `open_stream`（等价整份加载包），
-      精确但慢且占内存，2 GB 抓包回放需要按 packet block/接口时间建索引；
-   2. **派生/脚本/系统变量流精确化**：`Derived`、`emit_value` 合成流与 SysVar 目前没有精确
-      窗口解码器，界面会标 `exact/sampled` 或回退 sampled 对齐 CSV；应让派生表达式按依赖源在
-      窗口内重算（保留窗口函数状态边界）或在结果里逐曲线标注 sampled；
-   3. **实时未录制输入与概览包络**：无日志可回源的实时输入仍只有采样历史；`SampleCache`
-      还没在每桶累计 min/max，宽视图预览期间/纯实时会漏短峰。补近期满帧率环形缓冲与包络桶，
-      同时保持内存上限；
-   4. **区间切片入口**：`slice_log_window` 已有底层读取/写入和单测，但还没有接到脚本/区间导出
-      的明显入口（脚本文件 I/O 与按区间批量落盘也仍未实现）；接入时继续复用同一索引与源读取，
-      不新增第二套扫描器；
-   5. **交互回归**：补暂停/拖动游标/窗口快速切换/取消旧查询的离屏回归，并实测 1280×800 与
-      1024×768 下精确状态行无溢出（截图已随 `sampled/EXACT` 状态刷新）。
-
 ## 原生界面后续
 
 1. **Ethernet 录制过滤**：Measurement Setup 现已统一 Recorder 与观测面板的树/槽位界面，支持
@@ -88,4 +68,4 @@
 - 同一槽两个占用帧声明同名信号时曲线会合并；守卫测试常驻，真实描述触发后再改持久格式。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
 - CSV 口径细化（State Tracker 等）等明确诉求。
-- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；窗口目前按每个输出点重新扫描源历史，长窗口/高采样率的增量聚合仍未实现；编辑器 Recompute 已能从已加载的源历史批量重建，但直接从尚未回放的录制文件离线扫描/计算仍未实现。
+- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；窗口目前按每个输出点重新扫描源历史，长窗口/高采样率的增量聚合仍未实现；编辑器 Recompute 仍只从已加载的源历史批量重建（Graphic 精确窗口已能按原始日志重算派生曲线）。

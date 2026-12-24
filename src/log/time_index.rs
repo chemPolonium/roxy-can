@@ -4,8 +4,9 @@
 //! requested log time instead of rescanning hundreds of megabytes from the
 //! start. ASC checkpoints point at a line offset and record the active number
 //! base; BLF checkpoints point at a LOG_CONTAINER offset and share the file's
-//! rebase timestamp. PCAP currently falls back to the container's normal
-//! loader; it is exact but not seekable through this index yet.
+//! rebase timestamp; classic PCAP and PCAPNG checkpoints point at a packet
+//! block offset together with the interface/section parser state needed to
+//! resume without materialising the capture.
 
 use std::path::Path;
 
@@ -34,9 +35,11 @@ pub(crate) struct TimeCheckpoint {
 pub(crate) struct LogTimeIndex {
     pub path: String,
     pub kind: TimeIndexKind,
-    /// BLF global rebase timestamp (raw microseconds of the first frame).
+    /// BLF/PCAP global rebase timestamp (raw microseconds of the first frame).
     pub base_raw_us: u64,
     pub checkpoints: Vec<TimeCheckpoint>,
+    /// Parser state snapshots referenced by `TimeCheckpoint::aux` for PCAP.
+    pub pcap_states: Vec<super::pcap::PcapIndexState>,
 }
 
 impl LogTimeIndex {
@@ -49,16 +52,22 @@ impl LogTimeIndex {
             Some(LogFormat::Mf4) => return Err(LogError::UnsupportedFormat("MF4")),
             None => return Err(LogError::BadSignature),
         };
+        let mut pcap_states = Vec::new();
         let (base_raw_us, checkpoints, _duration_us) = match kind {
             TimeIndexKind::Asc => super::asc::build_time_index(p)?,
             TimeIndexKind::Blf => super::blf::build_time_index(p)?,
-            TimeIndexKind::Pcap => (0, Vec::new(), None),
+            TimeIndexKind::Pcap => {
+                let (base, checkpoints, states, duration) = super::pcap::build_time_index(p)?;
+                pcap_states = states;
+                (base, checkpoints, duration)
+            }
         };
         Ok(Self {
             path: path.to_string(),
             kind,
             base_raw_us,
             checkpoints,
+            pcap_states,
         })
     }
 
@@ -110,7 +119,20 @@ pub(crate) fn open_stream_near(
                 index.base_raw_us,
             )?))
         }
-        TimeIndexKind::Pcap => open_stream(path),
+        TimeIndexKind::Pcap => {
+            if let Some(checkpoint) = index.checkpoint_for(from_us)
+                && let Some(state) = index.pcap_states.get(checkpoint.aux as usize)
+            {
+                Ok(Box::new(super::pcap::PcapWindowStream::open_at(
+                    path,
+                    checkpoint.pos,
+                    index.base_raw_us,
+                    state.clone(),
+                )?))
+            } else {
+                open_stream(path)
+            }
+        }
     }
 }
 
@@ -118,7 +140,6 @@ pub(crate) fn open_stream_near(
 /// This streams through the sparse index and preserves frame class, payload
 /// and timestamps; it is the same source reader the exact Graphic window and
 /// range CSV use, not a resampled display path.
-#[allow(dead_code)]
 pub(crate) fn slice_log_window(
     index: &LogTimeIndex,
     from_us: u64,
@@ -184,6 +205,9 @@ pub(crate) fn slice_log_window(
             }
         }
     }
+    if to_us < from_us {
+        return Err("slice range end precedes start".to_string());
+    }
     let lower = out_path.to_ascii_lowercase();
     let mut writer = if lower.ends_with(".blf") {
         Out::Blf(
@@ -200,53 +224,56 @@ pub(crate) fn slice_log_window(
     } else {
         return Err("slice output must be .asc, .blf or .pcap".to_string());
     };
-    if to_us < from_us {
-        return Err("slice range end precedes start".to_string());
-    }
-    let mut stream = open_stream_near(index, from_us).map_err(|e| e.to_string())?;
-    let mut written = 0u64;
-    let mut fr_batch = Vec::new();
-    let mut eth_batch = Vec::new();
-    loop {
-        let can_t = stream.peek_t();
-        let fr_t = stream.peek_fr_t();
-        let eth_t = stream.peek_eth_t();
-        let Some(next_t) = [can_t, fr_t, eth_t].into_iter().flatten().min() else {
-            break;
-        };
-        if next_t > to_us {
-            break;
-        }
-        if can_t == Some(next_t) {
-            let Some(frame) = stream.next_frame() else {
+    let result = (|| -> Result<u64, String> {
+        let mut stream = open_stream_near(index, from_us).map_err(|e| e.to_string())?;
+        let mut written = 0u64;
+        let mut fr_batch = Vec::new();
+        let mut eth_batch = Vec::new();
+        loop {
+            let can_t = stream.peek_t();
+            let fr_t = stream.peek_fr_t();
+            let eth_t = stream.peek_eth_t();
+            let Some(next_t) = [can_t, fr_t, eth_t].into_iter().flatten().min() else {
                 break;
             };
-            if frame.t_us >= from_us && frame.t_us <= to_us {
-                writer.can(&frame)?;
-                written += 1;
+            if next_t > to_us {
+                break;
             }
-        } else if fr_t == Some(next_t) {
-            fr_batch.clear();
-            stream.poll_fr_rows(next_t, &mut fr_batch);
-            for row in fr_batch.drain(..) {
-                if row.t_us >= from_us && row.t_us <= to_us {
-                    writer.fr(&row)?;
-                    written += 1;
-                }
-            }
-        } else if eth_t == Some(next_t) {
-            eth_batch.clear();
-            stream.poll_eth_frames(next_t, &mut eth_batch);
-            for frame in eth_batch.drain(..) {
+            if can_t == Some(next_t) {
+                let Some(frame) = stream.next_frame() else {
+                    break;
+                };
                 if frame.t_us >= from_us && frame.t_us <= to_us {
-                    writer.eth(&frame)?;
+                    writer.can(&frame)?;
                     written += 1;
                 }
+            } else if fr_t == Some(next_t) {
+                fr_batch.clear();
+                stream.poll_fr_rows(next_t, &mut fr_batch);
+                for row in fr_batch.drain(..) {
+                    if row.t_us >= from_us && row.t_us <= to_us {
+                        writer.fr(&row)?;
+                        written += 1;
+                    }
+                }
+            } else if eth_t == Some(next_t) {
+                eth_batch.clear();
+                stream.poll_eth_frames(next_t, &mut eth_batch);
+                for frame in eth_batch.drain(..) {
+                    if frame.t_us >= from_us && frame.t_us <= to_us {
+                        writer.eth(&frame)?;
+                        written += 1;
+                    }
+                }
+            } else {
+                break;
             }
-        } else {
-            break;
         }
+        writer.finish()?;
+        Ok(written)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(out_path);
     }
-    writer.finish()?;
-    Ok(written)
+    result
 }

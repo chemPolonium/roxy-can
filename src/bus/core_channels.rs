@@ -414,7 +414,14 @@ impl BusCore {
                     consecutive_changes: 0,
                     last_change_us: 0,
                     history: crate::observe::SampleCache::default(),
+                    envelope: crate::observe::SampleCache::default(),
+                    recent: crate::observe::SampleCache::default(),
+                    recent_seen: 0,
+                    recent_evicted: false,
+                    envelope_bucket: None,
                     published: std::sync::Arc::new(crate::observe::SampleCache::default()),
+                    published_envelope: std::sync::Arc::new(crate::observe::SampleCache::default()),
+                    published_recent: std::sync::Arc::new(crate::observe::SampleCache::default()),
                     history_dirty: false,
                 },
             );
@@ -563,6 +570,32 @@ impl BusCore {
             });
         }
         self.derived = runtimes;
+    }
+
+    /// Snapshot of the current derived definitions with their source keys
+    /// resolved exactly like the live sampler. Used by the exact Graphic
+    /// window decoder to re-evaluate derived channels from the raw log.
+    pub(crate) fn exact_derived_specs(&self) -> Vec<crate::exact::ExactDerivedSpec> {
+        let all_keys: Vec<SigKey> = self.subs.keys().cloned().collect();
+        let mut out = Vec::with_capacity(self.derived.len());
+        for runtime in &self.derived {
+            let mut sources = Vec::with_capacity(runtime.refs.len());
+            for text in &runtime.refs {
+                if let Some((_, source)) = runtime.pinned.iter().find(|(name, _)| name == text) {
+                    sources.push(Some(source.clone()));
+                } else {
+                    sources.push(resolve_derived_ref(text, &all_keys, self, &runtime.key));
+                }
+            }
+            out.push(crate::exact::ExactDerivedSpec {
+                key: runtime.key.clone(),
+                def: runtime.def.clone(),
+                expr: runtime.expr.clone(),
+                refs: runtime.refs.clone(),
+                sources,
+            });
+        }
+        out
     }
 
     /// Samples every derived channel from its sources' histories, oldest new
