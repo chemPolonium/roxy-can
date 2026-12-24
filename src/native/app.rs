@@ -1022,6 +1022,12 @@ pub(super) enum Modal {
     },
 }
 
+enum TextClipboardAction {
+    Copy(Option<String>),
+    Cut(Option<String>),
+    SelectAll,
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum PendingAction {
     None,
@@ -1062,6 +1068,9 @@ pub(super) struct Ui {
     pub(super) view_width: u16,
     pub(super) view_height: u16,
     pub(super) last_hit_rect: Option<Rect>,
+    /// Left button press captured for the current `handle_mouse` dispatch so a
+    /// newly focused text field can position the caret at the click point.
+    pub(super) pending_text_click: Option<MouseEvent>,
     pub(super) picker: Option<Picker>,
     pub(super) modal: Option<Modal>,
     pub(super) overlay_hit_start: usize,
@@ -1136,6 +1145,7 @@ impl Ui {
             view_width: DEFAULT_W,
             view_height: DEFAULT_H,
             last_hit_rect: None,
+            pending_text_click: None,
             picker: None,
             modal: None,
             overlay_hit_start: 0,
@@ -1203,6 +1213,7 @@ impl Ui {
         self.menu_bar_rect = Rect::new(0, 0, 0, 0);
         self.menu = None;
         self.last_hit_rect = None;
+        self.pending_text_click = None;
         self.picker = None;
         self.modal = None;
         self.overlay_hit_start = 0;
@@ -3383,6 +3394,7 @@ impl NativeApp {
         }
         if keep {
             self.ui.modal = Some(Modal::Filter(Box::new(modal)));
+            self.position_started_text_input();
         }
         self.refresh_observation_plan();
     }
@@ -4748,6 +4760,7 @@ impl NativeApp {
             }
             GenAction::StartInput(key) => {
                 self.start_gen_input(key);
+                self.position_started_text_input();
                 return;
             }
             GenAction::BlockEditClose => {
@@ -5645,6 +5658,199 @@ impl NativeApp {
     // Event handling
     // -----------------------------------------------------------------------
 
+    /// Return the text input that currently owns keyboard/clipboard focus in
+    /// the active UI layer (menu -> picker -> modal -> Panel -> Standard).
+    fn active_text_input_mut(&mut self) -> Option<&mut TextInputState> {
+        if self.ui.menu.is_some() {
+            return None;
+        }
+        if self.ui.picker.is_some() {
+            return self
+                .ui
+                .picker
+                .as_mut()
+                .map(|picker| picker.palette.input_mut());
+        }
+        if self.ui.modal.is_some() {
+            let modal = self.ui.modal.as_mut()?;
+            return match modal {
+                Modal::Buses(state) => state.edit_name.as_mut(),
+                Modal::Generator(state) => {
+                    if let Some(picker) = state.picker.as_mut() {
+                        Some(picker.palette.input_mut())
+                    } else {
+                        state.input.as_mut().map(|(_, input)| input)
+                    }
+                }
+                Modal::Scripts(state) => state.input.as_mut().map(|(_, input)| input),
+                Modal::Variables(state) => state.input.as_mut().map(|(_, input)| input),
+                Modal::Triggers(state) => state.input.as_mut().map(|(_, input)| input),
+                Modal::Measurement(state) => state.input.as_mut().map(|(_, input)| input),
+                Modal::Filter(modal) => {
+                    if modal.save_name_active {
+                        Some(&mut modal.save_name)
+                    } else {
+                        modal.value_input.as_mut().map(|(_, input)| input)
+                    }
+                }
+                Modal::ReferenceOffset { input, .. } => Some(input),
+                Modal::ReplayPlayTo { input, .. } => Some(input),
+                _ => None,
+            };
+        }
+        if self.ui.shell_mode == ShellMode::Panel {
+            return self.ui.panel_input.as_mut().map(|(_, input)| input);
+        }
+        self.ui.active_input.as_mut().map(|(_, input)| input)
+    }
+
+    /// Apply the left click that focused a text input. Newly created inputs
+    /// (no rendered rectangle yet) and persistent inputs rendered in the
+    /// clicked rectangle (`Filter` save-name) are positioned; an input that was
+    /// already active is handled by mouse routing before layer click handlers.
+    pub(super) fn position_started_text_input(&mut self) {
+        let Some(m) = self.ui.pending_text_click.take() else {
+            return;
+        };
+        let Some(rect) = self.ui.last_hit_rect else {
+            return;
+        };
+        if !rect.contains(m.x, m.y) {
+            return;
+        }
+        let ticks = self.ui.ticks;
+        if let Some(input) = self.active_text_input_mut()
+            && (input.last_rect().is_none() || input.last_rect() == Some(rect))
+        {
+            let _ = input.handle_mouse(rect, m, ticks);
+        }
+    }
+
+    /// Route mouse interaction to whichever text input owns focus. Returns
+    /// `Some(true)` when the I-beam pointer should be shown. An ongoing drag
+    /// keeps receiving events even outside the input rectangle; ordinary moves
+    /// only consume events while over the field.
+    fn route_active_text_input_mouse(&mut self, m: MouseEvent) -> Option<bool> {
+        let ticks = self.ui.ticks;
+        let fallback = self.ui.last_hit_rect.unwrap_or(Rect::new(0, 0, 1, 1));
+        let input = self.active_text_input_mut()?;
+        if input.is_mouse_dragging() {
+            let rect = input.last_rect().unwrap_or(fallback);
+            let _ = input.handle_mouse(rect, m, ticks);
+            let ibeam = matches!(m.kind, MouseKind::Up(MouseButton::Left))
+                && rect.contains(m.x, m.y)
+                || !matches!(m.kind, MouseKind::Up(MouseButton::Left));
+            return Some(ibeam);
+        }
+        let rect = input.last_rect()?;
+        match m.kind {
+            MouseKind::Move if rect.contains(m.x, m.y) => Some(true),
+            MouseKind::Down(MouseButton::Left) if rect.contains(m.x, m.y) => {
+                if input.handle_mouse(rect, m, ticks) {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            MouseKind::Down(MouseButton::Right) if rect.contains(m.x, m.y) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// After a clipboard cut changed text in place, refresh the live
+    /// projections/validation of whichever input is focused.
+    fn sync_active_text_edited(&mut self) {
+        if self.ui.picker.is_some() {
+            if let Some(picker) = self.ui.picker.as_mut() {
+                picker.palette.refilter();
+            }
+            return;
+        }
+        if self.ui.modal.is_some() {
+            match self.ui.modal.as_mut() {
+                Some(Modal::Generator(state)) => {
+                    if let Some(picker) = state.picker.as_mut() {
+                        picker.palette.refilter();
+                    } else {
+                        state.error.clear();
+                    }
+                }
+                Some(Modal::Filter(modal))
+                    if !modal.save_name_active && modal.value_input.is_some() =>
+                {
+                    modal.value_input_changed();
+                }
+                Some(Modal::Buses(state)) => state.error.clear(),
+                Some(Modal::Scripts(state)) => state.error.clear(),
+                Some(Modal::Variables(state)) => state.error.clear(),
+                Some(Modal::Triggers(state)) => state.error.clear(),
+                Some(Modal::Measurement(state)) => state.error.clear(),
+                Some(Modal::Filter(modal)) => modal.error.clear(),
+                Some(Modal::ReferenceOffset { error, .. })
+                | Some(Modal::ReplayPlayTo { error, .. }) => error.clear(),
+                _ => {}
+            }
+            return;
+        }
+        if self.ui.shell_mode == ShellMode::Panel {
+            self.ui.panel_notice.clear();
+            return;
+        }
+        if let Some((key, input)) = self.ui.active_input.as_ref() {
+            let text = input.text().to_string();
+            let key = *key;
+            self.ui.queries.insert(key, text);
+            if key.kind == PanelKind::Trace {
+                self.ui.trace_cache.remove(&key);
+            }
+        }
+    }
+
+    fn active_text_clipboard_action(&mut self, ev: KeyEvent) -> Option<TextClipboardAction> {
+        if !(ev.ctrl && !ev.alt) {
+            return None;
+        }
+        let ticks = self.ui.ticks;
+        if ev.is_ctrl('c') {
+            let input = self.active_text_input_mut()?;
+            input.touch(ticks);
+            return Some(TextClipboardAction::Copy(input.copy_selection()));
+        }
+        if ev.is_ctrl('x') {
+            let input = self.active_text_input_mut()?;
+            input.touch(ticks);
+            return Some(TextClipboardAction::Cut(input.cut_selection()));
+        }
+        if ev.is_ctrl('a') {
+            let input = self.active_text_input_mut()?;
+            input.touch(ticks);
+            input.select_all();
+            return Some(TextClipboardAction::SelectAll);
+        }
+        None
+    }
+
+    fn handle_text_clipboard_key(&mut self, ctx: &mut Context, ev: KeyEvent) -> bool {
+        let Some(action) = self.active_text_clipboard_action(ev) else {
+            return false;
+        };
+        match action {
+            TextClipboardAction::Copy(text) => {
+                if let Some(text) = text {
+                    ctx.set_clipboard(text);
+                }
+            }
+            TextClipboardAction::Cut(text) => {
+                if let Some(text) = text {
+                    ctx.set_clipboard(text);
+                }
+                self.sync_active_text_edited();
+            }
+            TextClipboardAction::SelectAll => {}
+        }
+        true
+    }
+
     fn handle_key(&mut self, ctx: &mut Context, ev: KeyEvent) {
         if self.ui.menu.is_some() {
             match self.ui.menu_bar.handle_key(ev.key) {
@@ -5667,6 +5873,9 @@ impl NativeApp {
                 .map(|menu| menu.dropdown.handle_key(ev.key))
                 .unwrap_or(DropdownOutcome::Ignored);
             self.apply_dropdown_outcome(ctx, outcome);
+            return;
+        }
+        if self.handle_text_clipboard_key(ctx, ev) {
             return;
         }
         if self.ui.picker.is_some() {
@@ -6012,6 +6221,13 @@ impl NativeApp {
     }
 
     fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
+        self.ui.pending_text_click =
+            matches!(m.kind, MouseKind::Down(MouseButton::Left)).then_some(m);
+        self.dispatch_mouse(ctx, m);
+        self.ui.pending_text_click = None;
+    }
+
+    fn dispatch_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
         if matches!(m.kind, MouseKind::Move) {
             ctx.reset_cursor();
             // Forward every move to the open dropdown so leaving it clears
@@ -6026,6 +6242,14 @@ impl NativeApp {
         if let Some(result) = self.handle_popup_menu_mouse(m) {
             if let PopupMouseResult::Activate(action) = result {
                 self.execute_menu_action(ctx, action);
+            }
+            return;
+        }
+        if let Some(ibeam) = self.route_active_text_input_mouse(m) {
+            if ibeam {
+                ctx.set_cursor(PointerShape::IBeam);
+            } else {
+                ctx.reset_cursor();
             }
             return;
         }
@@ -6453,6 +6677,7 @@ impl NativeApp {
                     input.move_line_edge(1, true, false);
                     self.ui.active_input = Some((key, input));
                     self.ui.focused_table = None;
+                    self.position_started_text_input();
                 }
             }
             Hit::Row { key, index } => {
@@ -12858,6 +13083,331 @@ mod tests {
             Some(PointerShape::ResizeHorizontal),
             "cursor line keeps the horizontal resize cursor"
         );
+    }
+
+    #[test]
+    fn text_inputs_support_clipboard_shortcuts_and_search_sync() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = PanelKey {
+            kind: PanelKind::Trace,
+            id: 1,
+        };
+        native.ui.active_input = Some((key, TextInputState::with_text("EngineSpeed")));
+        native.ui.queries.insert(key, "EngineSpeed".to_string());
+        let ctrl = |ch: char| KeyEvent {
+            key: Key::Char(ch),
+            ctrl: true,
+            alt: false,
+            shift: false,
+        };
+        if let Some((_, input)) = native.ui.active_input.as_mut() {
+            input.select_range(0, 6);
+        }
+        let copied = native
+            .active_text_clipboard_action(ctrl('c'))
+            .expect("Ctrl+C is handled by the focused text input");
+        assert!(matches!(copied, TextClipboardAction::Copy(Some(ref text)) if text == "Engine"));
+        let cut = native
+            .active_text_clipboard_action(ctrl('x'))
+            .expect("Ctrl+X is handled by the focused text input");
+        assert!(matches!(cut, TextClipboardAction::Cut(Some(ref text)) if text == "Engine"));
+        native.sync_active_text_edited();
+        assert_eq!(
+            native.ui.queries.get(&key).map(String::as_str),
+            Some("Speed"),
+            "cutting a search query refreshes the live filter immediately"
+        );
+        assert_eq!(
+            native
+                .ui
+                .active_input
+                .as_ref()
+                .map(|(_, input)| input.text()),
+            Some("Speed")
+        );
+        assert!(matches!(
+            native.active_text_clipboard_action(ctrl('a')),
+            Some(TextClipboardAction::SelectAll)
+        ));
+        assert_eq!(
+            native
+                .ui
+                .active_input
+                .as_ref()
+                .and_then(|(_, input)| input.selected_text()),
+            Some("Speed")
+        );
+    }
+
+    #[test]
+    fn text_input_mouse_selection_routes_clicks_drags_and_double_clicks() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let rect = Rect::new(5, 3, 20, 1);
+        let mut input = TextInputState::with_text("hello world");
+        {
+            let mut buffer = canvat::Buffer::new(40, 10);
+            let mut view = buffer.view();
+            let _ = input.render(&mut view, rect, 0, &canvat::TextInputOptions::default());
+        }
+        assert_eq!(input.last_rect(), Some(rect));
+        let key = PanelKey {
+            kind: PanelKind::Trace,
+            id: 1,
+        };
+        native.ui.active_input = Some((key, input));
+        let mouse = |x: u16, y: u16, kind: MouseKind, clicks: u8| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        fn current(native: &NativeApp) -> &TextInputState {
+            &native.ui.active_input.as_ref().unwrap().1
+        }
+
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 2,
+                rect.y,
+                MouseKind::Down(MouseButton::Left),
+                1
+            )),
+            Some(true),
+            "left click inside the active field is consumed with an I-beam"
+        );
+        assert_eq!(current(&native).cursor(), 2);
+        assert!(current(&native).selection().is_none());
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 2,
+                rect.y,
+                MouseKind::Up(MouseButton::Left),
+                0
+            )),
+            Some(true)
+        );
+        assert!(!current(&native).is_mouse_dragging());
+
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 7,
+                rect.y,
+                MouseKind::Down(MouseButton::Left),
+                2
+            )),
+            Some(true)
+        );
+        assert_eq!(current(&native).selected_text(), Some("world"));
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 7,
+                rect.y,
+                MouseKind::Up(MouseButton::Left),
+                0
+            )),
+            Some(true)
+        );
+        assert_eq!(current(&native).selected_text(), Some("world"));
+
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 1,
+                rect.y,
+                MouseKind::Down(MouseButton::Left),
+                1
+            )),
+            Some(true)
+        );
+        assert_eq!(current(&native).cursor(), 1);
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.x + 8,
+                rect.y,
+                MouseKind::Drag(MouseButton::Left),
+                0
+            )),
+            Some(true)
+        );
+        assert_eq!(current(&native).selection(), Some((1, 8)));
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.right() + 10,
+                rect.y,
+                MouseKind::Move,
+                0
+            )),
+            Some(true),
+            "dragging keeps receiving movement outside the field"
+        );
+        assert_eq!(
+            current(&native).selection(),
+            Some((1, 11)),
+            "dragging past the right edge clamps to the line end"
+        );
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                rect.right() + 10,
+                rect.y,
+                MouseKind::Up(MouseButton::Left),
+                0
+            )),
+            Some(false),
+            "releasing outside resets the pointer to an arrow"
+        );
+        assert!(!current(&native).is_mouse_dragging());
+        assert_eq!(current(&native).selection(), Some((1, 11)));
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(rect.x + 3, rect.y, MouseKind::Move, 0)),
+            Some(true)
+        );
+        assert_eq!(
+            current(&native).selection(),
+            Some((1, 11)),
+            "hovering after a drag does not alter the selection"
+        );
+    }
+
+    #[test]
+    fn panel_and_filter_text_fields_position_the_caret_on_click() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
+        native.execute_panel_action(PanelShellAction::StartInput(PanelInput::Label));
+        if let Some((_, input)) = native.ui.panel_input.as_mut() {
+            input.set_text("Engine");
+        }
+        assert!(native.commit_panel_input());
+        let mut buffer = canvat::Buffer::new(140, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let field_rect = native
+            .ui
+            .hits
+            .iter()
+            .rev()
+            .find_map(|(rect, hit)| {
+                matches!(
+                    hit,
+                    Hit::Panel(PanelShellAction::StartInput(PanelInput::Label))
+                )
+                .then_some(*rect)
+            })
+            .expect("panel inspector label field is rendered");
+        let mouse = |x: u16, y: u16, kind: MouseKind, clicks: u8| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.ui.pending_text_click = Some(mouse(
+            field_rect.x + 1,
+            field_rect.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        native.ui.last_hit_rect = Some(field_rect);
+        native.execute_panel_action(PanelShellAction::StartInput(PanelInput::Label));
+        let input = &native
+            .ui
+            .panel_input
+            .as_ref()
+            .expect("panel field started editing")
+            .1;
+        assert_eq!(
+            input.cursor(),
+            1,
+            "starting a panel field from a click places the caret at the click column"
+        );
+        assert_eq!(input.text(), "Engine");
+        let mut buffer = canvat::Buffer::new(140, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        assert_eq!(
+            native.route_active_text_input_mouse(mouse(
+                field_rect.x + 2,
+                field_rect.y,
+                MouseKind::Down(MouseButton::Left),
+                2
+            )),
+            Some(true)
+        );
+        assert_eq!(
+            native
+                .ui
+                .panel_input
+                .as_ref()
+                .and_then(|(_, input)| input.selected_text()),
+            Some("Engine"),
+            "double-clicking an active panel field selects its word"
+        );
+
+        let trace_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Trace),
+        );
+        native.ui.shell_mode = ShellMode::Standard;
+        native.open_filter_modal(trace_key);
+        if let Some(Modal::Filter(modal)) = native.ui.modal.as_mut() {
+            modal.save_name.set_text("Engine filter");
+        }
+        let mut buffer = canvat::Buffer::new(140, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let name_rect = native
+            .ui
+            .hits
+            .iter()
+            .rev()
+            .find_map(|(rect, hit)| {
+                matches!(hit, Hit::Filter(FilterAction::FocusSaveName)).then_some(*rect)
+            })
+            .expect("filter name field is rendered");
+        native.ui.pending_text_click = Some(mouse(
+            name_rect.x + 2,
+            name_rect.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        native.ui.last_hit_rect = Some(name_rect);
+        native.execute_filter_action(FilterAction::FocusSaveName);
+        match native.ui.modal.as_ref().expect("filter modal stays open") {
+            Modal::Filter(modal) => {
+                assert!(modal.save_name_active);
+                assert_eq!(
+                    modal.save_name.cursor(),
+                    2,
+                    "clicking the persistent filter name input positions its caret"
+                );
+            }
+            _ => panic!("filter modal expected"),
+        }
     }
 
     #[test]

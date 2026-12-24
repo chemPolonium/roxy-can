@@ -1089,6 +1089,7 @@ impl NativeApp {
     pub(super) fn execute_panel_action(&mut self, action: PanelShellAction) {
         if let PanelShellAction::StartInput(key) = &action {
             self.start_panel_input(key.clone());
+            self.position_started_text_input();
             return;
         }
         if !self.commit_panel_input() {

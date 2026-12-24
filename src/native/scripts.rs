@@ -523,6 +523,7 @@ impl NativeApp {
         }
         if let ScriptsAction::StartInput(key) = &action {
             self.start_scripts_input(key.clone());
+            self.position_started_text_input();
             return;
         }
         if matches!(action, ScriptsAction::ToggleHelp) {

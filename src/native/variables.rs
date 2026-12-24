@@ -609,6 +609,7 @@ impl NativeApp {
         }
         if let VariablesAction::StartInput(key) = &action {
             self.start_variables_input(key.clone());
+            self.position_started_text_input();
             return;
         }
         if !self.commit_variables_input() {

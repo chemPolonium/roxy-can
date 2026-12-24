@@ -13,7 +13,7 @@
    Edit/Operate、字符格画布拖动缩放与严格 `.rxpanel` 导入导出；尚未接入每个
    Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、SOME/IP 字段列表录入、已知
    CAN/FR/ETH 帧的物理值编码（当前 Send message 填 hex / 目标地址）、面板内多重撤销/重做
-   与剪贴板快捷键。
+   与控件复制/粘贴；文本字段自身已支持鼠标选区与复制/剪切/粘贴/全选快捷键。
 4. **Generator 缺口**：FlexRay 激励源与纯 CAN ARXML 静态物理值（当前 Static values 通过 DBC
    编码）。
 5. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
@@ -33,7 +33,7 @@
    或 CLI 复用时，再拆出可导入导出的 Measurement Profile；当前继续保持工程/工作区/profile
    的现有边界，不提前拆文件格式。
 
-**canvat 框架需求**：canvat v0.10.13 已提供 `ThemePalette` 与
+**canvat 框架需求**：canvat v0.11.0 已提供 `ThemePalette` 与
 `Theme::dark()/light()`、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
@@ -42,7 +42,7 @@
 按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互（长菜单与触发区重叠时普通松开不误选，打开后重叠区域可见弹窗命中优先可正常点击，显式拖离触发区后拖走再拖回可见项仍选中）、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
 矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与
 `Context::titlebar_rows()`、`PersistedState` 与 `Context::state_value`/`set_state_value` 共享状态文件）、
-`CommandPaletteState`、`SelectState`、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`CheckboxState`（2×1 格矢量直角框/对勾，无字符回退；`RadioGroupState`/`MultiSelectState` 共用同一字形槽位）、`SelectFolderDialog`、`ConfirmDialog` 与
+`CommandPaletteState`、`SelectState`、`TextInputState`（鼠标点击定位、拖动选区、双击选词、宽字符/滚动/多行软换行映射与 `last_rect`/`handle_mouse` API）、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`CheckboxState`（2×1 格矢量直角框/对勾，无字符回退；`RadioGroupState`/`MultiSelectState` 共用同一字形槽位）、`SelectFolderDialog`、`ConfirmDialog` 与
 `SplitState`；默认主字体链为 `Sarasa Fixed SC` → `SimHei` 并交由 DirectWrite 处理缺符号 fallback。roxy-can 不再维护自定义 hex 调色板，表格、弹窗、按钮、列表滚动、分隔条与
 文件选择全部走框架原语。后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`。
 

@@ -38,7 +38,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ Play 1 s` 是分体按钮：�
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，
 槽位页眉 **▾** 直接列出已有面板供切换或移动，不再重复显示槽位标题或提供新建入口（新建面板在 Measurement Setup）；所有横向/竖向分隔条都用细矢量线画在面板边界上，不占字符行/列，分隔线本身只显示不接收鼠标；每条分隔条在右上角提供一个 1 格竖向实心块 `█`（统一高对比配色，不随面板页眉颜色变化），拖动小方块调整比例、双击小方块重置，比例随工程保存；悬停或拖动小方块时鼠标显示水平或垂直双向箭头，小方块命中优先于页眉控件，其它内容与滚动条保持原有命中。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
-`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
+`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行；所有文本输入框（面板搜索、弹窗表单、Panel 属性栏等）支持左键点击定位光标、拖动选区、双击选词，选中后可用 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` 复制、剪切、粘贴或全选。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
 快捷键提示，完整快捷键表统一放在 **Help** 页（`F1`）里；弹窗表单统一标签列宽、正文/底部提示分隔线、底部错误/提示行裁剪方式，主操作与危险操作靠右；所有弹出窗口都可用键盘 Esc 或右上/底部的
 **Esc** 按钮关闭。勾选项统一使用 canvat `CheckboxState`（原生窗口/离屏为 2×1 格矢量直角方框与对勾；Filter 启用、Trigger 启用与 Ext/Edge up、Replay generators、Scripts Enabled、Generator On/FD/BRS 及 Filter NOT 共用），宿主只保留点击命中与命令映射；原生窗口默认字体链为 `Sarasa Fixed SC` → `SimHei`，缺符号交给 DirectWrite 系统 fallback。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项；槽位页眉菜单等下拉按钮交互统一由 canvat `DropdownButton` 处理（完整触发区松开保持打开，长菜单被窗口边缘夹取后即使压在光标下，普通点击松开也不会误选菜单项，菜单打开后重叠区域内仍可正常悬停、点击或滚轮选择；按下后显式拖离触发区，拖走再拖回任意可见菜单项（含与触发区重叠处）松开仍会选中，仅在触发区内抖动不选中、拖离后在弹窗外松开取消），不再在 roxy-can 手搓触发区矩形。
 原生窗口按 10 Hz 刷新周期文字读数（键鼠操作仍即时响应），避免高速变化的数字闪烁到难以辨认。
@@ -73,7 +73,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界（左右各半格命中）显示水平调整光标）。Values 的 Range/Bands 进度条、
-  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.10.13 `BarStyle` 像素矢量条；
+  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.11.0 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走矢量 `ScrollState::draw_scrollbar`；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
@@ -121,7 +121,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.10.13 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
+  编辑器使用 canvat 0.11.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
   签名提示、outline 与诊断），不另造编辑器本体。
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
   仍保留第 0 行菜单、播放工具条/统计与回放条，Panel 自己的顶栏从工具条下方开始；

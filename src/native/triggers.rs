@@ -1370,6 +1370,7 @@ impl NativeApp {
         }
         if let TriggersAction::StartInput(key) = &action {
             self.start_triggers_input(key.clone());
+            self.position_started_text_input();
             return;
         }
         if !self.commit_triggers_input() {
