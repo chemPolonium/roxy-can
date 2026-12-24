@@ -393,8 +393,7 @@ pub(super) fn checkbox_width(label: &str) -> u16 {
 }
 
 /// Render a checkbox through canvat's [`CheckboxState`]. Native/off-screen
-/// views draw the vector rounded square/check in the shared 2-cell slot;
-/// plain-text/`--dump` buffers fall back to Unicode glyphs.
+/// views draw the vector sharp-cornered square/check in the shared 2-cell slot.
 pub(super) fn render_checkbox(
     view: &mut View<'_>,
     rect: canvat::Rect,
@@ -538,44 +537,29 @@ mod tests {
     }
 
     #[test]
-    fn checkboxes_use_canvat_vector_and_unicode_glyphs() {
+    fn checkboxes_use_canvat_vector_glyphs() {
         let normal = Style::new()
             .fg(Color::rgb(200, 210, 220))
             .bg(Color::rgb(10, 12, 16));
-        let mut buffer = canvat::Buffer::new(12, 1);
-        {
-            let mut view = buffer.view();
-            render_checkbox(
-                &mut view,
-                canvat::Rect::new(0, 0, 12, 1),
-                "On",
-                true,
-                normal,
-                true,
+        for (label, checked) in [("On", true), ("Off", false)] {
+            let mut buffer = canvat::Buffer::new(12, 1);
+            {
+                let mut view = buffer.view();
+                render_checkbox(
+                    &mut view,
+                    canvat::Rect::new(0, 0, 12, 1),
+                    label,
+                    checked,
+                    normal,
+                    true,
+                );
+            }
+            assert!(
+                !buffer.vectors().is_empty(),
+                "checkbox uses a vector glyph without character fallback"
             );
+            assert_eq!(buffer.cell(0, 0).ch, ' ');
+            assert_eq!(buffer.cell(canvat::CHOICE_LABEL_X, 0).ch, 'O');
         }
-        assert!(
-            !buffer.vectors().is_empty(),
-            "native checkbox uses vector glyph"
-        );
-        assert_eq!(buffer.cell(0, 0).ch, ' ');
-        assert_eq!(buffer.cell(canvat::CHOICE_LABEL_X, 0).ch, 'O');
-
-        let mut plain = canvat::Buffer::new(12, 1);
-        plain.set_vector_glyphs(false);
-        {
-            let mut view = plain.view();
-            render_checkbox(
-                &mut view,
-                canvat::Rect::new(0, 0, 12, 1),
-                "Off",
-                false,
-                normal,
-                true,
-            );
-        }
-        assert_eq!(plain.cell(0, 0).ch, '☐');
-        assert!(plain.vectors().is_empty());
-        assert_eq!(plain.cell(canvat::CHOICE_LABEL_X, 0).ch, 'O');
     }
 }
