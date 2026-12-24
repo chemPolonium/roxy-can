@@ -3152,13 +3152,10 @@ impl NativeApp {
                     let window_s = super::chart::nearest_chart_window(
                         self.session.graphics[idx].time_window_s,
                     );
-                    let end_s = self
-                        .ui
-                        .chart_views
-                        .get(&id)
-                        .and_then(|view| view.end_s)
-                        .unwrap_or_else(|| self.session.plot_now_s());
-                    let t_us = ((end_s - window_s / 2.0).max(0.0) * 1e6) as u64;
+                    let end_s = self.ui.chart_views.get(&id).and_then(|view| view.end_s);
+                    let (from_us, to_us) =
+                        super::chart::graphic_window_us(self.session.plot_now_s(), end_s, window_s);
+                    let t_us = from_us + (to_us - from_us) / 2;
                     self.add_chart_cursor(id, t_us);
                 }
             }

@@ -357,6 +357,13 @@ impl ExactGraphicState {
         ExactLookup::Loading(self.stale_for(&key))
     }
 
+    #[cfg(test)]
+    pub(super) fn last_ready_window(&self, scope: u32) -> Option<Arc<ExactWindow>> {
+        self.last_ready
+            .get(&scope)
+            .map(|(_, window)| Arc::clone(window))
+    }
+
     pub(super) fn set_panel_status(&mut self, window_id: u32, status: ExactPanelStatus) {
         self.panel_status.insert(window_id, status);
     }

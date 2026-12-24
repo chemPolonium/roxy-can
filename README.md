@@ -66,7 +66,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
-  导出、游标/视图/Y Lock 持久化与 PNG 导出；Graphic 曲线只走精确路径，搜索行状态区分
+  导出、游标/视图/Y Lock 持久化与 PNG 导出；时间轴始终保持当前时间窗档位的完整跨度，数据
+  总时长不足或 Live 回放刚开始时左边界停在 0、曲线从左向右延伸且右侧保留空白，满窗后才随
+  播放头向左平移（回放精确查询只解码到当前播放头，不提前显示未播放帧）；Graphic 曲线只走
+  精确路径，搜索行状态区分
   `loading exact` / `EXACT` / `exact/partial` / `exact unavailable` / `exact failed`（不再有 sampled
   回退曲线）：回放已加载日志时，缩放、平移和游标变化在后台用原始日志稀疏时间索引按当前可见窗口
   精确解码（只处理当前可见信号，旧查询自动取消，窗口结果受 LRU 限制；ASC/BLF/PCAP/PCAPNG 都按

@@ -2545,16 +2545,10 @@ fn draw_graphic_panel(
     }
     let query = panel_queries(ui, key).trim().to_lowercase();
     let view_state = ui.chart_views.get(&cfg.id).cloned().unwrap_or_default();
-    let live_bounds = model::chart_data_bounds(app, window);
-    let live_end_s = live_bounds
-        .map(|(_, last)| last as f64 / 1e6)
-        .unwrap_or_else(|| app.plot_now_s());
+    let live_end_s = app.plot_now_s();
     let window_s = super::chart::nearest_chart_window(cfg.time_window_s)
         .clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S);
-    let end_s = view_state.end_s.unwrap_or(live_end_s);
-    let from_s = (end_s - window_s).max(0.0);
-    let from_us = (from_s * 1e6) as u64;
-    let to_us = (end_s * 1e6).max(0.0) as u64;
+    let (from_us, to_us) = super::chart::graphic_window_us(live_end_s, view_state.end_s, window_s);
 
     let full_body = area;
     if full_body.is_empty() || full_body.w < 8 || full_body.h < 3 {
@@ -2638,6 +2632,23 @@ fn draw_graphic_panel(
         let b = view_state.cursors[1].t_us;
         (a.min(b), a.max(b))
     });
+    // During replay the axis keeps the full window (blank future space early
+    // on) but Live exact decoding must stop at the playhead so unplayed frames
+    // never appear as if they were already on the curve. A held view is a
+    // deliberate historical inspection and queries its visible window.
+    let replay_cap_us = (view_state.end_s.is_none()
+        && matches!(app.snap.run_mode, crate::app::Mode::Replay))
+    .then(|| (live_end_s * 1e6).round().max(0.0) as u64);
+    let query_to_us = replay_cap_us.map_or(to_us, |cap| to_us.min(cap));
+    let query_from_us = from_us.min(query_to_us);
+    let query_cursors: Vec<u64> = cursors
+        .iter()
+        .map(|&t| replay_cap_us.map_or(t, |cap| t.min(cap)))
+        .collect();
+    let query_stats_range = match replay_cap_us {
+        Some(_) => stats_range.filter(|(_, end)| *end <= query_to_us),
+        None => stats_range,
+    };
     let log_exact_mode = matches!(app.snap.run_mode, crate::app::Mode::Replay)
         && !app.replay_generators
         && !app.log_path.trim().is_empty()
@@ -2659,12 +2670,12 @@ fn draw_graphic_panel(
             })
             .collect();
         let request = crate::exact::ExactRequest {
-            from_us,
-            to_us,
+            from_us: query_from_us,
+            to_us: query_to_us,
             point_budget,
             keys: requested_keys.clone(),
-            cursors: cursors.clone(),
-            stats_range,
+            cursors: query_cursors.clone(),
+            stats_range: query_stats_range,
         };
         let window = crate::exact::query_recent_window(&request, &inputs, exact_context.as_ref());
         let covered = merge_exact_window_into(&mut series, &window);
@@ -2678,20 +2689,20 @@ fn draw_graphic_panel(
             file_len,
             file_modified_ns,
             context_signature,
-            from_us,
-            to_us,
+            from_us: query_from_us,
+            to_us: query_to_us,
             point_budget,
             keys: requested_keys.clone(),
-            cursors: cursors.clone(),
-            stats_range,
+            cursors: query_cursors.clone(),
+            stats_range: query_stats_range,
         };
         let request = crate::exact::ExactRequest {
-            from_us,
-            to_us,
+            from_us: query_from_us,
+            to_us: query_to_us,
             point_budget,
             keys: requested_keys.clone(),
-            cursors: cursors.clone(),
-            stats_range,
+            cursors: query_cursors.clone(),
+            stats_range: query_stats_range,
         };
         match ui
             .exact
@@ -2721,12 +2732,12 @@ fn draw_graphic_panel(
                         })
                         .collect();
                     let fallback = crate::exact::ExactRequest {
-                        from_us,
-                        to_us,
+                        from_us: query_from_us,
+                        to_us: query_to_us,
                         point_budget,
                         keys: missing,
-                        cursors,
-                        stats_range,
+                        cursors: query_cursors.clone(),
+                        stats_range: query_stats_range,
                     };
                     let window = crate::exact::query_recent_window(
                         &fallback,
@@ -2739,8 +2750,8 @@ fn draw_graphic_panel(
             }
             super::exact::ExactLookup::Loading(stale) => {
                 if let Some(stale) = stale {
-                    let same_cursors = stale.key.cursors == cursors;
-                    let same_stats = stale.key.stats_range == stats_range;
+                    let same_cursors = stale.key.cursors == query_cursors;
+                    let same_stats = stale.key.stats_range == query_stats_range;
                     for entry in &mut series {
                         if let Some(exact) = stale.window.series.get(&entry.key) {
                             entry.points = exact.points.clone();
@@ -3398,10 +3409,12 @@ fn draw_graphic_panel(
 
     // Absolute measurement-time labels on the shared time axis.
     if axis_row < body.bottom() && axis_h > 0 {
+        let span_s = to_us.saturating_sub(from_us) as f64 / 1e6;
+        let from_s = from_us as f64 / 1e6;
         for tick in 0..=4u16 {
             let x = plot.x + tick * plot.w / 4;
-            let t = from_s + window_s * f64::from(tick) / 4.0;
-            let label = time_axis_label(t, window_s);
+            let t = from_s + span_s * f64::from(tick) / 4.0;
+            let label = time_axis_label(t, span_s);
             let lw = text_width(&label) as u16;
             let lx = if tick == 0 {
                 plot.x
@@ -3701,8 +3714,8 @@ fn chart_square(
     );
 }
 
-fn time_axis_label(seconds: f64, window_s: f64) -> String {
-    let step = window_s.abs() / 4.0;
+fn time_axis_label(seconds: f64, span_s: f64) -> String {
+    let step = span_s.abs() / 4.0;
     let digits = if step >= 10.0 {
         0
     } else if step >= 1.0 {

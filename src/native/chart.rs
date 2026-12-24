@@ -110,6 +110,33 @@ pub(crate) fn fit_chart_window_span(span: f64) -> f64 {
         .unwrap_or(MAX_CHART_WINDOW_S)
 }
 
+/// Visible time window for a Graphic panel in microseconds.
+///
+/// The window always keeps the configured span. In live follow mode (no
+/// held `end_s`) the right edge is the playhead; while the playhead is before
+/// the end of the window the left edge stays clamped at zero instead of
+/// shrinking the span, so a short replay grows from left to right with empty
+/// space after the curve and only starts scrolling left once the window is
+/// full. A held view (`Some(end_s)`) uses the stored right edge with the same
+/// zero clamp.
+pub(crate) fn graphic_window_us(now_s: f64, held_end_s: Option<f64>, window_s: f64) -> (u64, u64) {
+    let window_s = if window_s.is_finite() {
+        window_s.clamp(MIN_CHART_WINDOW_S, MAX_CHART_WINDOW_S)
+    } else {
+        10.0
+    };
+    let right_s = held_end_s.unwrap_or(now_s);
+    let right_s = if right_s.is_finite() {
+        right_s.max(0.0)
+    } else {
+        0.0
+    };
+    let window_us = (window_s * 1e6).round() as u64;
+    let right_us = (right_s * 1e6).round() as u64;
+    let from_us = right_us.saturating_sub(window_us);
+    (from_us, from_us + window_us)
+}
+
 /// Vertical geometry of stacked Graphic lanes, measured in character cells.
 /// Every lane height is a whole number of cells and at least 2 cells; when
 /// all lanes fit, the available chart rows are distributed evenly (some
@@ -441,6 +468,26 @@ mod tests {
             fit_chart_window_span(MAX_CHART_WINDOW_S * 10.0),
             MAX_CHART_WINDOW_S
         );
+    }
+
+    #[test]
+    fn graphic_window_keeps_span_and_never_starts_before_zero() {
+        // Short replay: the axis stays 0..window instead of fitting the
+        // partial curve across the whole width, leaving future space blank.
+        assert_eq!(graphic_window_us(2.5, None, 10.0), (0, 10_000_000));
+        assert_eq!(graphic_window_us(0.0, None, 0.5), (0, 500_000));
+        assert_eq!(graphic_window_us(9.999, None, 10.0), (0, 10_000_000));
+        // Full window: the left edge starts scrolling once the right edge
+        // passes the configured span.
+        assert_eq!(graphic_window_us(10.0, None, 10.0), (0, 10_000_000));
+        assert_eq!(graphic_window_us(12.3, None, 10.0), (2_300_000, 12_300_000));
+        // Held/pan views keep the same span and zero clamp.
+        assert_eq!(graphic_window_us(99.0, Some(3.0), 10.0), (0, 10_000_000));
+        assert_eq!(
+            graphic_window_us(99.0, Some(8.0), 5.0),
+            (3_000_000, 8_000_000)
+        );
+        assert_eq!(graphic_window_us(f64::NAN, None, 1.0), (0, 1_000_000));
     }
 
     #[test]

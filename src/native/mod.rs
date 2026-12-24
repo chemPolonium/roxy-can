@@ -1380,7 +1380,7 @@ mod tests {
                 },
                 super::chart::ChartCursor {
                     id: 2,
-                    t_us: 1_200_000,
+                    t_us: 5_000_000,
                 },
             ],
             next_cursor: 3,
@@ -1403,9 +1403,163 @@ mod tests {
             "the separate Graphic hint/status row is removed: {out}"
         );
         assert!(out.contains("A 0.500s"), "{out}");
-        assert!(out.contains("B 1.200s"), "{out}");
+        assert!(out.contains("B 5.000s"), "{out}");
+        assert!(out.contains("0.0s"), "{out}");
+        assert!(out.contains("10.0s"), "{out}");
         assert!(out.contains("Stacked"), "{out}");
         assert!(out.contains("Fit"), "{out}");
+    }
+
+    #[test]
+    fn graphic_live_window_grows_right_then_scrolls_without_going_before_zero() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let key = catalog.channels[0].messages[0].signals[0].key.clone();
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.session.start_virtual();
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.session.graphics[0].time_window_s = 10.0;
+        let graphic_key = super::app::PanelKey {
+            kind: PanelKind::Graphic,
+            id: native.session.graphics[0].id,
+        };
+        let bounds_after = |native: &mut NativeApp| -> (u64, u64) {
+            let _ = render(native, 140, 40);
+            let chart = *native
+                .ui
+                .chart_areas
+                .get(&graphic_key)
+                .expect("graphic chart rendered");
+            (chart.from_us, chart.to_us)
+        };
+        // Early in a live run the window stays 0..10 s so the curve grows
+        // from the left with empty future space after it.
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        assert_eq!(bounds_after(&mut native), (0, 10_000_000));
+        // Once the playhead passes the window, the right edge follows it and
+        // the left edge scrolls left-to-right.
+        for step in 21..=125u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        assert_eq!(bounds_after(&mut native), (2_500_000, 12_500_000));
+        // A short total replay does not shrink the window or force-fit the
+        // curve across the full width: the axis still spans the preset.
+        native.session.graphics[0].time_window_s = 30.0;
+        native
+            .ui
+            .chart_views
+            .entry(graphic_key.id)
+            .or_default()
+            .end_s = Some(3.0);
+        assert_eq!(bounds_after(&mut native), (0, 30_000_000));
+    }
+
+    #[test]
+    fn graphic_replay_live_window_does_not_decode_past_the_playhead() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_replay_playhead_{}.asc",
+            std::process::id()
+        ));
+        {
+            let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).unwrap();
+            for i in 0..5_000u32 {
+                let mut frame = CanFrame {
+                    t_us: u64::from(i) * 1_000,
+                    channel: 0,
+                    id: 0x200,
+                    extended: false,
+                    len: 8,
+                    data: [0; MAX_CAN_FD_LEN],
+                    dir: Direction::Rx,
+                    flags: FrameFlags::NONE,
+                };
+                frame.data[..2].copy_from_slice(&(i as u16).to_le_bytes());
+                writer.write(&frame).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = crate::observe::SigKey::Can {
+            cluster: native.session.can_cluster_ids[0],
+            id: 0x200,
+            ext: false,
+            name: "VehicleSpeed".to_string(),
+        };
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].time_window_s = 10.0;
+        let window_id = native.session.graphics[0].id;
+        native.open_recording_path(&path, false);
+        // Simulate a live replay paused at 2 s with the 10 s window open.
+        let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+        snap.mode = crate::app::Mode::Replay;
+        snap.run_mode = crate::app::Mode::Replay;
+        snap.replay = Some((2_000_000, 5_000_000));
+        let graphic_key = super::app::PanelKey {
+            kind: PanelKind::Graphic,
+            id: window_id,
+        };
+        let mut status = super::exact::ExactPanelStatus::Loading;
+        for _ in 0..300 {
+            let _ = render(&mut native, 140, 40);
+            status = native.ui.exact.panel_status(window_id);
+            if status == super::exact::ExactPanelStatus::Exact {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            status,
+            super::exact::ExactPanelStatus::Exact,
+            "exact replay window resolved"
+        );
+        let chart = *native
+            .ui
+            .chart_areas
+            .get(&graphic_key)
+            .expect("graphic chart rendered");
+        assert_eq!(
+            (chart.from_us, chart.to_us),
+            (0, 10_000_000),
+            "short replay keeps the full 10 s axis and leaves the future blank"
+        );
+        let ready = native
+            .ui
+            .exact
+            .last_ready_window(window_id)
+            .expect("exact window cached");
+        let mut points = 0usize;
+        for series in ready.series.values() {
+            for &(t_us, _) in &series.points {
+                points += 1;
+                assert!(
+                    t_us <= 2_000_000,
+                    "replay exact query must stop at the 2 s playhead, got {t_us}"
+                );
+            }
+        }
+        assert!(points > 0, "played samples still render");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
