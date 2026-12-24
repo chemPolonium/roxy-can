@@ -280,19 +280,16 @@ mod tests {
             for divider in &geometry.dividers {
                 let state = native.ui.splits.get(divider.which);
                 let grip = state.grip_rect(&divider.layout).expect("split resize grip");
-                let layer = buffer
-                    .vectors()
-                    .iter()
-                    .find(|layer| layer.rect() == grip)
-                    .expect("framed-square grip vector layer");
                 assert_eq!(
-                    layer.op_count(),
-                    3,
-                    "layout {layout:?} split {:?} draws frame + inner square",
+                    buffer.cell(grip.x, grip.y).ch,
+                    '■',
+                    "layout {layout:?} split {:?} draws the single square grip",
                     divider.which
                 );
-                assert_ne!(buffer.cell(grip.x, grip.y).ch, '↔');
-                assert_ne!(buffer.cell(grip.x, grip.y).ch, '↕');
+                assert!(
+                    buffer.vectors().iter().all(|layer| layer.rect() != grip),
+                    "grip is a plain character, not a vector layer"
+                );
             }
         }
     }
