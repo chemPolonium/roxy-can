@@ -264,6 +264,38 @@ mod tests {
     }
 
     #[test]
+    fn split_resize_grips_render_at_the_top_right_corner() {
+        use super::app::LayoutId;
+        use canvat::SplitOrientation;
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        for layout in [LayoutId::Split, LayoutId::MainSide, LayoutId::Quad] {
+            native.ui.layout = layout;
+            let buffer = render(&mut native, 140, 40);
+            let geometry = native
+                .ui
+                .dock_geometry
+                .clone()
+                .expect("dock geometry after draw");
+            for divider in &geometry.dividers {
+                let state = native.ui.splits.get(divider.which);
+                let grip = state.grip_rect(&divider.layout).expect("split resize grip");
+                let expected = match state.orientation() {
+                    SplitOrientation::Horizontal => '↔',
+                    SplitOrientation::Vertical => '↕',
+                };
+                assert_eq!(
+                    buffer.cell(grip.x, grip.y).ch,
+                    expected,
+                    "layout {layout:?} split {:?}",
+                    divider.which
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_panel_kind_renders_without_panicking() {
         let mut native = NativeApp::new();
         for kind in PanelKind::ALL {

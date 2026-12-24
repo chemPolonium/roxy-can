@@ -198,27 +198,33 @@ impl DockSplits {
             split_x: SplitState::horizontal(68)
                 .min_size(30)
                 .min_other(30)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             main_x: SplitState::horizontal(84)
                 .min_size(36)
                 .min_other(28)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             main_y: SplitState::vertical(18)
                 .min_size(6)
                 .min_other(6)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             quad_x: SplitState::horizontal(68)
                 .min_size(28)
                 .min_other(28)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             quad_left_y: SplitState::vertical(18)
                 .min_size(8)
                 .min_other(8)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
             quad_right_y: SplitState::vertical(18)
                 .min_size(8)
                 .min_other(8)
-                .overlay_divider(true),
+                .overlay_divider(true)
+                .resize_grip(true),
         }
     }
 
@@ -12055,6 +12061,101 @@ mod tests {
         };
         assert!(native.pointer_over_control(event(12, 5)));
         assert!(!native.pointer_over_control(event(12, 6)));
+    }
+
+    #[test]
+    fn split_resize_grips_use_top_right_cell_and_win_over_claimed_content() {
+        use canvat::SplitOrientation;
+        let area = Rect::new(0, 10, 120, 24);
+        let mut splits = DockSplits::new();
+        for layout in LayoutId::ALL {
+            if layout == LayoutId::Focus {
+                continue;
+            }
+            let geometry = compute_dock(layout, &splits, area);
+            for divider in &geometry.dividers {
+                let state = splits.get(divider.which);
+                let grip = state
+                    .grip_rect(&divider.layout)
+                    .expect("every dock split has a resize grip");
+                assert_eq!((grip.w, grip.h), (1, 1));
+                let expected = match state.orientation() {
+                    SplitOrientation::Horizontal => {
+                        let first = divider.layout.first;
+                        (first.right() - 1, first.y)
+                    }
+                    SplitOrientation::Vertical => {
+                        let second = divider.layout.second;
+                        (second.right() - 1, second.y)
+                    }
+                };
+                assert_eq!(
+                    (grip.x, grip.y),
+                    expected,
+                    "layout {layout:?} split {:?}",
+                    divider.which
+                );
+            }
+        }
+
+        let geometry = compute_dock(LayoutId::Split, &splits, area);
+        let divider = geometry
+            .dividers
+            .iter()
+            .find(|divider| divider.which == DockSplit::SplitX)
+            .expect("split divider");
+        let dock_area = divider.layout.area;
+        let grip = splits
+            .get(DockSplit::SplitX)
+            .grip_rect(&divider.layout)
+            .expect("grip");
+        let before = splits.get(DockSplit::SplitX).size();
+        let mouse = |x: u16, y: u16, x_frac: u8, kind: MouseKind, clicks: u8| MouseEvent {
+            x,
+            y,
+            x_frac,
+            y_frac: 0,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let down = mouse(grip.x, grip.y, 255, MouseKind::Down(MouseButton::Left), 1);
+        assert_eq!(
+            splits
+                .get_mut(DockSplit::SplitX)
+                .handle_mouse_low_priority(dock_area, down, true),
+            None
+        );
+        assert!(splits.get(DockSplit::SplitX).is_dragging());
+        let drag = mouse(
+            grip.x.saturating_sub(4),
+            grip.y,
+            0,
+            MouseKind::Drag(MouseButton::Left),
+            0,
+        );
+        assert_eq!(
+            splits
+                .get_mut(DockSplit::SplitX)
+                .handle_mouse_low_priority(dock_area, drag, true),
+            Some(canvat::SplitEvent::Resized)
+        );
+        assert_eq!(splits.get(DockSplit::SplitX).size(), before - 4);
+        let up = mouse(
+            grip.x.saturating_sub(4),
+            grip.y,
+            0,
+            MouseKind::Up(MouseButton::Left),
+            0,
+        );
+        let _ = splits
+            .get_mut(DockSplit::SplitX)
+            .handle_mouse_low_priority(dock_area, up, true);
+        assert!(!splits.get(DockSplit::SplitX).is_dragging());
     }
 
     #[test]

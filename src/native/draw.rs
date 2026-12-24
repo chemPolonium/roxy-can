@@ -151,9 +151,9 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
             draw_panel(app, ui, view, slot, *pref, geometry.slots[slot], &p);
         }
         let split_style = SplitStyle {
-            normal: st(p.border),
-            hovered: st(p.accent),
-            dragging: Style::new().fg(p.accent).bold(),
+            normal: Style::new().fg(p.border).bold(),
+            hovered: Style::new().fg(p.accent).bold(),
+            dragging: Style::new().fg(p.accent).bold().reversed(),
         };
         for divider in &geometry.dividers {
             ui.splits
@@ -4070,7 +4070,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Ctrl+/ Comment   Alt+Up/Down Move line   Shift+Alt+Down Copy line",
         "  Ctrl+F Search   F9 Breakpoint   Backspace Remove indent",
         "",
-        "  Click a panel header ▾ to choose/move a panel; drag dividers to resize",
+        "  Click a panel header ▾ to choose/move a panel; drag split corner squares to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
         "",
         "Press Esc or click to close.",

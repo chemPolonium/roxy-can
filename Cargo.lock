@@ -72,7 +72,7 @@ dependencies = [
 [[package]]
 name = "canvat"
 version = "0.10.13"
-source = "git+https://github.com/chemPolonium/canvat?rev=596b2cf2692fa422097758c782153253ff5fe841#596b2cf2692fa422097758c782153253ff5fe841"
+source = "git+https://github.com/chemPolonium/canvat?rev=287695c12d2551f3d227ab706b824c8df973b351#287695c12d2551f3d227ab706b824c8df973b351"
 dependencies = [
  "image",
  "windows",
