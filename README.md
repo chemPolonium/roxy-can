@@ -165,7 +165,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   并按 `Signal=value; ...` 写物理值由统一模型编码）、Value（只读信号/派生/SysVar、小数位与
   Band set 绑定）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
   可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar
-  或 Signal 下拉选择，并携带参数触发同名脚本动作）。页面以
+  或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value/Bar/Lamp/Setpoint 的 Source 与
+  Toggle/Setpoint 的 Sysvar 都通过可搜索选择器从信号 / 派生通道 / SysVar 列表选取（含 clear），
+  选中自动订阅，不再手输引用文本。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、
   控件类型与最小尺寸、越界、未知动作、物理值字段以及重叠，导入失败不改动现有页面。
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX

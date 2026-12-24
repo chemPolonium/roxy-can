@@ -4100,7 +4100,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    let title = format!(" Add signal to {} ", picker.target.title());
+    let title = format!(" {} ", picker.target.title());
     view.print(rect.x + 1, rect.y, &title, role_style(p, Role::Section));
     let close_rect = Rect::new(rect.right().saturating_sub(6), rect.y, 5, 1);
     super::theme::render_button(
@@ -4165,14 +4165,20 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         if pos == selected {
             view.fill_bg(Rect::new(list.x, y, list.w, 1), p.selection_row);
         }
-        let unit = if entry.signal.unit.is_empty() {
+        let unit = if entry.clear || entry.signal.unit.is_empty() {
             String::new()
         } else {
             format!(" [{}]", entry.signal.unit)
         };
         let unit_w = text_width(&unit).min(list.w / 3) as u16;
         let left_w = list.w.saturating_sub(unit_w + 2);
-        let text = format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name);
+        let text = if entry.clear {
+            " — clear source".to_string()
+        } else if entry.bus.is_empty() {
+            format!(" {}", entry.signal.name)
+        } else {
+            format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name)
+        };
         view.print(
             list.x,
             y,
@@ -4193,16 +4199,19 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         }
     }
     if picker.palette.filtered().is_empty() {
-        draw_empty(
-            view,
-            list,
-            "No matching signals",
-            "Try a different signal, message, bus or unit.",
-            p,
-        );
+        let hint = if matches!(picker.target, super::app::PickTarget::PanelSysvar(_)) {
+            "Define a SysVar in Setup → Variables first."
+        } else {
+            "Try a different signal, SysVar, message, bus or unit."
+        };
+        draw_empty(view, list, "No matching signals", hint, p);
     }
     if rect.h >= 2 {
-        let footer = " Click row to add";
+        let footer = if picker.target.is_panel() {
+            " Click row to select"
+        } else {
+            " Click row to add"
+        };
         let y = rect.y + rect.h - 1;
         view.print(
             rect.x + 1,

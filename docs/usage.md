@@ -331,8 +331,11 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits / Band set（工程 BandSet 下拉，
   按区段颜色给数值着色）；Lamp 加 Source / Threshold / Color / Level set（绑定 BandSet 时按区段颜色
   多级点亮，未绑定时沿用 Threshold + Color）；Bar 加 Source / Min / Max / Digits / Level set（按当前
-  区段颜色填充）；Toggle 加 Sysvar（`ns::name`）；
+  区段颜色填充）；Toggle 加 Sysvar；
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
+  Value/Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 都通过下拉按钮打开可搜索选择器
+  （信号 / 派生通道 / SysVar 统一列出，首行 `— clear —` 清空，选中即订阅信号以便 Panel 读取实时值），
+  不再手输 `sig:` 或 `ns::name` 文本。
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
   SOME/IP service hex）；CAN/FlexRay 还可选 Encoding（Hex / Physical），Physical 时以

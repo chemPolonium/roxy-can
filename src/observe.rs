@@ -1209,10 +1209,23 @@ impl App {
         if matches!(key, SigKey::Derived { .. }) {
             return;
         }
-        let in_use = self
-            .graphics
-            .iter()
-            .any(|g| g.signals.iter().any(|s| &s.key == key))
+        let source_text = key.text();
+        let panel_use = self.panel_pages.iter().any(|page| {
+            page.get("page")
+                .and_then(|page| page.get("widgets"))
+                .and_then(|widgets| widgets.as_array())
+                .is_some_and(|widgets| {
+                    widgets.iter().any(|widget| {
+                        widget.get("source").and_then(|source| source.as_str())
+                            == Some(source_text.as_str())
+                    })
+                })
+        });
+        let in_use = panel_use
+            || self
+                .graphics
+                .iter()
+                .any(|g| g.signals.iter().any(|s| &s.key == key))
             || self
                 .values_windows
                 .iter()

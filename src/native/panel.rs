@@ -9,6 +9,7 @@ use canvat::{
 };
 
 use super::app::{Hit, MenuAction, NativeApp, Ui};
+use super::model;
 use super::theme::{Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
@@ -119,8 +120,6 @@ impl PanelBook {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PanelInput {
     Label,
-    Source,
-    Sysvar,
     Digits,
     Min,
     Max,
@@ -156,7 +155,7 @@ pub(super) struct PanelDrag {
     pub recorded: bool,
 }
 
-pub(super) fn load_panel_book(session: &Session, ui: &mut Ui) {
+pub(super) fn load_panel_book(session: &mut Session, ui: &mut Ui) {
     let mut pages = Vec::new();
     for raw in &session.panel_pages {
         if let Ok(page) = parse_import_page(raw, pages.len()) {
@@ -179,6 +178,30 @@ pub(super) fn load_panel_book(session: &Session, ui: &mut Ui) {
     ui.panel_undo.clear();
     ui.panel_redo.clear();
     ui.panel_clipboard = None;
+    subscribe_panel_sources(session, ui);
+}
+
+/// Ensures Panel signal sources selected through the picker (or restored from a
+/// project) are subscribed so their snapshot values are available.
+fn subscribe_panel_sources(session: &mut Session, ui: &Ui) {
+    let mut keys = Vec::new();
+    for page in &ui.panel_book.pages {
+        for widget in &page.widgets {
+            let source = widget_str(widget, "source").trim();
+            if source.is_empty() || source.starts_with("sysvar:") || source.starts_with("derived:")
+            {
+                continue;
+            }
+            if let Some(key) = session.resolve_key_text(source)
+                && !keys.contains(&key)
+            {
+                keys.push(key);
+            }
+        }
+    }
+    for key in keys {
+        session.subscribe(key);
+    }
 }
 
 pub(super) fn save_panel_book(session: &mut Session, ui: &Ui) {
@@ -568,7 +591,11 @@ fn resolve_source(app: &Session, source: &str) -> ResolvedSource {
             .unwrap_or_default();
     }
     if let Some(name) = trimmed.strip_prefix("derived:") {
-        let Some(def) = app.derived_defs.iter().find(|def| def.name == name) else {
+        let Some(def) = app
+            .derived_defs
+            .iter()
+            .find(|def| def.id == name || def.name == name)
+        else {
             return ResolvedSource::default();
         };
         let key = crate::observe::SigKey::derived(&def.id, &def.name);
@@ -770,8 +797,6 @@ impl NativeApp {
             PanelInput::PageName => page.map(|page| page.name).unwrap_or_default(),
             PanelInput::SetpointValue(_) => widget_str(&current, "value").to_string(),
             PanelInput::Label => widget_str(&current, "label").to_string(),
-            PanelInput::Source => widget_str(&current, "source").to_string(),
-            PanelInput::Sysvar => widget_str(&current, "sysvar").to_string(),
             PanelInput::Digits => super::app::fmt_num(widget_f64(&current, "digits", 1.0)),
             PanelInput::Min => super::app::fmt_num(widget_f64(&current, "min", 0.0)),
             PanelInput::Max => super::app::fmt_num(widget_f64(&current, "max", 100.0)),
@@ -844,14 +869,6 @@ impl NativeApp {
         let result: Result<(), String> = match key {
             PanelInput::Label => {
                 set_widget_str(widget, "label", text.trim());
-                Ok(())
-            }
-            PanelInput::Source => {
-                set_widget_str(widget, "source", text.trim());
-                Ok(())
-            }
-            PanelInput::Sysvar => {
-                set_widget_str(widget, "sysvar", text.trim());
                 Ok(())
             }
             PanelInput::Digits => text
@@ -1704,6 +1721,18 @@ impl NativeApp {
                 save_panel_book(&mut self.session, &self.ui);
                 self.record_panel_change(before);
             }
+            PanelShellAction::PickSource => {
+                if let Some(widget) = self.panel_selected_widget() {
+                    let id = widget_str(&widget, "id").to_string();
+                    self.open_picker(super::app::PickTarget::PanelSource(id));
+                }
+            }
+            PanelShellAction::PickSysvar => {
+                if let Some(widget) = self.panel_selected_widget() {
+                    let id = widget_str(&widget, "id").to_string();
+                    self.open_picker(super::app::PickTarget::PanelSysvar(id));
+                }
+            }
             PanelShellAction::Undo => self.undo_panel(false),
             PanelShellAction::Redo => self.undo_panel(true),
             PanelShellAction::CopyWidget => self.copy_panel_widget(),
@@ -1919,6 +1948,74 @@ impl NativeApp {
         save_panel_book(&mut self.session, &self.ui);
         self.record_panel_change(before);
         self.ui.panel_notice = "Pasted control".into();
+    }
+
+    pub(super) fn set_panel_widget_source(&mut self, widget_id: &str, source: &str) -> bool {
+        let before = self.panel_snapshot();
+        let previous = self
+            .ui
+            .panel_book
+            .active()
+            .and_then(|page| {
+                page.widgets
+                    .iter()
+                    .find(|widget| widget_str(widget, "id") == widget_id)
+            })
+            .map(|widget| widget_str(widget, "source").to_string())
+            .unwrap_or_default();
+        let mut changed = false;
+        if let Some(page) = self.ui.panel_book.active_mut()
+            && let Some(widget) = page
+                .widgets
+                .iter_mut()
+                .find(|widget| widget_str(widget, "id") == widget_id)
+        {
+            set_widget_str(widget, "source", source);
+            changed = true;
+        }
+        if changed {
+            self.ui.panel_selected = Some(widget_id.to_string());
+            save_panel_book(&mut self.session, &self.ui);
+            self.record_panel_change(before);
+            if !previous.trim().is_empty()
+                && previous != source
+                && !previous.starts_with("sysvar:")
+                && !previous.starts_with("derived:")
+                && let Some(key) = self.session.resolve_key_text(previous.trim())
+            {
+                self.session.prune_signal(&key);
+            }
+            if !source.trim().is_empty()
+                && !source.starts_with("sysvar:")
+                && !source.starts_with("derived:")
+                && let Some(key) = self.session.resolve_key_text(source.trim())
+            {
+                self.session.subscribe(key);
+            }
+            self.ui.panel_notice = "Source updated".into();
+        }
+        changed
+    }
+
+    pub(super) fn set_panel_widget_sysvar(&mut self, widget_id: &str, sysvar: &str) -> bool {
+        let before = self.panel_snapshot();
+        let mut changed = false;
+        if let Some(page) = self.ui.panel_book.active_mut()
+            && let Some(widget) = page
+                .widgets
+                .iter_mut()
+                .find(|widget| widget_str(widget, "id") == widget_id)
+        {
+            set_widget_str(widget, "sysvar", sysvar);
+            changed = true;
+        }
+        if changed {
+            self.ui.panel_selected = Some(widget_id.to_string());
+            save_panel_book(&mut self.session, &self.ui);
+            self.record_panel_change(before);
+            self.ui.panel_notice = "SysVar updated".into();
+        }
+        changed
     }
 
     fn selected_widget_mut(&mut self) -> Option<&mut serde_json::Map<String, serde_json::Value>> {
@@ -2268,6 +2365,8 @@ pub(super) enum PanelShellAction {
     SetFrameEncoding(String),
     BandSetMenu,
     SetBandSet(String),
+    PickSource,
+    PickSysvar,
     Undo,
     Redo,
     CopyWidget,
@@ -2276,6 +2375,48 @@ pub(super) enum PanelShellAction {
     Import,
     WidgetPress(String),
     StartInput(PanelInput),
+}
+
+fn panel_source_display(
+    app: &Session,
+    widget: &serde_json::Map<String, serde_json::Value>,
+) -> String {
+    let raw = widget_str(widget, "source").trim();
+    if raw.is_empty() {
+        return "none".to_string();
+    }
+    if let Some(rest) = raw.strip_prefix("sysvar:") {
+        return format!("SysVar {rest}");
+    }
+    if let Some(rest) = raw.strip_prefix("derived:") {
+        let name = app
+            .derived_defs
+            .iter()
+            .find(|def| def.id == rest || def.name == rest)
+            .map(|def| def.name.clone())
+            .unwrap_or_else(|| rest.to_string());
+        return format!("Derived {name}");
+    }
+    if let Some(key) = crate::observe::SigKey::from_text(raw) {
+        let (name, bus, path, _) = model::signal_display_meta(app, &key);
+        if !bus.is_empty() && !name.is_empty() {
+            return if path.is_empty() {
+                format!("{bus} {name}")
+            } else {
+                format!("{bus} {path} {name}")
+            };
+        }
+    }
+    raw.to_string()
+}
+
+fn panel_sysvar_display(widget: &serde_json::Map<String, serde_json::Value>) -> String {
+    let raw = widget_str(widget, "sysvar").trim();
+    if raw.is_empty() {
+        "none".to_string()
+    } else {
+        raw.to_string()
+    }
 }
 
 fn panel_band_key(kind: &str) -> &'static str {
@@ -2347,7 +2488,13 @@ fn inspector_fields(
     ];
     match kind {
         "value" => {
-            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push((
+                "Source".into(),
+                InspectorControl::Select(
+                    panel_source_display(app, widget),
+                    PanelShellAction::PickSource,
+                ),
+            ));
             rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
             rows.push((
                 "Band set".into(),
@@ -2358,7 +2505,13 @@ fn inspector_fields(
             ));
         }
         "lamp" => {
-            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push((
+                "Source".into(),
+                InspectorControl::Select(
+                    panel_source_display(app, widget),
+                    PanelShellAction::PickSource,
+                ),
+            ));
             rows.push((
                 "Threshold".into(),
                 InspectorControl::Text(PanelInput::Threshold),
@@ -2373,7 +2526,13 @@ fn inspector_fields(
             ));
         }
         "bar" => {
-            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push((
+                "Source".into(),
+                InspectorControl::Select(
+                    panel_source_display(app, widget),
+                    PanelShellAction::PickSource,
+                ),
+            ));
             rows.push(("Min".into(), InspectorControl::Text(PanelInput::Min)));
             rows.push(("Max".into(), InspectorControl::Text(PanelInput::Max)));
             rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
@@ -2386,7 +2545,13 @@ fn inspector_fields(
             ));
         }
         "toggle" => {
-            rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
+            rows.push((
+                "Sysvar".into(),
+                InspectorControl::Select(
+                    panel_sysvar_display(widget),
+                    PanelShellAction::PickSysvar,
+                ),
+            ));
         }
         "setpoint" => {
             rows.push((
@@ -2400,8 +2565,20 @@ fn inspector_fields(
                     PanelShellAction::SetpointTargetMenu,
                 ),
             ));
-            rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
-            rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
+            rows.push((
+                "Sysvar".into(),
+                InspectorControl::Select(
+                    panel_sysvar_display(widget),
+                    PanelShellAction::PickSysvar,
+                ),
+            ));
+            rows.push((
+                "Source".into(),
+                InspectorControl::Select(
+                    panel_source_display(app, widget),
+                    PanelShellAction::PickSource,
+                ),
+            ));
             rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
             rows.push(("Step".into(), InspectorControl::Text(PanelInput::Step)));
             rows.push((
@@ -3213,8 +3390,6 @@ fn panel_input_display(
     let _ = ui;
     match key {
         PanelInput::Label => widget_str(widget, "label").to_string(),
-        PanelInput::Source => widget_str(widget, "source").to_string(),
-        PanelInput::Sysvar => widget_str(widget, "sysvar").to_string(),
         PanelInput::Digits => super::app::fmt_num(widget_f64(widget, "digits", 1.0)),
         PanelInput::Min => super::app::fmt_num(widget_f64(widget, "min", 0.0)),
         PanelInput::Max => super::app::fmt_num(widget_f64(widget, "max", 100.0)),
@@ -3460,6 +3635,115 @@ mod tests {
             widget.get("bandSet").is_none(),
             "undo restores the property edit"
         );
+    }
+
+    #[test]
+    fn panel_source_picker_selects_signal_sysvar_and_clears() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("value".into()));
+        let id = native.ui.panel_selected.clone().expect("value selected");
+        native.execute_panel_action(PanelShellAction::PickSource);
+        let picker = native.ui.picker.as_ref().expect("source picker opens");
+        assert!(
+            picker.entries.first().is_some_and(|entry| entry.clear),
+            "single-select panel picker starts with a clear row"
+        );
+        let index = picker
+            .entries
+            .iter()
+            .position(|entry| entry.bus.starts_with("CAN") && entry.signal.name == "EngineSpeed")
+            .expect("catalog signal is offered");
+        native.picker_add(index);
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .unwrap();
+        let source = widget_str(&widget, "source").to_string();
+        assert!(
+            source.starts_with("sig:can:"),
+            "canonical source stored: {source}"
+        );
+        let key = crate::observe::SigKey::from_text(&source).expect("canonical key");
+        assert!(
+            native.session.snap.subs.iter().any(|sub| sub.key == key),
+            "picking a signal subscribes it for the Panel value"
+        );
+        assert!(
+            native.ui.picker.is_none(),
+            "single-select closes the picker"
+        );
+        assert_ne!(panel_source_display(&native.session, &widget), "none");
+
+        native.execute_panel_action(PanelShellAction::PickSource);
+        native.picker_add(0);
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            widget_str(&widget, "source"),
+            "",
+            "clear removes the source"
+        );
+        assert!(
+            !native.session.snap.subs.iter().any(|sub| sub.key == key),
+            "clearing the only Panel reference prunes the subscription"
+        );
+
+        // SysVar entries are offered by the same source picker.
+        let sysvar = crate::bus::SysVarDef {
+            namespace: "SysVar".into(),
+            name: "Flag".into(),
+            init: 0.0,
+            min: None,
+            max: None,
+            unit: String::new(),
+            comment: String::new(),
+            label_sets: Vec::new(),
+            band_set_id: None,
+            labels: Vec::new(),
+        };
+        native
+            .session
+            .send(crate::bus::BusCommand::DefineSysVar(sysvar));
+        native.execute_panel_action(PanelShellAction::PickSource);
+        let index = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|entry| entry.sysvar.as_deref() == Some("SysVar::Flag"))
+            .expect("SysVar offered as a panel source");
+        native.picker_add(index);
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .unwrap();
+        assert_eq!(widget_str(&widget, "source"), "sysvar:SysVar::Flag");
     }
 
     #[test]

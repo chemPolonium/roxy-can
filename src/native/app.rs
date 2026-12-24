@@ -649,20 +649,31 @@ pub(super) struct Picker {
     pub(super) layout: Option<PickerLayout>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum PickTarget {
     Values(usize),
     Graphic(usize),
     State(usize),
+    PanelSource(String),
+    PanelSysvar(String),
 }
 
 impl PickTarget {
-    pub(super) fn title(self) -> &'static str {
+    pub(super) fn title(&self) -> String {
         match self {
-            PickTarget::Values(_) => "Values",
-            PickTarget::Graphic(_) => "Graphic",
-            PickTarget::State(_) => "State",
+            PickTarget::Values(_) => "Add signal to Values".to_string(),
+            PickTarget::Graphic(_) => "Add signal to Graphic".to_string(),
+            PickTarget::State(_) => "Add signal to State".to_string(),
+            PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
+            PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
         }
+    }
+
+    pub(super) fn is_panel(&self) -> bool {
+        matches!(
+            self,
+            PickTarget::PanelSource(_) | PickTarget::PanelSysvar(_)
+        )
     }
 }
 
@@ -671,6 +682,11 @@ pub(super) struct PickerEntry {
     pub(super) signal: CatalogSignal,
     pub(super) bus: String,
     pub(super) message: String,
+    /// SysVar source (`namespace::name`) when this entry selects a system
+    /// variable rather than a bus/derived signal.
+    pub(super) sysvar: Option<String>,
+    /// Synthetic "clear source" entry for single-select Panel pickers.
+    pub(super) clear: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1556,7 +1572,7 @@ impl NativeApp {
         self.ensure_windows();
         self.ui.reset_after_project_change();
         super::measurement::load_measurement_state(&self.session, &mut self.ui);
-        super::panel::load_panel_book(&self.session, &mut self.ui);
+        super::panel::load_panel_book(&mut self.session, &mut self.ui);
         if reset_layout_panels {
             reset_slots(&mut self.ui, &self.session, LayoutId::MainSide);
             self.ui.splits = DockSplits::new();
@@ -2964,12 +2980,28 @@ impl NativeApp {
     // -----------------------------------------------------------------------
 
     pub(super) fn open_picker(&mut self, target: PickTarget) {
-        let catalog = model::build_catalog(&self.session);
-        let entries = build_picker_entries(&catalog);
+        let mut entries = if matches!(target, PickTarget::PanelSysvar(_)) {
+            build_sysvar_picker_entries(&self.session)
+        } else {
+            let catalog = model::build_catalog(&self.session);
+            build_picker_entries(&catalog)
+        };
+        if matches!(target, PickTarget::PanelSource(_)) {
+            entries.extend(build_sysvar_picker_entries(&self.session));
+        }
+        if target.is_panel() {
+            entries.insert(0, clear_picker_entry());
+        }
         let items = entries
             .iter()
             .map(|entry| {
-                let mut label = format!("{} {} {}", entry.bus, entry.message, entry.signal.name);
+                let mut label = if entry.clear {
+                    "(clear)".to_string()
+                } else if entry.bus.is_empty() {
+                    entry.signal.name.clone()
+                } else {
+                    format!("{} {} {}", entry.bus, entry.message, entry.signal.name)
+                };
                 if !entry.signal.unit.is_empty() {
                     label.push(' ');
                     label.push_str(&entry.signal.unit);
@@ -2988,30 +3020,54 @@ impl NativeApp {
         self.ui.close_menu();
     }
 
-    fn picker_add(&mut self, index: usize) {
+    pub(super) fn picker_add(&mut self, index: usize) {
         let Some(picker) = self.ui.picker.as_mut() else {
             return;
         };
         let Some(entry) = picker.entries.get(index).cloned() else {
             return;
         };
-        let key = entry.signal.key;
-        let target = picker.target;
-        let added = match target {
+        let key = entry.signal.key.clone();
+        let target = picker.target.clone();
+        if matches!(
+            target,
+            PickTarget::PanelSource(_) | PickTarget::PanelSysvar(_)
+        ) {
+            let value = if entry.clear {
+                String::new()
+            } else if let Some(sysvar) = entry.sysvar {
+                format!("sysvar:{sysvar}")
+            } else {
+                entry.signal.key.text()
+            };
+            match &target {
+                PickTarget::PanelSource(id) => {
+                    self.set_panel_widget_source(id, &value);
+                }
+                PickTarget::PanelSysvar(id) => {
+                    let plain = value.strip_prefix("sysvar:").unwrap_or(&value).to_string();
+                    self.set_panel_widget_sysvar(id, &plain);
+                }
+                _ => {}
+            }
+            self.ui.picker = None;
+            return;
+        }
+        let added = match &target {
             PickTarget::Values(idx) => {
                 let before = self
                     .session
                     .values_windows
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.rows.len());
                 self.session.set_win_signal(
-                    crate::workspace::PopupTarget::Values(idx),
+                    crate::workspace::PopupTarget::Values(*idx),
                     key.clone(),
                     true,
                 );
                 self.session
                     .values_windows
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.rows.len())
                     > before
             }
@@ -3019,16 +3075,16 @@ impl NativeApp {
                 let before = self
                     .session
                     .graphics
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.signals.len());
                 self.session.set_win_signal(
-                    crate::workspace::PopupTarget::Graphics(idx),
+                    crate::workspace::PopupTarget::Graphics(*idx),
                     key.clone(),
                     true,
                 );
                 self.session
                     .graphics
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.signals.len())
                     > before
             }
@@ -3036,19 +3092,20 @@ impl NativeApp {
                 let before = self
                     .session
                     .state_trackers
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.signals.len());
                 self.session.set_win_signal(
-                    crate::workspace::PopupTarget::State(idx),
+                    crate::workspace::PopupTarget::State(*idx),
                     key.clone(),
                     true,
                 );
                 self.session
                     .state_trackers
-                    .get(idx)
+                    .get(*idx)
                     .map_or(0, |w| w.signals.len())
                     > before
             }
+            PickTarget::PanelSource(_) | PickTarget::PanelSysvar(_) => false,
         };
         if added {
             self.session.status = format!("added {} to {}", entry.signal.name, target.title());
@@ -9803,6 +9860,51 @@ pub(super) fn message_display_rows(
     out
 }
 
+fn clear_picker_entry() -> PickerEntry {
+    PickerEntry {
+        signal: CatalogSignal {
+            key: crate::observe::SigKey::derived("clear", "(clear)"),
+            name: "(clear)".to_string(),
+            unit: String::new(),
+            min: 0.0,
+            max: 0.0,
+            initial: None,
+            comment: String::new(),
+            group: None,
+        },
+        bus: String::new(),
+        message: String::new(),
+        sysvar: None,
+        clear: true,
+    }
+}
+
+fn build_sysvar_picker_entries(app: &crate::app::App) -> Vec<PickerEntry> {
+    app.snap
+        .sysvars
+        .iter()
+        .map(|view| {
+            let full = format!("{}::{}", view.def.namespace, view.def.name);
+            PickerEntry {
+                signal: CatalogSignal {
+                    key: crate::observe::SigKey::derived("sysvar", view.def.name.clone()),
+                    name: view.def.name.clone(),
+                    unit: view.def.unit.clone(),
+                    min: view.def.min.unwrap_or(0.0),
+                    max: view.def.max.unwrap_or(0.0),
+                    initial: Some(view.def.init),
+                    comment: view.def.comment.clone(),
+                    group: None,
+                },
+                bus: "SysVar".to_string(),
+                message: view.def.namespace.clone(),
+                sysvar: Some(full),
+                clear: false,
+            }
+        })
+        .collect()
+}
+
 fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
     let mut entries = Vec::new();
     let mut push_signal = |bus: &str, message: &str, signal: &CatalogSignal| {
@@ -9810,6 +9912,8 @@ fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
             signal: signal.clone(),
             bus: bus.to_string(),
             message: message.to_string(),
+            sysvar: None,
+            clear: false,
         });
     };
     for channel in &catalog.channels {
@@ -12666,7 +12770,31 @@ mod tests {
             .send(crate::bus::BusCommand::DefineSysVar(sysvar));
         native.execute_panel_action(PanelShellAction::AddWidgetKind("toggle".into()));
         let toggle_id = native.ui.panel_selected.clone().expect("toggle selected");
-        set(&mut native, PanelInput::Sysvar, "SysVar::Flag");
+        native.execute_panel_action(PanelShellAction::PickSysvar);
+        let sysvar_index = native
+            .ui
+            .picker
+            .as_ref()
+            .expect("sysvar picker opened")
+            .entries
+            .iter()
+            .position(|entry| entry.sysvar.as_deref() == Some("SysVar::Flag"))
+            .expect("defined SysVar is offered");
+        native.picker_add(sysvar_index);
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| crate::native::panel::widget_id(widget) == toggle_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            widget.get("sysvar").and_then(|v| v.as_str()),
+            Some("SysVar::Flag")
+        );
         native.execute_panel_action(PanelShellAction::EditToggle);
         assert!(!native.ui.panel_edit);
         native.execute_panel_action(PanelShellAction::WidgetPress(toggle_id.clone()));
