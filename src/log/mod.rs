@@ -5,6 +5,7 @@ pub mod pcap;
 pub mod vec_stream;
 
 mod backing;
+pub(crate) mod time_index;
 
 use std::path::Path;
 

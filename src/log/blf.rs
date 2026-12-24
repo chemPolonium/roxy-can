@@ -131,6 +131,31 @@ impl BlfStream {
         Self::build(data, Some(name))
     }
 
+    /// Open a stream at a sparse-index BLF container checkpoint. `base_raw`
+    /// is the file's global rebase timestamp so frames from this container
+    /// keep the same relative microseconds as a full replay.
+    pub(crate) fn open_at(
+        path: &Path,
+        container_pos: usize,
+        base_raw: u64,
+    ) -> Result<Self, LogError> {
+        let data = Backing::map_path(path)?;
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut stream = Self::build(data, Some(name))?;
+        stream.pos = container_pos.min(stream.data.len());
+        stream.t_base = Some(base_raw);
+        stream.pending.clear();
+        stream.fr_pending.clear();
+        stream.eth_pending.clear();
+        stream.saw_can = false;
+        stream.no_can_frames = false;
+        stream.t_last = 0;
+        Ok(stream)
+    }
+
     // Test-only entry that avoids the filesystem.
     #[cfg(test)]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, LogError> {
@@ -407,6 +432,126 @@ impl FrameStream for BlfStream {
             out.push(f);
         }
     }
+}
+
+/// Builds sparse BLF checkpoints, one per non-empty LOG_CONTAINER. The
+/// container's first recognized object timestamp becomes the checkpoint time;
+/// a stream opened there may still emit earlier frames from the same
+/// container, so the query filters before the requested window. `base_raw` is
+/// the file's global rebase timestamp (first recognized object), keeping the
+/// timestamps identical to a full replay.
+pub(crate) fn build_time_index(
+    path: &Path,
+) -> Result<
+    (
+        u64,
+        Vec<crate::log::time_index::TimeCheckpoint>,
+        Option<u64>,
+    ),
+    LogError,
+> {
+    use crate::log::time_index::TimeCheckpoint;
+    let data = Backing::map_path(path)?;
+    let bytes = data.as_slice();
+    let header = read_file_header(bytes)?;
+    let mut pos = header.objects_at;
+    let mut base_raw: Option<u64> = None;
+    let mut checkpoints = Vec::new();
+    let mut last_t = 0u64;
+    let mut pending_can = VecDeque::new();
+    let mut pending_fr = VecDeque::new();
+    let mut pending_eth = VecDeque::new();
+    let mut decoded = Vec::new();
+    while pos < bytes.len() {
+        let container_start = match next_object(bytes, pos) {
+            Some(at) => at,
+            None => break,
+        };
+        let hdr = match parse_object_header(&bytes[container_start..]) {
+            Ok(h) => h,
+            Err(_) => break,
+        };
+        let header_len = hdr.header_size as usize;
+        let object_total = hdr.object_size as usize;
+        let body_end = container_start + object_total;
+        if !(MIN_OBJECT_SIZE..).contains(&object_total)
+            || object_total < header_len
+            || body_end > bytes.len()
+        {
+            break;
+        }
+        pos = body_end;
+        if hdr.object_type != OBJ_LOG_CONTAINER || body_end - container_start < header_len + 16 {
+            continue;
+        }
+        pending_can.clear();
+        pending_fr.clear();
+        pending_eth.clear();
+        let body = &bytes[container_start + header_len..body_end];
+        let method = u16_at(body, 0);
+        let uncompressed = u32_at(body, 8) as usize;
+        let payload = body.get(16..).unwrap_or(&[]);
+        match method {
+            METHOD_RAW => parse_container_objects(
+                payload,
+                &mut pending_can,
+                &mut pending_fr,
+                &mut pending_eth,
+            ),
+            METHOD_ZLIB => {
+                decoded.clear();
+                decoded.reserve(uncompressed.max(payload.len()));
+                let mut rest = payload;
+                while !rest.is_empty() {
+                    let mut decoder = ZlibDecoder::new(rest);
+                    if decoder.read_to_end(&mut decoded).is_err() {
+                        break;
+                    }
+                    let consumed = decoder.total_in() as usize;
+                    if consumed == 0 {
+                        break;
+                    }
+                    rest = &rest[consumed..];
+                }
+                parse_container_objects(
+                    &decoded,
+                    &mut pending_can,
+                    &mut pending_fr,
+                    &mut pending_eth,
+                );
+            }
+            _ => continue,
+        }
+        let first_raw = pending_can
+            .front()
+            .map(|frame| frame.t_us)
+            .into_iter()
+            .chain(pending_fr.front().map(|row| row.t_us))
+            .chain(pending_eth.front().map(|frame| frame.t_us))
+            .min();
+        let Some(first_raw) = first_raw else {
+            continue;
+        };
+        let base = *base_raw.get_or_insert(first_raw);
+        let t_us = first_raw.saturating_sub(base);
+        checkpoints.push(TimeCheckpoint {
+            t_us,
+            pos: container_start,
+            aux: 0,
+        });
+        last_t = last_t.max(
+            pending_can
+                .iter()
+                .map(|frame| frame.t_us)
+                .chain(pending_fr.iter().map(|row| row.t_us))
+                .chain(pending_eth.iter().map(|frame| frame.t_us))
+                .max()
+                .unwrap_or(first_raw)
+                .saturating_sub(base),
+        );
+    }
+    let duration = header.duration.or((last_t > 0).then_some(last_t));
+    Ok((base_raw.unwrap_or(0), checkpoints, duration))
 }
 
 struct ObjectHeader {

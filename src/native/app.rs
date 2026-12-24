@@ -1051,6 +1051,9 @@ pub(super) struct Ui {
     pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
     pub(super) chart_views: HashMap<u32, ChartView>,
     pub(super) chart_drag: Option<ChartDrag>,
+    /// Background exact-window queries for Graphic panels (full-resolution
+    /// points, cursor values and A/B stats from the original log).
+    pub(super) exact: super::exact::ExactGraphicState,
     pub(super) maximized_slot: Option<usize>,
     pub(super) panel_filters: HashMap<PanelKey, FilterGroup>,
     pub(super) filter_library: Vec<SavedFilter>,
@@ -1128,6 +1131,7 @@ impl Ui {
             chart_areas: HashMap::new(),
             chart_views: HashMap::new(),
             chart_drag: None,
+            exact: super::exact::ExactGraphicState::default(),
             maximized_slot: None,
             panel_filters: HashMap::new(),
             filter_library: Vec::new(),
@@ -1199,6 +1203,7 @@ impl Ui {
         self.chart_areas.clear();
         self.chart_views.clear();
         self.chart_drag = None;
+        self.exact.clear();
         self.maximized_slot = None;
         self.panel_filters.clear();
         self.filter_library.clear();
@@ -7151,6 +7156,62 @@ impl NativeApp {
             return;
         };
         let path_text = path.to_string_lossy().into_owned();
+        let exact_ready = matches!(self.session.snap.run_mode, crate::app::Mode::Replay)
+            && !self.session.log_path.trim().is_empty()
+            && std::path::Path::new(&self.session.log_path).is_file();
+        if exact_ready {
+            let labels: Vec<String> = keys
+                .iter()
+                .map(|key| {
+                    let (name, bus, _, _) = model::signal_display_meta(&self.session, key);
+                    format!("{bus}:{name}")
+                })
+                .collect();
+            let request = crate::exact::ExactRequest {
+                from_us,
+                to_us,
+                point_budget: 0,
+                keys: keys.clone(),
+                cursors: Vec::new(),
+                stats_range: None,
+            };
+            let context = crate::exact::capture_context(&self.session);
+            let indexed = crate::log::time_index::LogTimeIndex::build(&self.session.log_path);
+            match (context, indexed) {
+                (Some(context), Ok(index)) => {
+                    match crate::exact::export_exact_window_csv(
+                        &index, &context, &request, &labels, &path_text,
+                    ) {
+                        Ok((rows, columns)) => {
+                            self.session.status = format!(
+                                "exported {rows} exact samples × {columns} signals to {path_text}"
+                            );
+                            return;
+                        }
+                        Err(error) if error.contains("no exact decoder") => {
+                            self.session.log_status(
+                                crate::bus::WriteKind::Warning,
+                                format!("{error}; falling back to sampled Graphic history"),
+                            );
+                        }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&path_text);
+                            self.session
+                                .fail(format!("exact range export failed: {error}"));
+                            return;
+                        }
+                    }
+                }
+                (context, Err(error)) => {
+                    let _ = context;
+                    let _ = std::fs::remove_file(&path_text);
+                    self.session
+                        .fail(format!("exact range index failed: {error}"));
+                    return;
+                }
+                (None, Ok(_)) => {}
+            }
+        }
         self.session
             .export_signals_keys_csv(&keys, &path_text, Some((from_us, to_us)));
     }
@@ -13424,6 +13485,127 @@ mod tests {
             }
             _ => panic!("filter modal expected"),
         }
+    }
+
+    #[test]
+    fn graphic_zoom_uses_exact_log_window_instead_of_sampled_history() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_exact_graphic_{}.asc",
+            std::process::id()
+        ));
+        {
+            let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).unwrap();
+            for i in 0..1000u32 {
+                let mut frame = CanFrame {
+                    t_us: u64::from(i) * 1_000,
+                    channel: 0,
+                    id: 0x200,
+                    extended: false,
+                    len: 8,
+                    data: [0; MAX_CAN_FD_LEN],
+                    dir: Direction::Rx,
+                    flags: FrameFlags::NONE,
+                };
+                frame.data[..2].copy_from_slice(&(i as u16).to_le_bytes());
+                writer.write(&frame).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = crate::observe::SigKey::Can {
+            cluster: native.session.can_cluster_ids[0],
+            id: 0x200,
+            ext: false,
+            name: "VehicleSpeed".to_string(),
+        };
+        native
+            .session
+            .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] =
+            first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].time_window_s = 0.1;
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            ChartView {
+                end_s: Some(0.5),
+                cursors: vec![
+                    ChartCursor {
+                        id: 1,
+                        t_us: 420_000,
+                    },
+                    ChartCursor {
+                        id: 2,
+                        t_us: 470_000,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: HashMap::new(),
+                lane_scroll: 0,
+            },
+        );
+        native.open_recording_path(&path, false);
+        let mut status = super::super::exact::ExactPanelStatus::Sampled;
+        let mut output = String::new();
+        for _ in 0..300 {
+            let mut buffer = canvat::Buffer::new(160, 36);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            status = native.ui.exact.panel_status(window_id);
+            output.clear();
+            for y in 0..36u16 {
+                for x in 0..160u16 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        output.push(ch);
+                    }
+                }
+                output.push('\n');
+            }
+            if status == super::super::exact::ExactPanelStatus::Exact {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            status,
+            super::super::exact::ExactPanelStatus::Exact,
+            "exact window resolved: {output}"
+        );
+        // The search-row state is drawn before the panel body; render one
+        // more frame once the exact window is active to show its label.
+        let mut buffer = canvat::Buffer::new(160, 36);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        output.clear();
+        for y in 0..36u16 {
+            for x in 0..160u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    output.push(ch);
+                }
+            }
+            output.push('\n');
+        }
+        assert!(
+            output.contains("EXACT"),
+            "status marks exact data: {output}"
+        );
+        assert!(
+            output.contains("avg 4.45") && output.contains("51 pts"),
+            "A/B analysis uses every exact 1 ms sample, not sampled history: {output}"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

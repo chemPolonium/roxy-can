@@ -357,7 +357,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 - **Graphic**：信号通过 `+ Add` 选择；页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。搜索行 Filter 右侧显示当前
-  `LIVE / HOLD / PAUSED / STOPPED` 与时间间隔（有 Reference 时附 `REF ±x.xxx s`），不再有单独的
+  `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（`sampled` / `loading exact` /
+  `EXACT` / `exact/sampled` / `exact failed`；有 Reference 时附 `REF ±x.xxx s`），不再有单独的
   提示/状态条行；游标时刻标在图上，A/B 读数/`Δt` 见最大化后的分析区。时间窗是一组按约 1.5 倍率加密的预设档位（100/150/200/300/500/750 ms，
   1/1.5/2/3/5/7.5/10/15/20/30/45 s，1 min、90 s、2/3/5/8/10/15/20/30/45 min，1/1.5/2/3/4/6/8/12/18 h，
   1/1.5/2/3/5/7/10/15/20/30 days），滚轮逐档缩放、Fit 与工程恢复都会吸附到这些档位，
@@ -381,10 +382,22 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
   回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
   再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
-  工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。页眉 **Max/Restore** 把当前
+  工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。回放已加载日志（非 generator
+  注入）时，Graphic 用原始日志做精确窗口：缩放、平移、切换时间窗或移动游标会异步取消旧查询，
+  只读取当前查看窗口并解码当前可见的 CAN / FlexRay / Ethernet 信号；ASC 按行偏移、BLF 按
+  LOG_CONTAINER 的稀疏索引直接接近目标时间，1000 Hz / 0.1 ms 时间戳保持微秒精度。查询中
+  先显示 `sampled` 概览并标 `loading exact`，完成后切换为 `EXACT`（派生信号等不支持精确解码
+  的曲线存在时标 `exact/sampled`，失败原因裁剪显示在状态行）；结果缓存按 LRU/点数上限淘汰，
+  不把整份日志或全部信号历史驻留内存。精确窗口内只在显示点预算不足时对真实采样做 min/max
+  分桶（保留短峰，不插值、不按毫秒取整），游标取值与 A/B 统计来自同一精确全量窗口，不受
+  `SampleCache` 1–10 ms 概览步长影响。未录制的实时输入没有可回源日志，仍显示 `sampled` 历史；
+  PCAP/PCAPNG 暂走顺序读取回退，精确但不如 ASC/BLF 索引快，派生/脚本 `emit_value`/系统变量流
+  暂不参与精确解码。页眉 **Max/Restore** 把当前
   Graphic 占满工作区并在图下方显示 **Live values / Cursor values / A/B analysis**：有 A、B
   两游标时列出每条 lane 在 A/B 处的值、`Δ` 以及区间内 min / avg / max / σ / 点数，并可点
-  **Export CSV…** 把当前过滤后（含只读 lane）的区间对齐 CSV 存盘；单游标显示该时刻读数。
+  **Export CSV…**：回放精确模式按真实采样时间戳输出每个事件时刻的宽表 CSV（`time_s` 6 位小数
+  秒，不按 10 ms 对齐网格；不支持精确解码的派生信号会回退到 sampled 对齐网格并在 Write 告警），
+  单游标显示该时刻读数。
   页眉 `PNG` 或图例/绘图区右键 **Export PNG…** 把当前 Graphic 面板画面离屏渲染并裁剪为 PNG
   （canvat `render_buffer` / `save_png`，保存对话框选路径）。
 - **Values**：每个信号一张紧凑三行卡片：首行使用独立表头底色，左侧标签、右侧 raw/min/max 与单位（启用 Bar 时右侧改为进度条），下面两行用 `big_text` 显示大数字；搜索行支持快速

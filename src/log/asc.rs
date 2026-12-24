@@ -1551,6 +1551,20 @@ impl AscStream {
         Ok(Self::from_backing(Backing::map_path(path)?))
     }
 
+    /// Open a byte-cursor stream at a sparse-index checkpoint. `base` is the
+    /// active `base hex`/`base dec` setting at that checkpoint; the caller
+    /// filters frames before the requested time window.
+    pub(crate) fn open_at(path: &Path, pos: usize, base: u32) -> Result<Self, LogError> {
+        let data = Backing::map_path(path)?;
+        let mut stream = Self::from_backing(data);
+        stream.pos = pos.min(stream.data.len());
+        stream.base = base;
+        stream.front = None;
+        stream.eof = false;
+        stream.fr_pending.clear();
+        Ok(stream)
+    }
+
     /// Test seam: run the byte-cursor path over an in-memory log so the mmap
     /// reader stays covered even though `open_stream` only reaches it above
     /// the 100 MB threshold.
@@ -1988,6 +2002,57 @@ pub(crate) fn scan_index(path: &Path, mut progress: impl FnMut(u64, u64)) -> Opt
     index.duration_us = asc_tail_duration_us(bytes);
     progress(total, total);
     Some(index)
+}
+
+pub(crate) fn build_time_index(
+    path: &Path,
+) -> Result<
+    (
+        u64,
+        Vec<crate::log::time_index::TimeCheckpoint>,
+        Option<u64>,
+    ),
+    LogError,
+> {
+    use crate::log::time_index::TimeCheckpoint;
+    let data = Backing::map_path(path)?;
+    let bytes = data.as_slice();
+    let mut base = 16u32;
+    let mut pos = 0usize;
+    let mut frames = 0u64;
+    let mut last_t = None;
+    let mut checkpoints = Vec::new();
+    const CHECKPOINT_FRAMES: u64 = 1_024;
+    while pos < bytes.len() {
+        let start = pos;
+        let end = match memchr::memchr(b'\n', &bytes[pos..]) {
+            Some(rel) => pos + rel,
+            None => bytes.len(),
+        };
+        pos = end.saturating_add(1).min(bytes.len());
+        let raw = &bytes[start..end];
+        let row = parse_asc_bytes(raw, &mut base);
+        if let Some(row) = row {
+            let t_us = match &row {
+                AscRow::Can(frame) => frame.t_us,
+                AscRow::Fr(row) => row.t_us,
+            };
+            if frames.is_multiple_of(CHECKPOINT_FRAMES) {
+                checkpoints.push(TimeCheckpoint {
+                    t_us,
+                    pos: start,
+                    aux: u64::from(base),
+                });
+            }
+            frames += 1;
+            last_t = Some(last_t.map_or(t_us, |last: u64| last.max(t_us)));
+        }
+    }
+    Ok((
+        0,
+        checkpoints,
+        last_t.or_else(|| asc_tail_duration_us(bytes)),
+    ))
 }
 
 pub fn asc_tail_duration_us(bytes: &[u8]) -> Option<u64> {

@@ -1642,6 +1642,13 @@ pub struct ChartSeries {
     pub latest: Option<(u64, f64)>,
     pub observed: Option<(f64, f64)>,
     pub declared: Option<(f64, f64)>,
+    /// True when `points`, cursor values and stats were replaced by an exact
+    /// full-resolution window query (false = lightweight sampled overview).
+    pub exact: bool,
+    /// Exact cursor readouts aligned with the panel's cursor list order.
+    pub exact_cursor_values: Vec<Option<f64>>,
+    /// Exact A/B statistics over the requested cursor range.
+    pub exact_stats: Option<crate::exact::ExactStats>,
 }
 
 pub fn chart_observed_range(app: &App, key: &SigKey) -> Option<(f64, f64)> {
@@ -1696,6 +1703,9 @@ pub fn chart_series(
             latest,
             observed: chart_observed_range(app, &signal.key),
             declared: app.declared_range(&signal.key),
+            exact: false,
+            exact_cursor_values: Vec::new(),
+            exact_stats: None,
         });
     }
     out

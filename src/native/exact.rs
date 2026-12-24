@@ -1,0 +1,318 @@
+//! Asynchronous exact-window queries for the Graphic panel.
+//!
+//! One background worker owns the sparse log index cache and answers
+//! `ExactViewKey` requests from the UI. The renderer never blocks: it keeps
+//! drawing the lightweight sampled history until an exact result arrives, then
+//! replaces points, cursor values and A/B stats with the full-resolution pass.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use crate::exact::{ExactContext, ExactRequest, ExactWindow, query_exact_window};
+use crate::log::time_index::LogTimeIndex;
+use crate::observe::SigKey;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ExactViewKey {
+    /// Graphic window instance id; used to cancel superseded views of the
+    /// same panel without cancelling another panel's independent query.
+    pub scope: u32,
+    pub path: String,
+    pub file_len: u64,
+    pub file_modified_ns: u128,
+    pub context_signature: u64,
+    pub from_us: u64,
+    pub to_us: u64,
+    pub point_budget: usize,
+    pub keys: Vec<SigKey>,
+    pub cursors: Vec<u64>,
+    pub stats_range: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ExactPanelStatus {
+    Sampled,
+    Loading,
+    Exact,
+    Mixed,
+    Failed(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ExactLookup {
+    Ready(Arc<ExactWindow>),
+    Loading,
+    Failed(String),
+}
+
+struct ExactJob {
+    id: u64,
+    key: ExactViewKey,
+    request: ExactRequest,
+    context: ExactContext,
+    cancel: Arc<AtomicBool>,
+}
+
+struct ExactJobResult {
+    id: u64,
+    key: ExactViewKey,
+    result: Result<ExactWindow, String>,
+    cancelled: bool,
+}
+
+struct CachedIndex {
+    key: (String, u64, u128),
+    index: Arc<LogTimeIndex>,
+}
+
+/// File identity used in cache keys so editing/replacing the log rebuilds
+/// both the sparse index and exact results.
+pub(super) fn file_stamp(path: &str) -> (u64, u128) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return (0, 0);
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |duration| duration.as_nanos());
+    (meta.len(), modified)
+}
+
+fn worker(job_rx: Receiver<ExactJob>, result_tx: Sender<ExactJobResult>) {
+    let mut indexes: VecDeque<CachedIndex> = VecDeque::new();
+    while let Ok(job) = job_rx.recv() {
+        if job.cancel.load(Ordering::Relaxed) {
+            let _ = result_tx.send(ExactJobResult {
+                id: job.id,
+                key: job.key,
+                result: Err("cancelled".to_string()),
+                cancelled: true,
+            });
+            continue;
+        }
+        let index_key = (
+            job.key.path.clone(),
+            job.key.file_len,
+            job.key.file_modified_ns,
+        );
+        let cached = indexes
+            .iter()
+            .find(|entry| entry.key == index_key)
+            .map(|entry| Arc::clone(&entry.index));
+        let index = if let Some(index) = cached {
+            index
+        } else {
+            match LogTimeIndex::build(&job.key.path) {
+                Ok(index) => {
+                    let index = Arc::new(index);
+                    indexes.push_back(CachedIndex {
+                        key: index_key.clone(),
+                        index: Arc::clone(&index),
+                    });
+                    while indexes.len() > 4 {
+                        indexes.pop_front();
+                    }
+                    if job.cancel.load(Ordering::Relaxed) {
+                        let _ = result_tx.send(ExactJobResult {
+                            id: job.id,
+                            key: job.key,
+                            result: Err("cancelled".to_string()),
+                            cancelled: true,
+                        });
+                        continue;
+                    }
+                    index
+                }
+                Err(error) => {
+                    let _ = result_tx.send(ExactJobResult {
+                        id: job.id,
+                        key: job.key,
+                        result: Err(format!("index failed: {error}")),
+                        cancelled: false,
+                    });
+                    continue;
+                }
+            }
+        };
+        let result = query_exact_window(&index, &job.context, &job.request, Some(&job.cancel));
+        let cancelled = job.cancel.load(Ordering::Relaxed)
+            || result.as_ref().err().is_some_and(|e| e == "cancelled");
+        let _ = result_tx.send(ExactJobResult {
+            id: job.id,
+            key: job.key,
+            result,
+            cancelled,
+        });
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ExactGraphicState {
+    job_tx: Option<Sender<ExactJob>>,
+    result_rx: Option<Receiver<ExactJobResult>>,
+    next_id: u64,
+    pending: HashMap<u64, (ExactViewKey, Arc<AtomicBool>)>,
+    cache: VecDeque<(ExactViewKey, Arc<ExactWindow>)>,
+    cache_points: usize,
+    failures: VecDeque<(ExactViewKey, String)>,
+    panel_status: HashMap<u32, ExactPanelStatus>,
+}
+
+impl ExactGraphicState {
+    const CACHE_ENTRIES: usize = 24;
+    const CACHE_POINTS: usize = 600_000;
+    const FAILURE_ENTRIES: usize = 12;
+
+    fn ensure_worker(&mut self) -> bool {
+        if self.job_tx.is_some() {
+            return true;
+        }
+        let (job_tx, job_rx) = channel::<ExactJob>();
+        let (result_tx, result_rx) = channel::<ExactJobResult>();
+        let spawned = std::thread::Builder::new()
+            .name("graphic-exact".to_string())
+            .spawn(move || worker(job_rx, result_tx))
+            .is_ok();
+        if !spawned {
+            return false;
+        }
+        self.job_tx = Some(job_tx);
+        self.result_rx = Some(result_rx);
+        true
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = self.result_rx.as_ref() else {
+            return;
+        };
+        let mut results = Vec::new();
+        while let Ok(result) = rx.try_recv() {
+            results.push(result);
+        }
+        for result in results {
+            let Some((pending_key, cancel)) = self.pending.remove(&result.id) else {
+                continue;
+            };
+            if result.cancelled || cancel.load(Ordering::Relaxed) {
+                continue;
+            }
+            debug_assert_eq!(pending_key, result.key);
+            match result.result {
+                Ok(window) => {
+                    self.insert_cache(result.key, Arc::new(window));
+                }
+                Err(error) => {
+                    self.failures.retain(|(key, _)| key != &result.key);
+                    self.failures.push_back((result.key, error));
+                    while self.failures.len() > Self::FAILURE_ENTRIES {
+                        self.failures.pop_front();
+                    }
+                }
+            }
+        }
+    }
+
+    fn insert_cache(&mut self, key: ExactViewKey, window: Arc<ExactWindow>) {
+        let points: usize = window
+            .series
+            .values()
+            .map(|series| series.points.len())
+            .sum();
+        if let Some(index) = self.cache.iter().position(|(entry, _)| entry == &key)
+            && let Some((_, old)) = self.cache.remove(index)
+        {
+            let old_points: usize = old.series.values().map(|series| series.points.len()).sum();
+            self.cache_points = self.cache_points.saturating_sub(old_points);
+        }
+        self.failures.retain(|(entry, _)| entry != &key);
+        self.cache.push_back((key, window));
+        self.cache_points = self.cache_points.saturating_add(points);
+        while self.cache.len() > Self::CACHE_ENTRIES
+            || (self.cache_points > Self::CACHE_POINTS && self.cache.len() > 1)
+        {
+            let Some((_, removed)) = self.cache.pop_front() else {
+                break;
+            };
+            let removed_points: usize = removed
+                .series
+                .values()
+                .map(|series| series.points.len())
+                .sum();
+            self.cache_points = self.cache_points.saturating_sub(removed_points);
+        }
+    }
+
+    pub(super) fn lookup_or_request(
+        &mut self,
+        key: ExactViewKey,
+        request: ExactRequest,
+        context: Option<ExactContext>,
+    ) -> ExactLookup {
+        self.poll();
+        if let Some((_, window)) = self.cache.iter().find(|(entry, _)| entry == &key) {
+            return ExactLookup::Ready(Arc::clone(window));
+        }
+        if let Some((_, error)) = self.failures.iter().find(|(entry, _)| entry == &key) {
+            return ExactLookup::Failed(error.clone());
+        }
+        if self.pending.values().any(|(entry, _)| entry == &key) {
+            return ExactLookup::Loading;
+        }
+        let Some(context) = context else {
+            return ExactLookup::Failed("exact decode context unavailable".to_string());
+        };
+        if !self.ensure_worker() {
+            return ExactLookup::Failed("exact worker unavailable".to_string());
+        }
+        // A newer viewport for the same panel supersedes older in-flight work.
+        for (pending_key, cancel) in self.pending.values() {
+            if pending_key.scope == key.scope && pending_key != &key {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        }
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = self.next_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = ExactJob {
+            id,
+            key: key.clone(),
+            request,
+            context,
+            cancel: Arc::clone(&cancel),
+        };
+        if self
+            .job_tx
+            .as_ref()
+            .is_none_or(|sender| sender.send(job).is_err())
+        {
+            return ExactLookup::Failed("exact worker stopped".to_string());
+        }
+        self.pending.insert(id, (key, cancel));
+        ExactLookup::Loading
+    }
+
+    pub(super) fn set_panel_status(&mut self, window_id: u32, status: ExactPanelStatus) {
+        self.panel_status.insert(window_id, status);
+    }
+
+    pub(super) fn panel_status(&self, window_id: u32) -> ExactPanelStatus {
+        self.panel_status
+            .get(&window_id)
+            .cloned()
+            .unwrap_or(ExactPanelStatus::Sampled)
+    }
+
+    pub(super) fn clear(&mut self) {
+        for (_, cancel) in self.pending.values() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending.clear();
+        self.cache.clear();
+        self.cache_points = 0;
+        self.failures.clear();
+        self.panel_status.clear();
+    }
+}

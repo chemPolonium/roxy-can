@@ -2460,6 +2460,19 @@ fn graphic_status_text(
         "LIVE"
     };
     let mut text = format!("{mode} · {}", super::chart::chart_window_label(window_s));
+    match ui.exact.panel_status(cfg.id) {
+        super::exact::ExactPanelStatus::Sampled => text.push_str(" · sampled"),
+        super::exact::ExactPanelStatus::Loading => text.push_str(" · loading exact"),
+        super::exact::ExactPanelStatus::Exact => text.push_str(" · EXACT"),
+        super::exact::ExactPanelStatus::Mixed => text.push_str(" · exact/sampled"),
+        super::exact::ExactPanelStatus::Failed(error) => {
+            text.push_str(" · exact failed");
+            if !error.is_empty() {
+                text.push_str(": ");
+                text.push_str(&TableState::clip_text(&error, 24));
+            }
+        }
+    }
     if let Some(reference) = app.reference.as_ref() {
         text.push_str(&format!(" · REF {:+.3}s", reference.offset_s));
     }
@@ -2577,6 +2590,77 @@ fn draw_graphic_panel(
         draw_empty(view, full_body, title, hint, p);
         return;
     }
+
+    let requested_keys: Vec<crate::observe::SigKey> =
+        series.iter().map(|entry| entry.key.clone()).collect();
+    let cursors: Vec<u64> = view_state
+        .cursors
+        .iter()
+        .map(|cursor| cursor.t_us)
+        .collect();
+    let stats_range = (view_state.cursors.len() >= 2).then(|| {
+        let a = view_state.cursors[0].t_us;
+        let b = view_state.cursors[1].t_us;
+        (a.min(b), a.max(b))
+    });
+    let exact_mode = matches!(app.snap.run_mode, crate::app::Mode::Replay)
+        && !app.log_path.trim().is_empty()
+        && std::path::Path::new(&app.log_path).is_file();
+    let mut exact_status = super::exact::ExactPanelStatus::Sampled;
+    if exact_mode && !requested_keys.is_empty() {
+        let (file_len, file_modified_ns) = super::exact::file_stamp(&app.log_path);
+        let context = crate::exact::capture_context(app);
+        let context_signature = context.as_ref().map_or(0, |ctx| ctx.signature());
+        let view_key = super::exact::ExactViewKey {
+            scope: cfg.id,
+            path: app.log_path.clone(),
+            file_len,
+            file_modified_ns,
+            context_signature,
+            from_us,
+            to_us,
+            point_budget,
+            keys: requested_keys.clone(),
+            cursors: cursors.clone(),
+            stats_range,
+        };
+        let request = crate::exact::ExactRequest {
+            from_us,
+            to_us,
+            point_budget,
+            keys: requested_keys.clone(),
+            cursors,
+            stats_range,
+        };
+        match ui.exact.lookup_or_request(view_key, request, context) {
+            super::exact::ExactLookup::Ready(window) => {
+                let mut exact_count = 0usize;
+                for entry in &mut series {
+                    if let Some(exact) = window.series.get(&entry.key) {
+                        entry.points = exact.points.clone();
+                        entry.exact_cursor_values = exact.cursor_values.clone();
+                        entry.exact_stats = exact.stats.clone();
+                        entry.exact = true;
+                        exact_count += 1;
+                    }
+                }
+                exact_status = if exact_count == 0 {
+                    super::exact::ExactPanelStatus::Sampled
+                } else if exact_count == requested_keys.len() {
+                    super::exact::ExactPanelStatus::Exact
+                } else {
+                    super::exact::ExactPanelStatus::Mixed
+                };
+            }
+            super::exact::ExactLookup::Loading => {
+                exact_status = super::exact::ExactPanelStatus::Loading;
+            }
+            super::exact::ExactLookup::Failed(error) => {
+                exact_status = super::exact::ExactPanelStatus::Failed(error);
+            }
+        }
+    }
+    ui.exact.set_panel_status(cfg.id, exact_status);
 
     let stacked = cfg.stacked;
     let axis_h = if body.h >= 3 { 1u16 } else { 0 };
@@ -2798,6 +2882,18 @@ fn draw_graphic_panel(
         .active_cursor
         .and_then(|id| view_state.cursors.iter().find(|c| c.id == id).copied())
         .or_else(|| view_state.cursors.last().copied());
+    let cursor_value =
+        |entry: &model::ChartSeries, cursor: super::chart::ChartCursor| -> Option<f64> {
+            if entry.exact {
+                let index = view_state
+                    .cursors
+                    .iter()
+                    .position(|candidate| candidate.id == cursor.id)?;
+                entry.exact_cursor_values.get(index).copied().flatten()
+            } else {
+                model::chart_cursor_value(app, &entry.key, cursor.t_us)
+            }
+        };
     let reference = app.reference.as_ref();
 
     {
@@ -2984,7 +3080,7 @@ fn draw_graphic_panel(
                     continue;
                 }
                 let entry = &series[index];
-                let Some(value) = model::chart_cursor_value(app, &entry.key, cursor.t_us) else {
+                let Some(value) = cursor_value(entry, cursor) else {
                     continue;
                 };
                 if !value.is_finite() || cursor.t_us < from_us || cursor.t_us > to_us {
@@ -3058,7 +3154,7 @@ fn draw_graphic_panel(
     // stacked lanes scroll vertically the legend follows the visible lanes.
     let legend_value_text = |entry: &model::ChartSeries| -> String {
         let value = if let Some(cursor) = active_cursor {
-            model::chart_cursor_value(app, &entry.key, cursor.t_us).or(entry.latest.map(|(_, v)| v))
+            cursor_value(entry, cursor).or(entry.latest.map(|(_, v)| v))
         } else {
             entry.latest.map(|(_, v)| v)
         };
@@ -3263,6 +3359,18 @@ fn draw_cursor_analysis(
     let paired = view_state.cursors.len() >= 2;
     let cursor_a = view_state.cursors.first().copied();
     let cursor_b = view_state.cursors.get(1).copied();
+    let cursor_value =
+        |entry: &model::ChartSeries, cursor: super::chart::ChartCursor| -> Option<f64> {
+            if entry.exact {
+                let index = view_state
+                    .cursors
+                    .iter()
+                    .position(|candidate| candidate.id == cursor.id)?;
+                entry.exact_cursor_values.get(index).copied().flatten()
+            } else {
+                model::chart_cursor_value(app, &entry.key, cursor.t_us)
+            }
+        };
     let single = if paired { None } else { cursor_a };
     let from_us = match (cursor_a, cursor_b) {
         (Some(a), Some(b)) if paired => a.t_us.min(b.t_us),
@@ -3365,14 +3473,14 @@ fn draw_cursor_analysis(
         let read = if entry.visible { "" } else { " (read)" };
         let left = format!(" {}{}{}", entry.name, unit, read);
         let value_a = if paired {
-            cursor_a.and_then(|cursor| model::chart_cursor_value(app, &entry.key, cursor.t_us))
+            cursor_a.and_then(|cursor| cursor_value(entry, cursor))
         } else if let Some(cursor) = single {
-            model::chart_cursor_value(app, &entry.key, cursor.t_us)
+            cursor_value(entry, cursor)
         } else {
             entry.latest.map(|(_, value)| value)
         };
         let value_b = if paired {
-            cursor_b.and_then(|cursor| model::chart_cursor_value(app, &entry.key, cursor.t_us))
+            cursor_b.and_then(|cursor| cursor_value(entry, cursor))
         } else {
             None
         };
@@ -3413,18 +3521,29 @@ fn draw_cursor_analysis(
             Align::Right,
             Style::new().fg(p.strong).bold(),
         );
+        let stats = if paired && from_us <= to_us {
+            if let Some(stats) = &entry.exact_stats {
+                Some((stats.min, stats.avg, stats.max, stats.std, stats.count))
+            } else if !entry.exact {
+                model::chart_range_stats(app, &entry.key, from_us, to_us)
+                    .map(|stats| (stats.min, stats.avg, stats.max, stats.std, stats.count))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if paired
             && y + 1 < body.bottom()
-            && from_us <= to_us
-            && let Some(stats) = model::chart_range_stats(app, &entry.key, from_us, to_us)
+            && let Some((min, avg, max, std, count)) = stats
         {
             let text = format!(
                 "   min {} · avg {} · max {} · σ {} · {} pts",
-                fmt_analysis_value(Some(stats.min)),
-                fmt_analysis_value(Some(stats.avg)),
-                fmt_analysis_value(Some(stats.max)),
-                fmt_analysis_value(Some(stats.std)),
-                stats.count
+                fmt_analysis_value(Some(min)),
+                fmt_analysis_value(Some(avg)),
+                fmt_analysis_value(Some(max)),
+                fmt_analysis_value(Some(std)),
+                count
             );
             view.print(
                 body.x,

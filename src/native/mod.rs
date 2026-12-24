@@ -9,6 +9,7 @@
 mod app;
 pub(crate) mod chart;
 mod draw;
+mod exact;
 mod filter;
 mod form;
 mod measurement;
