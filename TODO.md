@@ -2,6 +2,11 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
+## 精确窗口后续（Graphic）
+
+1. **合成流与实时派生的精确回退**：日志回放的派生通道、PCAP/PCAPNG 索引、实时未录制输入的近期满帧率环形缓冲与概览 min/max 包络已接通；无日志的实时派生通道、脚本 `emit_value` 与系统变量合成流仍只能按 sampled 回退（混合窗口逐曲线标 `[sampled]`）。含这些列的 A/B 区间 CSV 目前整表回退 sampled 对齐网格，尚未逐列混排精确列与 sampled 列；如需要可补离线脚本重放或逐列导出。
+2. **状态型派生的大日志前缀**：`integral`/`lowpass` 的精确窗口从日志起点流式解码以恢复状态；长日志可考虑按稀疏 checkpoint 缓存派生状态快照，让状态型派生也能从最近 checkpoint 起步（纯表达式与窗口函数已无需全量前缀）。窗口函数仍按每个输出点扫描源缓冲，增量聚合尚未实现。
+
 ## 原生界面后续
 
 1. **Ethernet 录制过滤**：Measurement Setup 现已统一 Recorder 与观测面板的树/槽位界面，支持
@@ -68,4 +73,4 @@
 - 同一槽两个占用帧声明同名信号时曲线会合并；守卫测试常驻，真实描述触发后再改持久格式。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
 - CSV 口径细化（State Tracker 等）等明确诉求。
-- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；窗口目前按每个输出点重新扫描源历史，长窗口/高采样率的增量聚合仍未实现；编辑器 Recompute 仍只从已加载的源历史批量重建（Graphic 精确窗口已能按原始日志重算派生曲线）。
+- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；增量窗口聚合和编辑器 Recompute 直接扫描未回放日志仍未实现（Graphic 精确窗口已按原始日志重算）。
