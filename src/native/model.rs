@@ -444,6 +444,13 @@ pub fn values_view(app: &App, window: usize, query: &str) -> ValuesView {
     }
 }
 
+fn value_text_for(label: Option<&str>, value: f64, digits: usize) -> String {
+    match label {
+        Some(label) => label.to_string(),
+        None => format!("{:.*}", digits, value),
+    }
+}
+
 fn value_card(app: &App, row: &ValueRow) -> ValueCard {
     let RowAddress {
         kind,
@@ -466,13 +473,7 @@ fn value_card(app: &App, row: &ValueRow) -> ValueCard {
             (
                 sub.latest,
                 true,
-                sub.label.clone().unwrap_or_else(|| {
-                    if (sub.latest - sub.latest.trunc()).abs() < 1e-9 && sub.latest.abs() < 1e15 {
-                        format!("{}", sub.latest as i64)
-                    } else {
-                        format!("{:.*}", row.digits, sub.latest)
-                    }
-                }),
+                value_text_for(sub.label.as_deref(), sub.latest, row.digits),
                 sub.unit.clone(),
                 if kind == "derived" {
                     "-".to_string()
@@ -2572,6 +2573,15 @@ mod tests {
         assert_eq!(view.rows.len(), 1);
         assert_eq!(view.rows[0].value_text, "-");
         assert_eq!(view.rows[0].bus, "CAN1");
+    }
+
+    #[test]
+    fn value_cards_keep_configured_decimals_for_integer_values() {
+        assert_eq!(value_text_for(None, 42.0, 1), "42.0");
+        assert_eq!(value_text_for(None, 42.0, 2), "42.00");
+        assert_eq!(value_text_for(None, 42.0, 0), "42");
+        assert_eq!(value_text_for(None, 42.26, 1), "42.3");
+        assert_eq!(value_text_for(Some("OFF"), 0.0, 2), "OFF");
     }
 
     #[test]
