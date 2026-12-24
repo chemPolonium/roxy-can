@@ -28,74 +28,6 @@ pub struct SampleCache {
     total: usize,
 }
 
-/// Appends a bucket's min and max in time order, so a thinned series keeps
-/// both edges of a spike.
-fn push_thin_bucket(out: &mut Vec<(u64, f64)>, lo: (u64, f64), hi: (u64, f64)) {
-    if lo.0 <= hi.0 {
-        out.push(lo);
-        if hi.0 != lo.0 {
-            out.push(hi);
-        }
-    } else {
-        out.push(hi);
-        out.push(lo);
-    }
-}
-
-/// Thins any ascending point iterator to at most `cap` points, keeping each
-/// bucket's min/max and the newest point. `total` is the iterator length.
-fn thin_iter<'a, I>(mut iter: I, total: usize, cap: usize) -> Vec<(u64, f64)>
-where
-    I: Iterator<Item = &'a (u64, f64)>,
-{
-    if total <= cap {
-        return iter.copied().collect();
-    }
-    // Always thin across the whole span. Dropping the oldest points when a
-    // series is only slightly over the budget made the left part of the
-    // curve vanish as the live window crossed the threshold; bucket thinning
-    // keeps the span and costs at most one min/max pass.
-    let buckets = (cap / 2).max(1);
-    let per = total.div_ceil(buckets).max(1);
-    let mut out = Vec::with_capacity(cap + 2);
-    let mut count = 0usize;
-    let mut min: Option<(u64, f64)> = None;
-    let mut max: Option<(u64, f64)> = None;
-    let mut last: Option<(u64, f64)> = None;
-    for &p in iter.by_ref() {
-        last = Some(p);
-        min = Some(match min {
-            Some(m) if m.1 <= p.1 => m,
-            _ => p,
-        });
-        max = Some(match max {
-            Some(m) if m.1 >= p.1 => m,
-            _ => p,
-        });
-        count += 1;
-        if count == per {
-            push_thin_bucket(
-                &mut out,
-                min.take().expect("one point"),
-                max.take().expect("one point"),
-            );
-            count = 0;
-        }
-    }
-    if let (Some(lo), Some(hi)) = (min, max) {
-        push_thin_bucket(&mut out, lo, hi);
-    }
-    if let Some(last) = last
-        && out.last().map(|p| p.0) != Some(last.0)
-    {
-        out.push(last);
-    }
-    if out.len() > cap {
-        out.drain(..out.len() - cap);
-    }
-    out
-}
-
 /// Live points are promoted into an immutable shared chunk once the tail
 /// reaches this size, bounding every publish's copy to one tail.
 pub(crate) const SEAL_POINTS: usize = 512;
@@ -129,6 +61,7 @@ impl SampleCache {
         self.tail.first().copied()
     }
 
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = &(u64, f64)> {
         self.chunks
             .iter()
@@ -479,13 +412,6 @@ impl SampleCache {
         }
     }
 
-    /// Display thinning for one visible time range.
-    pub fn range_thin(&self, from_us: u64, to_us: u64, cap: usize) -> Vec<(u64, f64)> {
-        let range = self.range(from_us, to_us);
-        let total = range.len();
-        thin_iter(range, total, cap)
-    }
-
     /// Drops the oldest samples until what remains fits inside `span_us` of the
     /// newest point.
     #[cfg(test)]
@@ -555,19 +481,6 @@ impl<'a> Iterator for Samples<'a> {
 
 impl ExactSizeIterator for Samples<'_> {}
 
-/// Full-update recent ring size per signal (bounded and independent of the
-/// whole-run memory budget). The newest samples feed live exact windows when
-/// there is no log file to re-read; older history stays on the sampled path.
-pub(crate) const RECENT_POINTS_PER_SIGNAL: usize = 8_192;
-
-#[derive(Clone, Copy)]
-pub(crate) struct EnvelopeBucket {
-    slot: u64,
-    gap_us: u64,
-    min: (u64, f64),
-    max: (u64, f64),
-}
-
 pub struct Subscription {
     pub latest: f64,
     /// The raw integer the latest frame carried for this signal, before
@@ -593,20 +506,15 @@ pub struct Subscription {
     /// Time of the last seen value change, whether or not it became a sample.
     pub(crate) last_change_us: u64,
     pub history: SampleCache,
-    /// Per-stride-bucket min/max envelope built from every incoming sample,
-    /// including values the sparse `history` stride rejected. Drives the
-    /// lightweight overview curve when an exact window is unavailable.
-    pub(crate) envelope: SampleCache,
-    /// Recent full-update ring (up to `RECENT_POINTS_PER_SIGNAL` finite
-    /// samples) for exact windows on unrecorded live input.
+    /// Full-update exact history for Graphic windows on unrecorded live
+    /// input. It has no fixed point cap: the shared memory budget trims the
+    /// oldest samples only when the whole measurement exceeds the cap.
     pub(crate) recent: SampleCache,
     pub(crate) recent_seen: u64,
     pub(crate) recent_evicted: bool,
-    pub(crate) envelope_bucket: Option<EnvelopeBucket>,
     /// Published views of the caches, shared with the UI by Arc and rebuilt
     /// only when sampling actually changed one of them.
     pub(crate) published: Arc<SampleCache>,
-    pub(crate) published_envelope: Arc<SampleCache>,
     pub(crate) published_recent: Arc<SampleCache>,
     pub(crate) history_dirty: bool,
 }
@@ -619,10 +527,6 @@ impl Subscription {
         if v.is_finite() {
             self.recent_seen = self.recent_seen.saturating_add(1);
             self.recent.push_single(t_us, v, 1);
-            self.recent.trim_to(RECENT_POINTS_PER_SIGNAL);
-            self.recent_evicted =
-                self.recent_evicted || self.recent_seen as usize > self.recent.len();
-            self.record_envelope(t_us, v, min_gap);
             self.history_dirty = true;
         }
         // A one-off value change is real bus data even when it lands inside
@@ -664,40 +568,6 @@ impl Subscription {
         self.history_dirty = true;
     }
 
-    fn record_envelope(&mut self, t_us: u64, value: f64, min_gap: u64) {
-        let gap = min_gap.max(1);
-        let slot = t_us / gap;
-        if let Some(bucket) = self.envelope_bucket.as_mut()
-            && bucket.slot == slot
-            && bucket.gap_us == gap
-        {
-            if value < bucket.min.1 {
-                bucket.min = (t_us, value);
-            }
-            if value > bucket.max.1 {
-                bucket.max = (t_us, value);
-            }
-            return;
-        }
-        if let Some(bucket) = self.envelope_bucket.take() {
-            self.flush_envelope(bucket);
-        }
-        self.envelope_bucket = Some(EnvelopeBucket {
-            slot,
-            gap_us: gap,
-            min: (t_us, value),
-            max: (t_us, value),
-        });
-    }
-
-    fn flush_envelope(&mut self, bucket: EnvelopeBucket) {
-        let mut points = [bucket.min, bucket.max];
-        points.sort_by_key(|(at, _)| *at);
-        for (at, value) in points {
-            self.envelope.push_single(at, value, 1);
-        }
-    }
-
     /// Folds one sampled value into the running statistics.
     pub(crate) fn observe(&mut self, v: f64) {
         if v < self.min {
@@ -717,11 +587,9 @@ impl Subscription {
     /// of the trace going missing.
     pub(crate) fn reset_measurement(&mut self) {
         self.history.clear();
-        self.envelope.clear();
         self.recent.clear();
         self.recent_seen = 0;
         self.recent_evicted = false;
-        self.envelope_bucket = None;
         self.clear_accumulators();
         self.history_dirty = true;
     }
@@ -732,7 +600,6 @@ impl Subscription {
     pub(crate) fn refresh_published_history(&mut self) {
         if self.history_dirty {
             self.published = Arc::new(self.history.clone());
-            self.published_envelope = Arc::new(self.envelope.clone());
             self.published_recent = Arc::new(self.recent.clone());
             self.history_dirty = false;
         }
@@ -1327,6 +1194,7 @@ impl App {
 
     /// This frame's snapshot view of subscribed signal `key`. All UI
     /// reads of subscription state go through here, never the live map.
+    #[cfg(test)]
     pub(crate) fn sub_view(&self, key: &SigKey) -> Option<&crate::bus::SubView> {
         self.snap.subs.iter().find(|s| &s.key == key)
     }

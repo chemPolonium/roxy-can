@@ -964,17 +964,14 @@ impl BusCore {
         let signals = self.subs.len().max(1);
         let cap = (self.history_point_budget / signals).max(1);
         for sub in self.subs.values_mut() {
-            // Keep the whole-run history, overview envelope and recent exact
-            // ring inside the same per-signal share of the memory budget.
+            // Keep the sampled display history and full-rate exact history
+            // inside the same per-signal share of the memory budget.
             let history_cap = (cap.saturating_mul(3) / 4).max(1);
-            let envelope_cap = (cap / 8).max(1);
-            let recent_cap = cap
-                .saturating_sub(history_cap.saturating_add(envelope_cap))
-                .clamp(1, crate::observe::RECENT_POINTS_PER_SIGNAL);
+            let recent_cap = cap.saturating_sub(history_cap).max(1);
             sub.history.trim_to(history_cap);
-            sub.envelope.trim_to(envelope_cap);
+            let before = sub.recent.len();
             sub.recent.trim_to(recent_cap);
-            if sub.recent_seen as usize > sub.recent.len() {
+            if sub.recent.len() < before {
                 sub.recent_evicted = true;
             }
         }

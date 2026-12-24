@@ -1,14 +1,17 @@
-//! Exact full-resolution window queries over a recording file.
+//! Exact full-resolution window queries over a recording file or the live
+//! full-rate subscription histories.
 //!
-//! The Graphic overlay keeps a lightweight sampled history for fast live
-//! drawing. This module is the truth path used for zoomed windows, cursor
-//! readouts, A/B statistics and range exports: it opens the original log near
-//! the requested time using a sparse `LogTimeIndex`, decodes only the requested
-//! signals with the project's current CAN/FlexRay/Ethernet models, and streams
-//! every matching frame once. Rendering gets min/max buckets built from every
-//! decoded sample; statistics and cursor values are folded from the same exact
-//! pass, so memory stays bounded by the requested point budget instead of the
-//! log duration.
+//! Graphic curves, cursor readouts, A/B statistics and range exports all use
+//! this module as their only data path. For replay it opens the original log
+//! near the requested time using a sparse `LogTimeIndex`, decodes only the
+//! requested signals with the project's current CAN/FlexRay/Ethernet models,
+//! and streams every matching frame once; for unrecorded/live inputs it reads
+//! the full-rate subscription caches and recomputes derived channels from
+//! their sources. Rendering gets min/max buckets built from every real sample;
+//! statistics and cursor values are folded from the same pass, so memory stays
+//! bounded by the requested point budget instead of the log duration. There is
+//! no sampled fallback: uncovered history reports unavailable/partial instead
+//! of drawing sampled data as exact.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -1509,17 +1512,6 @@ fn prefix_checkpoint(index: &LogTimeIndex, needed_from: u64) -> Option<TimeCheck
 /// Streams the original log and computes an exact window. The sparse index is
 /// built by the caller (and cached there) so repeated zooms do not rescan the
 /// file header.
-#[cfg(test)]
-pub(crate) fn query_exact_window(
-    index: &LogTimeIndex,
-    ctx: &ExactContext,
-    request: &ExactRequest,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
-) -> Result<ExactWindow, String> {
-    let mut cache = VecDeque::new();
-    query_exact_window_cached(index, ctx, request, cancel, &mut cache)
-}
-
 pub(crate) fn query_exact_window_cached(
     index: &LogTimeIndex,
     ctx: &ExactContext,
@@ -1775,12 +1767,14 @@ fn csv_value(value: f64) -> String {
     text
 }
 
-/// One sampled fallback column for a mixed exact/sampled range CSV. The
-/// header is suffixed `[sampled]` so a sampled value is never presented as an
-/// exact event; its timestamps still join the row event stream.
-pub(crate) struct SampledCsvColumn<'a> {
+/// A runtime-only stream (emit_value / SysVar) supplied by its full-rate
+/// recent history for range export when the log itself cannot contain it.
+/// The history must cover the requested range or export fails rather than
+/// silently falling back to sampled data.
+pub(crate) struct ExtraCsvColumn<'a> {
     pub key: SigKey,
     pub samples: &'a SampleCache,
+    pub complete: bool,
 }
 
 struct CsvRows<'w, 's> {
@@ -1789,7 +1783,7 @@ struct CsvRows<'w, 's> {
     row_values: Vec<Option<f64>>,
     current_t: Option<u64>,
     rows: u64,
-    sampled: Vec<(usize, std::iter::Peekable<Samples<'s>>)>,
+    extra: Vec<(usize, std::iter::Peekable<Samples<'s>>)>,
 }
 
 impl CsvRows<'_, '_> {
@@ -1832,10 +1826,10 @@ impl CsvRows<'_, '_> {
         Ok(())
     }
 
-    fn drain_sampled_before(&mut self, limit: Option<u64>) -> Result<(), String> {
+    fn drain_extra_before(&mut self, limit: Option<u64>) -> Result<(), String> {
         loop {
             let Some(next_t) = self
-                .sampled
+                .extra
                 .iter_mut()
                 .filter_map(|(_, iter)| iter.peek().map(|entry| entry.0))
                 .min()
@@ -1846,7 +1840,7 @@ impl CsvRows<'_, '_> {
                 return Ok(());
             }
             let mut updates = Vec::new();
-            for (column, iter) in &mut self.sampled {
+            for (column, iter) in &mut self.extra {
                 while let Some(entry) = iter.peek() {
                     let (t_us, value) = **entry;
                     if t_us != next_t {
@@ -1901,24 +1895,22 @@ fn flush_csv_time(
     if updates.is_empty() || t_us < from_us || t_us > to_us {
         return Ok(());
     }
-    csv.drain_sampled_before(Some(t_us))?;
+    csv.drain_extra_before(Some(t_us))?;
     csv.apply_time(t_us, &updates)
 }
 
 /// Streams exact per-frame samples in `[from, to]` to a wide CSV matching the
 /// Graphic range-export shape (`time_s,<signal>...`). Exact signals emit a row
 /// at every actual timestamp where they change; derived columns are recomputed
-/// from exact source samples. Columns without a log decoder (synthetic script
-/// / SysVar streams) use the supplied sampled history when available, keep
-/// their samples on the row event timeline and carry a `[sampled]` header
-/// suffix; if no exact column exists the caller falls back to the aligned
-/// sampled export instead.
+/// from exact source samples. Runtime-only synthetic streams come from their
+/// full-rate recent history when it covers the range; an uncovered column is
+/// an error, never a silent sampled fallback.
 pub(crate) fn export_exact_window_csv(
     index: &LogTimeIndex,
     ctx: &ExactContext,
     request: &ExactRequest,
     labels: &[String],
-    sampled_columns: &[SampledCsvColumn<'_>],
+    extra_columns: &[ExtraCsvColumn<'_>],
     path: &str,
 ) -> Result<(u64, usize, usize), String> {
     use std::io::{BufWriter, Write as _};
@@ -1957,24 +1949,30 @@ pub(crate) fn export_exact_window_csv(
     if output_keys.is_empty() {
         return Err("range export: no visible chart signals".to_string());
     }
-    let mut sampled_slots: Vec<(usize, &SampleCache)> = Vec::new();
-    let mut exact_columns = 0usize;
+    let mut extra_slots: Vec<(usize, &SampleCache)> = Vec::new();
     for (column, key) in output_keys.iter().enumerate() {
         let series_index = output_indices[column];
         if resolved[series_index] {
-            exact_columns += 1;
             continue;
         }
-        let Some(sampled) = sampled_columns.iter().find(|entry| &entry.key == key) else {
+        let Some(extra) = extra_columns.iter().find(|entry| &entry.key == key) else {
             return Err(format!(
-                "range export: {} has no exact decoder for this recording",
+                "range export: {} has no exact data for this recording",
                 key.name()
             ));
         };
-        sampled_slots.push((column, sampled.samples));
-    }
-    if exact_columns == 0 {
-        return Err("range export: no exact decoder for this recording".to_string());
+        let covered = extra.complete
+            || extra
+                .samples
+                .first_t()
+                .is_some_and(|first| first <= request.from_us);
+        if !covered {
+            return Err(format!(
+                "range export: {} exact history does not cover the range",
+                key.name()
+            ));
+        }
+        extra_slots.push((column, extra.samples));
     }
     let label_for = |key: &SigKey| -> String {
         labels
@@ -1986,20 +1984,13 @@ pub(crate) fn export_exact_window_csv(
     };
     let columns: Vec<String> = output_keys
         .iter()
-        .enumerate()
-        .map(|(column, key)| {
-            let mut label = label_for(key).replace(',', "_");
-            if sampled_slots.iter().any(|(slot, _)| *slot == column) {
-                label.push_str(" [sampled]");
-            }
-            label
-        })
+        .map(|key| label_for(key).replace(',', "_"))
         .collect();
     let exact_output_slot: HashMap<usize, usize> = output_indices
         .iter()
         .enumerate()
         .filter_map(|(column, &series_index)| {
-            (resolved[series_index] && !sampled_slots.iter().any(|(slot, _)| *slot == column))
+            (resolved[series_index] && !extra_slots.iter().any(|(slot, _)| *slot == column))
                 .then_some((series_index, column))
         })
         .collect();
@@ -2017,7 +2008,7 @@ pub(crate) fn export_exact_window_csv(
         row_values: vec![None::<f64>; output_keys.len()],
         current_t: None,
         rows: 0,
-        sampled: sampled_slots
+        extra: extra_slots
             .iter()
             .map(|&(column, cache)| {
                 (
@@ -2041,7 +2032,7 @@ pub(crate) fn export_exact_window_csv(
                     return Ok(());
                 }
                 if let Some(&column) = exact_output_slot.get(&series_index) {
-                    csv.drain_sampled_before(Some(t_us))?;
+                    csv.drain_extra_before(Some(t_us))?;
                     csv.apply_time(t_us, &[(column, value)])?;
                 }
                 Ok(())
@@ -2107,13 +2098,293 @@ pub(crate) fn export_exact_window_csv(
             )?;
         }
     }
-    csv.drain_sampled_before(None)?;
+    csv.drain_extra_before(None)?;
     csv.flush_current()?;
     let rows = csv.rows;
     csv.writer
         .flush()
         .map_err(|e| format!("export failed: {e}"))?;
-    Ok((rows, output_keys.len(), sampled_slots.len()))
+    Ok((rows, output_keys.len(), extra_slots.len()))
+}
+
+/// Streams the full-rate live histories for `[from, to]` to the same wide CSV
+/// shape as the log-backed exporter. Every requested column must be covered
+/// by the retained exact history (raw/synthetic directly, derived recomputed
+/// from its source histories); an uncovered window is an error instead of a
+/// sampled-grid fallback.
+pub(crate) fn export_recent_window_csv(
+    request: &ExactRequest,
+    inputs: &[RecentWindowInput<'_>],
+    context: Option<&ExactContext>,
+    labels: &[String],
+    path: &str,
+) -> Result<(u64, usize), String> {
+    use std::io::{BufWriter, Write as _};
+    if request.to_us <= request.from_us {
+        return Err("range export: cursor B must differ from cursor A".to_string());
+    }
+    let (derived_specs, raw_deps) = context
+        .map(|ctx| collect_derived_specs(ctx, &request.keys))
+        .unwrap_or_default();
+    let mut all_keys: Vec<SigKey> = Vec::new();
+    for key in request.keys.iter().chain(raw_deps.iter()) {
+        if !all_keys.contains(key) {
+            all_keys.push(key.clone());
+        }
+    }
+    for spec in &derived_specs {
+        if !all_keys.contains(&spec.key) {
+            all_keys.push(spec.key.clone());
+        }
+    }
+    let series_lookup: HashMap<SigKey, usize> = all_keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.clone(), index))
+        .collect();
+    let mut series: Vec<SeriesAcc> = all_keys
+        .iter()
+        .map(|key| SeriesAcc::new(key.clone(), (request.from_us, request.to_us), 1, 0))
+        .collect();
+    let mut resolved = vec![false; all_keys.len()];
+    let mut info: HashMap<SigKey, (bool, u64)> = HashMap::new();
+    for spec in &derived_specs {
+        let Some(expr) = spec.expr.as_ref() else {
+            continue;
+        };
+        let mut stateful = false;
+        let mut windows = Vec::new();
+        analyze_derived_expr(expr, &mut stateful, &mut windows);
+        let mut lookback = 0u64;
+        for (position, source) in spec.sources.iter().enumerate() {
+            let Some(source) = source else {
+                continue;
+            };
+            let (child_stateful, child_lookback) = if matches!(source, SigKey::Derived { .. }) {
+                info.get(source).copied().unwrap_or((false, 0))
+            } else {
+                (false, 0)
+            };
+            stateful |= child_stateful;
+            let reference = spec.refs.get(position).map(String::as_str);
+            let window = windows
+                .iter()
+                .filter(|(name, _)| Some(name.as_str()) == reference)
+                .map(|(_, window)| *window)
+                .max()
+                .unwrap_or(0);
+            lookback = lookback.max(window.saturating_add(child_lookback));
+        }
+        info.insert(spec.key.clone(), (stateful, lookback));
+    }
+    let mut derived_stateful = false;
+    let mut derived_lookback = 0u64;
+    for key in &request.keys {
+        if let Some(&(stateful, lookback)) = info.get(key) {
+            derived_stateful |= stateful;
+            derived_lookback = derived_lookback.max(lookback);
+        }
+    }
+    let eval_from = if derived_stateful {
+        0
+    } else {
+        request.from_us.saturating_sub(derived_lookback)
+    };
+    let raw_deps: HashSet<&SigKey> = raw_deps.iter().collect();
+    for (index, key) in all_keys.iter().enumerate() {
+        if matches!(key, SigKey::Derived { .. }) {
+            continue;
+        }
+        let Some(input) = inputs.iter().find(|input| &input.key == key) else {
+            continue;
+        };
+        let (require_complete, earliest) = if raw_deps.contains(key) {
+            (derived_stateful, request.from_us.min(eval_from))
+        } else {
+            (false, request.from_us)
+        };
+        resolved[index] = if require_complete {
+            input.complete
+        } else {
+            input.complete
+                || input
+                    .recent
+                    .first_t()
+                    .is_some_and(|first| first <= earliest)
+        };
+    }
+    let (nodes, _node_by_key) = if context.is_some() {
+        build_derived_nodes(derived_specs, &series_lookup, &mut resolved)
+    } else {
+        (Vec::new(), HashMap::new())
+    };
+    let mut output_keys: Vec<SigKey> = Vec::new();
+    for key in &request.keys {
+        if !output_keys.contains(key) {
+            output_keys.push(key.clone());
+        }
+    }
+    if output_keys.is_empty() {
+        return Err("range export: no visible chart signals".to_string());
+    }
+    let mut output_slot: HashMap<usize, usize> = HashMap::new();
+    for (column, key) in output_keys.iter().enumerate() {
+        let Some(&series_index) = series_lookup.get(key) else {
+            return Err(format!(
+                "range export: {} has no exact data for this range",
+                key.name()
+            ));
+        };
+        if !resolved[series_index] {
+            return Err(format!(
+                "range export: {} exact history does not cover the range",
+                key.name()
+            ));
+        }
+        output_slot.insert(series_index, column);
+    }
+    let label_for = |key: &SigKey| -> String {
+        labels
+            .iter()
+            .zip(&request.keys)
+            .find(|(_, requested)| *requested == key)
+            .map(|(label, _)| label.clone())
+            .unwrap_or_else(|| key.name().to_string())
+    };
+    let columns: Vec<String> = output_keys
+        .iter()
+        .map(|key| label_for(key).replace(',', "_"))
+        .collect();
+    let mut events: Vec<(u64, usize, f64)> = Vec::new();
+    for (column, key) in output_keys.iter().enumerate() {
+        if matches!(key, SigKey::Derived { .. }) {
+            continue;
+        }
+        let Some(input) = inputs.iter().find(|input| &input.key == key) else {
+            continue;
+        };
+        for &(t_us, value) in input.recent.range(request.from_us, request.to_us) {
+            events.push((t_us, column, value));
+        }
+    }
+    if !nodes.is_empty() {
+        let mut raw_indices: Vec<usize> = nodes
+            .iter()
+            .flat_map(|node| node.sources.iter())
+            .filter_map(|slot| match slot {
+                SourceSlot::Raw(index) => Some(*index),
+                SourceSlot::Derived(_) => None,
+            })
+            .collect();
+        raw_indices.sort_unstable();
+        raw_indices.dedup();
+        let mut raw_events: Vec<(u64, usize, f64)> = Vec::new();
+        for index in raw_indices {
+            let key = &all_keys[index];
+            let Some(input) = inputs.iter().find(|input| &input.key == key) else {
+                continue;
+            };
+            let start = if input.complete {
+                0
+            } else {
+                input.recent.first_t().unwrap_or(0)
+            };
+            for &(t_us, value) in input.recent.range(start, request.to_us) {
+                raw_events.push((t_us, index, value));
+            }
+        }
+        raw_events.sort_by_key(|(t_us, index, _)| (*t_us, *index));
+        let mut buffers = derived_buffers(&nodes, &series);
+        let mut states = vec![DerivedState::default(); nodes.len()];
+        let mut at = 0usize;
+        while at < raw_events.len() {
+            let t_us = raw_events[at].0;
+            let mut raw = Vec::new();
+            while at < raw_events.len() && raw_events[at].0 == t_us {
+                raw.push((raw_events[at].1, raw_events[at].2));
+                at += 1;
+            }
+            let mut produced = Vec::new();
+            flush_derived_time(
+                t_us,
+                &raw,
+                &nodes,
+                &mut buffers,
+                &mut states,
+                &mut series,
+                request.from_us,
+                request.to_us,
+                &[],
+                &mut |series_index, t_us, value| {
+                    if let Some(&column) = output_slot.get(&series_index)
+                        && t_us >= request.from_us
+                        && t_us <= request.to_us
+                    {
+                        produced.push((t_us, column, value));
+                    }
+                },
+            );
+            events.extend(produced);
+        }
+    }
+    events.sort_by_key(|(t_us, column, _)| (*t_us, *column));
+    let file = std::fs::File::create(path).map_err(|e| format!("export failed: {e}"))?;
+    let mut writer = BufWriter::new(file);
+    let mut header = String::from("time_s");
+    for label in &columns {
+        header.push(',');
+        header.push_str(label);
+    }
+    writeln!(writer, "{header}").map_err(|e| format!("export failed: {e}"))?;
+    let mut last_values = vec![None::<f64>; output_keys.len()];
+    let mut row_values = vec![None::<f64>; output_keys.len()];
+    let mut current_t: Option<u64> = None;
+    let mut rows = 0u64;
+    let flush_row = |writer: &mut BufWriter<std::fs::File>,
+                     t_us: u64,
+                     values: &[Option<f64>],
+                     rows: &mut u64|
+     -> Result<(), String> {
+        let mut line = format!("{:.6}", t_us as f64 / 1e6);
+        for value in values {
+            line.push(',');
+            if let Some(value) = value {
+                line.push_str(&csv_value(*value));
+            }
+        }
+        writeln!(writer, "{line}").map_err(|e| format!("export failed: {e}"))?;
+        *rows += 1;
+        Ok(())
+    };
+    let mut at = 0usize;
+    while at < events.len() {
+        let t_us = events[at].0;
+        if current_t != Some(t_us) {
+            if let Some(previous) = current_t {
+                flush_row(&mut writer, previous, &row_values, &mut rows)?;
+            }
+            for (slot, last) in row_values.iter_mut().zip(&last_values) {
+                *slot = *last;
+            }
+            current_t = Some(t_us);
+        }
+        while at < events.len() && events[at].0 == t_us {
+            let column = events[at].1;
+            let value = events[at].2;
+            if let Some(slot) = row_values.get_mut(column) {
+                *slot = Some(value);
+            }
+            if let Some(last) = last_values.get_mut(column) {
+                *last = Some(value);
+            }
+            at += 1;
+        }
+    }
+    if let Some(t_us) = current_t {
+        flush_row(&mut writer, t_us, &row_values, &mut rows)?;
+    }
+    writer.flush().map_err(|e| format!("export failed: {e}"))?;
+    Ok((rows, output_keys.len()))
 }
 
 #[cfg(test)]
@@ -2122,6 +2393,16 @@ mod tests {
     use crate::app::App;
     use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
     use crate::log::AscWriter;
+
+    fn query_exact_window(
+        index: &LogTimeIndex,
+        ctx: &ExactContext,
+        request: &ExactRequest,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<ExactWindow, String> {
+        let mut cache = VecDeque::new();
+        query_exact_window_cached(index, ctx, request, cancel, &mut cache)
+    }
 
     fn vehicle_key(app: &App) -> SigKey {
         SigKey::Can {
@@ -2152,6 +2433,78 @@ mod tests {
             .join(format!("roxy_can_exact_{}_{name}", std::process::id()))
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[test]
+    fn live_recent_range_export_writes_exact_rows_and_rejects_eviction() {
+        let mut app = App::headless();
+        let source = vehicle_key(&app);
+        app.subscribe_signal(source.clone());
+        app.set_derived_defs(vec![crate::derived::DerivedDef {
+            id: "double".into(),
+            name: "DoubleSpeed".into(),
+            expression: "[VehicleSpeed] * 2".into(),
+            ..Default::default()
+        }]);
+        let derived = SigKey::derived("double", "DoubleSpeed");
+        let ctx = capture_context(&app).unwrap();
+        let mut recent = SampleCache::default();
+        for i in 0..301u64 {
+            recent.merge(&[(i * 1_000, i as f64 * 0.01)], 1);
+        }
+        let inputs = [RecentWindowInput {
+            key: source.clone(),
+            recent: &recent,
+            complete: true,
+        }];
+        let request = ExactRequest {
+            from_us: 100_000,
+            to_us: 110_000,
+            point_budget: 0,
+            keys: vec![source, derived],
+            cursors: Vec::new(),
+            stats_range: None,
+        };
+        let csv = temp_path("live_export.csv");
+        let (rows, columns) = export_recent_window_csv(
+            &request,
+            &inputs,
+            Some(&ctx),
+            &[
+                "CAN1:VehicleSpeed".to_string(),
+                "derived:DoubleSpeed".to_string(),
+            ],
+            &csv,
+        )
+        .unwrap();
+        assert_eq!((rows, columns), (11, 2));
+        let text = std::fs::read_to_string(&csv).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "time_s,CAN1:VehicleSpeed,derived:DoubleSpeed");
+        assert_eq!(lines[1], "0.100000,1,2");
+        assert_eq!(lines[11], "0.110000,1.1,2.2");
+        let _ = std::fs::remove_file(&csv);
+        let mut evicted = SampleCache::default();
+        for i in 200..301u64 {
+            evicted.merge(&[(i * 1_000, i as f64 * 0.01)], 1);
+        }
+        let uncovered = [RecentWindowInput {
+            key: request.keys[0].clone(),
+            recent: &evicted,
+            complete: false,
+        }];
+        let err = export_recent_window_csv(
+            &request,
+            &uncovered,
+            Some(&ctx),
+            &[
+                "CAN1:VehicleSpeed".to_string(),
+                "derived:DoubleSpeed".to_string(),
+            ],
+            &csv,
+        )
+        .expect_err("evicted live history must not export sampled rows");
+        assert!(err.contains("does not cover"), "{err}");
     }
 
     #[test]
@@ -2301,7 +2654,7 @@ mod tests {
             cursors: Vec::new(),
             stats_range: None,
         };
-        let (rows, columns, sampled) = export_exact_window_csv(
+        let (rows, columns, extra) = export_exact_window_csv(
             &index,
             &ctx,
             &request,
@@ -2311,7 +2664,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            (rows, columns, sampled),
+            (rows, columns, extra),
             (21, 1, 0),
             "no aligned-grid thinning"
         );
@@ -2369,7 +2722,7 @@ mod tests {
             cursors: Vec::new(),
             stats_range: None,
         };
-        let (rows, columns, sampled) = export_exact_window_csv(
+        let (rows, columns, extra) = export_exact_window_csv(
             &index,
             &ctx,
             &request,
@@ -2381,7 +2734,7 @@ mod tests {
             &csv,
         )
         .unwrap();
-        assert_eq!((rows, columns, sampled), (101, 2, 0));
+        assert_eq!((rows, columns, extra), (101, 2, 0));
         let text = std::fs::read_to_string(&csv).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
@@ -2395,7 +2748,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_range_export_marks_sampled_columns_and_merges_events() {
+    fn range_export_merges_runtime_columns_and_rejects_uncovered_history() {
         let log = temp_path("mixed_export.asc");
         let csv = temp_path("mixed_export.csv");
         {
@@ -2427,44 +2780,60 @@ mod tests {
         };
         let mut cache = SampleCache::default();
         cache.merge(&[(110_500, 7.0)], 1);
-        let sampled = [SampledCsvColumn {
+        let extra = [ExtraCsvColumn {
             key: synthetic.clone(),
             samples: &cache,
+            complete: true,
         }];
-        let (rows, columns, sampled_cols) = export_exact_window_csv(
+        let (rows, columns, extra_cols) = export_exact_window_csv(
             &index,
             &ctx,
             &request,
             &["CAN1:VehicleSpeed".to_string(), "emit:EmitA".to_string()],
-            &sampled,
+            &extra,
             &csv,
         )
         .unwrap();
         assert_eq!(
-            (rows, columns, sampled_cols),
+            (rows, columns, extra_cols),
             (22, 2, 1),
-            "21 exact events plus one sampled-only timestamp"
+            "21 exact events plus one runtime-only timestamp"
         );
         let text = std::fs::read_to_string(&csv).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "time_s,CAN1:VehicleSpeed,emit:EmitA [sampled]");
+        assert_eq!(lines[0], "time_s,CAN1:VehicleSpeed,emit:EmitA");
         assert_eq!(lines.len(), 23);
         assert_eq!(lines[12], "0.110500,3.3,7");
         assert_eq!(lines[13], "0.111000,3.33,7");
-        let only_sampled = ExactRequest {
-            keys: vec![synthetic],
+        let only_runtime = ExactRequest {
+            keys: vec![synthetic.clone()],
             ..request
         };
+        let (rows, columns, extra_cols) = export_exact_window_csv(
+            &index,
+            &ctx,
+            &only_runtime,
+            &["emit:EmitA".to_string()],
+            &extra,
+            &csv,
+        )
+        .unwrap();
+        assert_eq!((rows, columns, extra_cols), (1, 1, 1));
+        let uncovered = [ExtraCsvColumn {
+            key: synthetic,
+            samples: &cache,
+            complete: false,
+        }];
         let err = export_exact_window_csv(
             &index,
             &ctx,
-            &only_sampled,
+            &only_runtime,
             &["emit:EmitA".to_string()],
-            &sampled,
+            &uncovered,
             &csv,
         )
-        .expect_err("all-sampled stays on the aligned sampled fallback");
-        assert!(err.contains("no exact decoder"), "{err}");
+        .expect_err("uncovered runtime history is an error, not sampled fallback");
+        assert!(err.contains("does not cover"), "{err}");
         let _ = std::fs::remove_file(&log);
         let _ = std::fs::remove_file(&csv);
     }

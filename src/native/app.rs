@@ -7316,84 +7316,97 @@ impl NativeApp {
         let exact_ready = matches!(self.session.snap.run_mode, crate::app::Mode::Replay)
             && !self.session.log_path.trim().is_empty()
             && std::path::Path::new(&self.session.log_path).is_file();
+        let labels: Vec<String> = keys
+            .iter()
+            .map(|key| {
+                let (name, bus, _, _) = model::signal_display_meta(&self.session, key);
+                format!("{bus}:{name}")
+            })
+            .collect();
+        let request = crate::exact::ExactRequest {
+            from_us,
+            to_us,
+            point_budget: 0,
+            keys: keys.clone(),
+            cursors: Vec::new(),
+            stats_range: None,
+        };
+        let context = crate::exact::capture_context(&self.session);
         if exact_ready {
-            let labels: Vec<String> = keys
-                .iter()
-                .map(|key| {
-                    let (name, bus, _, _) = model::signal_display_meta(&self.session, key);
-                    format!("{bus}:{name}")
-                })
-                .collect();
-            let request = crate::exact::ExactRequest {
-                from_us,
-                to_us,
-                point_budget: 0,
-                keys: keys.clone(),
-                cursors: Vec::new(),
-                stats_range: None,
+            let Some(context) = context else {
+                let _ = std::fs::remove_file(&path_text);
+                self.session
+                    .fail("exact range export failed: exact decode context unavailable");
+                return;
             };
-            let context = crate::exact::capture_context(&self.session);
-            let indexed = crate::log::time_index::LogTimeIndex::build(&self.session.log_path);
-            match (context, indexed) {
-                (Some(context), Ok(index)) => {
-                    let snapshot = self.session.snap.clone();
-                    let sampled: Vec<crate::exact::SampledCsvColumn<'_>> = keys
-                        .iter()
-                        .filter_map(|key| {
-                            let sub = snapshot.subs.iter().find(|sub| &sub.key == key)?;
-                            Some(crate::exact::SampledCsvColumn {
-                                key: key.clone(),
-                                samples: sub.history.as_ref(),
-                            })
-                        })
-                        .collect();
-                    match crate::exact::export_exact_window_csv(
-                        &index, &context, &request, &labels, &sampled, &path_text,
-                    ) {
-                        Ok((rows, columns, 0)) => {
-                            self.session.status = format!(
-                                "exported {rows} exact samples × {columns} signals to {path_text}"
-                            );
-                            return;
-                        }
-                        Ok((rows, columns, sampled_cols)) => {
-                            self.session.status = format!(
-                                "exported {rows} rows × {columns} signals ({sampled_cols} sampled) to {path_text}"
-                            );
-                            self.session.log_status(
-                                crate::bus::WriteKind::Warning,
-                                format!(
-                                    "range CSV: {sampled_cols} column(s) marked [sampled] from Graphic history"
-                                ),
-                            );
-                            return;
-                        }
-                        Err(error) if error.contains("no exact decoder") => {
-                            self.session.log_status(
-                                crate::bus::WriteKind::Warning,
-                                format!("{error}; falling back to sampled Graphic history"),
-                            );
-                        }
-                        Err(error) => {
-                            let _ = std::fs::remove_file(&path_text);
-                            self.session
-                                .fail(format!("exact range export failed: {error}"));
-                            return;
-                        }
-                    }
-                }
-                (context, Err(error)) => {
-                    let _ = context;
+            let index = match crate::log::time_index::LogTimeIndex::build(&self.session.log_path) {
+                Ok(index) => index,
+                Err(error) => {
                     let _ = std::fs::remove_file(&path_text);
                     self.session
                         .fail(format!("exact range index failed: {error}"));
                     return;
                 }
-                (None, Ok(_)) => {}
+            };
+            let snapshot = self.session.snap.clone();
+            let extra: Vec<crate::exact::ExtraCsvColumn<'_>> = keys
+                .iter()
+                .filter_map(|key| {
+                    let sub = snapshot.subs.iter().find(|sub| &sub.key == key)?;
+                    Some(crate::exact::ExtraCsvColumn {
+                        key: key.clone(),
+                        samples: sub.recent.as_ref(),
+                        complete: sub.recent_complete,
+                    })
+                })
+                .collect();
+            match crate::exact::export_exact_window_csv(
+                &index, &context, &request, &labels, &extra, &path_text,
+            ) {
+                Ok((rows, columns, 0)) => {
+                    self.session.status =
+                        format!("exported {rows} exact samples × {columns} signals to {path_text}");
+                }
+                Ok((rows, columns, extra_cols)) => {
+                    self.session.status = format!(
+                        "exported {rows} rows × {columns} signals ({extra_cols} runtime) to {path_text}"
+                    );
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&path_text);
+                    self.session
+                        .fail(format!("exact range export failed: {error}"));
+                }
+            }
+            return;
+        }
+        let snapshot = self.session.snap.clone();
+        let inputs: Vec<crate::exact::RecentWindowInput<'_>> = snapshot
+            .subs
+            .iter()
+            .map(|sub| crate::exact::RecentWindowInput {
+                key: sub.key.clone(),
+                recent: sub.recent.as_ref(),
+                complete: sub.recent_complete,
+            })
+            .collect();
+        match crate::exact::export_recent_window_csv(
+            &request,
+            &inputs,
+            context.as_ref(),
+            &labels,
+            &path_text,
+        ) {
+            Ok((rows, columns)) => {
+                self.session.status =
+                    format!("exported {rows} exact samples × {columns} signals to {path_text}");
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&path_text);
+                self.session
+                    .fail(format!("exact range export failed: {error}"));
             }
         }
-        self.session
-            .export_signals_keys_csv(&keys, &path_text, Some((from_us, to_us)));
     }
 
     /// Slices raw frames in the A/B interval from the active replay log into
@@ -13954,7 +13967,7 @@ mod tests {
             },
         );
         native.open_recording_path(&path, false);
-        let mut status = super::super::exact::ExactPanelStatus::Sampled;
+        let mut status = super::super::exact::ExactPanelStatus::Loading;
         let mut output = String::new();
         for _ in 0..300 {
             let mut buffer = canvat::Buffer::new(160, 36);
@@ -14126,8 +14139,8 @@ mod tests {
             true,
         );
         native.session.start_virtual();
-        // Feed the live subscription directly so the recent full-update ring
-        // and envelope hold known 100 ms samples with no recording file.
+        // Feed the live subscription directly so the full-rate exact history
+        // holds known 100 ms samples with no recording file.
         {
             let sub = native.session.subs.get_mut(&key).expect("subscribed");
             for step in 0..=30u64 {
@@ -14435,7 +14448,7 @@ mod tests {
             view.active_cursor = Some(2);
         }
         let mut output = String::new();
-        let mut status = super::super::exact::ExactPanelStatus::Sampled;
+        let mut status = super::super::exact::ExactPanelStatus::Loading;
         for _ in 0..300 {
             output = render_frame(&mut native);
             status = native.ui.exact.panel_status(window_id);

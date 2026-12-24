@@ -1752,8 +1752,8 @@ pub struct ChartSeries {
     pub latest: Option<(u64, f64)>,
     pub observed: Option<(f64, f64)>,
     pub declared: Option<(f64, f64)>,
-    /// True when `points`, cursor values and stats were replaced by an exact
-    /// full-resolution window query (false = lightweight sampled overview).
+    /// True when `points`, cursor values and stats came from an exact
+    /// full-resolution window query (false = no exact data for this window).
     pub exact: bool,
     /// Exact cursor readouts aligned with the panel's cursor list order.
     pub exact_cursor_values: Vec<Option<f64>>,
@@ -1774,60 +1774,27 @@ pub fn chart_data_bounds(app: &App, window: usize) -> Option<(u64, u64)> {
         let Some(sub) = signal_sub(app, &signal.key) else {
             continue;
         };
-        if let Some(t) = sub.history.first_t() {
+        if let Some(t) = sub.recent.first_t() {
             first = Some(first.map_or(t, |cur| cur.min(t)));
         }
-        if let Some(t) = sub.history.last_t() {
+        if let Some(t) = sub.recent.last_t() {
             last = Some(last.map_or(t, |cur| cur.max(t)));
         }
     }
     first.zip(last)
 }
 
-/// Picks the overview curve for a live signal: the per-stride min/max
-/// envelope keeps short peaks that the sparse sampled history skipped, with
-/// the newest sampled tail appended until the current bucket is sealed.
-fn chart_overview_points(
-    sub: &SubView,
-    from_us: u64,
-    to_us: u64,
-    point_budget: usize,
-) -> Vec<(u64, f64)> {
-    let envelope_in_range = sub.envelope.last_t().is_some_and(|last| last >= from_us);
-    if !envelope_in_range {
-        return sub.history.range_thin(from_us, to_us, point_budget);
-    }
-    let mut points = sub.envelope.range_thin(from_us, to_us, point_budget);
-    if points.is_empty() {
-        return sub.history.range_thin(from_us, to_us, point_budget);
-    }
-    let last_env_t = points.last().map(|(t, _)| *t).unwrap_or(from_us);
-    if sub.history.last_t().is_some_and(|last| last > last_env_t) {
-        let tail = sub
-            .history
-            .range_thin(last_env_t.saturating_add(1), to_us, 256);
-        points.extend(tail);
-    }
-    points
-}
-
-pub fn chart_series(
-    app: &App,
-    window: usize,
-    from_us: u64,
-    to_us: u64,
-    point_budget: usize,
-) -> Vec<ChartSeries> {
+pub fn chart_series(app: &App, window: usize) -> Vec<ChartSeries> {
     let Some(cfg) = app.graphics.get(window) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for (color, signal) in cfg.signals.iter().enumerate() {
         let sub = signal_sub(app, &signal.key);
-        let points = sub
-            .map(|sub| chart_overview_points(sub, from_us, to_us, point_budget))
-            .unwrap_or_default();
-        let latest = sub.and_then(|sub| sub.history.last_t().map(|t| (t, sub.latest)));
+        // Curves are filled only by the exact window query; there is no
+        // sampled-history fallback rendered in Graphic.
+        let points = Vec::new();
+        let latest = sub.and_then(|sub| sub.recent.last_t().map(|t| (t, sub.latest)));
         out.push(ChartSeries {
             key: signal.key.clone(),
             name: signal.key.name().to_string(),
@@ -1857,20 +1824,6 @@ pub fn signal_display_meta(app: &App, key: &SigKey) -> (String, String, String, 
             .map(|sub| sub.unit.clone())
             .unwrap_or_default(),
     )
-}
-
-pub fn chart_cursor_value(app: &App, key: &SigKey, t_us: u64) -> Option<f64> {
-    signal_sub(app, key).and_then(|sub| sub.history.at(t_us))
-}
-
-pub fn chart_range_stats(
-    app: &App,
-    key: &SigKey,
-    from_us: u64,
-    to_us: u64,
-) -> Option<super::chart::RangeStats> {
-    let sub = signal_sub(app, key)?;
-    super::chart::range_stats(sub.history.range(from_us, to_us).copied(), from_us, to_us)
 }
 
 // ---------------------------------------------------------------------------

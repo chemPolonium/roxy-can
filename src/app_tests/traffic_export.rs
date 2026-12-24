@@ -362,13 +362,10 @@ fn blank_sub() -> Subscription {
         consecutive_changes: 0,
         last_change_us: 0,
         history: SampleCache::default(),
-        envelope: SampleCache::default(),
         recent: SampleCache::default(),
         recent_seen: 0,
         recent_evicted: false,
-        envelope_bucket: None,
         published: std::sync::Arc::new(SampleCache::default()),
-        published_envelope: std::sync::Arc::new(SampleCache::default()),
         published_recent: std::sync::Arc::new(SampleCache::default()),
         history_dirty: false,
     }
@@ -394,12 +391,12 @@ fn the_head_of_the_curve_survives_past_the_old_point_cap() {
 /// A 100 Hz log jitters around 10 ms. The 10 ms stride must keep a 9 ms
 /// frame instead of rejecting it as "inside the gap" and halving the curve.
 #[test]
-fn the_overview_envelope_keeps_a_short_peak_between_sparse_samples() {
+fn the_full_rate_history_keeps_a_short_peak_between_sparse_samples() {
     let mut sub = blank_sub();
     // A waveform changing on every 10 ms frame has its sparse samples taken
     // at the 50 ms stride (with the 80% jitter tolerance). Put a one-frame
-    // spike halfway between two accepted samples: the sampled history misses
-    // it, while the per-bucket min/max envelope must retain the true peak.
+    // spike halfway between two accepted samples: the display history misses
+    // it, while the full-rate exact history must retain the true peak.
     for i in 0..101u64 {
         let t = i * 10_000;
         let value = if i == 54 {
@@ -411,15 +408,11 @@ fn the_overview_envelope_keeps_a_short_peak_between_sparse_samples() {
     }
     assert!(
         !sub.history.iter().any(|(_, value)| *value == 99.0),
-        "the sparse sampled history misses the one-frame spike"
-    );
-    assert!(
-        sub.envelope.iter().any(|(t, value)| *t == 540_000 && *value == 99.0),
-        "the min/max envelope preserves the spike timestamp and value"
+        "the sparse display history misses the one-frame spike"
     );
     assert!(
         sub.recent.iter().any(|(t, value)| *t == 540_000 && *value == 99.0),
-        "the recent full-update ring retains the spike for exact live windows"
+        "the full-rate exact history retains the spike for exact live windows"
     );
     assert_eq!(sub.recent.len(), 101, "every finite frame is retained");
     assert!(!sub.recent_evicted);
@@ -487,55 +480,6 @@ fn the_history_budget_drops_only_the_oldest_points() {
 }
 
 #[test]
-fn thinning_a_long_series_keeps_its_span_and_edges() {
-    let mut c = SampleCache::default();
-    let points: Vec<(u64, f64)> = (0..10_000u64).map(|i| (i * 10, i as f64)).collect();
-    c.merge(&points, 1);
-    let out = c.range_thin(0, points.last().unwrap().0, 1_000);
-    assert!(out.len() <= 1_000, "the cap is respected: {}", out.len());
-    assert_eq!(out.first().unwrap().0, 0, "the first sample survives");
-    assert_eq!(
-        out.last().unwrap().0,
-        points.last().unwrap().0,
-        "the newest sample survives"
-    );
-    assert!(
-        out.windows(2).all(|pair| pair[0].0 <= pair[1].0),
-        "thinned samples stay ascending"
-    );
-}
-
-#[test]
-fn thinning_a_slightly_over_budget_series_keeps_its_head() {
-    // Regression: a series just over the display budget used to drop its
-    // oldest points. A slower green channel crossing that threshold lost the
-    // left part of its curve while a denser blue channel stayed whole.
-    let mut c = SampleCache::default();
-    let cap = 600usize;
-    let points: Vec<(u64, f64)> = (0..1_400u64).map(|i| (i * 10_000, 5.0)).collect();
-    c.merge(&points, 1);
-    let out = c.range_thin(0, points.last().unwrap().0, cap);
-    assert!(out.len() <= cap, "the cap is respected: {}", out.len());
-    assert_eq!(out.first().unwrap().0, 0, "the oldest point is not skipped");
-    assert_eq!(
-        out.last().unwrap().0,
-        points.last().unwrap().0,
-        "the newest point survives"
-    );
-
-    let range: Vec<(u64, f64)> = (0..1_200u64).map(|i| (i * 10_000, 5.0)).collect();
-    let mut c = SampleCache::default();
-    c.merge(&range, 1);
-    let visible = c.range_thin(1_000_000, 11_990_000, cap);
-    assert!(visible.len() <= cap);
-    assert!(
-        visible[0].0 <= 1_000_000 + 10_000 * 3,
-        "the visible range starts at its own left edge, got {}",
-        visible[0].0
-    );
-}
-
-#[test]
 fn a_range_query_reads_only_the_visible_window() {
     let mut app = App::headless();
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
@@ -552,9 +496,12 @@ fn a_range_query_reads_only_the_visible_window() {
         .iter()
         .find(|sub| sub.key == key)
         .expect("snapshot carries the subscription");
-    let points = sub.history.range_thin(2_000_000, 4_000_000, 100);
-    assert!(points.len() <= 100, "the query cap is respected");
-    assert!(points.len() > 1, "the visible window has samples");
+    let points: Vec<(u64, f64)> = sub
+        .history
+        .range(2_000_000, 4_000_000)
+        .copied()
+        .collect();
+    assert_eq!(points.len(), 2_001);
     assert!(points[0].0 >= 2_000_000, "nothing before the window");
     assert!(points[points.len() - 1].0 <= 4_000_000, "nothing after it");
 }

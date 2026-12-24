@@ -346,50 +346,6 @@ pub(crate) fn cursor_label(index: usize) -> String {
     out.iter().rev().collect()
 }
 
-/// Summary statistics over samples inside an inclusive time range. Used by
-/// the Graphic panel's maximized A/B cursor analysis.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RangeStats {
-    pub min: f64,
-    pub max: f64,
-    pub avg: f64,
-    pub std: f64,
-    pub count: usize,
-}
-
-pub(crate) fn range_stats<I>(points: I, from_us: u64, to_us: u64) -> Option<RangeStats>
-where
-    I: IntoIterator<Item = (u64, f64)>,
-{
-    let mut min = f64::INFINITY;
-    let mut max = f64::NEG_INFINITY;
-    let mut sum = 0.0;
-    let mut squares = 0.0;
-    let mut count = 0usize;
-    for (t, value) in points {
-        if t < from_us || t > to_us || !value.is_finite() {
-            continue;
-        }
-        min = min.min(value);
-        max = max.max(value);
-        sum += value;
-        squares += value * value;
-        count += 1;
-    }
-    if count == 0 {
-        return None;
-    }
-    let avg = sum / count as f64;
-    let variance = (squares / count as f64 - avg * avg).max(0.0);
-    Some(RangeStats {
-        min,
-        max,
-        avg,
-        std: variance.sqrt(),
-        count,
-    })
-}
-
 /// Applies the reference run's time offset and converts to microseconds.
 /// Negative or non-finite shifted times are outside the living chart and
 /// therefore skipped.
@@ -458,25 +414,6 @@ mod tests {
         assert_eq!(cursor_label(1), "B");
         assert_eq!(cursor_label(25), "Z");
         assert_eq!(cursor_label(26), "AA");
-    }
-
-    #[test]
-    fn range_stats_cover_only_points_inside_the_interval() {
-        let points = [
-            (100, 1.0),
-            (200, 2.0),
-            (300, 3.0),
-            (400, 100.0),
-            (500, f64::NAN),
-        ];
-        let stats = range_stats(points, 150, 450).expect("points in range");
-        assert_eq!(stats.count, 3);
-        assert_eq!(stats.min, 2.0);
-        assert_eq!(stats.max, 100.0);
-        assert!((stats.avg - 35.0).abs() < 1e-9);
-        assert!(stats.std > 0.0);
-        assert!(range_stats([], 0, 10).is_none());
-        assert!(range_stats([(10, 1.0)], 20, 30).is_none());
     }
 
     #[test]

@@ -2,8 +2,8 @@
 //!
 //! One background worker owns the sparse log index cache and answers
 //! `ExactViewKey` requests from the UI. The renderer never blocks: it keeps
-//! drawing the lightweight sampled history until an exact result arrives, then
-//! replaces points, cursor values and A/B stats with the full-resolution pass.
+//! drawing empty/loading curves until an exact result arrives, then filling
+//! points, cursor values and A/B stats from the full-resolution pass.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -35,10 +35,10 @@ pub(super) struct ExactViewKey {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ExactPanelStatus {
-    Sampled,
     Loading,
     Exact,
-    Mixed,
+    Partial,
+    Unavailable,
     Failed(String),
 }
 
@@ -336,7 +336,7 @@ impl ExactGraphicState {
         self.panel_status
             .get(&window_id)
             .cloned()
-            .unwrap_or(ExactPanelStatus::Sampled)
+            .unwrap_or(ExactPanelStatus::Loading)
     }
 
     pub(super) fn clear(&mut self) {

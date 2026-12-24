@@ -1,20 +1,5 @@
 use crate::app::{App, MessageAgg};
 
-/// Six decimals are enough for signal values; drop the trailing zeros so a
-/// CSV cell reads `130.17`, not `130.17000000000002`.
-fn csv_value(value: f64) -> String {
-    let mut text = format!("{value:.6}");
-    if text.contains('.') {
-        while text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
-    }
-    text
-}
-
 impl App {
     pub fn export_stats_csv(&mut self, win: usize, path: &str) {
         let Some(w) = self.stats_windows.get(win) else {
@@ -111,88 +96,6 @@ impl App {
     fn write_export(&mut self, path: &str, content: String) {
         match std::fs::write(path, content) {
             Ok(()) => self.status = format!("exported to {path}"),
-            Err(e) => self.fail(format!("export failed: {e}")),
-        }
-    }
-
-    pub fn export_signals_keys_csv(
-        &mut self,
-        keys: &[crate::observe::SigKey],
-        path: &str,
-        range: Option<(u64, u64)>,
-    ) {
-        if keys.is_empty() {
-            self.status = "export: no visible chart signals".to_string();
-            return;
-        }
-        let mut series: Vec<(String, Vec<(u64, f64)>)> = Vec::new();
-        for key in keys {
-            let Some(sub) = self.sub_view(key) else {
-                continue;
-            };
-            let label = format!("{}:{}", self.sig_bus_label(key), key.name()).replace(',', "_");
-            series.push((label, sub.history.iter().copied().collect()));
-        }
-        if series.is_empty() {
-            self.status = "export: no signal history yet".to_string();
-            return;
-        }
-        let (start, end) = match range {
-            Some((from, to)) => (from, to),
-            None => {
-                let start = series
-                    .iter()
-                    .filter_map(|(_, points)| points.first().map(|p| p.0))
-                    .min()
-                    .unwrap_or(0);
-                let end = series
-                    .iter()
-                    .filter_map(|(_, points)| points.last().map(|p| p.0))
-                    .max()
-                    .unwrap_or(0);
-                (start, end)
-            }
-        };
-        if start >= end {
-            self.status = "export: no signal samples in that range".to_string();
-            return;
-        }
-        // Cap the grid at twenty thousand rows; very long captures keep a
-        // 10 ms floor so the CSV still opens quickly.
-        let step = ((end - start) / 20_000).max(10_000);
-        let mut out = String::from("time_s");
-        for (label, _) in &series {
-            out.push(',');
-            out.push_str(label);
-        }
-        out.push('\n');
-        let mut cursors = vec![0usize; series.len()];
-        let mut last: Vec<Option<f64>> = vec![None; series.len()];
-        let mut rows = 0usize;
-        let mut t = start;
-        while t <= end {
-            out.push_str(&format!("{:.6}", t as f64 / 1e6));
-            for (i, (_, points)) in series.iter().enumerate() {
-                while cursors[i] < points.len() && points[cursors[i]].0 <= t {
-                    last[i] = Some(points[cursors[i]].1);
-                    cursors[i] += 1;
-                }
-                out.push(',');
-                if let Some(value) = last[i] {
-                    out.push_str(&csv_value(value));
-                }
-            }
-            out.push('\n');
-            rows += 1;
-            t = t.saturating_add(step);
-        }
-        match std::fs::write(path, out) {
-            Ok(()) => {
-                self.status = format!(
-                    "exported {rows} aligned rows × {} signals to {path}",
-                    series.len()
-                );
-            }
             Err(e) => self.fail(format!("export failed: {e}")),
         }
     }

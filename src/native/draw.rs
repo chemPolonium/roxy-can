@@ -2469,10 +2469,10 @@ fn graphic_status_text(
     };
     let mut text = format!("{mode} · {}", super::chart::chart_window_label(window_s));
     match ui.exact.panel_status(cfg.id) {
-        super::exact::ExactPanelStatus::Sampled => text.push_str(" · sampled"),
         super::exact::ExactPanelStatus::Loading => text.push_str(" · loading exact"),
         super::exact::ExactPanelStatus::Exact => text.push_str(" · EXACT"),
-        super::exact::ExactPanelStatus::Mixed => text.push_str(" · exact/sampled"),
+        super::exact::ExactPanelStatus::Partial => text.push_str(" · exact/partial"),
+        super::exact::ExactPanelStatus::Unavailable => text.push_str(" · exact unavailable"),
         super::exact::ExactPanelStatus::Failed(error) => {
             text.push_str(" · exact failed");
             if !error.is_empty() {
@@ -2511,11 +2511,11 @@ fn merge_exact_window_into(
 
 fn exact_status_for(covered: usize, requested: usize) -> super::exact::ExactPanelStatus {
     if covered == 0 {
-        super::exact::ExactPanelStatus::Sampled
+        super::exact::ExactPanelStatus::Unavailable
     } else if covered >= requested {
         super::exact::ExactPanelStatus::Exact
     } else {
-        super::exact::ExactPanelStatus::Mixed
+        super::exact::ExactPanelStatus::Partial
     }
 }
 
@@ -2575,7 +2575,7 @@ fn draw_graphic_panel(
     );
 
     let point_budget = (usize::from(body.w) * 8).clamp(600, 8000);
-    let mut series = model::chart_series(app, window, from_us, to_us, point_budget);
+    let mut series = model::chart_series(app, window);
     if let Some(mfilter) = window_filter(ui, key)
         && !mfilter.is_empty()
     {
@@ -2645,7 +2645,7 @@ fn draw_graphic_panel(
     let exact_context = (!requested_keys.is_empty())
         .then(|| crate::exact::capture_context(app))
         .flatten();
-    let mut exact_status = super::exact::ExactPanelStatus::Sampled;
+    let mut exact_status = super::exact::ExactPanelStatus::Loading;
     if !log_exact_mode {
         let inputs: Vec<crate::exact::RecentWindowInput<'_>> = requested_keys
             .iter()
@@ -2745,11 +2745,14 @@ fn draw_graphic_panel(
             }
         }
     }
-    let mark_sampled_curves = matches!(&exact_status, super::exact::ExactPanelStatus::Mixed);
+    let mark_missing_curves = matches!(
+        &exact_status,
+        super::exact::ExactPanelStatus::Partial | super::exact::ExactPanelStatus::Unavailable
+    );
     ui.exact.set_panel_status(cfg.id, exact_status);
     let display_name = |entry: &model::ChartSeries| -> String {
-        if mark_sampled_curves && !entry.exact {
-            format!("{} [sampled]", entry.name)
+        if mark_missing_curves && !entry.exact {
+            format!("{} [no exact data]", entry.name)
         } else {
             entry.name.clone()
         }
@@ -2984,7 +2987,7 @@ fn draw_graphic_panel(
                     .position(|candidate| candidate.id == cursor.id)?;
                 entry.exact_cursor_values.get(index).copied().flatten()
             } else {
-                model::chart_cursor_value(app, &entry.key, cursor.t_us)
+                None
             }
         };
     let reference = app.reference.as_ref();
@@ -3413,7 +3416,7 @@ fn draw_graphic_panel(
 
     if analysis_h > 0 {
         let analysis = Rect::new(full_body.x, full_body.y + body.h, full_body.w, analysis_h);
-        draw_cursor_analysis(app, ui, view, key, &series, &view_state, analysis, p);
+        draw_cursor_analysis(ui, view, key, &series, &view_state, analysis, p);
     }
 }
 
@@ -3435,7 +3438,6 @@ fn fmt_analysis_value(value: Option<f64>) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn draw_cursor_analysis(
-    app: &Session,
     ui: &mut Ui,
     view: &mut View<'_>,
     key: PanelKey,
@@ -3461,7 +3463,7 @@ fn draw_cursor_analysis(
                     .position(|candidate| candidate.id == cursor.id)?;
                 entry.exact_cursor_values.get(index).copied().flatten()
             } else {
-                model::chart_cursor_value(app, &entry.key, cursor.t_us)
+                None
             }
         };
     let single = if paired { None } else { cursor_a };
@@ -3615,14 +3617,10 @@ fn draw_cursor_analysis(
             Style::new().fg(p.strong).bold(),
         );
         let stats = if paired && from_us <= to_us {
-            if let Some(stats) = &entry.exact_stats {
-                Some((stats.min, stats.avg, stats.max, stats.std, stats.count))
-            } else if !entry.exact {
-                model::chart_range_stats(app, &entry.key, from_us, to_us)
-                    .map(|stats| (stats.min, stats.avg, stats.max, stats.std, stats.count))
-            } else {
-                None
-            }
+            entry
+                .exact_stats
+                .as_ref()
+                .map(|stats| (stats.min, stats.avg, stats.max, stats.std, stats.count))
         } else {
             None
         };
