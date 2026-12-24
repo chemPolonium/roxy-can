@@ -1,9 +1,11 @@
 //! Asynchronous exact-window queries for the Graphic panel.
 //!
 //! One background worker owns the sparse log index cache and answers
-//! `ExactViewKey` requests from the UI. The renderer never blocks: it keeps
-//! drawing empty/loading curves until an exact result arrives, then filling
-//! points, cursor values and A/B stats from the full-resolution pass.
+//! `ExactViewKey` requests from the UI. The renderer never blocks: while a
+//! new viewport loads it keeps showing the last exact result for that panel
+//! (clipped to the new window), then fills points, cursor values and A/B stats
+//! from the new full-resolution pass, avoiding blank flicker while dragging or
+//! zooming.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -43,9 +45,15 @@ pub(super) enum ExactPanelStatus {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct ExactStale {
+    pub key: ExactViewKey,
+    pub window: Arc<ExactWindow>,
+}
+
+#[derive(Clone, Debug)]
 pub(super) enum ExactLookup {
     Ready(Arc<ExactWindow>),
-    Loading,
+    Loading(Option<ExactStale>),
     Failed(String),
 }
 
@@ -193,6 +201,9 @@ pub(super) struct ExactGraphicState {
     cache_points: usize,
     failures: VecDeque<(ExactViewKey, String)>,
     panel_status: HashMap<u32, ExactPanelStatus>,
+    /// Last exact result per panel so dragging/zooming can keep showing the
+    /// previous curve while the next viewport loads instead of blinking empty.
+    last_ready: HashMap<u32, (ExactViewKey, Arc<ExactWindow>)>,
 }
 
 impl ExactGraphicState {
@@ -236,7 +247,10 @@ impl ExactGraphicState {
             debug_assert_eq!(pending_key, result.key);
             match result.result {
                 Ok(window) => {
-                    self.insert_cache(result.key, Arc::new(window));
+                    let window = Arc::new(window);
+                    self.last_ready
+                        .insert(result.key.scope, (result.key.clone(), Arc::clone(&window)));
+                    self.insert_cache(result.key, window);
                 }
                 Err(error) => {
                     self.failures.retain(|(key, _)| key != &result.key);
@@ -279,6 +293,18 @@ impl ExactGraphicState {
         }
     }
 
+    fn stale_for(&self, key: &ExactViewKey) -> Option<ExactStale> {
+        let (stale_key, window) = self.last_ready.get(&key.scope)?;
+        (stale_key.path == key.path
+            && stale_key.file_len == key.file_len
+            && stale_key.file_modified_ns == key.file_modified_ns
+            && stale_key.context_signature == key.context_signature)
+            .then(|| ExactStale {
+                key: stale_key.clone(),
+                window: Arc::clone(window),
+            })
+    }
+
     pub(super) fn lookup_or_request(
         &mut self,
         key: ExactViewKey,
@@ -287,13 +313,16 @@ impl ExactGraphicState {
     ) -> ExactLookup {
         self.poll();
         if let Some((_, window)) = self.cache.iter().find(|(entry, _)| entry == &key) {
-            return ExactLookup::Ready(Arc::clone(window));
+            let window = Arc::clone(window);
+            self.last_ready
+                .insert(key.scope, (key, Arc::clone(&window)));
+            return ExactLookup::Ready(window);
         }
         if let Some((_, error)) = self.failures.iter().find(|(entry, _)| entry == &key) {
             return ExactLookup::Failed(error.clone());
         }
         if self.pending.values().any(|(entry, _)| entry == &key) {
-            return ExactLookup::Loading;
+            return ExactLookup::Loading(self.stale_for(&key));
         }
         let Some(context) = context else {
             return ExactLookup::Failed("exact decode context unavailable".to_string());
@@ -324,8 +353,8 @@ impl ExactGraphicState {
         {
             return ExactLookup::Failed("exact worker stopped".to_string());
         }
-        self.pending.insert(id, (key, cancel));
-        ExactLookup::Loading
+        self.pending.insert(id, (key.clone(), cancel));
+        ExactLookup::Loading(self.stale_for(&key))
     }
 
     pub(super) fn set_panel_status(&mut self, window_id: u32, status: ExactPanelStatus) {
@@ -348,6 +377,7 @@ impl ExactGraphicState {
         self.cache_points = 0;
         self.failures.clear();
         self.panel_status.clear();
+        self.last_ready.clear();
     }
 }
 
@@ -395,7 +425,7 @@ mod tests {
             .insert(1, (view_key(7, 0, 100), Arc::clone(&old_cancel)));
         let newer = view_key(7, 200, 300);
         let lookup = state.lookup_or_request(newer, request(200, 300), Some(context));
-        assert!(matches!(lookup, ExactLookup::Loading));
+        assert!(matches!(lookup, ExactLookup::Loading(_)));
         assert!(
             old_cancel.load(Ordering::Relaxed),
             "the superseded viewport is cancelled before the new job starts"
@@ -417,6 +447,28 @@ mod tests {
             .map(|(_, cancel)| Arc::clone(cancel))
             .collect();
         assert!(remaining.is_empty(), "clear drops every pending job");
+    }
+
+    #[test]
+    fn loading_viewport_keeps_last_exact_window_for_flicker_free_drag() {
+        let mut state = ExactGraphicState::default();
+        let old_key = view_key(7, 0, 100);
+        let old_window = Arc::new(ExactWindow::default());
+        state.insert_cache(old_key.clone(), Arc::clone(&old_window));
+        state.last_ready.insert(7, (old_key.clone(), old_window));
+        let app = App::headless();
+        let lookup = state.lookup_or_request(
+            view_key(7, 200, 300),
+            request(200, 300),
+            capture_context(&app),
+        );
+        match lookup {
+            ExactLookup::Loading(Some(stale)) => {
+                assert_eq!(stale.key, old_key);
+                assert!(Arc::ptr_eq(&stale.window, &state.last_ready[&7].1));
+            }
+            other => panic!("expected stale loading window, got {other:?}"),
+        }
     }
 
     #[test]

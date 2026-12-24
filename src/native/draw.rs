@@ -2737,7 +2737,23 @@ fn draw_graphic_panel(
                 }
                 exact_status = exact_status_for(covered, requested_keys.len());
             }
-            super::exact::ExactLookup::Loading => {
+            super::exact::ExactLookup::Loading(stale) => {
+                if let Some(stale) = stale {
+                    let same_cursors = stale.key.cursors == cursors;
+                    let same_stats = stale.key.stats_range == stats_range;
+                    for entry in &mut series {
+                        if let Some(exact) = stale.window.series.get(&entry.key) {
+                            entry.points = exact.points.clone();
+                            entry.exact = true;
+                            if same_cursors {
+                                entry.exact_cursor_values = exact.cursor_values.clone();
+                            }
+                            if same_stats {
+                                entry.exact_stats = exact.stats.clone();
+                            }
+                        }
+                    }
+                }
                 exact_status = super::exact::ExactPanelStatus::Loading;
             }
             super::exact::ExactLookup::Failed(error) => {
