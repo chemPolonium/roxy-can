@@ -624,20 +624,36 @@ impl BusCore {
     /// by dropping only its source: grabbing a moving slider means "hold
     /// here". Returns false when the database cannot encode it.
     pub(crate) fn pin_entry_signal(&mut self, ch: u8, id: u32, name: &str, phys: f64) -> bool {
-        let mut data = match self.entry_mut(ch, id) {
-            Some(tx) => tx.data,
+        let (mut data, extended) = match self.entry_mut(ch, id) {
+            Some(tx) => (tx.data, tx.extended),
             None => return false,
         };
-        let Some(table) = self.model_dbs.get(ch as usize).and_then(|db| db.as_deref()) else {
+        let Some((comm, plans, cluster)) = self.can_codec(ch) else {
             return false;
         };
-        if !table.encode_signal(id, name, phys, &mut data) {
+        let frame_id = plans
+            .frame_for_can(cluster, id, extended)
+            .or_else(|| plans.frame_for_can(cluster, id, !extended));
+        let Some(frame) = frame_id.and_then(|frame| comm.frames.get(&frame)) else {
             return false;
-        }
-        let msg_size = table
-            .message_of(id)
-            .map(|m| m.dlc.min(crate::can::frame::MAX_CAN_FD_LEN as u64) as u8)
-            .unwrap_or(0);
+        };
+        let Some(signal) = comm
+            .signals_in_frame(frame)
+            .into_iter()
+            .find(|signal| signal.name == name)
+        else {
+            return false;
+        };
+        let Some(plan) = plans.get(frame.id) else {
+            return false;
+        };
+        let value = match (signal.min, signal.max) {
+            (Some(min), Some(max)) if max > min => phys.clamp(min, max),
+            _ => phys,
+        };
+        let signal_id = signal.id;
+        let msg_size = frame.length.min(crate::can::frame::MAX_CAN_FD_LEN as u32) as u8;
+        crate::model::encode_payload(&comm, plan, &[(signal_id, value)], &mut data);
         let tx = self.entry_mut(ch, id).expect("entry checked above");
         tx.srcs.retain(|s| s.name != name);
         let len = tx.len.max(msg_size);
@@ -763,8 +779,6 @@ impl BusCore {
     /// that signal's source. False -- nothing changed -- when the bus has no
     /// description, the slot holds no frame in it, the frame has no such signal,
     /// or the entry's bytes do not reach it.
-    #[cfg(test)]
-    #[cfg(test)]
     pub(crate) fn pin_fr_entry_signal(
         &mut self,
         bus: u8,
@@ -772,22 +786,28 @@ impl BusCore {
         name: &str,
         phys: f64,
     ) -> bool {
-        let (mut data, len) = match self.fr_entry_mut(bus, slot) {
-            Some(t) => (t.data.clone(), t.len),
-            None => return false,
-        };
-        let Some(db) = self.fr_dbs.get(&bus) else {
+        let Some(runtime) = self.fr_models.get(&bus).cloned() else {
             return false;
         };
-        let Some(ix) = db.frame_ix_of_slot(slot) else {
+        let Some(cluster) = self.fr_cluster_ids.get(&bus).copied() else {
             return false;
         };
-        if !db.encode_signal(ix, name, phys, &mut data) {
+        let Some(tx) = self.fr_entry_mut(bus, slot) else {
+            return false;
+        };
+        if crate::generator::fr_tx_set_signal_with_model(
+            tx,
+            cluster,
+            &runtime.comm,
+            &runtime.plans,
+            name,
+            phys,
+        )
+        .is_err()
+        {
             return false;
         }
-        let tx = self.fr_entry_mut(bus, slot).expect("entry checked above");
         tx.srcs.retain(|s| s.name != name);
-        crate::generator::set_fr_tx_base(tx, data, len);
         true
     }
     /// Adds the generator entry `(ch, id)` unless it already exists.

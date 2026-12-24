@@ -2,18 +2,6 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
-## 原生界面后续
-
-1. **Panel 深层绑定**：已有 Button / Value / Bar / Lamp / Toggle / Setpoint 六类控件、
-   Edit/Operate、字符格画布拖动缩放与严格 `.rxpanel` 导入导出；尚未接入每个
-   Value/Bar/Lamp 的 BandSet 属性编辑与 LevelSet、已知 CAN/FR 帧的物理值编码（当前
-   Send message 填 hex / 目标地址）、面板内多重撤销/重做与控件复制/粘贴；文本字段自身已支持
-   鼠标选区与复制/剪切/粘贴/全选快捷键。（SOME/IP 字段列表录入与 ETH 物理值编码见末尾暂缓项。）
-2. **Generator 缺口**：FlexRay 激励源与纯 CAN ARXML 静态物理值（当前 Static values 通过 DBC
-   编码）。
-3. **Scripts 编辑器增强**：多光标、软换行、正则搜索、step over/out 等 canvat 编辑器核心与
-   适配器后续能力；行断点与行级单步已可用。
-
 ## 观测架构后续
 
 1. **订阅/回放细粒度运行指标**：Recorder 已显示 Written / Filtered / Errors 与最近写入错误，
@@ -28,7 +16,7 @@
 
 **canvat 框架需求**：canvat v0.11.0 已提供 `ThemePalette` 与
 `Theme::dark()/light()`、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
-`CodeLanguage` / `SimpleLanguage`）、`TableStyle` 交替行条纹与
+`CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section` /
@@ -55,7 +43,7 @@
 
 ## 零散
 
-- 系统变量的真正字符串值；Bands 已支持数值区段，数值仍是运行时类型。Variables → Band sets 与 Values 卡片右键 Settings…（BandSet 绑定/小数位）已可用；State 行、Computed channel 与 Panel 控件的 BandSet 绑定 UI 仍待补齐。
+- 系统变量的真正字符串值；Bands 已支持数值区段，数值仍是运行时类型。Variables → Band sets 与 Values 卡片右键 Settings…（BandSet 绑定/小数位）已可用；State 行与 Computed channel 的 BandSet 绑定 UI 仍待补齐（Values 卡片与 Panel Value/Bar/Lamp 已支持）。
 - 同一槽两个占用帧声明同名信号时曲线会合并；守卫测试常驻，真实描述触发后再改持久格式。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
 - CSV 口径细化（State Tracker 等）等明确诉求。

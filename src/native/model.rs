@@ -236,34 +236,37 @@ fn signal_group_name(comm: &crate::model::Comm, signal: &crate::model::Signal) -
 pub fn build_catalog(app: &App) -> Catalog {
     let mut channels = Vec::new();
     for (ch, channel) in app.snap.channels.iter().enumerate() {
-        let Some(db) = channel.dbc.as_ref() else {
+        let Some(comm) = app.model_comms.get(ch).and_then(|entry| entry.as_ref()) else {
+            continue;
+        };
+        let Some(cluster) = app.snap.cluster_ids.can.get(ch).copied() else {
             continue;
         };
         let mut messages = Vec::new();
-        for key in &db.order {
-            let Some(message) = db.messages.get(key) else {
+        for frame in comm.frames_in_cluster(crate::model::ClusterId(cluster)) {
+            let crate::model::FrameAddress::Can { id, extended, fd } = frame.address else {
                 continue;
             };
-            let signals = message
-                .signals
-                .iter()
+            let signals = comm
+                .signals_in_frame(frame)
+                .into_iter()
                 .map(|signal| CatalogSignal {
-                    key: app.can_key(ch as u8, key.0, key.1, signal.name.clone()),
+                    key: app.can_key(ch as u8, id, extended, signal.name.clone()),
                     name: signal.name.clone(),
                     unit: signal.unit.clone(),
-                    min: signal.min,
-                    max: signal.max,
-                    initial: signal.initial,
+                    min: signal.min.unwrap_or(0.0),
+                    max: signal.max.unwrap_or(0.0),
+                    initial: signal.initial_physical(),
                     comment: signal.comment.clone(),
-                    group: None,
+                    group: signal_group_name(comm, signal),
                 })
                 .collect();
             messages.push(CatalogMessage {
-                id: key.0,
-                fd: message.fd,
-                name: message.name.clone(),
-                addr: hex_id(key.0, key.1),
-                comment: message.comment.clone(),
+                id,
+                fd,
+                name: frame.name.clone(),
+                addr: hex_id(id, extended),
+                comment: frame.comment.clone(),
                 signals,
             });
         }

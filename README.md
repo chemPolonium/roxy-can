@@ -102,7 +102,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Inspector。左侧按 CAN / FlexRay 总线与 Replay blocks 分组；右侧表格列对齐显示 On / ID / Name /
   Cycle / FD / BRS / Src，点击行选中条目（PgUp/PgDn 切换），在下方详情区编辑周期、Hex、
   FD/BRS、信号激励源（Ramp / Sine / Step / Random / Triangle / Counter 通过下拉菜单选择）与静态物理值；
-  可搜索的 Add message / Add source 列表；按描述声明的发送槽添加 FlexRay 条目；Replay blocks
+  可搜索的 Add message / Add source 列表；CAN 与 FlexRay 条目都可展开 Sources 编辑激励源或 Static
+  values 写入物理值（FlexRay 按槽位描述编码），纯 CAN ARXML 也进入生成器目录并支持静态物理值编码；
+  按描述声明的发送槽添加 FlexRay 条目；Replay blocks
   表格与详情区可新增、复制、编辑、启停、移除（名称、总线、节点过滤、hex id 过滤、ASC/BLF 日志），
   校验与加载失败就地显示。
 - **Measurement Setup**（`Setup → Measurement setup`）：单一树形管理器 + Inspector（树结构与拖拽落点走 canvat `TreeState`），不再按 Recorder 与其他观测面板分标签页。左侧从 `Simulation / Replay` 数据源根节点展开，直接子项是没有 Input filter 的面板/Recorder，或顶层 Filter；Filter 下再挂子 Filter 与分配给它的面板/Recorder（树线连接、缩进显示，含隐藏实例、当前布局槽位与断开状态）；右侧编辑选中项。Recorder 是特殊的 Measurement 面板类型，与 Trace / Messages 等共用树节点、Slot 下拉与 Standard 工作区槽位：槽位里的 Recorder 面板显示状态、文件、Input filter、Written / Filtered / Errors、最近写入错误、Start/Stop 与 Connect/Disconnect；每个 Recorder 独立运行，至少保留一个。
@@ -141,23 +143,30 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   单条与全局 Re-arm、录制 limits（冷却/最大次数/pre/post），以及 `.rxtriggers` JSON 导出/导入与校验。
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
-  Debug（arm/continue/step/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
+  Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.11.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全、
-  签名提示、outline 与诊断），不另造编辑器本体。
+  签名提示、outline 与诊断），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
+  `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
+  正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
+  `$1` 展开并就地显示非法正则原因）；调试支持 Step Into / Step Over / Step Out。
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
   仍保留第 0 行菜单、播放工具条/统计与回放条，Panel 自己的顶栏从工具条下方开始；
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
   即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
   Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；
   Edit 下额外出现 `+ Add ▾` 下拉菜单，选择 Button / Value / Bar / Lamp / Toggle / Setpoint
-  即可直接按该类型创建控件。画布上拖动移动、拖右下角 `█` 手柄缩放（按字符格吸附），
+  即可直接按该类型创建控件，并提供 Undo / Redo / Copy / Paste（`Ctrl+Z` / `Ctrl+Y` 或
+  `Ctrl+Shift+Z` / `Ctrl+C` / `Ctrl+V`，覆盖页面操作、增删、属性编辑、拖拽移动缩放与粘贴，
+  最多 64 步）。画布上拖动移动、拖右下角 `█` 手柄缩放（按字符格吸附），
   右侧 inspector 编辑属性并 Duplicate / Delete。控件有
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
-  Ethernet / SOME/IP 的 bus、目标地址、hex 数据）、Value（只读信号/派生/SysVar 与小数位）、
-  Bar（min/max 填充）、Lamp（源值达到阈值点亮，颜色槽位可编辑）、Toggle（写 SysVar
-  0/1）与 Setpoint（写 SysVar 或 Signal 下拉选择，并携带参数触发同名脚本动作）。页面以
+  Ethernet / SOME/IP 的 bus、目标地址、hex 数据；已知 CAN/FlexRay 帧可切 Encoding=Physical
+  并按 `Signal=value; ...` 写物理值由统一模型编码）、Value（只读信号/派生/SysVar、小数位与
+  Band set 绑定）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
+  可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar
+  或 Signal 下拉选择，并携带参数触发同名脚本动作）。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、
-  控件类型与最小尺寸、越界、未知动作以及重叠，导入失败不改动现有页面。
+  控件类型与最小尺寸、越界、未知动作、物理值字段以及重叠，导入失败不改动现有页面。
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX
   描述；删除总线时观测器、过滤器与生成器条目自动重映射。
 - **DBC / ARXML 解码**：复用报文只解当前那一组；值表显示枚举文本；浮点信号按位模式解码并带

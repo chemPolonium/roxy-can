@@ -167,8 +167,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   `PgUp/PgDn` 在条目间移动，滚轮分别滚动分组、条目表和详情。
 - CAN / FlexRay 条目：表格内直接点击 On / FD / BRS 勾选框（canvat `CheckboxState`）；详情区编辑 Cycle/Every、Hex、Sources
   展开后的激励参数（lo/hi/period/phase，Random 带 redraw，Step 带 seq）或 Static values；
+  CAN 与 FlexRay 条目都支持 Sources 列表、`+ Add source…`、Static values 物理值（按当前统一模型编码；
+  纯 CAN ARXML 无需 DBC 也会进入生成器目录并支持静态物理值），FlexRay 静态值/激励源按槽位描述和信号量程编码；
   每个激励源的波形种类（Ramp / Sine / Step / Random / Triangle / Counter）用下拉菜单选择，不再点一次换一种；
-  All on / All off、Simulate nodes；可搜索的 Add message / Add slot 列表；Remove。
+  All on / All off、Simulate nodes；可搜索的 Add message / Add slot / Add source 列表；Remove。
 - Replay blocks：表格显示启停/总线/节点/IDs/帧数/文件名；详情区新增、复制、编辑（名称、总线下拉、
   可选节点过滤、可选 hex id 过滤、ASC/BLF 日志）、启用/停用/移除；新块默认停用，装载失败时
   停用并就地显示原因。只在 Simulation 生效。
@@ -294,9 +296,13 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   保存工程，错误显示在编辑器附近。
 - 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器：行号、语法高亮、补全、签名提示、
   outline、诊断/断点；F9 在编辑器中切换断点，`Ctrl+S` 保存当前 `.rxcan` 文件（未链接时走
-  Save As），保存工程用全局保存快捷键。
-- Debug 区：Debug（arm 等待断点）、Continue、Step、Pause、Stop、Restart；下方显示 Tests、
-  检查摘要、节点日志与栈/变量信息。切换脚本或关闭窗口会解除调试暂停。
+  Save As），保存工程用全局保存快捷键。支持多光标（`Ctrl+D` 选择下一个相同词/选区，
+  `Ctrl+Alt+Up/Down` 上下加光标，`Alt+Click` 切换额外光标，`Esc` 清除额外光标；多光标编辑合并为一个
+  undo 步）、软换行（Debug 行右侧 `Wrap` 按钮切换，默认开启；关闭后恢复横向滚动）以及正则搜索/替换
+  （`Ctrl+F` 搜索、`Ctrl+H` 替换、`F3` / `Shift+F3` 下一个/上一个，搜索栏 `.*` 或 `Alt+R` 切换正则；
+  支持 `$0`/`$&`、`$1`…、`${1}`、`$$` 替换与非法正则就地报错，内置线性时间正则引擎）。
+- Debug 区：Debug（arm 等待断点）、Continue、Step（进入调用）、Over（跳过调用）、Out（返回调用者）、
+  Pause、Stop、Restart；下方显示 Tests、检查摘要、节点日志与栈/变量信息。切换脚本或关闭窗口会解除调试暂停。
 - 右上角帮助按钮打开快捷键与语义说明。语言完整说明见 `docs/script_language.md`。
 
 ## Panel 操作页
@@ -307,26 +313,34 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 顶栏：在全局菜单、播放工具条/统计与回放条下方显示 `Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；
   按键按用途分组：Prev / Next / + Page /
   Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
-  `+ Add ▾` 下拉菜单：展开后选择 Button / Value / Bar / Lamp / Toggle / Setpoint 会直接创建
-  对应控件。这里没有名为 Run 的模式，与测量工具条的 Mode（Simulation / Replay）区分。
+  Undo / Redo / Copy / Paste 与 `+ Add ▾` 下拉菜单（展开后选择 Button / Value / Bar / Lamp / Toggle /
+  Setpoint 会直接创建对应控件；快捷键 `Ctrl+Z` 撤销、`Ctrl+Y` / `Ctrl+Shift+Z` 重做、`Ctrl+C`
+  复制选中控件、`Ctrl+V` 粘贴并偏移 2 格生成新 id）。这里没有名为 Run 的模式，与测量工具条的
+  Mode（Simulation / Replay）区分。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
   `Rename` 在底栏编辑页名，`Delete` 至少保留一页。
 - **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
   取消选中；点击并拖动控件移动，拖右下角实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
-  画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。类型有 Button / Value / Bar /
-  Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，默认尺寸为 Button 12×1 /
-  Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
-- 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits；Lamp 加 Source /
-  Threshold / Color；Bar 加 Source / Min / Max / Digits；Toggle 加 Sysvar（`ns::name`）；
+  画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。页面操作、增删、属性编辑、拖拽移动/
+  缩放、粘贴与导入都会进入最多 64 步的撤销栈，Undo / Redo 与快捷键可逐步恢复（并恢复当时的
+  选中控件）。类型有 Button / Value / Bar / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，
+  默认尺寸为 Button 12×1 / Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
+- 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits / Band set（工程 BandSet 下拉，
+  按区段颜色给数值着色）；Lamp 加 Source / Threshold / Color / Level set（绑定 BandSet 时按区段颜色
+  多级点亮，未绑定时沿用 Threshold + Color）；Bar 加 Source / Min / Max / Digits / Level set（按当前
+  区段颜色填充）；Toggle 加 Sysvar（`ns::name`）；
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
-  SOME/IP service hex）与 Data hex。Value / Bar 的实时数值按 Min/Max 与 Digits
-  固定宽度显示，单位列保持不动（Value 无显式 Min/Max 时使用信号声明量程；无可用量程时仅保留精度）。
+  SOME/IP service hex）；CAN/FlexRay 还可选 Encoding（Hex / Physical），Physical 时以
+  `Signal=value; Other=value` 文本填写信号并由统一模型编码（值/字段非法在 inspector 附近报错，导入也校验）。
+  Value / Bar 的实时数值按 Min/Max 与 Digits 固定宽度显示，单位列保持不动（Value 无显式 Min/Max 时
+  使用信号声明量程；无可用量程时仅保留精度）。
 - **Operate 模式**：点击 Button / Toggle / Setpoint 执行动作。Button script 走 `on panel_action`
-  （可带 Argument），send 发一条对应协议报文（Invalid 配置或数据 hex 非法时在底栏提示）；
+  （可带 Argument），send 发一条对应协议报文（Hex 模式发原始数据；Physical 模式按统一 CAN/FlexRay
+  模型编码物理信号；配置非法或数据 hex/信号文本非法时在底栏提示）；
   Toggle 翻转 SysVar 0/1；Setpoint 在底栏显示文本输入（Enter apply · Esc cancel），按目标写
   SysVar 或信号，并按 Action 触发同名脚本动作。Value / Bar / Lamp 只读显示实时信号、
   派生通道或 SysVar；未绑定/缺失源显示占位。

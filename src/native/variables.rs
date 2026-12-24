@@ -887,6 +887,17 @@ impl NativeApp {
                         def.bands.clear();
                     }
                 }
+                for page in &mut self.ui.panel_book.pages {
+                    for widget in &mut page.widgets {
+                        if widget.get("bandSet").and_then(|v| v.as_str()) == Some(id.as_str()) {
+                            widget.remove("bandSet");
+                        }
+                        if widget.get("levelSet").and_then(|v| v.as_str()) == Some(id.as_str()) {
+                            widget.remove("levelSet");
+                        }
+                    }
+                }
+                super::panel::save_panel_book(&mut self.session, &self.ui);
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
                     state.confirm_delete_band = None;
                     if state

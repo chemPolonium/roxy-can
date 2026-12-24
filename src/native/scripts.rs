@@ -48,11 +48,14 @@ pub(super) enum ScriptsAction {
     RemoveConfirm(u64),
     RemoveCancel,
     ToggleHelp,
+    ToggleWrap,
     ToggleFullscreen,
     JumpLine(u32),
     DebugArm,
     DebugContinue,
     DebugStep,
+    DebugStepOver,
+    DebugStepOut,
     DebugPause,
     DebugStop,
     Close,
@@ -93,6 +96,7 @@ impl ScriptsModal {
             tab_width: 4,
             auto_indent: true,
             auto_close_brackets: true,
+            soft_wrap: true,
             blink_half_period: 5,
         };
         Self {
@@ -545,6 +549,15 @@ impl NativeApp {
             }
             return;
         }
+        if matches!(action, ScriptsAction::ToggleWrap) {
+            if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
+                let mut options = state.editor.options();
+                options.soft_wrap = !options.soft_wrap;
+                state.editor.set_options(options);
+                state.error.clear();
+            }
+            return;
+        }
         if matches!(action, ScriptsAction::Select(_)) {
             if !self.commit_scripts_input() {
                 return;
@@ -953,6 +966,7 @@ impl NativeApp {
                 }
             }
             ScriptsAction::ToggleHelp => {}
+            ScriptsAction::ToggleWrap => {}
             ScriptsAction::ToggleFullscreen => {}
             ScriptsAction::JumpLine(line) => {
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
@@ -998,7 +1012,8 @@ impl NativeApp {
             ScriptsAction::DebugContinue => {
                 let paused = debug_paused_any(&self.ui.modal);
                 if paused {
-                    let view = crate::script::debug::resume(false);
+                    let view =
+                        crate::script::debug::resume(crate::script::debug::StepMode::Continue);
                     if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
                         state.debug_view = Some(view);
                     }
@@ -1007,7 +1022,25 @@ impl NativeApp {
             ScriptsAction::DebugStep => {
                 let paused = debug_paused_any(&self.ui.modal);
                 if paused {
-                    let view = crate::script::debug::resume(true);
+                    let view = crate::script::debug::resume(crate::script::debug::StepMode::Into);
+                    if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
+                        state.debug_view = Some(view);
+                    }
+                }
+            }
+            ScriptsAction::DebugStepOver => {
+                let paused = debug_paused_any(&self.ui.modal);
+                if paused {
+                    let view = crate::script::debug::resume(crate::script::debug::StepMode::Over);
+                    if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
+                        state.debug_view = Some(view);
+                    }
+                }
+            }
+            ScriptsAction::DebugStepOut => {
+                let paused = debug_paused_any(&self.ui.modal);
+                if paused {
+                    let view = crate::script::debug::resume(crate::script::debug::StepMode::Out);
                     if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
                         state.debug_view = Some(view);
                     }
@@ -1629,9 +1662,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let debug_y = top_y + 1;
         let mut dx = right_x;
         if state.debug_armed {
-            let steps: [(&str, ScriptsAction, bool); 5] = [
+            let steps: [(&str, ScriptsAction, bool); 7] = [
                 ("Continue", ScriptsAction::DebugContinue, paused),
                 ("Step", ScriptsAction::DebugStep, paused),
+                ("Over", ScriptsAction::DebugStepOver, paused),
+                ("Out", ScriptsAction::DebugStepOut, paused),
                 ("Pause", ScriptsAction::DebugPause, !paused),
                 ("Restart", ScriptsAction::Apply, !paused),
                 ("Stop", ScriptsAction::DebugStop, true),
@@ -1675,7 +1710,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             state.debug_error.clone()
         } else if paused {
             format!(
-                "Paused at line {}{}. Continue, Step or Stop.",
+                "Paused at line {}{}. Continue, Step/Over/Out or Stop.",
                 debug_line.unwrap_or(0),
                 debug_view
                     .as_ref()
@@ -1692,11 +1727,20 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         } else {
             "Debug pauses at breakpoints.".to_string()
         };
-        if dx + 5 < right_x + right_w {
+        let help_w = 3u16;
+        let help_x = right_x + right_w.saturating_sub(help_w);
+        let wrap_w = 6u16;
+        let wrap_x = help_x.saturating_sub(wrap_w + 1);
+        let status_end = if help_x > dx + 4 {
+            wrap_x
+        } else {
+            right_x + right_w
+        };
+        if dx + 5 < status_end {
             view.print(
                 dx + 1,
                 debug_y,
-                &TableState::clip_text(&debug_status, right_x + right_w - dx - 6),
+                &TableState::clip_text(&debug_status, status_end.saturating_sub(dx + 2)),
                 if state.debug_error.is_empty() {
                     st(p.muted)
                 } else {
@@ -1704,8 +1748,21 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 },
             );
         }
-        let help_w = 3u16;
-        let help_x = right_x + right_w.saturating_sub(help_w);
+        if wrap_x > dx + 4 {
+            draw_script_button(
+                &mut hits,
+                view,
+                Rect::new(wrap_x, debug_y, wrap_w, 1),
+                "Wrap",
+                if state.editor.options().soft_wrap {
+                    accent
+                } else {
+                    btn
+                },
+                ScriptsAction::ToggleWrap,
+                true,
+            );
+        }
         if help_x > dx + 4 {
             draw_script_button(
                 &mut hits,
@@ -2128,7 +2185,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 " Editor help ",
                 Style::new().fg(p.strong).bg(p.popup).bold(),
             );
-            let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Known functions show their arguments. Brackets and quotes pair automatically. Debug pauses the node so locals and the call stack can be inspected.";
+            let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Known functions show their arguments. Brackets and quotes pair automatically. Ctrl+F search, Alt+R toggles regex, Ctrl+D adds the next occurrence cursor, Alt+Click toggles a cursor, and Wrap toggles soft wrap. Debug pauses the node so locals and the call stack can be inspected; Step enters calls, Over skips them, and Out returns to the caller.";
             let width = box_rect.w.saturating_sub(4);
             for (y, line) in (box_rect.y + 2..).zip(canvat::wrap_text(help_text, width)) {
                 if y + 1 >= box_rect.bottom() {

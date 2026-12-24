@@ -5842,6 +5842,9 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         if let Some(picker) = state.kind_select.as_mut() {
             picker.anchor = None;
         }
+        if let Some(picker) = state.fr_kind_select.as_mut() {
+            picker.anchor = None;
+        }
         state.selected
     } else {
         0
@@ -6345,6 +6348,25 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             .select
             .render_popup(view, layout.rect, &popup_style());
     }
+    if let Some(Modal::Generator(state)) = ui.modal.as_mut()
+        && let Some(picker) = state.fr_kind_select.as_mut()
+        && picker.select.is_open()
+        && let Some(anchor) = picker.anchor
+    {
+        let bounds = Rect::new(0, 0, view.width(), view.height());
+        let layout = picker.select.popup_layout(
+            anchor,
+            bounds,
+            crate::sim::KINDS.len() as u16,
+            PopupPlacement::Below,
+            1,
+        );
+        picker.popup = Some(layout);
+        view.cover(layout.rect, Style::new().fg(p.text).bg(p.popup));
+        picker
+            .select
+            .render_popup(view, layout.rect, &popup_style());
+    }
 
     ui.hits.extend(pending_hits);
 }
@@ -6430,14 +6452,23 @@ fn draw_gen_line_spans(
         view.print(x, row.y, &text, span.style);
         if let Some(hit) = &span.hit {
             let hit_rect = Rect::new(x, row.y, draw_w, 1);
-            if let Some(state) = state.as_deref_mut()
-                && let Some(picker) = state.kind_select.as_mut()
-                && let GenAction::OpenSourceKind { ch, id, name } = hit
-                && picker.ch == *ch
-                && picker.id == *id
-                && picker.name == *name
-            {
-                picker.anchor = Some(hit_rect);
+            if let Some(state) = state.as_deref_mut() {
+                if let Some(picker) = state.kind_select.as_mut()
+                    && let GenAction::OpenSourceKind { ch, id, name } = hit
+                    && picker.ch == *ch
+                    && picker.id == *id
+                    && picker.name == *name
+                {
+                    picker.anchor = Some(hit_rect);
+                }
+                if let Some(picker) = state.fr_kind_select.as_mut()
+                    && let GenAction::FrOpenSourceKind { bus, slot, name } = hit
+                    && picker.bus == *bus
+                    && picker.slot == *slot
+                    && picker.name == *name
+                {
+                    picker.anchor = Some(hit_rect);
+                }
             }
             hits.push((hit_rect, Hit::Gen(hit.clone())));
         }
@@ -6781,6 +6812,9 @@ fn build_gen_fr_lines(
     let bus = section.index;
     let bold = Style::new().fg(p.strong).bold();
     let warn = Style::new().fg(p.warning).bold();
+    let btn = Style::new().fg(p.text).bg(p.button);
+    let on_btn = Style::new().fg(p.background).bg(p.accent).bold();
+    let accent_btn = Style::new().fg(p.accent).bg(p.button);
     let danger = Style::new().fg(p.error).bg(p.button);
     let entries: Vec<_> = app
         .snap
@@ -6894,6 +6928,189 @@ fn build_gen_fr_lines(
         });
         if entry.sent_text != entry.data_text {
             lines.push(gen_line(format!("  sent {}", entry.sent_text), st(p.muted)));
+        }
+        let open = state.fr_sources_open.contains(&(bus, entry.slot));
+        let sources_label = if entry.srcs.is_empty() {
+            "Sources".to_string()
+        } else {
+            format!("Sources {}", entry.srcs.len())
+        };
+        lines.push(GenLine {
+            spans: vec![GenSpan::button(
+                format!("{sources_label:<9}"),
+                if open { on_btn } else { btn },
+                GenAction::FrToggleSources {
+                    bus,
+                    slot: entry.slot,
+                },
+            )],
+        });
+        if open {
+            let signals = state
+                .catalog
+                .channels
+                .iter()
+                .find(|channel| channel.kind == "fr" && channel.index == bus)
+                .and_then(|channel| {
+                    channel
+                        .messages
+                        .iter()
+                        .find(|message| message.id == u32::from(entry.slot))
+                })
+                .map(|message| message.signals.as_slice())
+                .unwrap_or(&[]);
+            let driven: std::collections::HashSet<&str> =
+                entry.srcs.iter().map(|src| src.name.as_str()).collect();
+            for src in &entry.srcs {
+                let source_key = |field: SourceField| GenInput::FrSource {
+                    bus,
+                    slot: entry.slot,
+                    name: src.name.clone(),
+                    field,
+                };
+                let kind_open = state.fr_kind_select.as_ref().is_some_and(|picker| {
+                    picker.bus == bus && picker.slot == entry.slot && picker.name == src.name
+                });
+                lines.push(GenLine {
+                    spans: vec![
+                        GenSpan::text("  ", st(p.text)),
+                        GenSpan::text(src.name.clone(), bold),
+                        GenSpan::text("  ", st(p.text)),
+                        GenSpan::button(
+                            format!("{:<8} ▾", src.kind.label()),
+                            if kind_open { on_btn } else { btn },
+                            GenAction::FrOpenSourceKind {
+                                bus,
+                                slot: entry.slot,
+                                name: src.name.clone(),
+                            },
+                        ),
+                        GenSpan::text(" ", st(p.text)),
+                        GenSpan::button(
+                            "×",
+                            danger,
+                            GenAction::FrRemoveSource {
+                                bus,
+                                slot: entry.slot,
+                                name: src.name.clone(),
+                            },
+                        ),
+                    ],
+                });
+                lines.push(GenLine {
+                    spans: vec![
+                        GenSpan::text("   lo ", st(p.muted)),
+                        gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
+                        GenSpan::text("  hi ", st(p.muted)),
+                        gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
+                        GenSpan::text("  period ", st(p.muted)),
+                        gen_field(
+                            ms_text(src.period_us),
+                            false,
+                            p,
+                            source_key(SourceField::Period),
+                        ),
+                        GenSpan::text(" ms", st(p.muted)),
+                    ],
+                });
+                let mut phase = vec![
+                    GenSpan::text("   phase ", st(p.muted)),
+                    gen_field(
+                        ms_text(src.phase_us),
+                        false,
+                        p,
+                        source_key(SourceField::Phase),
+                    ),
+                    GenSpan::text(" ms", st(p.muted)),
+                ];
+                if src.kind == crate::sim::SrcKind::Random {
+                    phase.push(GenSpan::text("  redraw ", st(p.muted)));
+                    phase.push(gen_field(
+                        ms_text(src.redraw_us),
+                        false,
+                        p,
+                        source_key(SourceField::Redraw),
+                    ));
+                    phase.push(GenSpan::text(" ms", st(p.muted)));
+                }
+                lines.push(GenLine { spans: phase });
+                if src.kind == crate::sim::SrcKind::Step {
+                    let seq_text = if src.seq.is_empty() {
+                        "—".to_string()
+                    } else {
+                        src.seq
+                            .iter()
+                            .map(|value| fmt_num(*value))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    lines.push(GenLine {
+                        spans: vec![
+                            GenSpan::text("   seq ", st(p.muted)),
+                            gen_field(
+                                seq_text,
+                                src.seq.is_empty(),
+                                p,
+                                source_key(SourceField::Seq),
+                            ),
+                        ],
+                    });
+                }
+            }
+            if signals.is_empty() {
+                lines.push(gen_line(
+                    "  Load a FIBEX/ARXML description for this slot to drive its signals.",
+                    st(p.dim),
+                ));
+            } else {
+                let available: Vec<&CatalogSignal> = signals
+                    .iter()
+                    .filter(|signal| !driven.contains(signal.name.as_str()))
+                    .collect();
+                if available.is_empty() {
+                    lines.push(gen_line("  All signals driven.", st(p.dim)));
+                } else {
+                    lines.push(gen_line("  Static values", st(p.muted)));
+                    for signal in available {
+                        let value = signal.initial.unwrap_or(signal.min);
+                        let unit = if signal.unit.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", signal.unit)
+                        };
+                        lines.push(GenLine {
+                            spans: vec![
+                                GenSpan::text(format!("   {} ", signal.name), st(p.text)),
+                                gen_field(
+                                    fmt_num(value),
+                                    false,
+                                    p,
+                                    GenInput::FrPin {
+                                        bus,
+                                        slot: entry.slot,
+                                        name: signal.name.clone(),
+                                    },
+                                ),
+                                GenSpan::text(unit, st(p.muted)),
+                                GenSpan::text(
+                                    format!("  ({}..{})", fmt_num(signal.min), fmt_num(signal.max)),
+                                    st(p.dim),
+                                ),
+                            ],
+                        });
+                    }
+                    lines.push(GenLine {
+                        spans: vec![GenSpan::button(
+                            "+ Add source…",
+                            accent_btn,
+                            GenAction::FrOpenAddSource {
+                                bus,
+                                slot: entry.slot,
+                            },
+                        )],
+                    });
+                }
+            }
         }
         lines.push(gen_line("", st(p.text)));
     }

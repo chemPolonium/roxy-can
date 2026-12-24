@@ -61,7 +61,7 @@ pub(super) enum ShellMode {
     Panel,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct PanelPage {
     pub id: String,
     pub name: String,
@@ -82,7 +82,7 @@ impl PanelPage {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct PanelBook {
     pub active_id: String,
     pub pages: Vec<PanelPage>,
@@ -133,6 +133,7 @@ pub(super) enum PanelInput {
     FrameBus,
     FrameTarget,
     FrameData,
+    FrameSignals,
     PosX,
     PosY,
     SizeW,
@@ -151,6 +152,8 @@ pub(super) struct PanelDrag {
     pub y: u16,
     pub w: u16,
     pub h: u16,
+    pub before: PanelBook,
+    pub recorded: bool,
 }
 
 pub(super) fn load_panel_book(session: &Session, ui: &mut Ui) {
@@ -173,6 +176,9 @@ pub(super) fn load_panel_book(session: &Session, ui: &mut Ui) {
     ui.panel_selected = None;
     ui.panel_edit = false;
     ui.panel_notice.clear();
+    ui.panel_undo.clear();
+    ui.panel_redo.clear();
+    ui.panel_clipboard = None;
 }
 
 pub(super) fn save_panel_book(session: &mut Session, ui: &Ui) {
@@ -444,7 +450,47 @@ fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
         "eth" => {}
         _ => {}
     }
+    let encoding = frame
+        .get("encoding")
+        .and_then(|v| v.as_str())
+        .unwrap_or("hex");
+    if !matches!(encoding, "hex" | "physical") {
+        return Err("encoding must be hex or physical".into());
+    }
+    if encoding == "physical" {
+        if !matches!(protocol, "can" | "fr") {
+            return Err("physical encoding is only available for CAN and FlexRay frames".into());
+        }
+        parse_signal_values(frame.get("signals").and_then(|v| v.as_str()).unwrap_or(""))?;
+    }
     Ok(())
+}
+
+/// Parses `Name=value; Other=value` signal assignments for a physical Panel
+/// send. Invalid tokens are reported instead of silently ignored.
+fn parse_signal_values(text: &str) -> Result<BTreeMap<String, f64>, String> {
+    let mut out = BTreeMap::new();
+    for part in text.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((name, raw)) = part.split_once('=') else {
+            return Err(format!("signal entry \"{part}\" must be Name=value"));
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("signal name must not be empty".into());
+        }
+        let value = raw
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("signal \"{name}\" needs a finite numeric value"))?;
+        out.insert(name.to_string(), value);
+    }
+    Ok(out)
 }
 
 fn parse_hex_data(text: &str) -> Result<Vec<u8>, String> {
@@ -611,6 +657,34 @@ impl NativeApp {
             }
             return;
         }
+        if self.ui.panel_edit && ev.ctrl && !ev.alt {
+            let handled = match ev.key {
+                Key::Char('z') | Key::Char('Z') if ev.shift => {
+                    self.execute_panel_action(PanelShellAction::Redo);
+                    true
+                }
+                Key::Char('z') | Key::Char('Z') => {
+                    self.execute_panel_action(PanelShellAction::Undo);
+                    true
+                }
+                Key::Char('y') | Key::Char('Y') => {
+                    self.execute_panel_action(PanelShellAction::Redo);
+                    true
+                }
+                Key::Char('c') | Key::Char('C') => {
+                    self.execute_panel_action(PanelShellAction::CopyWidget);
+                    true
+                }
+                Key::Char('v') | Key::Char('V') => {
+                    self.execute_panel_action(PanelShellAction::PasteWidget);
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                return;
+            }
+        }
         match ev.key {
             Key::Esc => {
                 if self.ui.panel_edit {
@@ -710,6 +784,7 @@ impl NativeApp {
             PanelInput::FrameBus => frame_value(&current, "bus", "0"),
             PanelInput::FrameTarget => frame_target_text(&current),
             PanelInput::FrameData => frame_value(&current, "data", ""),
+            PanelInput::FrameSignals => frame_value(&current, "signals", ""),
             PanelInput::PosX => widget_u16(&current, "x", 0).to_string(),
             PanelInput::PosY => widget_u16(&current, "y", 0).to_string(),
             PanelInput::SizeW => widget_u16(&current, "w", 1).to_string(),
@@ -732,12 +807,14 @@ impl NativeApp {
                 self.ui.panel_notice = "page name must not be empty".into();
                 return false;
             }
+            let before = self.panel_snapshot();
             if let Some(page) = self.ui.panel_book.active_mut() {
                 page.name = name;
             }
             self.ui.panel_input = None;
             self.ui.panel_notice.clear();
             save_panel_book(&mut self.session, &self.ui);
+            self.record_panel_change(before);
             return true;
         }
         let page_dims = self
@@ -751,6 +828,7 @@ impl NativeApp {
         let Some(id) = self.ui.panel_selected.clone() else {
             return true;
         };
+        let before = self.panel_snapshot();
         let Some(page) = self.ui.panel_book.active_mut() else {
             return true;
         };
@@ -879,6 +957,18 @@ impl NativeApp {
                 }
                 Err(error) => Err(error),
             },
+            PanelInput::FrameSignals => match parse_signal_values(&text) {
+                Ok(_) => {
+                    let trimmed = text.trim();
+                    set_frame_value(
+                        widget,
+                        "signals",
+                        (!trimmed.is_empty()).then(|| serde_json::json!(trimmed)),
+                    );
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            },
             PanelInput::PosX => {
                 parse_geom(&text, 0, page_w.saturating_sub(widget_u16(widget, "w", 1)))
                     .map(|value| set_widget_num(widget, "x", f64::from(value)))
@@ -912,6 +1002,7 @@ impl NativeApp {
                 self.ui.panel_input = None;
                 self.ui.panel_notice.clear();
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
                 true
             }
             Err(error) => {
@@ -1008,6 +1099,24 @@ impl NativeApp {
                         x = (x + dx).clamp(0, i32::from(page.width) - w);
                         y = (y + dy).clamp(0, i32::from(page.height) - h);
                     }
+                    let changed = x != i32::from(drag.x)
+                        || y != i32::from(drag.y)
+                        || w != i32::from(drag.w)
+                        || h != i32::from(drag.h);
+                    if changed
+                        && let Some(drag) = self.ui.panel_drag.as_mut()
+                        && !drag.recorded
+                    {
+                        let before = (drag.before.clone(), self.ui.panel_selected.clone());
+                        self.ui.panel_undo.push(before);
+                        if self.ui.panel_undo.len() > 64 {
+                            self.ui.panel_undo.remove(0);
+                        }
+                        self.ui.panel_redo.clear();
+                        if let Some(drag) = self.ui.panel_drag.as_mut() {
+                            drag.recorded = true;
+                        }
+                    }
                     if let Some(page) = self.ui.panel_book.active_mut()
                         && let Some(widget) = page
                             .widgets
@@ -1050,6 +1159,7 @@ impl NativeApp {
                 });
                 if let Some((id, x, y, w, h, resize)) = target {
                     self.ui.panel_selected = Some(id.clone());
+                    let before = self.ui.panel_book.clone();
                     self.ui.panel_drag = Some(PanelDrag {
                         id,
                         resize,
@@ -1059,6 +1169,8 @@ impl NativeApp {
                         y,
                         w,
                         h,
+                        before,
+                        recorded: false,
                     });
                     self.ui.panel_input = None;
                     self.ui.panel_notice.clear();
@@ -1169,11 +1281,13 @@ impl NativeApp {
                     height,
                     widgets: Vec::new(),
                 };
+                let before = self.panel_snapshot();
                 self.ui.panel_book.active_id = page.id.clone();
                 self.ui.panel_book.pages.push(page);
                 self.ui.panel_selected = None;
                 self.ui.panel_edit = true;
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::PageDuplicate => {
                 let Some(source) = self.ui.panel_book.active().cloned() else {
@@ -1198,21 +1312,25 @@ impl NativeApp {
                     height: source.height,
                     widgets: source.widgets.clone(),
                 };
+                let before = self.panel_snapshot();
                 self.ui.panel_book.active_id = copy_id;
                 self.ui.panel_book.pages.push(page);
                 self.ui.panel_selected = None;
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::PageDelete => {
                 if self.ui.panel_book.pages.len() <= 1 {
                     self.ui.panel_notice = "keep at least one page".into();
                     return;
                 }
+                let before = self.panel_snapshot();
                 let active = self.ui.panel_book.active_id.clone();
                 self.ui.panel_book.pages.retain(|page| page.id != active);
                 self.ui.panel_book.active_id = self.ui.panel_book.pages[0].id.clone();
                 self.ui.panel_selected = None;
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::OpenAddMenu => {
                 self.ui.panel_add_select.set_selected(None);
@@ -1233,6 +1351,7 @@ impl NativeApp {
                     self.ui.panel_notice = "unknown widget type".into();
                     return;
                 };
+                let before = self.panel_snapshot();
                 let Some(page) = self.ui.panel_book.active_mut() else {
                     return;
                 };
@@ -1325,6 +1444,7 @@ impl NativeApp {
                 self.ui.panel_selected = Some(new_id);
                 let _ = (min_w, min_h);
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::SelectWidget(id) => {
                 self.ui.panel_selected = Some(id);
@@ -1334,17 +1454,20 @@ impl NativeApp {
                 let Some(id) = self.ui.panel_selected.clone() else {
                     return;
                 };
+                let before = self.panel_snapshot();
                 if let Some(page) = self.ui.panel_book.active_mut() {
                     page.widgets
                         .retain(|widget| widget_str(widget, "id") != id.as_str());
                 }
                 self.ui.panel_selected = None;
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::DuplicateWidget => {
                 let Some(widget) = self.panel_selected_widget() else {
                     return;
                 };
+                let before = self.panel_snapshot();
                 let Some(page) = self.ui.panel_book.active_mut() else {
                     return;
                 };
@@ -1376,6 +1499,7 @@ impl NativeApp {
                 page.widgets.push(copy);
                 self.ui.panel_selected = Some(id);
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::ButtonActionMenu => {
                 let current = match self.selected_widget_mut() {
@@ -1402,10 +1526,12 @@ impl NativeApp {
                 );
             }
             PanelShellAction::SetButtonAction(action) => {
+                let before = self.panel_snapshot();
                 if let Some(widget) = self.selected_widget_mut() {
                     widget.insert("action".into(), serde_json::json!(action));
                 }
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::SetpointTargetMenu => {
                 let current = match self.selected_widget_mut() {
@@ -1434,10 +1560,12 @@ impl NativeApp {
                 );
             }
             PanelShellAction::SetSetpointTarget(target) => {
+                let before = self.panel_snapshot();
                 if let Some(widget) = self.selected_widget_mut() {
                     widget.insert("target".into(), serde_json::json!(target));
                 }
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
             PanelShellAction::FrameProtocolMenu => {
                 let current = match self.selected_widget_mut() {
@@ -1465,6 +1593,7 @@ impl NativeApp {
                 );
             }
             PanelShellAction::SetFrameProtocol(next) => {
+                let before = self.panel_snapshot();
                 if let Some(widget) = self.selected_widget_mut() {
                     let mut frame = serde_json::Map::new();
                     frame.insert("protocol".into(), serde_json::json!(next));
@@ -1496,7 +1625,89 @@ impl NativeApp {
                     widget.insert("action".into(), serde_json::json!("send"));
                 }
                 save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
             }
+            PanelShellAction::FrameEncodingMenu => {
+                let current = match self.selected_widget_mut() {
+                    Some(widget) => frame_value(widget, "encoding", "hex"),
+                    None => return,
+                };
+                self.open_dropdown(
+                    [("hex", "Hex"), ("physical", "Physical")]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            (
+                                label.to_string(),
+                                value == current,
+                                MenuAction::PanelShellCmd(PanelShellAction::SetFrameEncoding(
+                                    value.to_string(),
+                                )),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            PanelShellAction::SetFrameEncoding(encoding) => {
+                let before = self.panel_snapshot();
+                if let Some(widget) = self.selected_widget_mut() {
+                    set_frame_value(
+                        widget,
+                        "encoding",
+                        (encoding == "physical").then(|| serde_json::json!(encoding)),
+                    );
+                }
+                save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
+            }
+            PanelShellAction::BandSetMenu => {
+                let Some(widget) = self.panel_selected_widget() else {
+                    return;
+                };
+                let current = widget_band_set(&self.session, &widget)
+                    .map(|set| set.id.clone())
+                    .unwrap_or_default();
+                let mut options = vec![(
+                    "No bands".to_string(),
+                    current.is_empty(),
+                    MenuAction::PanelShellCmd(PanelShellAction::SetBandSet(String::new())),
+                )];
+                for set in self.session.band_sets.clone() {
+                    let active = current == set.id;
+                    options.push((
+                        format!("{}  [{}]", set.name, set.id),
+                        active,
+                        MenuAction::PanelShellCmd(PanelShellAction::SetBandSet(set.id)),
+                    ));
+                }
+                self.open_dropdown(options);
+            }
+            PanelShellAction::SetBandSet(id) => {
+                let before = self.panel_snapshot();
+                let kind = self
+                    .selected_widget_mut()
+                    .map(|widget| widget_str(widget, "kind").to_string())
+                    .unwrap_or_default();
+                if let Some(widget) = self.selected_widget_mut() {
+                    let key = panel_band_key(&kind);
+                    let other = if key == "bandSet" {
+                        "levelSet"
+                    } else {
+                        "bandSet"
+                    };
+                    if id.is_empty() {
+                        widget.remove(key);
+                    } else {
+                        widget.insert(key.into(), serde_json::json!(id));
+                    }
+                    widget.remove(other);
+                }
+                save_panel_book(&mut self.session, &self.ui);
+                self.record_panel_change(before);
+            }
+            PanelShellAction::Undo => self.undo_panel(false),
+            PanelShellAction::Redo => self.undo_panel(true),
+            PanelShellAction::CopyWidget => self.copy_panel_widget(),
+            PanelShellAction::PasteWidget => self.paste_panel_widget(),
             PanelShellAction::Export => {
                 let Some(page) = self.ui.panel_book.active().cloned() else {
                     return;
@@ -1558,6 +1769,7 @@ impl NativeApp {
                     }
                 };
                 let index = self.ui.panel_book.pages.len();
+                let before = self.panel_snapshot();
                 match parse_import_page(&raw, index) {
                     Ok(mut page) => {
                         let mut n = self.ui.panel_book.pages.len() + 1;
@@ -1588,6 +1800,7 @@ impl NativeApp {
                         self.ui.panel_selected = None;
                         self.ui.panel_edit = false;
                         save_panel_book(&mut self.session, &self.ui);
+                        self.record_panel_change(before);
                         self.ui.panel_notice = "page imported".into();
                     }
                     Err(error) => {
@@ -1600,6 +1813,112 @@ impl NativeApp {
             }
             PanelShellAction::StartInput(_) => {}
         }
+    }
+
+    fn panel_snapshot(&self) -> (PanelBook, Option<String>) {
+        (self.ui.panel_book.clone(), self.ui.panel_selected.clone())
+    }
+
+    fn record_panel_change(&mut self, before: (PanelBook, Option<String>)) {
+        if self.panel_snapshot() != before {
+            self.ui.panel_undo.push(before);
+            if self.ui.panel_undo.len() > 64 {
+                self.ui.panel_undo.remove(0);
+            }
+            self.ui.panel_redo.clear();
+        }
+    }
+
+    fn restore_panel_snapshot(&mut self, snapshot: (PanelBook, Option<String>)) {
+        self.ui.panel_book = snapshot.0;
+        self.ui.panel_selected = snapshot.1.filter(|id| {
+            self.ui.panel_book.active().is_some_and(|page| {
+                page.widgets
+                    .iter()
+                    .any(|widget| widget_str(widget, "id") == id.as_str())
+            })
+        });
+        self.ui.panel_input = None;
+        self.ui.panel_drag = None;
+        self.ui.panel_add_select.close();
+        self.ui.panel_add_select.set_selected(None);
+        self.ui.panel_add_popup = None;
+        save_panel_book(&mut self.session, &self.ui);
+    }
+
+    fn undo_panel(&mut self, redo: bool) {
+        let (source, target) = if redo {
+            (&mut self.ui.panel_redo, &mut self.ui.panel_undo)
+        } else {
+            (&mut self.ui.panel_undo, &mut self.ui.panel_redo)
+        };
+        let Some(snapshot) = source.pop() else {
+            self.ui.panel_notice = if redo {
+                "Nothing to redo".into()
+            } else {
+                "Nothing to undo".into()
+            };
+            return;
+        };
+        let current = (self.ui.panel_book.clone(), self.ui.panel_selected.clone());
+        target.push(current);
+        if target.len() > 64 {
+            target.remove(0);
+        }
+        self.restore_panel_snapshot(snapshot);
+        self.ui.panel_notice = if redo { "Redo" } else { "Undo" }.into();
+    }
+
+    fn copy_panel_widget(&mut self) {
+        let Some(widget) = self.panel_selected_widget() else {
+            self.ui.panel_notice = "Select a control to copy".into();
+            return;
+        };
+        self.ui.panel_clipboard = Some(widget);
+        self.ui.panel_notice = "Copied control".into();
+    }
+
+    fn paste_panel_widget(&mut self) {
+        let Some(clipboard) = self.ui.panel_clipboard.clone() else {
+            self.ui.panel_notice = "Clipboard is empty".into();
+            return;
+        };
+        let before = self.panel_snapshot();
+        let Some(page) = self.ui.panel_book.active_mut() else {
+            return;
+        };
+        let kind = widget_str(&clipboard, "kind").to_string();
+        let Some((kind_code, _, _, _, _, _)) = kind_spec(&kind) else {
+            self.ui.panel_notice = "Clipboard control type is unknown".into();
+            return;
+        };
+        let mut count = page
+            .widgets
+            .iter()
+            .filter(|existing| widget_str(existing, "kind") == kind_code)
+            .count()
+            + 1;
+        while page
+            .widgets
+            .iter()
+            .any(|existing| widget_str(existing, "id") == format!("{kind_code}{count}"))
+        {
+            count += 1;
+        }
+        let id = format!("{kind_code}{count}");
+        let mut copy = clipboard;
+        copy.insert("id".into(), serde_json::json!(id));
+        let w = widget_u16(&copy, "w", 1);
+        let h = widget_u16(&copy, "h", 1);
+        let x = (widget_u16(&copy, "x", 0) + 2).min(page.width.saturating_sub(w));
+        let y = (widget_u16(&copy, "y", 0) + 2).min(page.height.saturating_sub(h));
+        set_widget_num(&mut copy, "x", f64::from(x));
+        set_widget_num(&mut copy, "y", f64::from(y));
+        page.widgets.push(copy);
+        self.ui.panel_selected = Some(id);
+        save_panel_book(&mut self.session, &self.ui);
+        self.record_panel_change(before);
+        self.ui.panel_notice = "Pasted control".into();
     }
 
     fn selected_widget_mut(&mut self) -> Option<&mut serde_json::Map<String, serde_json::Value>> {
@@ -1838,7 +2157,20 @@ fn send_widget_frame(
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0)
         .max(0.0) as u8;
-    let data = parse_hex_data(frame.get("data").and_then(|v| v.as_str()).unwrap_or(""))?;
+    let physical = frame
+        .get("encoding")
+        .and_then(|v| v.as_str())
+        .is_some_and(|encoding| encoding == "physical");
+    let signals = if physical {
+        parse_signal_values(frame.get("signals").and_then(|v| v.as_str()).unwrap_or(""))?
+    } else {
+        BTreeMap::new()
+    };
+    let data = if physical {
+        Vec::new()
+    } else {
+        parse_hex_data(frame.get("data").and_then(|v| v.as_str()).unwrap_or(""))?
+    };
     if data.len() > 2048 {
         return Err("Data must be at most 2048 bytes".into());
     }
@@ -1854,8 +2186,8 @@ fn send_widget_frame(
                 id,
                 extended,
                 data,
-                physical: false,
-                signals: BTreeMap::new(),
+                physical,
+                signals,
             });
         }
         "fr" => {
@@ -1864,8 +2196,8 @@ fn send_widget_frame(
                 bus,
                 slot,
                 data,
-                physical: false,
-                signals: BTreeMap::new(),
+                physical,
+                signals,
             });
         }
         "eth" => {
@@ -1932,13 +2264,76 @@ pub(super) enum PanelShellAction {
     SetSetpointTarget(String),
     FrameProtocolMenu,
     SetFrameProtocol(String),
+    FrameEncodingMenu,
+    SetFrameEncoding(String),
+    BandSetMenu,
+    SetBandSet(String),
+    Undo,
+    Redo,
+    CopyWidget,
+    PasteWidget,
     Export,
     Import,
     WidgetPress(String),
     StartInput(PanelInput),
 }
 
+fn panel_band_key(kind: &str) -> &'static str {
+    if kind == "value" {
+        "bandSet"
+    } else {
+        "levelSet"
+    }
+}
+
+fn panel_band_label(app: &Session, widget: &serde_json::Map<String, serde_json::Value>) -> String {
+    let id = widget_str(widget, "bandSet").trim().to_string();
+    let id = if id.is_empty() {
+        widget_str(widget, "levelSet").trim().to_string()
+    } else {
+        id
+    };
+    if id.is_empty() {
+        return "none".to_string();
+    }
+    app.band_sets
+        .iter()
+        .find(|set| set.id == id)
+        .map(|set| set.name.clone())
+        .unwrap_or(id)
+}
+
+fn widget_band_set<'a>(
+    app: &'a Session,
+    widget: &serde_json::Map<String, serde_json::Value>,
+) -> Option<&'a crate::band::BandSet> {
+    let id = [
+        widget_str(widget, "bandSet"),
+        widget_str(widget, "levelSet"),
+    ]
+    .into_iter()
+    .find(|id| !id.trim().is_empty())?;
+    app.band_sets.iter().find(|set| set.id == id)
+}
+
+fn band_slot_for_value(
+    app: &Session,
+    widget: &serde_json::Map<String, serde_json::Value>,
+    value: f64,
+) -> Option<usize> {
+    let set = widget_band_set(app, widget)?;
+    let index = crate::band::band_index(&set.bands, value)?;
+    Some(
+        set.bands
+            .get(index)
+            .and_then(|band| band.color)
+            .map(usize::from)
+            .unwrap_or(index),
+    )
+}
+
 fn inspector_fields(
+    app: &Session,
     widget: &serde_json::Map<String, serde_json::Value>,
     _page: &PanelPage,
 ) -> Vec<(String, InspectorControl)> {
@@ -1954,6 +2349,13 @@ fn inspector_fields(
         "value" => {
             rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
             rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push((
+                "Band set".into(),
+                InspectorControl::Select(
+                    panel_band_label(app, widget),
+                    PanelShellAction::BandSetMenu,
+                ),
+            ));
         }
         "lamp" => {
             rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
@@ -1962,12 +2364,26 @@ fn inspector_fields(
                 InspectorControl::Text(PanelInput::Threshold),
             ));
             rows.push(("Color".into(), InspectorControl::Text(PanelInput::Color)));
+            rows.push((
+                "Level set".into(),
+                InspectorControl::Select(
+                    panel_band_label(app, widget),
+                    PanelShellAction::BandSetMenu,
+                ),
+            ));
         }
         "bar" => {
             rows.push(("Source".into(), InspectorControl::Text(PanelInput::Source)));
             rows.push(("Min".into(), InspectorControl::Text(PanelInput::Min)));
             rows.push(("Max".into(), InspectorControl::Text(PanelInput::Max)));
             rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push((
+                "Level set".into(),
+                InspectorControl::Select(
+                    panel_band_label(app, widget),
+                    PanelShellAction::BandSetMenu,
+                ),
+            ));
         }
         "toggle" => {
             rows.push(("Sysvar".into(), InspectorControl::Text(PanelInput::Sysvar)));
@@ -2035,10 +2451,37 @@ fn inspector_fields(
                         InspectorControl::Text(PanelInput::FrameTarget),
                     ),
                 });
-                rows.push((
-                    "Data hex".into(),
-                    InspectorControl::Text(PanelInput::FrameData),
-                ));
+                let protocol = frame_value(widget, "protocol", "can");
+                if matches!(protocol.as_str(), "can" | "fr") {
+                    let encoding = if frame_value(widget, "encoding", "hex") == "physical" {
+                        "physical"
+                    } else {
+                        "hex"
+                    };
+                    rows.push((
+                        "Encoding".into(),
+                        InspectorControl::Select(
+                            encoding.to_string(),
+                            PanelShellAction::FrameEncodingMenu,
+                        ),
+                    ));
+                    if encoding == "physical" {
+                        rows.push((
+                            "Signals".into(),
+                            InspectorControl::Text(PanelInput::FrameSignals),
+                        ));
+                    } else {
+                        rows.push((
+                            "Data hex".into(),
+                            InspectorControl::Text(PanelInput::FrameData),
+                        ));
+                    }
+                } else {
+                    rows.push((
+                        "Data hex".into(),
+                        InspectorControl::Text(PanelInput::FrameData),
+                    ));
+                }
             }
         }
         _ => {}
@@ -2238,6 +2681,27 @@ pub(super) fn draw_panel_shell(
             multi_page,
         );
         if ui.panel_edit {
+            let can_undo = !ui.panel_undo.is_empty();
+            let can_redo = !ui.panel_redo.is_empty();
+            let can_paste = ui.panel_clipboard.is_some();
+            place(&mut bx, "Undo", PanelShellAction::Undo, btn, can_undo);
+            place(&mut bx, "Redo", PanelShellAction::Redo, btn, can_redo);
+            place(
+                &mut bx,
+                "Copy",
+                PanelShellAction::CopyWidget,
+                btn,
+                ui.panel_selected.is_some(),
+            );
+            place(
+                &mut bx,
+                "Paste",
+                PanelShellAction::PasteWidget,
+                btn,
+                can_paste,
+            );
+        }
+        if ui.panel_edit {
             bx += 1;
             let label = "+ Add ▾";
             let w = (text_width(label) + 2) as u16;
@@ -2372,6 +2836,16 @@ pub(super) fn draw_panel_shell(
                         format_display_value(source.value, digits, source.range),
                         source.unit
                     );
+                    let value_color = source
+                        .value
+                        .and_then(|value| band_slot_for_value(app, widget, value))
+                        .map(|slot| palette_color(p, slot as u16))
+                        .unwrap_or(p.accent);
+                    let value_bg = if selected {
+                        p.selection_row
+                    } else {
+                        p.panel_alt
+                    };
                     if rect.h >= 2 {
                         view.print(
                             rect.x + 1,
@@ -2383,29 +2857,31 @@ pub(super) fn draw_panel_shell(
                             rect.x + 1,
                             rect.y + rect.h - 1,
                             &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                            Style::new()
-                                .fg(p.accent)
-                                .bg(if selected {
-                                    p.selection_row
-                                } else {
-                                    p.panel_alt
-                                })
-                                .bold(),
+                            Style::new().fg(value_color).bg(value_bg).bold(),
                         );
                     } else {
                         view.print(
                             rect.x + 1,
                             rect.y,
                             &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                            text_style,
+                            Style::new().fg(value_color).bg(value_bg).bold(),
                         );
                     }
                 }
                 "lamp" => {
                     let value = resolve_source(app, widget_str(widget, "source")).value;
                     let threshold = widget_f64(widget, "threshold", 0.0);
-                    let lit = value.is_some_and(|value| value >= threshold);
-                    let color = palette_color(p, widget_u16(widget, "color", 1));
+                    let (lit, color) = if widget_band_set(app, widget).is_some() {
+                        match value.and_then(|value| band_slot_for_value(app, widget, value)) {
+                            Some(slot) => (true, palette_color(p, slot as u16)),
+                            None => (false, palette_color(p, widget_u16(widget, "color", 1))),
+                        }
+                    } else {
+                        (
+                            value.is_some_and(|value| value >= threshold),
+                            palette_color(p, widget_u16(widget, "color", 1)),
+                        )
+                    };
                     let dot = if lit { "●" } else { "○" };
                     let line = format!(
                         "{dot} {}",
@@ -2468,7 +2944,12 @@ pub(super) fn draw_panel_shell(
                         } else {
                             rect.y
                         };
-                        BarStyle::new(Fill::new(p.border_soft), Fill::new(p.accent))
+                        let bar_color = source
+                            .value
+                            .and_then(|value| band_slot_for_value(app, widget, value))
+                            .map(|slot| palette_color(p, slot as u16))
+                            .unwrap_or(p.accent);
+                        BarStyle::new(Fill::new(p.border_soft), Fill::new(bar_color))
                             .inset(0.28)
                             .draw_progress(
                                 view,
@@ -2594,7 +3075,7 @@ pub(super) fn draw_panel_shell(
                     ),
                     bold,
                 );
-                let fields = inspector_fields(widget, &page);
+                let fields = inspector_fields(app, widget, &page);
                 let rows_y = side.y + 1;
                 let rows_h = side.h.saturating_sub(2);
                 ui.panel_scroll.set_len(fields.len());
@@ -2746,6 +3227,7 @@ fn panel_input_display(
         PanelInput::FrameBus => frame_value(widget, "bus", "0"),
         PanelInput::FrameTarget => frame_target_text(widget),
         PanelInput::FrameData => frame_value(widget, "data", ""),
+        PanelInput::FrameSignals => frame_value(widget, "signals", ""),
         PanelInput::PosX => widget_u16(widget, "x", 0).to_string(),
         PanelInput::PosY => widget_u16(widget, "y", 0).to_string(),
         PanelInput::SizeW => widget_u16(widget, "w", 1).to_string(),
@@ -2913,6 +3395,109 @@ mod tests {
             .expect("widget");
         assert_eq!(widget_u16(widget, "w", 0), w0 + 2);
         assert_eq!(widget_u16(widget, "h", 0), h0 + 1);
+    }
+
+    #[test]
+    fn panel_undo_redo_copy_paste_and_band_set_binding() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.session.band_sets.push(crate::band::BandSet {
+            id: "zones".into(),
+            name: "Zones".into(),
+            bands: vec![
+                crate::band::Band {
+                    upper: Some(10.0),
+                    inclusive: false,
+                    text: "low".into(),
+                    color: Some(0),
+                },
+                crate::band::Band::final_band(Some(1)),
+            ],
+        });
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("value".into()));
+        let first = native.ui.panel_selected.clone().expect("value selected");
+        native.execute_panel_action(PanelShellAction::SetBandSet("zones".into()));
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == first)
+            .cloned()
+            .unwrap();
+        assert_eq!(widget_str(&widget, "bandSet"), "zones");
+        assert_eq!(band_slot_for_value(&native.session, &widget, 5.0), Some(0));
+        assert_eq!(band_slot_for_value(&native.session, &widget, 50.0), Some(1));
+
+        native.execute_panel_action(PanelShellAction::CopyWidget);
+        native.execute_panel_action(PanelShellAction::PasteWidget);
+        assert_eq!(native.ui.panel_book.active().unwrap().widgets.len(), 2);
+        let pasted = native.ui.panel_selected.clone().unwrap();
+        assert_ne!(pasted, first);
+        assert_eq!(
+            widget_str(
+                &native.ui.panel_book.active().unwrap().widgets[1],
+                "bandSet"
+            ),
+            "zones"
+        );
+
+        native.execute_panel_action(PanelShellAction::Undo);
+        assert_eq!(native.ui.panel_book.active().unwrap().widgets.len(), 1);
+        assert_eq!(native.ui.panel_selected.as_deref(), Some(first.as_str()));
+        native.execute_panel_action(PanelShellAction::Redo);
+        assert_eq!(native.ui.panel_book.active().unwrap().widgets.len(), 2);
+        assert_eq!(native.ui.panel_selected.as_deref(), Some(pasted.as_str()));
+        native.execute_panel_action(PanelShellAction::Undo);
+        native.execute_panel_action(PanelShellAction::Undo);
+        let widget = native.ui.panel_book.active().unwrap().widgets[0].clone();
+        assert!(
+            widget.get("bandSet").is_none(),
+            "undo restores the property edit"
+        );
+    }
+
+    #[test]
+    fn panel_physical_send_import_validates_signal_assignments() {
+        let good = page_file(serde_json::json!([{
+            "kind":"button","action":"send","x":0,"y":0,"w":12,"h":1,
+            "frame":{
+                "protocol":"can","bus":0,"id":256,"extended":false,
+                "encoding":"physical","signals":"EngineSpeed=1200"
+            }
+        }]));
+        assert!(parse_import_page(&good, 0).is_ok());
+        let bad = page_file(serde_json::json!([{
+            "kind":"button","action":"send","x":0,"y":0,"w":12,"h":1,
+            "frame":{
+                "protocol":"can","bus":0,"id":256,"extended":false,
+                "encoding":"physical","signals":"EngineSpeed=fast"
+            }
+        }]));
+        assert!(
+            parse_import_page(&bad, 0).unwrap_err().contains("signal"),
+            "invalid signal values are rejected on import"
+        );
+        let wrong_protocol = page_file(serde_json::json!([{
+            "kind":"button","action":"send","x":0,"y":0,"w":12,"h":1,
+            "frame":{
+                "protocol":"eth","bus":0,"frame":"EthFrame",
+                "encoding":"physical","signals":"Sig=1"
+            }
+        }]));
+        assert!(
+            parse_import_page(&wrong_protocol, 0)
+                .unwrap_err()
+                .contains("CAN and FlexRay")
+        );
+        let parsed = parse_signal_values("EngineSpeed=1200; Other=-1.5").unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed["Other"], -1.5);
     }
 
     #[test]

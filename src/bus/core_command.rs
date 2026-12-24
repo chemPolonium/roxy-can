@@ -936,6 +936,23 @@ impl BusCore {
                     }
                 }
             }
+            BusCommand::ClearFrEntrySource { bus, slot, name } => {
+                if let Some(tx) = self.fr_entry_mut(bus, slot) {
+                    tx.srcs.retain(|s| s.name != name);
+                }
+            }
+            BusCommand::PinFrEntrySignal {
+                bus,
+                slot,
+                name,
+                value,
+            } => {
+                if !self.pin_fr_entry_signal(bus, slot, &name, value) {
+                    *status = format!(
+                        "[generator] signal \"{name}\" could not be encoded on FR{bus} slot {slot}"
+                    );
+                }
+            }
             BusCommand::Subscribe { key } => {
                 self.subscribe_signal(key);
                 // A source lane appearing after its derived channel was

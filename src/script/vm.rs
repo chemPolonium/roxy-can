@@ -312,7 +312,7 @@ impl Vm {
             let (chunk, ip) = (frame.chunk, frame.ip);
             if crate::script::debug::enabled_for(self.node_id)
                 && let Some(line) = self.line_at(chunk, ip)
-                && crate::script::debug::should_pause(self.node_id, line)
+                && crate::script::debug::should_pause(self.node_id, line, self.frames.len())
             {
                 let view = self.debug_view(line);
                 crate::script::debug::wait_paused(view);

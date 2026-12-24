@@ -395,6 +395,19 @@ pub enum BusCommand {
         slot: u16,
         src: crate::sim::ValueSrc,
     },
+    ClearFrEntrySource {
+        bus: u8,
+        slot: u16,
+        name: String,
+    },
+    /// Write a physical value into the FlexRay entry's base payload and pin
+    /// that signal by dropping only its source.
+    PinFrEntrySignal {
+        bus: u8,
+        slot: u16,
+        name: String,
+        value: f64,
+    },
     /// Adds one line to the Write ring without touching the status bar. The
     /// UI's own news -- a failed export, a refused operation, a project
     /// that half-loaded -- has no other way into the log, and one line on the

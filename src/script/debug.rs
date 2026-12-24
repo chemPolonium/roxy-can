@@ -39,12 +39,34 @@ pub struct DebugView {
 /// continue rather than parking the whole measurement forever.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How a paused debugger resumes execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepMode {
+    /// Run until the next breakpoint or pause request.
+    Continue,
+    /// Stop at the next source line, entering called functions.
+    Into,
+    /// Stop at the next source line at the same or shallower call depth.
+    Over,
+    /// Stop when returning to the caller frame.
+    Out,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum StepRequest {
+    Into { from_line: u32 },
+    Over { from_line: u32, depth: usize },
+    Out { depth: usize },
+}
+
 struct Inner {
     enabled: bool,
     node: Option<u64>,
     breakpoints: BTreeSet<u32>,
-    /// Resume a line step from this source line.
-    step_from: Option<u32>,
+    /// Pending line/call-depth step request after a resume.
+    step: Option<StepRequest>,
+    /// Call depth of the currently paused instruction.
+    paused_depth: usize,
     pause_requested: bool,
     paused: bool,
     /// The VM has built and published locals/stack for the current pause.
@@ -75,7 +97,8 @@ impl DebugControl {
                 enabled: false,
                 node: None,
                 breakpoints: BTreeSet::new(),
-                step_from: None,
+                step: None,
+                paused_depth: 0,
                 pause_requested: false,
                 paused: false,
                 view_ready: false,
@@ -110,7 +133,8 @@ impl DebugControl {
         inner.enabled = true;
         inner.node = Some(node);
         inner.breakpoints = lines.into_iter().collect();
-        inner.step_from = None;
+        inner.step = None;
+        inner.paused_depth = 0;
         inner.pause_requested = false;
         inner.paused = false;
         inner.view_ready = false;
@@ -142,12 +166,22 @@ impl DebugControl {
         self.publish(&mut inner)
     }
 
-    fn resume(&self, step: bool) -> DebugView {
+    fn resume(&self, mode: StepMode) -> DebugView {
         let mut inner = self.lock();
         inner.paused = false;
         inner.view_ready = false;
         inner.pause_requested = false;
-        inner.step_from = if step { inner.view.line } else { None };
+        let line = inner.view.line.unwrap_or(0);
+        let depth = inner.paused_depth.max(1);
+        inner.step = match mode {
+            StepMode::Continue => None,
+            StepMode::Into => Some(StepRequest::Into { from_line: line }),
+            StepMode::Over => Some(StepRequest::Over {
+                from_line: line,
+                depth,
+            }),
+            StepMode::Out => Some(StepRequest::Out { depth }),
+        };
         let view = self.publish(&mut inner);
         self.cv.notify_all();
         view
@@ -159,7 +193,8 @@ impl DebugControl {
         inner.paused = false;
         inner.view_ready = false;
         inner.pause_requested = false;
-        inner.step_from = None;
+        inner.step = None;
+        inner.paused_depth = 0;
         inner.skip_line = None;
         inner.view.note = None;
         self.active.store(false, Ordering::Release);
@@ -174,7 +209,7 @@ impl DebugControl {
         self.publish(&mut inner)
     }
 
-    fn should_pause(&self, node: u64, line: u32) -> bool {
+    fn should_pause(&self, node: u64, line: u32, depth: usize) -> bool {
         if !self.armed_for(node) {
             return false;
         }
@@ -182,11 +217,19 @@ impl DebugControl {
         if !inner.enabled {
             return false;
         }
+        let depth = depth.max(1);
         let mut hit = false;
-        if let Some(from) = inner.step_from
-            && line != from
-        {
-            inner.step_from = None;
+        let step_hit = match inner.step {
+            Some(StepRequest::Into { from_line }) => line != from_line,
+            Some(StepRequest::Over {
+                from_line,
+                depth: start,
+            }) => depth <= start && line != from_line,
+            Some(StepRequest::Out { depth: start }) => depth < start,
+            None => false,
+        };
+        if step_hit {
+            inner.step = None;
             hit = true;
         }
         if !hit && inner.pause_requested {
@@ -197,8 +240,10 @@ impl DebugControl {
             hit = true;
         }
         if hit {
+            inner.step = None;
             inner.paused = true;
             inner.view_ready = false;
+            inner.paused_depth = depth;
             inner.skip_line = Some(line);
             inner.view.line = Some(line);
             inner.view.paused = true;
@@ -253,9 +298,9 @@ pub fn enabled_for(node: u64) -> bool {
     controller().armed_for(node)
 }
 
-/// True when the VM should park before `line`.
-pub fn should_pause(node: u64, line: u32) -> bool {
-    controller().should_pause(node, line)
+/// True when the VM should park before `line` at call depth `depth`.
+pub fn should_pause(node: u64, line: u32, depth: usize) -> bool {
+    controller().should_pause(node, line, depth)
 }
 
 /// Park the VM; returns after Continue/Step/Stop.
@@ -275,8 +320,8 @@ pub fn pause() -> DebugView {
     controller().pause()
 }
 
-pub fn resume(step: bool) -> DebugView {
-    controller().resume(step)
+pub fn resume(mode: StepMode) -> DebugView {
+    controller().resume(mode)
 }
 
 pub fn stop() -> DebugView {
@@ -300,11 +345,11 @@ mod tests {
         let id = unique_id();
         let control = DebugControl::new();
         control.arm(id, vec![3]);
-        assert!(control.should_pause(id, 3));
-        assert!(!control.should_pause(id, 3), "same line only fires once");
-        assert!(!control.should_pause(id, 4));
+        assert!(control.should_pause(id, 3, 1));
+        assert!(!control.should_pause(id, 3, 1), "same line only fires once");
+        assert!(!control.should_pause(id, 4, 1));
         assert!(
-            control.should_pause(id, 3),
+            control.should_pause(id, 3, 1),
             "a later visit fires the breakpoint again"
         );
         control.stop();
@@ -316,18 +361,61 @@ mod tests {
         let control = DebugControl::new();
         control.arm(id, Vec::new());
         control.pause();
-        assert!(control.should_pause(id, 2));
+        assert!(control.should_pause(id, 2, 1));
         let view = control.view();
         assert_eq!(view.line, Some(2));
-        control.resume(true);
-        assert!(!control.should_pause(id, 2));
-        assert!(control.should_pause(id, 3));
+        control.resume(StepMode::Into);
+        assert!(!control.should_pause(id, 2, 1));
+        assert!(control.should_pause(id, 3, 1));
         let pending = control.view();
         assert_eq!(pending.line, Some(3));
         assert!(
             !pending.paused,
             "a hit is not public until the VM publishes locals and stack"
         );
+        control.stop();
+    }
+
+    #[test]
+    fn step_over_skips_callees_and_step_out_returns_to_caller() {
+        let id = unique_id() + 20;
+        let control = DebugControl::new();
+        control.arm(id, Vec::new());
+        control.pause();
+        assert!(control.should_pause(id, 2, 1));
+        control.resume(StepMode::Over);
+        assert!(
+            !control.should_pause(id, 10, 2),
+            "step over must not stop inside the callee"
+        );
+        assert!(
+            control.should_pause(id, 3, 1),
+            "step over stops at the next line in the caller"
+        );
+        control.resume(StepMode::Into);
+        assert!(
+            control.should_pause(id, 10, 2),
+            "step into enters the callee"
+        );
+        control.resume(StepMode::Out);
+        assert!(
+            !control.should_pause(id, 11, 2),
+            "step out stays inside until the frame returns"
+        );
+        assert!(
+            control.should_pause(id, 4, 1),
+            "step out pauses in the caller"
+        );
+        control.stop();
+
+        // Breakpoints inside a stepped-over function still fire.
+        let id = unique_id() + 21;
+        let control = DebugControl::new();
+        control.arm(id, vec![9]);
+        control.pause();
+        assert!(control.should_pause(id, 2, 1));
+        control.resume(StepMode::Over);
+        assert!(control.should_pause(id, 9, 2));
         control.stop();
     }
 
@@ -364,11 +452,11 @@ mod tests {
         assert!(view.locals.iter().any(|v| v.name == "a" && v.value == "4"));
         assert!(!view.locals.iter().any(|v| v.name == "b"));
 
-        resume(true);
+        resume(StepMode::Into);
         let view = paused_at(3);
         assert!(view.locals.iter().any(|v| v.name == "b" && v.value == "5"));
 
-        resume(false);
+        resume(StepMode::Continue);
         let output = runner.join().expect("vm thread").expect("run");
         assert_eq!(output, vec!["5".to_string()]);
         stop();
@@ -380,7 +468,7 @@ mod tests {
         let id = unique_id() + 2;
         let control = Arc::new(DebugControl::new());
         control.arm(id, vec![1]);
-        assert!(control.should_pause(id, 1));
+        assert!(control.should_pause(id, 1, 1));
         let parked = control.clone();
         let waiter = std::thread::spawn(move || {
             parked.wait_paused(DebugView {
