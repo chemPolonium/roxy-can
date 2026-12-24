@@ -674,8 +674,9 @@ impl FilterGroup {
 // Frame/address filter text (Measurement Input / Recorder filters)
 // ---------------------------------------------------------------------------
 
-/// One parsed token of a frame/address whitelist: `CAN1:100x`, `FR0:13` or a
-/// bare CAN id (`100`, `3F4x`). An empty token list matches every frame.
+/// One parsed token of a frame/address whitelist: `CAN1:100x`, `FR0:13`,
+/// `ETH0:0800[:vlan=100:src=...:dst=...:len=4]` or a bare CAN id (`100`,
+/// `3F4x`). An empty token list matches every frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameFilterToken {
     Can {
@@ -687,6 +688,7 @@ pub(crate) enum FrameFilterToken {
         bus: u8,
         slot: u16,
     },
+    Eth(crate::recorder::EthFilterEntry),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -712,9 +714,127 @@ fn parse_filter_id(text: &str) -> Option<(u32, bool)> {
     (id > 0).then_some((id, ext))
 }
 
+fn parse_eth_mac(text: &str) -> Option<[u8; 6]> {
+    let digits: Vec<char> = text.chars().filter(|ch| *ch != ':' && *ch != '-').collect();
+    if digits.len() != 12 || !digits.iter().all(char::is_ascii_hexdigit) {
+        return None;
+    }
+    let mut out = [0u8; 6];
+    for (index, slot) in out.iter_mut().enumerate() {
+        let pair: String = digits[index * 2..index * 2 + 2].iter().collect();
+        *slot = u8::from_str_radix(&pair, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn parse_eth_ethertype(text: &str) -> Option<Option<u16>> {
+    if text == "*" {
+        return Some(None);
+    }
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    u16::from_str_radix(digits, 16).ok().map(Some)
+}
+
+fn parse_eth_vlan(text: &str) -> Option<crate::recorder::EthVlanMatch> {
+    use crate::recorder::EthVlanMatch;
+    if matches!(text, "none" | "untagged" | "-") {
+        return Some(EthVlanMatch::Untagged);
+    }
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    let radix = if digits.len() == text.len() { 10 } else { 16 };
+    u16::from_str_radix(digits, radix)
+        .ok()
+        .map(EthVlanMatch::Id)
+}
+
+fn parse_eth_filter(token: &str, rest: &str) -> Result<crate::recorder::EthFilterEntry, String> {
+    use crate::recorder::EthFilterEntry;
+    let segments: Vec<&str> = rest.split(':').collect();
+    if segments.len() < 2 {
+        return Err(format!(
+            "invalid Ethernet filter \"{token}\" (expected ETH0:0800[:vlan=100:src=...:dst=...:len=64])"
+        ));
+    }
+    let bus = segments[0]
+        .parse::<u8>()
+        .map_err(|_| format!("invalid Ethernet bus in \"{token}\" (expected ETH0:0800)"))?;
+    let ethertype = parse_eth_ethertype(segments[1]).ok_or_else(|| {
+        format!("invalid Ethernet ethertype in \"{token}\" (expected hex like 0800 or *)")
+    })?;
+    let mut entry = EthFilterEntry {
+        bus,
+        ethertype,
+        vlan: None,
+        src: None,
+        dst: None,
+        len: None,
+    };
+    for segment in &segments[2..] {
+        if segment.is_empty() {
+            return Err(format!("empty Ethernet field in \"{token}\""));
+        }
+        let Some((key, value)) = segment.split_once('=') else {
+            return Err(format!(
+                "invalid Ethernet field \"{segment}\" in \"{token}\" (expected vlan=/src=/dst=/len=)"
+            ));
+        };
+        match key {
+            "vlan" if entry.vlan.is_none() => {
+                entry.vlan =
+                    Some(parse_eth_vlan(value).ok_or_else(|| {
+                        format!("invalid Ethernet VLAN \"{value}\" in \"{token}\"")
+                    })?);
+            }
+            "src" if entry.src.is_none() => {
+                entry.src = Some(parse_eth_mac(value).ok_or_else(|| {
+                    format!(
+                        "invalid Ethernet source MAC \"{value}\" in \"{token}\" (expected 12 hex digits)"
+                    )
+                })?);
+            }
+            "dst" if entry.dst.is_none() => {
+                entry.dst = Some(parse_eth_mac(value).ok_or_else(|| {
+                    format!(
+                        "invalid Ethernet destination MAC \"{value}\" in \"{token}\" (expected 12 hex digits)"
+                    )
+                })?);
+            }
+            "len" if entry.len.is_none() => {
+                let len = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|len| *len <= 65_535)
+                    .ok_or_else(|| {
+                        format!("invalid Ethernet payload length \"{value}\" in \"{token}\"")
+                    })?;
+                entry.len = Some(len);
+            }
+            "vlan" | "src" | "dst" | "len" => {
+                return Err(format!("duplicate Ethernet field \"{key}\" in \"{token}\""));
+            }
+            _ => {
+                return Err(format!(
+                    "unknown Ethernet field \"{key}\" in \"{token}\" (known: vlan src dst len)"
+                ));
+            }
+        }
+    }
+    Ok(entry)
+}
+
 /// Parse the shared frame/address filter text used by Measurement Input
-/// filters and Recorder modules. Valid tokens are collected; malformed tokens
-/// are reported as issues instead of silently disappearing.
+/// filters and Recorder modules (CAN id/channel, FR slot and Ethernet flow
+/// tokens). Valid tokens are collected; malformed tokens are reported as
+/// issues instead of silently disappearing.
 pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
     let mut parsed = ParsedFrameFilter::default();
     for raw in text.split([',', ';', ' ', '\t', '\n', '\r']) {
@@ -738,6 +858,13 @@ pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
                 _ => parsed
                     .issues
                     .push(format!("invalid FR slot \"{token}\" (expected FR0:13)")),
+            }
+            continue;
+        }
+        if let Some(rest) = lower.strip_prefix("eth") {
+            match parse_eth_filter(token, rest) {
+                Ok(entry) => parsed.filter.tokens.push(FrameFilterToken::Eth(entry)),
+                Err(message) => parsed.issues.push(message),
             }
             continue;
         }
@@ -804,12 +931,28 @@ impl FrameFilter {
                 .any(|token| matches!(*token, FrameFilterToken::Fr { bus: b, slot: s } if b == bus && s == slot))
     }
 
+    pub(crate) fn matches_eth(&self, flow: &crate::aggregate::EthFlowKey) -> bool {
+        self.tokens.is_empty()
+            || self.tokens.iter().any(|token| match *token {
+                FrameFilterToken::Eth(entry) => entry.matches_flow(
+                    flow.bus,
+                    flow.vlan,
+                    flow.src,
+                    flow.dst,
+                    flow.ethertype,
+                    flow.len,
+                ),
+                _ => false,
+            })
+    }
+
     pub(crate) fn to_record_filter(&self) -> crate::recorder::RecordFilter {
         let mut out = crate::recorder::RecordFilter::default();
         for token in &self.tokens {
             match *token {
                 FrameFilterToken::Can { channel, id, ext } => out.can.push((channel, id, ext)),
                 FrameFilterToken::Fr { bus, slot } => out.fr.push((bus, slot)),
+                FrameFilterToken::Eth(entry) => out.eth.push(entry),
             }
         }
         out
@@ -1561,6 +1704,68 @@ mod tests {
         assert!(!parsed.filter.matches_fr(1, 13));
         assert!(parse_frame_filter_text("  ").filter.is_empty());
         assert!(parse_frame_filter_text("  ").issues.is_empty());
+    }
+
+    #[test]
+    fn eth_filter_tokens_parse_match_full_flows_and_report_errors() {
+        use crate::aggregate::EthFlowKey;
+        use crate::recorder::{EthFilterEntry, EthVlanMatch};
+        let parsed = parse_frame_filter_text(
+            "ETH0:0800:vlan=100:src=02-00-00-00-00-01:dst=020000000002:len=4, ETH1:*:vlan=none, ETH2:86DD:bad=1 ETH3:zz ETH4:0800:vlan=x",
+        );
+        assert_eq!(parsed.issues.len(), 3, "{:?}", parsed.issues);
+        assert!(parsed.issues[0].contains("bad"), "{:?}", parsed.issues);
+        assert_eq!(
+            parsed.filter.tokens,
+            vec![
+                FrameFilterToken::Eth(EthFilterEntry {
+                    bus: 0,
+                    ethertype: Some(0x0800),
+                    vlan: Some(EthVlanMatch::Id(100)),
+                    src: Some([2, 0, 0, 0, 0, 1]),
+                    dst: Some([2, 0, 0, 0, 0, 2]),
+                    len: Some(4),
+                }),
+                FrameFilterToken::Eth(EthFilterEntry {
+                    bus: 1,
+                    ethertype: None,
+                    vlan: Some(EthVlanMatch::Untagged),
+                    src: None,
+                    dst: None,
+                    len: None,
+                }),
+            ]
+        );
+        let flow = EthFlowKey {
+            bus: 0,
+            vlan: Some(100),
+            dst: [2, 0, 0, 0, 0, 2],
+            src: [2, 0, 0, 0, 0, 1],
+            ethertype: 0x0800,
+            len: 4,
+        };
+        assert!(parsed.filter.matches_eth(&flow));
+        let mut wrong_vlan = flow;
+        wrong_vlan.vlan = Some(200);
+        assert!(!parsed.filter.matches_eth(&wrong_vlan));
+        let untagged = EthFlowKey {
+            bus: 1,
+            vlan: None,
+            ethertype: 0x88B5,
+            ..flow
+        };
+        assert!(parsed.filter.matches_eth(&untagged));
+        let record = parsed.filter.to_record_filter();
+        assert_eq!(record.eth.len(), 2);
+        assert!(record.eth[0].matches_flow(
+            flow.bus,
+            flow.vlan,
+            flow.src,
+            flow.dst,
+            flow.ethertype,
+            flow.len,
+        ));
+        assert_eq!(record.eth[1].vlan, Some(EthVlanMatch::Untagged));
     }
 
     #[test]

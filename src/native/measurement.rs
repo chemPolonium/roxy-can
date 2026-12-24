@@ -266,6 +266,7 @@ impl PageDropEffect {
 pub(super) enum FilterTarget {
     Can { ch: u8, id: u32, ext: bool },
     Fr { bus: u8, slot: u16 },
+    Eth(crate::aggregate::EthFlowKey),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -312,6 +313,7 @@ impl MeasurementFilter {
         self.groups.iter().all(|group| match target {
             FilterTarget::Can { ch, id, ext } => group.matches_can(ch, id, ext),
             FilterTarget::Fr { bus, slot } => group.matches_fr(bus, slot),
+            FilterTarget::Eth(flow) => group.matches_eth(&flow),
         })
     }
 }
@@ -3330,7 +3332,7 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        view.print(detail.x, y, "Ids/FR", muted);
+        view.print(detail.x, y, "Ids/FR/ETH", muted);
         let rect = Rect::new(
             detail.x + form::INSPECTOR_LABEL_W,
             y,
@@ -3338,7 +3340,7 @@ fn draw_recorder_inspector(
             1,
         );
         let display = if recorder.filter_text.is_empty() {
-            "100, CAN1:3F4x, FR0:13".to_string()
+            "100, CAN1:3F4x, FR0:13, ETH0:0800".to_string()
         } else {
             recorder.filter_text.clone()
         };
@@ -3516,6 +3518,56 @@ mod tests {
         assert!(!filter.matches(None));
         assert!(MeasurementFilter::parse("  ").matches(None));
         assert!(MeasurementFilter::parse("0").is_empty());
+    }
+
+    #[test]
+    fn measurement_filters_match_ethernet_flow_targets() {
+        let filter = MeasurementFilter::parse("ETH0:0800:vlan=100, ETH1:*:vlan=none");
+        let tagged = crate::aggregate::EthFlowKey {
+            bus: 0,
+            vlan: Some(100),
+            dst: [2, 0, 0, 0, 0, 2],
+            src: [2, 0, 0, 0, 0, 1],
+            ethertype: 0x0800,
+            len: 4,
+        };
+        assert!(filter.matches(Some(FilterTarget::Eth(tagged))));
+        assert!(
+            !filter.matches(Some(FilterTarget::Eth(crate::aggregate::EthFlowKey {
+                vlan: Some(200),
+                ..tagged
+            })))
+        );
+        assert!(
+            !filter.matches(Some(FilterTarget::Eth(crate::aggregate::EthFlowKey {
+                bus: 1,
+                vlan: Some(100),
+                ..tagged
+            })))
+        );
+        let untagged = crate::aggregate::EthFlowKey {
+            bus: 1,
+            vlan: None,
+            ethertype: 0x88B5,
+            ..tagged
+        };
+        assert!(filter.matches(Some(FilterTarget::Eth(untagged))));
+        assert!(
+            !filter.matches(Some(FilterTarget::Can {
+                ch: 0,
+                id: 0x100,
+                ext: false,
+            })),
+            "an Ethernet-only filter does not admit CAN targets"
+        );
+        let chain = MeasurementFilter::from_chain(["ETH0:0800", "ETH0:0800:vlan=100"]);
+        assert!(chain.matches(Some(FilterTarget::Eth(tagged))));
+        assert!(
+            !chain.matches(Some(FilterTarget::Eth(crate::aggregate::EthFlowKey {
+                vlan: None,
+                ..tagged
+            })))
+        );
     }
 
     #[test]

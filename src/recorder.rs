@@ -21,6 +21,86 @@ enum Backend {
 /// The two halves stay apart on purpose: `13` is a CAN id and a slot number at
 /// once, so a filter that folded them would let a CAN entry admit a FlexRay row
 /// (or drop one) with no way to tell the user which bus it decided on.
+/// One Ethernet flow whitelist entry. Every field except the bus is optional;
+/// unset means "any value" so `ETH0:0800` matches every IPv4 flow on bus 0 and
+/// `ETH1:*:vlan=100` every tagged frame in VLAN 100 on bus 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EthFilterEntry {
+    pub bus: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ethertype: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlan: Option<EthVlanMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<[u8; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dst: Option<[u8; 6]>,
+    /// Payload length as [`crate::eth::EthFrame::len`] reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub len: Option<usize>,
+}
+
+/// VLAN comparison for an [`EthFilterEntry`]: a specific tag id or explicitly
+/// untagged (`vlan=none`); absent on the entry means either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EthVlanMatch {
+    Id(u16),
+    Untagged,
+}
+
+impl EthFilterEntry {
+    pub fn matches_frame(&self, f: &crate::eth::EthFrame) -> bool {
+        self.matches_flow(f.bus, f.vlan, f.src, f.dst, f.ethertype, f.len())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn matches_flow(
+        &self,
+        bus: u8,
+        vlan: Option<u16>,
+        src: [u8; 6],
+        dst: [u8; 6],
+        ethertype: u16,
+        len: usize,
+    ) -> bool {
+        self.bus == bus
+            && self.ethertype.is_none_or(|want| want == ethertype)
+            && self.vlan.is_none_or(|want| match want {
+                EthVlanMatch::Id(id) => vlan == Some(id),
+                EthVlanMatch::Untagged => vlan.is_none(),
+            })
+            && self.src.is_none_or(|want| want == src)
+            && self.dst.is_none_or(|want| want == dst)
+            && self.len.is_none_or(|want| want == len)
+    }
+
+    /// Narrows two Ethernet entries into one intersection; returns `None`
+    /// when any field contradicts (for example bus 0 vs bus 1 or VLAN 10 vs
+    /// VLAN 20).
+    pub fn intersect(&self, other: &Self) -> Option<Self> {
+        if self.bus != other.bus {
+            return None;
+        }
+        fn narrow<T: PartialEq + Copy>(a: Option<T>, b: Option<T>) -> Option<Option<T>> {
+            match (a, b) {
+                (Some(x), Some(y)) if x != y => None,
+                (Some(x), _) => Some(Some(x)),
+                (None, Some(y)) => Some(Some(y)),
+                (None, None) => Some(None),
+            }
+        }
+        Some(Self {
+            bus: self.bus,
+            ethertype: narrow(self.ethertype, other.ethertype)?,
+            vlan: narrow(self.vlan, other.vlan)?,
+            src: narrow(self.src, other.src)?,
+            dst: narrow(self.dst, other.dst)?,
+            len: narrow(self.len, other.len)?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RecordFilter {
     /// `(channel, id, extended)`; `channel = None` means any CAN channel.
@@ -34,6 +114,13 @@ pub struct RecordFilter {
     /// Same as [`Self::deny_can`] for the FlexRay half.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deny_fr: bool,
+    /// Ethernet flow whitelist; empty means every Ethernet frame is recorded
+    /// (a CAN/FR-only filter must not silently drop the Ethernet sidecar).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eth: Vec<EthFilterEntry>,
+    /// Same unsatisfiable-intersection flag for the Ethernet half.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deny_eth: bool,
 }
 
 impl RecordFilter {
@@ -66,6 +153,13 @@ impl RecordFilter {
             return false;
         }
         self.fr.is_empty() || self.fr.contains(&(bus, slot))
+    }
+
+    pub fn admits_eth(&self, frame: &crate::eth::EthFrame) -> bool {
+        if self.deny_eth {
+            return false;
+        }
+        self.eth.is_empty() || self.eth.iter().any(|entry| entry.matches_frame(frame))
     }
 
     /// Narrows this whitelist by another one: a frame is admitted only when
@@ -120,11 +214,33 @@ impl RecordFilter {
             let deny = common.is_empty();
             (common, deny)
         };
+        let (eth, deny_eth) = if self.deny_eth || other.deny_eth {
+            (Vec::new(), true)
+        } else if self.eth.is_empty() {
+            (other.eth.clone(), false)
+        } else if other.eth.is_empty() {
+            (self.eth.clone(), false)
+        } else {
+            let mut out: Vec<EthFilterEntry> = Vec::new();
+            for a in &self.eth {
+                for b in &other.eth {
+                    if let Some(entry) = a.intersect(b)
+                        && !out.contains(&entry)
+                    {
+                        out.push(entry);
+                    }
+                }
+            }
+            let deny = out.is_empty();
+            (out, deny)
+        };
         Self {
             can,
             fr,
             deny_can,
             deny_fr,
+            eth,
+            deny_eth,
         }
     }
 }
@@ -278,9 +394,10 @@ impl Recorder {
         }
     }
 
-    /// Writes one Ethernet frame to the PCAP sidecar. The record filter is
-    /// CAN/FR-only, so Ethernet always records what the session sees; the
-    /// sidecar exists to keep the pcap replay path complete.
+    /// Writes one Ethernet frame to the PCAP sidecar and the ASC/BLF main
+    /// file, gated by the filter's Ethernet flow whitelist. A CAN/FR-only
+    /// filter leaves `eth` empty and records every Ethernet frame as before;
+    /// a rejected frame does not create an empty sidecar.
     /// One entry point for every protocol's wire event.
     pub fn write_event(&mut self, event: &crate::bus::BusEvent<'_>) {
         match event {
@@ -292,6 +409,10 @@ impl Recorder {
 
     pub fn write_eth(&mut self, f: &crate::eth::EthFrame) {
         if !self.enabled {
+            return;
+        }
+        if !self.filter.admits_eth(f) {
+            self.frames_filtered = self.frames_filtered.saturating_add(1);
             return;
         }
         let mut wrote = false;
@@ -588,6 +709,113 @@ mod tests {
         assert!(rec.last_error.is_empty());
         rec.close();
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn eth_record_filter_gates_sidecar_creation_and_intersects_flows() {
+        use crate::eth::EthFrame;
+        let dir = temp_dir("eth-filter");
+        let mut rec = Recorder::new();
+        rec.recording = true;
+        rec.record_path = dir.join("filtered.asc").to_string_lossy().into_owned();
+        rec.filter = RecordFilter {
+            eth: vec![EthFilterEntry {
+                bus: 1,
+                ethertype: Some(0x0800),
+                vlan: Some(EthVlanMatch::Id(100)),
+                src: None,
+                dst: None,
+                len: None,
+            }],
+            ..RecordFilter::default()
+        };
+        let main_path = rec.open().unwrap();
+        let rejected = EthFrame::session(1_000, 0, Some(7), 0x0800, [1, 2, 3, 4]);
+        rec.write_eth(&rejected);
+        assert_eq!(rec.frames_filtered, 1);
+        assert_eq!(rec.frames_written, 0);
+        assert!(
+            rec.last_eth_record.is_empty(),
+            "a filtered-out Ethernet frame must not create an empty sidecar"
+        );
+        let admitted = EthFrame::session(2_000, 1, Some(100), 0x0800, [1, 2, 3, 4]);
+        rec.write_eth(&admitted);
+        assert_eq!(rec.frames_written, 1);
+        assert!(rec.last_eth_record.ends_with(".eth.pcap"));
+        assert!(std::path::Path::new(&rec.last_eth_record).exists());
+        rec.close();
+        assert!(std::path::Path::new(&main_path).exists());
+        std::fs::remove_dir_all(&dir).ok();
+
+        let broad = RecordFilter {
+            eth: vec![EthFilterEntry {
+                bus: 1,
+                ethertype: Some(0x0800),
+                vlan: None,
+                src: None,
+                dst: None,
+                len: None,
+            }],
+            ..RecordFilter::default()
+        };
+        let narrow = RecordFilter {
+            eth: vec![EthFilterEntry {
+                bus: 1,
+                ethertype: None,
+                vlan: Some(EthVlanMatch::Id(100)),
+                src: None,
+                dst: None,
+                len: Some(4),
+            }],
+            ..RecordFilter::default()
+        };
+        let both = broad.intersect(&narrow);
+        assert_eq!(
+            both.eth,
+            vec![EthFilterEntry {
+                bus: 1,
+                ethertype: Some(0x0800),
+                vlan: Some(EthVlanMatch::Id(100)),
+                src: None,
+                dst: None,
+                len: Some(4),
+            }]
+        );
+        assert!(both.admits_eth(&EthFrame::session(
+            1_000,
+            1,
+            Some(100),
+            0x0800,
+            [1, 2, 3, 4]
+        )));
+        assert!(
+            !both.admits_eth(&EthFrame::session(
+                1_000,
+                1,
+                Some(100),
+                0x86DD,
+                [1, 2, 3, 4]
+            )),
+            "the narrow ethertype still filters the intersection"
+        );
+        let conflict = RecordFilter {
+            eth: vec![EthFilterEntry {
+                bus: 1,
+                ethertype: Some(0x0800),
+                vlan: Some(EthVlanMatch::Id(200)),
+                src: None,
+                dst: None,
+                len: None,
+            }],
+            ..RecordFilter::default()
+        };
+        let disjoint = narrow.intersect(&conflict);
+        assert!(disjoint.deny_eth);
+        assert!(!disjoint.admits_eth(&admitted));
+        assert!(
+            disjoint.admits_can(0, 0x100, false),
+            "an empty CAN half still records all CAN"
+        );
     }
 
     #[test]

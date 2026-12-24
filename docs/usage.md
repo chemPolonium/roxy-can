@@ -73,10 +73,16 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   目标动作，可落点行显示 `nest / assign / direct / top` 短标记；当前悬停目标用高亮底色、
   粗外框和下划线突出，非法落点用错误色外框并显示 `blocked` 与原因。分支上每一级非空 Filter
   文本按 AND 生效，单级文本内仍是 OR 列表；任一级 Filter 被禁用时，该分支上的面板显示
-  Disconnected 占位、Recorder 断开。Filter 文本是 `100`、`CAN1:3F4x`、`FR0:13` 这类
-  CAN id / 通道 / FlexRay 槽号列表（空文本表示该级匹配全部）。Filter 对 Trace / Messages 按帧
-  地址过滤，对 Graphic / Values / State 按信号地址过滤；这些分配、嵌套关系和 Filter 文本随工程
-  保存，旧的扁平工程按顶层 Filter 兼容加载。
+  Disconnected 占位、Recorder 断开。Filter 文本是 `100`、`CAN1:3F4x`、`FR0:13`、
+  `ETH0:0800` 这类 CAN id / 通道 / FlexRay 槽号 / Ethernet flow 列表（空文本表示该级匹配全部）。
+  Ethernet token 必须写 `ETH<总线>:<EtherType 或 *>`，后接可选的 `:vlan=<id|none>`、
+  `:src=<12 位十六进制 MAC>`、`:dst=<12 位十六进制 MAC>`、`:len=<EthFrame::len() 载荷字节数>`；
+  未写字段不限制，例如 `ETH0:*:vlan=100` 匹配 ETH0 上 VLAN 100 的全部帧，
+  `ETH1:0800:vlan=none:len=4` 匹配 ETH1 上无 VLAN、IPv4、4 字节载荷的帧。Filter 对 Trace /
+  Messages 按帧地址过滤（Ethernet 行按完整 flow 匹配），对 Graphic / Values / State 按信号地址
+  过滤；Recorder 的 CAN / FR / Ethernet 三套白名单互相独立，只写 CAN/FR token 时 Ethernet
+  sidecar 仍记录全部流量，写 ETH token 后被拒帧计入 Filtered 且不会创建空 sidecar。这些分配、
+  嵌套关系和 Filter 文本随工程保存，旧的扁平工程按顶层 Filter 兼容加载。
 - **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题，并记住选择（下次启动首帧即恢复）；
   颜色按语义角色分配：各观测器按语义使用不同色相/语义 token（原始流、解码消息、速率、波形、实时值、状态、统计、总线、规格告警、服务、输出日志与录制），槽位标题栏用对应角色色填充、标题文字自动取黑/白，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
@@ -193,7 +199,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   剩余实例）、用 Slot 下拉放入当前布局槽位、分配命名 Filter、显式 Disconnect；单实例面板可
   分配 Filter 与断开。
 - **Recorders**：与面板同列在数据流树中，可拖到 Filter 上分配；Inspector 提供 Name / File /
-  Ids/FR、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect、Delete，并显示 State / Last、
+  Ids/FR/ETH、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect、Delete，并显示 State / Last、
   当前录制的 Written / Filtered / Errors 与最近写入错误；每次重新打开录制文件时运行计数清零。
   禁用 Filter 会停用分配在该分支上的 Recorder；分配命名 Filter 或修改其文本会同步到使用该
   Filter 的 Recorder。录制过滤和 Filter 文本随工程保存。
@@ -479,7 +485,8 @@ roxy-can -h                               完整帮助
 - **多 Recorder 与命名 Filter**：每个 Recorder 独立名称/文件/Input filter/Start/Stop，可并行，
   也可各自放入 Standard 工作区槽位作为 Recorder 面板；最后一个不可删除。Filter 文本同时作用于
   分配的 Recorder 与观测面板；Recorder 过滤只影响文件写入，统计/负载/规格仍看全总线。Ethernet
-  录制过滤仍是能力缺口。
+  过滤按完整 flow（总线 / EtherType / VLAN / 源目的 MAC / 载荷长度）作用于 ASC/BLF 的 Ethernet
+  行与 PCAP sidecar，被拒帧计入 Filtered 且不会创建空 sidecar。
 - **转码**：`--convert <in> <out.asc>` 流式保留时间戳、帧类与载荷。
 
 ## 总线统计与规格口径

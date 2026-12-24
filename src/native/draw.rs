@@ -52,6 +52,7 @@ pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
             bus: row.bus,
             slot: row.id as u16,
         }),
+        "eth" => row.eth.map(FilterTarget::Eth),
         _ => None,
     }
 }
@@ -67,6 +68,7 @@ pub(super) fn message_filter_target(row: &MessageRow) -> Option<FilterTarget> {
             bus: row.bus,
             slot: row.id as u16,
         }),
+        "eth" => row.eth.map(FilterTarget::Eth),
         _ => None,
     }
 }
@@ -1115,7 +1117,7 @@ fn draw_recorder_panel(
         } else {
             recorder.filter_text.as_str()
         };
-        let line = format!(" Filter: {assigned} · Ids/FR: {never}");
+        let line = format!(" Filter: {assigned} · Ids/FR/ETH: {never}");
         view.print(
             x,
             y,

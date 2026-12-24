@@ -752,6 +752,9 @@ pub struct TraceRow {
     pub data: String,
     pub fd: bool,
     pub brs: bool,
+    /// Ethernet flow identity for `kind == "eth"` rows; input filters with
+    /// `ETH…` tokens match the full flow (VLAN/MACs/ethertype/length).
+    pub eth: Option<crate::aggregate::EthFlowKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -925,6 +928,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 data: hex(f.payload()),
                 fd: f.is_fd(),
                 brs: f.brs(),
+                eth: None,
             }
         } else if fr.peek().is_some_and(|r| r.t_us == t_us) {
             let r = fr.next().expect("peeked");
@@ -942,8 +946,10 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 data: hex(&r.payload),
                 fd: false,
                 brs: false,
+                eth: None,
             }
         } else if let Some(f) = eth.next() {
+            let eth_key = crate::aggregate::EthFlowKey::of_frame(f);
             TraceRow {
                 t_us: f.t_us,
                 bus: f.bus,
@@ -952,7 +958,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 addr: format!("0x{:04X}", f.ethertype),
                 id: u32::from(f.ethertype),
                 extended: false,
-                name: app.eth_flow_name(&crate::aggregate::EthFlowKey::of_frame(f)),
+                name: app.eth_flow_name(&eth_key),
                 dir: if f.dir == crate::can::frame::Direction::Tx {
                     "Tx"
                 } else {
@@ -962,6 +968,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 data: hex(&f.payload),
                 fd: false,
                 brs: false,
+                eth: Some(eth_key),
             }
         } else {
             break;
@@ -990,6 +997,8 @@ pub struct MessageSignalRow {
 pub struct MessageRow {
     pub key: String,
     pub kind: &'static str,
+    /// Ethernet flow identity for `kind == "eth"` rows, used by input filters.
+    pub eth: Option<crate::aggregate::EthFlowKey>,
     pub addr: String,
     pub bus: u8,
     pub bus_name: String,
@@ -1075,6 +1084,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             signal_count,
             signals,
             e2e,
+            eth: None,
         });
     }
     for m in &snap.fr_aggs {
@@ -1134,6 +1144,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             signal_count,
             signals,
             e2e: snap.fr_e2e.get(&(m.bus, m.slot)).map(e2e_text),
+            eth: None,
         });
     }
     for a in &snap.eth_aggs {
@@ -1192,6 +1203,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             signal_count,
             signals,
             e2e: matched.and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_text)),
+            eth: Some(a.key),
         });
     }
     rows.sort_by_key(|row| {

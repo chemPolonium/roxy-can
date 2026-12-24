@@ -10845,10 +10845,20 @@ mod tests {
             native.session.snap.recorders[0].record_path,
             path.to_string_lossy()
         );
-        set(&mut native, MI::RecorderFilter(first_id), "100, CAN1:3F4x");
+        set(
+            &mut native,
+            MI::RecorderFilter(first_id),
+            "100, CAN1:3F4x, ETH0:0800:vlan=100",
+        );
         assert_eq!(
             native.session.snap.recorders[0].filter_text,
-            "100, CAN1:3F4x"
+            "100, CAN1:3F4x, ETH0:0800:vlan=100"
+        );
+        assert_eq!(native.session.recorder.filter.eth.len(), 1);
+        assert_eq!(native.session.recorder.filter.eth[0].bus, 0);
+        assert_eq!(
+            native.session.recorder.filter.eth[0].vlan,
+            Some(crate::recorder::EthVlanMatch::Id(100))
         );
         native.execute_measure_action(MeasureAction::RecorderEnable(first_id, false));
         assert!(!native.session.snap.recorders[0].enabled);

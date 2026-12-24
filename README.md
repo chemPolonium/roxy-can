@@ -107,10 +107,14 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   面板或 Recorder 拖到 Filter 上分配输入过滤，拖到 `Simulation / Replay` 根节点可解除 Filter
   或把子 Filter 提到顶层；右键行有切换启用/连接、改名、删除等动作。Filter Inspector 提供 Name / Text / Parent 下拉 / 启用切换 / `+ Child Filter` /
   Delete；Panel Inspector 提供实例改名、Filter 下拉、Slot 下拉、Disconnect/Connect 与 Delete
-  （每类至少保留一个实例，删除后槽位自动落到剩余实例）；Recorder Inspector 提供 Name / File / Ids/FR、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect 与 Delete，并显示当前录制的 Written / Filtered / Errors 与最近写入错误。Filter 文本是 CAN id / 通道 / FR slot
-  列表（如 `100, CAN1:3F4x, FR0:13`）；嵌套链上每一级非空文本按 AND 叠加、单级内按 OR，任一级
-  被禁用都会断开该分支下的面板与 Recorder；删除父 Filter 会把子 Filter 提升到父级并迁移直接
-  分配。所有 Filter、嵌套关系、分配与断开状态随工程保存（旧扁平工程自动按顶层/启用兼容加载）。
+  （每类至少保留一个实例，删除后槽位自动落到剩余实例）；Recorder Inspector 提供 Name / File / Ids/FR/ETH、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect 与 Delete，并显示当前录制的 Written / Filtered / Errors 与最近写入错误。Filter 文本是 CAN id / 通道 / FR slot / Ethernet flow
+  列表（如 `100, CAN1:3F4x, FR0:13, ETH0:0800:vlan=100`）；Ethernet token 为 `ETH<总线>:<EtherType 或 *>`，
+  可追加 `:vlan=<id|none>`、`:src=<12 位十六进制>`、`:dst=<12 位十六进制>`、`:len=<载荷字节数>` 精确匹配
+  整条 flow，未写的字段不限制；RecordFilter 分别维护 CAN/FR/Ethernet 白名单，只写 CAN/FR 时 Ethernet
+  sidecar 仍记录全部流量，写 ETH token 后按 flow 过滤且被拒帧不会创建空 sidecar。嵌套链上每一级
+  非空文本按 AND 叠加、单级内按 OR，任一级被禁用都会断开该分支下的面板与 Recorder；删除父 Filter
+  会把子 Filter 提升到父级并迁移直接分配。所有 Filter、嵌套关系、分配与断开状态随工程保存（旧扁平
+  工程自动按顶层/启用兼容加载）。
   Trace 标题在环形缓冲/FR 历史发生丢弃时追加 `N dropped`。Measurement Setup 根节点与底栏显示观测计划校验摘要（错误/警告
   与首条原因），Start 前会把全部问题写入 Write 窗口，不阻塞启动。
 - **Replay setup**（`Setup → Replay setup`）：管理回放源与
