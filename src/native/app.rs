@@ -13348,6 +13348,22 @@ mod tests {
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
         assert_eq!(
+            buffer.cell(field_rect.x + 1, field_rect.y).ch,
+            'n',
+            "block cursor keeps the character under it visible while blinking on"
+        );
+        native.ui.ticks = 5;
+        let mut buffer = canvat::Buffer::new(140, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        assert_eq!(
+            buffer.cell(field_rect.x + 1, field_rect.y).ch,
+            'n',
+            "character stays visible when the cursor blinks off"
+        );
+        assert_eq!(
             native.route_active_text_input_mouse(mouse(
                 field_rect.x + 2,
                 field_rect.y,
