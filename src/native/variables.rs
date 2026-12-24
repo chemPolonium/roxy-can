@@ -1295,15 +1295,14 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
         let tab_y = rect.y + 1;
         for (label, tab) in tabs {
             let active = state.tab == tab;
-            let text = format!("{}{}", if active { "▸ " } else { "  " }, label);
-            let w = (text_width(&text) + 2) as u16;
+            let w = (text_width(label) + 2) as u16;
             if active {
                 view.fill_bg(Rect::new(tx, tab_y, w, 1), p.panel_alt);
             }
             view.print(
                 tx + 1,
                 tab_y,
-                &text,
+                label,
                 if active {
                     Style::new().fg(p.accent).bold()
                 } else {

@@ -5241,14 +5241,13 @@ fn build_gen_can_table(
         .iter()
         .filter(|entry| entry.channel == ch)
         .collect();
-    let (marker_w, on_w, id_w, cycle_w, fd_w, brs_w, src_w, flag_w) = (2, 4, 7, 10, 3, 4, 4, 2);
+    let (on_w, id_w, cycle_w, fd_w, brs_w, src_w, flag_w) = (4, 7, 10, 3, 4, 4, 2);
     let name_w = width
-        .saturating_sub(marker_w + on_w + id_w + cycle_w + fd_w + brs_w + src_w + flag_w)
+        .saturating_sub(on_w + id_w + cycle_w + fd_w + brs_w + src_w + flag_w)
         .max(8);
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("", marker_w, h),
             gen_cell("On", on_w, h),
             gen_cell("ID", id_w, h),
             gen_cell("Name", name_w, h),
@@ -5268,11 +5267,6 @@ fn build_gen_can_table(
     let mut rows = Vec::with_capacity(entries.len());
     for (index, entry) in entries.into_iter().enumerate() {
         let is_selected = index == selected;
-        let marker = if is_selected {
-            Style::new().fg(p.accent).bold()
-        } else {
-            st(p.dim)
-        };
         let hex_id = format!("0x{:03X}", entry.id);
         let name = if entry.name.is_empty() {
             hex_id.as_str()
@@ -5299,7 +5293,6 @@ fn build_gen_can_table(
             ""
         };
         let spans = vec![
-            GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
             gen_box_cell(
                 entry.active,
                 p,
@@ -5367,14 +5360,13 @@ fn build_gen_fr_table(
         .fr_db(bus)
         .map(|db| (db.params.cycle_time_ms * 1_000.0).round() as u64)
         .unwrap_or(0);
-    let (marker_w, on_w, slot_w, cycle_w, node_w, flag_w) = (2, 4, 6, 10, 10, 8);
+    let (on_w, slot_w, cycle_w, node_w, flag_w) = (4, 6, 10, 10, 8);
     let name_w = width
-        .saturating_sub(marker_w + on_w + slot_w + cycle_w + node_w + flag_w)
+        .saturating_sub(on_w + slot_w + cycle_w + node_w + flag_w)
         .max(8);
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("", marker_w, h),
             gen_cell("On", on_w, h),
             gen_cell("Slot", slot_w, h),
             gen_cell("Name", name_w, h),
@@ -5392,11 +5384,6 @@ fn build_gen_fr_table(
     let mut rows = Vec::with_capacity(entries.len());
     for (index, entry) in entries.into_iter().enumerate() {
         let is_selected = index == selected;
-        let marker = if is_selected {
-            Style::new().fg(p.accent).bold()
-        } else {
-            st(p.dim)
-        };
         let cycle = if bus_cycle > 0 {
             let count = (entry.cycle_us as f64 / bus_cycle as f64).round().max(1.0) as u64;
             format!("{count} cyc")
@@ -5419,7 +5406,6 @@ fn build_gen_fr_table(
         };
         rows.push(GenTableRow {
             spans: vec![
-                GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
                 gen_box_cell(
                     entry.active,
                     p,
@@ -5457,15 +5443,14 @@ fn build_gen_block_table(
             .map(|(_, name)| name.clone())
             .unwrap_or_else(|| format!("CAN{}", channel + 1))
     };
-    let (marker_w, on_w, bus_w, node_w, ids_w, frames_w) = (2, 4, 6, 10, 4, 7);
+    let (on_w, bus_w, node_w, ids_w, frames_w) = (4, 6, 10, 4, 7);
     let file_w = (width / 4).clamp(10, 24);
     let name_w = width
-        .saturating_sub(marker_w + on_w + bus_w + node_w + ids_w + frames_w + file_w)
+        .saturating_sub(on_w + bus_w + node_w + ids_w + frames_w + file_w)
         .max(8);
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("", marker_w, h),
             gen_cell("On", on_w, h),
             gen_cell("Name", name_w, h),
             gen_cell("Bus", bus_w, h),
@@ -5485,11 +5470,6 @@ fn build_gen_block_table(
     let mut rows = Vec::with_capacity(app.snap.blocks.len());
     for (index, block) in app.snap.blocks.iter().enumerate() {
         let is_selected = index == selected;
-        let marker = if is_selected {
-            Style::new().fg(p.accent).bold()
-        } else {
-            st(p.dim)
-        };
         let ids = if block.ids.is_empty() {
             String::new()
         } else {
@@ -5502,7 +5482,6 @@ fn build_gen_block_table(
         };
         rows.push(GenTableRow {
             spans: vec![
-                GenSpan::text(if is_selected { "▸ " } else { "  " }, marker),
                 gen_box_cell(
                     block.enabled,
                     p,

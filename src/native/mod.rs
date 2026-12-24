@@ -525,6 +525,10 @@ mod tests {
             assert!(out.contains("Add source"), "{out}");
             assert!(out.contains("Step"), "{out}");
             assert!(out.contains("seq"), "{out}");
+            assert!(
+                !out.contains('▸'),
+                "selected generator row uses its highlight without a triangle marker: {out}"
+            );
         }
 
         let block_id = native.session.snap.blocks[0].id;
@@ -553,6 +557,10 @@ mod tests {
         assert!(out.contains("IDs"), "{out}");
         assert!(out.contains("3F4x"), "{out}");
         assert!(out.contains("Demo"), "{out}");
+        assert!(
+            !out.contains('▸'),
+            "selected replay block row uses its highlight without a triangle marker: {out}"
+        );
 
         if let Some(super::app::Modal::Generator(state)) = native.ui.modal.as_mut() {
             state.edit_block = None;
@@ -722,6 +730,10 @@ mod tests {
         assert!(out.contains("System variables"), "{out}");
         assert!(out.contains("Computed channels"), "{out}");
         assert!(out.contains("Band sets"), "{out}");
+        assert!(
+            !out.contains('▸'),
+            "active tab uses its background highlight without a triangle marker: {out}"
+        );
         assert!(out.contains("New variable"), "{out}");
         assert!(out.contains("NS"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::Tab(
