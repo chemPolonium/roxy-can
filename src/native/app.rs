@@ -402,6 +402,7 @@ pub(super) enum MenuAction {
         key: PanelKey,
         action: PanelAction,
     },
+    BusCmd(BusHit),
     BusBitrate {
         ch: u8,
         kbps: u32,
@@ -677,6 +678,8 @@ pub(super) struct BusRemoveConfirm {
 
 #[derive(Clone, Debug)]
 pub(super) struct BusHwChoice {
+    pub(super) label: String,
+    pub(super) selected: bool,
     pub(super) action: BusHit,
 }
 
@@ -685,11 +688,8 @@ pub(super) struct BusModal {
     pub(super) scroll: canvat::ScrollState,
     pub(super) detail_scroll: canvat::ScrollState,
     pub(super) hardware: model::HardwareView,
-    pub(super) hardware_select: canvat::SelectState,
     pub(super) hardware_choices: Vec<BusHwChoice>,
     pub(super) hardware_key: String,
-    pub(super) hardware_field_rect: Option<Rect>,
-    pub(super) hardware_popup: Option<canvat::SelectPopupLayout>,
     pub(super) pending: Option<BusPending>,
     pub(super) edit_name: Option<TextInputState>,
     pub(super) confirm_remove: Option<BusRemoveConfirm>,
@@ -703,15 +703,8 @@ impl BusModal {
             scroll: canvat::ScrollState::new(),
             detail_scroll: canvat::ScrollState::new(),
             hardware,
-            hardware_select: {
-                let mut select = canvat::SelectState::new(Vec::<String>::new());
-                select.set_searchable(false);
-                select
-            },
             hardware_choices: Vec::new(),
             hardware_key: String::new(),
-            hardware_field_rect: None,
-            hardware_popup: None,
             pending: None,
             edit_name: None,
             confirm_remove: None,
@@ -729,6 +722,7 @@ pub(super) enum BusHit {
     RenameStart,
     BitrateMenu,
     FdRateMenu,
+    HardwareMenu,
     SetBitrate {
         ch: u8,
         kbps: u32,
@@ -2354,6 +2348,7 @@ impl NativeApp {
             }
             MenuAction::Help => self.ui.modal = Some(Modal::Help),
             MenuAction::Panel { key, action } => self.panel_action(key, action),
+            MenuAction::BusCmd(action) => self.execute_bus_action(action),
             MenuAction::BusBitrate { ch, kbps } => {
                 self.execute_bus_action(BusHit::SetBitrate { ch, kbps });
             }
@@ -3659,7 +3654,6 @@ impl NativeApp {
                     if pending_mismatch {
                         state.pending = None;
                     }
-                    state.hardware_select.close();
                 }
             }
             BusHit::RenameStart => {
@@ -3722,6 +3716,26 @@ impl NativeApp {
                         })
                         .collect(),
                 );
+            }
+            BusHit::HardwareMenu => {
+                let choices = match &self.ui.modal {
+                    Some(Modal::Buses(state)) => state
+                        .hardware_choices
+                        .iter()
+                        .map(|choice| {
+                            (
+                                choice.label.clone(),
+                                choice.selected,
+                                MenuAction::BusCmd(choice.action.clone()),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                    _ => return,
+                };
+                if choices.is_empty() {
+                    return;
+                }
+                self.open_dropdown(choices);
             }
             BusHit::SetBitrate { ch, kbps } => {
                 self.session.send(crate::bus::BusCommand::SetChannelConfig {
@@ -5797,21 +5811,6 @@ impl NativeApp {
                     }
                     return;
                 }
-                let select_open = matches!(
-                    &self.ui.modal,
-                    Some(Modal::Buses(state)) if state.hardware_select.is_open()
-                );
-                if select_open {
-                    let before = match &self.ui.modal {
-                        Some(Modal::Buses(state)) => state.hardware_select.selected(),
-                        _ => None,
-                    };
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        let _ = state.hardware_select.handle_key(ev.key);
-                    }
-                    self.apply_hardware_select_choice(before);
-                    return;
-                }
                 match ev.key {
                     Key::Esc => self.execute_bus_action(BusHit::Close),
                     Key::Up => {
@@ -7442,28 +7441,6 @@ impl NativeApp {
         }
     }
 
-    fn apply_hardware_select_choice(&mut self, before: Option<usize>) {
-        let action = match &self.ui.modal {
-            Some(Modal::Buses(state)) => {
-                let after = state.hardware_select.selected();
-                (after != before)
-                    .then(|| {
-                        after.and_then(|index| {
-                            state
-                                .hardware_choices
-                                .get(index)
-                                .map(|choice| choice.action.clone())
-                        })
-                    })
-                    .flatten()
-            }
-            _ => None,
-        };
-        if let Some(action) = action {
-            self.execute_bus_action(action);
-        }
-    }
-
     fn finish_gen_kind_choice(&mut self, before: Option<usize>) {
         let (action, closed) = match &self.ui.modal {
             Some(Modal::Generator(state)) => match state.kind_select.as_ref() {
@@ -7570,81 +7547,6 @@ impl NativeApp {
                 }
             }
             return;
-        }
-        let (field_rect, popup, open) = match &self.ui.modal {
-            Some(Modal::Buses(state)) => (
-                state.hardware_field_rect,
-                state.hardware_popup,
-                state.hardware_select.is_open(),
-            ),
-            _ => return,
-        };
-        if open {
-            let Some(layout) = popup else {
-                return;
-            };
-            if matches!(m.kind, MouseKind::Move) {
-                if layout.rect.contains(m.x, m.y)
-                    && let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
-                {
-                    let _ = state.hardware_select.handle_mouse_popup(&layout, m);
-                }
-                return;
-            }
-            if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-                && layout.rect.contains(m.x, m.y)
-            {
-                let key = if m.kind == MouseKind::ScrollUp {
-                    Key::Up
-                } else {
-                    Key::Down
-                };
-                if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                    let _ = state.hardware_select.handle_key(key);
-                }
-                return;
-            }
-            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
-                if layout.rect.contains(m.x, m.y) {
-                    let before = match &self.ui.modal {
-                        Some(Modal::Buses(state)) => state.hardware_select.selected(),
-                        _ => None,
-                    };
-                    if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                        let _ = state.hardware_select.handle_mouse_popup(&layout, m);
-                    }
-                    self.apply_hardware_select_choice(before);
-                } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
-                    state.hardware_select.close();
-                }
-                return;
-            }
-            return;
-        }
-        if let Some(rect) = field_rect {
-            let inside = rect.contains(m.x, m.y);
-            if inside
-                && matches!(
-                    m.kind,
-                    MouseKind::Move
-                        | MouseKind::Drag(_)
-                        | MouseKind::Down(MouseButton::Left)
-                        | MouseKind::Up(MouseButton::Left)
-                )
-            {
-                let opened = match &mut self.ui.modal {
-                    Some(Modal::Buses(state)) => state.hardware_select.handle_mouse_field(rect, m),
-                    _ => false,
-                };
-                let _ = opened;
-                return;
-            }
-            if !inside
-                && matches!(m.kind, MouseKind::Move)
-                && let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
-            {
-                state.hardware_select.handle_mouse_field(rect, m);
-            }
         }
         if matches!(
             m.kind,
@@ -9409,62 +9311,39 @@ mod tests {
             model::HardwareView::default(),
         ))));
         if let Some(Modal::Buses(state)) = native.ui.modal.as_mut() {
-            state.hardware_field_rect = Some(Rect::new(5, 5, 20, 1));
-            state.hardware_select = canvat::SelectState::new(["alpha", "beta"]);
-            state.hardware_select.set_searchable(false);
-            state.hardware_select.set_enabled(true);
             state.hardware_choices = vec![
                 BusHwChoice {
+                    label: "alpha".into(),
+                    selected: false,
                     action: BusHit::Select(0),
                 },
                 BusHwChoice {
+                    label: "beta".into(),
+                    selected: false,
                     action: BusHit::Select(1),
                 },
             ];
         }
-        let click = |x: u16, y: u16| MouseEvent {
-            x,
-            y,
-            x_frac: 0,
-            y_frac: 0,
-            kind: MouseKind::Down(MouseButton::Left),
-            clicks: 1,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            wheel_x: 0,
-            wheel_y: 0,
-        };
-
-        native.handle_buses_mouse(click(6, 5));
-        let layout = match &mut native.ui.modal {
-            Some(Modal::Buses(state)) => {
-                assert!(
-                    state.hardware_select.is_open(),
-                    "clicking the field opens it"
-                );
-                let layout = state.hardware_select.popup_layout(
-                    Rect::new(5, 5, 20, 1),
-                    Rect::new(0, 0, 140, 40),
-                    8,
-                    canvat::PopupPlacement::Below,
-                    0,
-                );
-                assert!(layout.search.is_none(), "hardware list has no search row");
-                assert_eq!(layout.rect.y, 6, "popup starts directly below the field");
-                state.hardware_popup = Some(layout);
-                layout
+        native.execute_bus_action(BusHit::HardwareMenu);
+        let actions = match &native.ui.menu {
+            Some(menu) => {
+                assert_eq!(menu.actions.len(), 2, "hardware list opens in a dropdown");
+                menu.actions.clone()
             }
-            _ => panic!("bus modal"),
+            None => panic!("hardware dropdown did not open"),
         };
-        let row_y = layout.list.y + 1;
-        native.handle_buses_mouse(click(layout.list.x + 1, row_y));
+        native.ui.close_menu();
+        let action = actions
+            .into_iter()
+            .nth(1)
+            .flatten()
+            .expect("second hardware action");
+        match action {
+            MenuAction::BusCmd(hit) => native.execute_bus_action(hit),
+            other => panic!("unexpected menu action: {other:?}"),
+        }
         match &native.ui.modal {
             Some(Modal::Buses(state)) => {
-                assert!(
-                    !state.hardware_select.is_open(),
-                    "choosing closes the popup"
-                );
                 assert_eq!(state.selected, 1, "the chosen option executed its action");
             }
             _ => panic!("bus modal"),

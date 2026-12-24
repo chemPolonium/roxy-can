@@ -144,8 +144,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - FlexRay：FIBEX/ARXML 描述绑定/移除，端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
 - Ethernet：ARXML/FIBEX 矩阵绑定，live port 通过 **Port** 下拉菜单选择或 Detach，`FRAME-LENGTH`
   开关，Bus mode。
-- 硬件下拉菜单支持鼠标点选、悬停、滚轮与键盘 Up/Down/Enter/Esc，无搜索空行并紧贴字段下方展开；
-  不再把所有探测到的硬件平铺在详情里。
+- 硬件通道选择与 Bitrate / FD data phase 共用同一款带 `▾` 的 canvat `DropdownButton` 风格按钮和下拉菜单
+  （不再使用单独的白色 `SelectState` 输入框），支持鼠标点选、悬停、滚轮与键盘 Up/Down/Enter/Esc；
+  菜单锚定在按钮下方展开，不再把所有探测到的硬件平铺在详情里。
   名称编辑与硬件刷新（F5）在详情内；错误与确认提示留在弹窗内。`--vector-probe` 等命令行可独立
   探测硬件，见 `README.md`。
 

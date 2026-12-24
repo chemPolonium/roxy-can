@@ -78,7 +78,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
   CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，ARXML 多 cluster 可选）、
-  切换 CAN 节点模拟（`sim` / `off` 为带矢量细边框的状态徽标，节点行文字整体可点击）、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port（菜单紧贴字段下方且无搜索空行）、Detach、
+  切换 CAN 节点模拟（`sim` / `off` 为带矢量细边框的状态徽标，节点行文字整体可点击）、通过下拉菜单选择 CAN/FlexRay/Ethernet 硬件通道或 live port（与 Bitrate / FD data phase 共用同一款 canvat `DropdownButton` 风格按钮与下拉菜单，菜单锚定在按钮下方）、Detach、
   `FRAME-LENGTH` 开关、Bus mode Local only / Real bus、刷新硬件；硬件探测结果收进下拉菜单而非
   平铺列表；移除总线前确认，错误内联显示。
 - **Interactive Generator**（`Setup → Generator`）：TUI 式分组列表 + 紧凑条目表格 + 选中项

@@ -5,9 +5,9 @@
 //! exact layout without recomputing nested split rectangles.
 
 use canvat::{
-    Align, BarOrientation, BarStyle, BigTextOptions, Color, ControlStyle, Fill, Line,
-    PopupPlacement, Rect, SortState, SplitStyle, Stroke, Style, TableColumn, TableState,
-    TextInputOptions, TextInputState, VAlign, View, text_width, wrap_text,
+    Align, BarOrientation, BarStyle, BigTextOptions, Color, Fill, Line, PopupPlacement, Rect,
+    SortState, SplitStyle, Stroke, Style, TableColumn, TableState, TextInputOptions,
+    TextInputState, VAlign, View, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -4103,7 +4103,6 @@ struct BusDetailLine {
     tail: Option<(&'static str, BusHit)>,
     badge: Option<(String, bool)>,
     edit_name: bool,
-    select_placeholder: Option<&'static str>,
     dropdown: Option<(String, u16, BusHit)>,
     button: bool,
 }
@@ -4117,7 +4116,6 @@ impl BusDetailLine {
             tail: None,
             badge: None,
             edit_name: false,
-            select_placeholder: None,
             dropdown: None,
             button: false,
         }
@@ -4138,11 +4136,6 @@ impl BusDetailLine {
         self
     }
 
-    fn hardware_select(mut self, placeholder: &'static str) -> Self {
-        self.select_placeholder = Some(placeholder);
-        self
-    }
-
     fn dropdown(mut self, label: impl Into<String>, width: u16, hit: BusHit) -> Self {
         self.dropdown = Some((label.into(), width, hit));
         self
@@ -4155,128 +4148,92 @@ impl BusDetailLine {
     }
 }
 
-fn bus_select_control(p: &Palette) -> ControlStyle {
-    ControlStyle::new(Style::new().fg(p.text).bg(p.input))
-        .hover(Style::new().fg(p.strong).bg(p.accent_bg))
-        .active(Style::new().fg(p.background).bg(p.accent).bold())
-        .focused(Style::new().fg(p.strong).bg(p.input).bold())
-        .disabled(Style::new().fg(p.dim).bg(p.panel))
-}
-
 fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) {
     let Some(bus) = bus else {
         if !state.hardware_key.is_empty() || !state.hardware_choices.is_empty() {
             state.hardware_key.clear();
             state.hardware_choices.clear();
-            state.hardware_select.close();
-            state.hardware_select.set_options(Vec::<String>::new());
-            state.hardware_select.set_enabled(false);
-            state.hardware_select.set_selected(None);
         }
         return;
     };
-    let (key, labels, choices, selected) = {
-        let hw = &state.hardware;
-        let mut key = format!("{}:{}", bus.kind, bus.index);
-        let mut labels: Vec<String> = Vec::new();
-        let mut choices: Vec<BusHwChoice> = Vec::new();
-        let mut selected: Option<usize> = None;
-        match bus.kind {
-            "can" => {
-                if let Some(attached) = bus.can.as_ref().and_then(|can| can.attached.as_ref()) {
-                    key.push_str(&format!("|a:{}:{}", attached.driver, attached.adapter));
-                }
-                key.push_str(&hw.can_error);
-                for (index, channel) in hw.can.iter().enumerate() {
-                    let tag = if channel.driver == "Vector" { "V" } else { "K" };
-                    let detail = channel
-                        .detail
-                        .as_ref()
-                        .map(|detail| format!(" · {detail}"))
-                        .unwrap_or_default();
-                    let label = format!("[{tag}] ch{} {} {detail}", channel.index, channel.name);
-                    key.push_str(&format!("|{label}"));
-                    if bus
-                        .can
-                        .as_ref()
-                        .and_then(|can| can.attached.as_ref())
-                        .is_some_and(|attached| {
-                            attached.driver == channel.driver && attached.adapter == channel.index
-                        })
-                    {
-                        selected = Some(index);
-                    }
-                    labels.push(label.clone());
-                    choices.push(BusHwChoice {
-                        action: BusHit::AttachCan {
-                            driver: channel.driver.clone(),
-                            index: channel.index,
-                        },
-                    });
-                }
+    let hw = &state.hardware;
+    let mut key = format!("{}:{}", bus.kind, bus.index);
+    let mut choices: Vec<BusHwChoice> = Vec::new();
+    match bus.kind {
+        "can" => {
+            let attached = bus.can.as_ref().and_then(|can| can.attached.as_ref());
+            if let Some(attached) = attached {
+                key.push_str(&format!("|a:{}:{}", attached.driver, attached.adapter));
             }
-            "flexray" => {
-                if let Some(fr) = &bus.flexray {
-                    key.push_str(&format!("|a:{}:{}", fr.attached, fr.channel));
-                }
-                key.push_str(&hw.fr_error);
-                for (index, channel) in hw.fr.iter().enumerate() {
-                    let detail = channel
-                        .detail
-                        .as_ref()
-                        .map(|detail| format!(" · {detail}"))
-                        .unwrap_or_default();
-                    let label = format!("[V] ch{} {}{detail}", channel.index, channel.name);
-                    key.push_str(&format!("|{label}"));
-                    if bus
-                        .flexray
-                        .as_ref()
-                        .is_some_and(|fr| fr.attached && fr.channel == channel.index)
-                    {
-                        selected = Some(index);
-                    }
-                    labels.push(label.clone());
-                    choices.push(BusHwChoice {
-                        action: BusHit::AttachFr(channel.index),
-                    });
-                }
+            key.push_str(&hw.can_error);
+            for channel in &hw.can {
+                let tag = if channel.driver == "Vector" { "V" } else { "K" };
+                let detail = channel
+                    .detail
+                    .as_ref()
+                    .map(|detail| format!(" · {detail}"))
+                    .unwrap_or_default();
+                let label = format!("[{tag}] ch{} {} {detail}", channel.index, channel.name);
+                key.push_str(&format!("|{label}"));
+                let selected = attached.is_some_and(|attached| {
+                    attached.driver == channel.driver && attached.adapter == channel.index
+                });
+                choices.push(BusHwChoice {
+                    label,
+                    selected,
+                    action: BusHit::AttachCan {
+                        driver: channel.driver.clone(),
+                        index: channel.index,
+                    },
+                });
             }
-            "ethernet" => {
-                if let Some(attached) = bus.ethernet.as_ref().and_then(|eth| eth.attached.as_ref())
-                {
-                    key.push_str(&format!("|a:{attached}"));
-                }
-                key.push_str(&hw.eth_error);
-                for (index, channel) in hw.eth.iter().enumerate() {
-                    let label = format!("[N] {}", channel.name);
-                    key.push_str(&format!("|{label}"));
-                    if bus
-                        .ethernet
-                        .as_ref()
-                        .and_then(|eth| eth.attached.as_ref())
-                        .is_some_and(|attached| attached == &channel.device)
-                    {
-                        selected = Some(index);
-                    }
-                    labels.push(label.clone());
-                    choices.push(BusHwChoice {
-                        action: BusHit::AttachEth(channel.device.clone()),
-                    });
-                }
-            }
-            _ => {}
         }
-        (key, labels, choices, selected)
-    };
+        "flexray" => {
+            let attached = bus.flexray.as_ref();
+            if let Some(fr) = attached {
+                key.push_str(&format!("|a:{}:{}", fr.attached, fr.channel));
+            }
+            key.push_str(&hw.fr_error);
+            for channel in &hw.fr {
+                let detail = channel
+                    .detail
+                    .as_ref()
+                    .map(|detail| format!(" · {detail}"))
+                    .unwrap_or_default();
+                let label = format!("[V] ch{} {}{detail}", channel.index, channel.name);
+                key.push_str(&format!("|{label}"));
+                let selected =
+                    attached.is_some_and(|fr| fr.attached && fr.channel == channel.index);
+                choices.push(BusHwChoice {
+                    label,
+                    selected,
+                    action: BusHit::AttachFr(channel.index),
+                });
+            }
+        }
+        "ethernet" => {
+            let attached = bus.ethernet.as_ref().and_then(|eth| eth.attached.as_ref());
+            if let Some(attached) = attached {
+                key.push_str(&format!("|a:{attached}"));
+            }
+            key.push_str(&hw.eth_error);
+            for channel in &hw.eth {
+                let label = format!("[N] {}", channel.name);
+                key.push_str(&format!("|{label}"));
+                let selected = attached.is_some_and(|attached| attached == &channel.device);
+                choices.push(BusHwChoice {
+                    label,
+                    selected,
+                    action: BusHit::AttachEth(channel.device.clone()),
+                });
+            }
+        }
+        _ => {}
+    }
     if key == state.hardware_key {
         return;
     }
     state.hardware_key = key;
-    let enabled = !choices.is_empty();
-    state.hardware_select.close();
-    state.hardware_select.set_options(labels);
-    state.hardware_select.set_enabled(enabled);
-    state.hardware_select.set_selected(selected);
     state.hardware_choices = choices;
 }
 
@@ -4381,8 +4338,6 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     let (scroll_offset, visible_rows, list_can_scroll) = {
         if let Some(Modal::Buses(state)) = ui.modal.as_mut() {
             state.selected = selected;
-            state.hardware_field_rect = None;
-            state.hardware_popup = None;
             state.scroll.set_len(buses.len());
             state.scroll.set_viewport(list.h);
             (
@@ -4503,7 +4458,6 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         tail: None,
                         badge: None,
                         edit_name: true,
-                        select_placeholder: None,
                         dropdown: None,
                         button: false,
                     });
@@ -4715,6 +4669,25 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             Some(Modal::Buses(state)) => Some(&state.hardware),
             _ => None,
         };
+        let hardware_choices = match &ui.modal {
+            Some(Modal::Buses(state)) => state.hardware_choices.clone(),
+            _ => Vec::new(),
+        };
+        let hardware_dropdown = |placeholder: &str| {
+            let display = hardware_choices
+                .iter()
+                .find(|choice| choice.selected)
+                .map(|choice| choice.label.clone())
+                .unwrap_or_else(|| placeholder.to_string());
+            let width = hardware_choices
+                .iter()
+                .map(|choice| text_width(&choice.label))
+                .max()
+                .unwrap_or(0)
+                .max(text_width(&display)) as u16
+                + 2;
+            (display, width)
+        };
         if let Some(hardware) = hardware {
             match bus.kind {
                 "can" => {
@@ -4734,10 +4707,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        lines.push(
-                            BusDetailLine::plain("  Adapter  ", st(p.text))
-                                .hardware_select("Select CAN hardware…"),
-                        );
+                        let (display, width) = hardware_dropdown("Select CAN hardware…");
+                        lines.push(BusDetailLine::plain("  Adapter  ", st(p.text)).dropdown(
+                            display,
+                            width,
+                            BusHit::HardwareMenu,
+                        ));
                     }
                 }
                 "flexray" => {
@@ -4757,10 +4732,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        lines.push(
-                            BusDetailLine::plain("  Channel  ", st(p.text))
-                                .hardware_select("Select FlexRay channel…"),
-                        );
+                        let (display, width) = hardware_dropdown("Select FlexRay channel…");
+                        lines.push(BusDetailLine::plain("  Channel  ", st(p.text)).dropdown(
+                            display,
+                            width,
+                            BusHit::HardwareMenu,
+                        ));
                     }
                 }
                 "ethernet" => {
@@ -4780,10 +4757,12 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        lines.push(
-                            BusDetailLine::plain("  Port     ", st(p.text))
-                                .hardware_select("Select Ethernet port…"),
-                        );
+                        let (display, width) = hardware_dropdown("Select Ethernet port…");
+                        lines.push(BusDetailLine::plain("  Port     ", st(p.text)).dropdown(
+                            display,
+                            width,
+                            BusHit::HardwareMenu,
+                        ));
                     }
                 }
                 _ => {}
@@ -4857,33 +4836,6 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             } else if input_rect.w > 0 {
                 // No input state: show placeholder-free empty field.
                 view.fill_bg(input_rect, p.input);
-            }
-            continue;
-        }
-        if let Some(placeholder) = line.select_placeholder {
-            let prefix = line.text.as_str();
-            view.print(row_x, y, prefix, line.style);
-            let prefix_w = text_width(prefix) as u16;
-            let field_rect = Rect::new(row_x + prefix_w, y, row_w.saturating_sub(prefix_w), 1);
-            if field_rect.w >= 6
-                && let Some(Modal::Buses(state)) = ui.modal.as_mut()
-            {
-                state.hardware_field_rect = Some(field_rect);
-                let control = bus_select_control(p);
-                state
-                    .hardware_select
-                    .render_field(view, field_rect, placeholder, &control);
-                if state.hardware_select.is_open() {
-                    let bounds = Rect::new(0, 0, view.width(), view.height());
-                    let layout = state.hardware_select.popup_layout(
-                        field_rect,
-                        bounds,
-                        8,
-                        PopupPlacement::Below,
-                        0,
-                    );
-                    state.hardware_popup = Some(layout);
-                }
             }
             continue;
         }
@@ -5108,17 +5060,6 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             Style::new().fg(p.text).bg(p.button),
             Some(Hit::Bus(BusHit::CancelRemove)),
         );
-    }
-
-    // Hardware dropdown popup sits above the modal and confirmation overlay.
-    if let Some(Modal::Buses(state)) = ui.modal.as_mut()
-        && state.hardware_select.is_open()
-        && let Some(layout) = state.hardware_popup
-    {
-        view.cover(layout.rect, Style::new().fg(p.text).bg(p.popup));
-        state
-            .hardware_select
-            .render_popup(view, layout.rect, &popup_style());
     }
 }
 
