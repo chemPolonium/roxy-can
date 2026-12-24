@@ -135,7 +135,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   `hardware: Kvaser/Vector/Ethernet: ...` 并保留其他厂商结果，不会让主程序退出。
 - 左侧总线列表，右侧选中总线详情；列表行、工具栏、详情动作、节点开关、费率下拉、删除确认都支持
   鼠标点击，列表与详情支持滚轮滚动；`+ CAN` / `+ FR` / `+ ETH` 添加总线，删除总线前确认并自动
-  重映射观测器/过滤器/生成器引用。
+  重映射观测器/过滤器/生成器引用。详情里的动作不再用 `[...]` 包装：Rename / Remove / Detach / Toggle
+  与 Remove bus 直接显示为带底色和强调色的可点击按钮；节点行的 `sim` / `off` 用 canvat `View::outline`
+  画小边框徽标，后面的节点名与条目数保持普通文字但整行可点击，点击切换 `sim` / `off`（行为不变）。
 - CAN：Bitrate / FD data phase 的值显示为带 `▾` 的按钮，点击后菜单紧贴按钮下方展开；
   DBC/ARXML 绑定/移除（ARXML 多 cluster 选择，`+ Add description…` 为按钮），节点 Simulated/Offline 开关，
   硬件通道通过 **Adapter** 下拉菜单选择或 Detach，Bus mode 选择。

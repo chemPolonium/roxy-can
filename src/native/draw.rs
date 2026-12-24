@@ -4101,6 +4101,7 @@ struct BusDetailLine {
     style: Style,
     hit_all: Option<BusHit>,
     tail: Option<(&'static str, BusHit)>,
+    badge: Option<(String, bool)>,
     edit_name: bool,
     select_placeholder: Option<&'static str>,
     dropdown: Option<(String, u16, BusHit)>,
@@ -4114,6 +4115,7 @@ impl BusDetailLine {
             style,
             hit_all: None,
             tail: None,
+            badge: None,
             edit_name: false,
             select_placeholder: None,
             dropdown: None,
@@ -4128,6 +4130,11 @@ impl BusDetailLine {
 
     fn tail(mut self, label: &'static str, hit: BusHit) -> Self {
         self.tail = Some((label, hit));
+        self
+    }
+
+    fn badge(mut self, label: impl Into<String>, active: bool) -> Self {
+        self.badge = Some((label.into(), active));
         self
     }
 
@@ -4494,6 +4501,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         style: st(p.text),
                         hit_all: None,
                         tail: None,
+                        badge: None,
                         edit_name: true,
                         select_placeholder: None,
                         dropdown: None,
@@ -4502,7 +4510,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 } else {
                     lines.push(
                         BusDetailLine::plain(format!("  Name           {}", bus.name), st(p.text))
-                            .tail("[Rename]", BusHit::RenameStart),
+                            .tail("Rename", BusHit::RenameStart),
                     );
                 }
             }
@@ -4579,7 +4587,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     st(p.text),
                 )
                 .tail(
-                    "[remove]",
+                    "Remove",
                     BusHit::RemoveDescription {
                         kind: desc.kind,
                         path: desc.path.clone(),
@@ -4636,17 +4644,13 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 ));
             }
             for node in &can.nodes {
-                let tag = if node.simulated { "[sim]" } else { "[off]" };
-                let style = if node.simulated {
-                    Style::new().fg(p.accent).bold()
-                } else {
-                    st(p.dim)
-                };
+                let status = if node.simulated { "sim" } else { "off" };
                 lines.push(
                     BusDetailLine::plain(
-                        format!("  {tag} {}  ({} entries)", node.name, node.entries),
-                        style,
+                        format!("{}  ({} entries)", node.name, node.entries),
+                        st(p.text),
                     )
+                    .badge(status, node.simulated)
                     .action(BusHit::ToggleNode(node.name.clone())),
                 );
             }
@@ -4673,7 +4677,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                             ),
                             st(p.text),
                         )
-                        .tail("[Detach]", BusHit::DetachCan),
+                        .tail("Detach", BusHit::DetachCan),
                     );
                 }
                 None => lines.push(BusDetailLine::plain("  Adapter: none", st(p.dim))),
@@ -4682,7 +4686,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             if fr.attached {
                 lines.push(
                     BusDetailLine::plain(format!("  Watch: ch{}", fr.channel), st(p.text))
-                        .tail("[Detach]", BusHit::DetachFr),
+                        .tail("Detach", BusHit::DetachFr),
                 );
             } else {
                 lines.push(BusDetailLine::plain("  Watch: none", st(p.dim)));
@@ -4691,7 +4695,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             if let Some(device) = &eth.attached {
                 lines.push(
                     BusDetailLine::plain(format!("  Live port: {device}"), st(p.text))
-                        .tail("[Detach]", BusHit::DetachEth),
+                        .tail("Detach", BusHit::DetachEth),
                 );
             } else {
                 lines.push(BusDetailLine::plain("  Live port: none", st(p.dim)));
@@ -4704,7 +4708,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             lines.push(
                 BusDetailLine::plain(header, st(p.text))
                     .action(BusHit::ToggleEthHeader)
-                    .tail("[toggle]", BusHit::ToggleEthHeader),
+                    .tail("Toggle", BusHit::ToggleEthHeader),
             );
         }
         let hardware = match &ui.modal {
@@ -4786,7 +4790,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
         }
         lines.push(BusDetailLine::plain("", st(p.text)));
-        lines.push(BusDetailLine::plain("  [Remove bus]", danger).action(BusHit::RemoveBus));
+        lines.push(BusDetailLine::plain("Remove bus", danger).button(BusHit::RemoveBus));
     } else {
         lines.push(BusDetailLine::plain(
             " No buses in this session.",
@@ -4909,33 +4913,59 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     view,
                     Rect::new(row_x, y, bw, 1),
                     &line.text,
-                    Style::new().fg(p.text).bg(p.button),
+                    line.style.bg(p.button),
                     line.hit_all.clone().map(Hit::Bus),
                 );
             }
             continue;
         }
+        let badge_w = line.badge.as_ref().map_or(0, |_| 5u16);
+        let content_x = if let Some((badge, active)) = &line.badge {
+            let color = if *active { p.accent } else { p.dim };
+            let badge_x = row_x + 2;
+            let badge_rect = Rect::new(badge_x, y, badge_w, 1);
+            view.outline(badge_rect, Line::thin(color));
+            let badge_text_w = text_width(badge) as u16;
+            let text_x = badge_x + badge_w.saturating_sub(badge_text_w) / 2;
+            view.print(
+                text_x,
+                y,
+                &TableState::clip_text(badge, badge_w),
+                Style::new().fg(color).bold(),
+            );
+            badge_x + badge_w + 1
+        } else {
+            row_x
+        };
         let tail_w = line
             .tail
             .as_ref()
-            .map(|(label, _)| text_width(label) as u16 + 1)
+            .map(|(label, _)| text_width(label) as u16 + 3)
             .unwrap_or(0);
-        let text_w = row_w.saturating_sub(tail_w);
+        let consumed = content_x.saturating_sub(row_x) + tail_w;
+        let text_w = row_w.saturating_sub(consumed);
         view.print(
-            row_x,
+            content_x,
             y,
             &TableState::clip_text(&line.text, text_w),
             line.style,
         );
         if let Some((label, hit)) = &line.tail {
-            let tw = text_width(label) as u16;
-            let tx = row_x + row_w.saturating_sub(tw);
-            view.print(tx, y, label, Style::new().fg(p.accent));
-            if matches!(hit, BusHit::RemoveBus | BusHit::RemoveDescription { .. }) {
-                view.print(tx, y, label, Style::new().fg(p.warning));
-            }
-            ui.hits
-                .push((Rect::new(tx, y, tw, 1), Hit::Bus(hit.clone())));
+            let bw = (text_width(label) as u16 + 2).min(row_w);
+            let tx = row_x + row_w.saturating_sub(bw);
+            let fg = if matches!(hit, BusHit::RemoveDescription { .. }) {
+                p.error
+            } else {
+                p.accent
+            };
+            draw_button(
+                ui,
+                view,
+                Rect::new(tx, y, bw, 1),
+                label,
+                Style::new().fg(fg).bg(p.button).bold(),
+                Some(Hit::Bus(hit.clone())),
+            );
         }
         if let Some(hit) = &line.hit_all {
             ui.hits.push((row_rect, Hit::Bus(hit.clone())));

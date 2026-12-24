@@ -419,6 +419,16 @@ mod tests {
         assert!(out.contains("Descriptions"), "{out}");
         assert!(out.contains("Hardware"), "{out}");
         assert!(out.contains("Select CAN hardware"), "{out}");
+        assert!(out.contains("Rename") && !out.contains("[Rename]"), "{out}");
+        assert!(out.contains("sim") && !out.contains("[sim]"), "{out}");
+        assert!(
+            out.contains("Remove bus") && !out.contains("[Remove bus]"),
+            "{out}"
+        );
+        assert!(
+            !out.contains("[remove]"),
+            "remove action has no brackets: {out}"
+        );
         assert!(
             !out.contains("[K] ch0"),
             "hardware channels live in the dropdown, not as a full list: {out}"
