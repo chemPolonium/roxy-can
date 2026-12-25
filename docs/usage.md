@@ -33,7 +33,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - **面板页眉**：槽位标题栏底色按观测器语义区分（Trace 蓝、Messages 绿、Rate 琥珀、Graphic 紫、Values 青、State 品红、Messages stats 天蓝、Bus load 灰、Spec 警示橙、SOME/IP 亮蓝、Write 错误红、Recorder 珊瑚红），标题文字按底色亮度自动取黑/白；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
-  PNG / Max|Restore，Spec 的 Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
+  PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
 - **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record（工具条显示 `Replay mode: recording off`）、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶ Play` / `Play to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
@@ -385,10 +385,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - Rate 用 12 s 滚动窗画帧率曲线；Messages stats 列出标签/总线/计数/周期/Jitter/负载占比等，
   支持搜索、高级 Filter、排序与 Clear；Bus load 按线上占时加权计算 1 s 窗口负载（FlexRay
   按静态槽长度，无描述时不报占用率）；Spec 把实测流量与数据库声明对账为 Unknown / Dlc /
-  Cycle / Missing，支持 Clear。**Setup → Spec rules…** 打开阈值弹窗：Tolerance %（整数
-  0–100）控制周期偏差容差，Grace cycles（整数 1–1000）控制丢失报文静默多长声明周期后判
-  Dropped；Tab 切换字段、Enter 应用、Esc 取消，非法输入在弹窗内提示且保留原值；Applied
-  后从下一步测量开始生效并随工程保存。
+  Cycle / Missing，支持 Clear。Spec 槽位页眉的 **Rules** 按钮在面板内展开阈值编辑条：
+  Tolerance %（整数 0–100）控制周期偏差容差，Grace cycles（整数 1–1000）控制丢失报文静默多长
+  声明周期后判 Dropped；点击字段或打开后直接编辑，Tab 切换字段、Enter / Apply 应用、Esc / Cancel
+  取消，非法输入在编辑条内提示且保留原值；应用后从下一步测量开始生效并随工程保存。
 
 ### Graphic / Values / State
 
@@ -535,8 +535,8 @@ roxy-can -h                               完整帮助
   描述/槽时长只计帧不报占用率。
 - **Spec**：逐步区间判周期，不受运行平均影响；Unknown / Dlc / Cycle / Missing 四类，持续
   违规只加深计数；FlexRay 用调度表作前提，Dlc 只判载荷短于声明。容差（默认 10%）与宽限
-  （默认 3 个周期）可在 **Setup → Spec rules…** 编辑，保存于工程 `spec` 配置并在下一步测量
-  生效；Clear 只清违规记录，不重置区间记忆。
+  （默认 3 个周期）可在 Spec 槽位页眉 **Rules** 展开的内联编辑条中修改，保存于工程 `spec`
+  配置并在下一步测量生效；Clear 只清违规记录，不重置区间记忆。
 - **Stats**：Messages stats 清空只清逐报文计数，不影响负载/规格记忆与过滤器。
 
 ## State Tracker / 派生信号 / 系统变量

@@ -178,8 +178,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **帧模型**：经典 CAN、CAN FD（变长载荷至 64 字节、BRS / ESI）、错误帧、远程帧；Trace 在
   ID 列标 `FD` / `FD·B` 徽标。
 - **总线负载与规格**：按总线给出加权负载与帧率、12 s 曲线、错误帧计数；Spec 对照数据库声明
-  判定 Unknown / Dlc / Cycle / Missing，容差与宽限在 **Setup → Spec rules…** 编辑并随工程保存，
-  支持 Clear。
+  判定 Unknown / Dlc / Cycle / Missing，支持 Clear；Spec 槽位页眉 **Rules** 在面板内展开 Tolerance %
+  与 Grace cycles 内联编辑条（Apply / Cancel，随工程保存）。
 - **FlexRay**：可同时监听多路，每路独立 FIBEX / AUTOSAR ARXML 集群描述；帧与信号按该路描述
   解码，与 CAN 帧在 Trace 按时间混排；生成器、脚本、触发器与 Panel 可发送，硬件 TX 已接，
   单口回环仍待第二节点验证。

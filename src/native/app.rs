@@ -357,7 +357,6 @@ pub(super) enum MenuAction {
     Buses,
     Generator,
     Measurement,
-    SpecRules,
     ReplaySetup,
     Scripts,
     Variables,
@@ -531,6 +530,10 @@ pub(super) enum PanelAction {
     GraphicExportPng,
     GraphicToggleMax,
     GraphicExportRangeCsv,
+    SpecRulesToggle,
+    SpecRulesFocus(usize),
+    SpecRulesApply,
+    SpecRulesCancel,
     SpecClear,
     RecorderToggle,
     RecorderEnable(bool),
@@ -579,9 +582,6 @@ pub(super) enum ModalAction {
     ReferenceOffsetCancel,
     ReplayPlayToApply,
     ReplayPlayToCancel,
-    SpecFocus(usize),
-    SpecRulesApply,
-    SpecRulesCancel,
 }
 
 pub(super) struct PopupMenu {
@@ -1382,12 +1382,6 @@ pub(super) enum Modal {
         input: TextInputState,
         error: String,
     },
-    SpecRules {
-        tolerance: TextInputState,
-        grace: TextInputState,
-        focus: usize,
-        error: String,
-    },
     ReplayPlayTo {
         input: TextInputState,
         error: String,
@@ -1396,6 +1390,16 @@ pub(super) enum Modal {
         pending: PendingAction,
         dialog: ConfirmDialog,
     },
+}
+
+/// Draft state for the Spec panel's inline threshold editor.
+#[derive(Clone, Debug)]
+pub(super) struct SpecRulesEditor {
+    pub(super) tolerance: TextInputState,
+    pub(super) grace: TextInputState,
+    pub(super) focus: usize,
+    pub(super) editing: bool,
+    pub(super) error: String,
 }
 
 enum TextClipboardAction {
@@ -1423,6 +1427,9 @@ pub(super) struct Ui {
     pub(super) auto_follow: HashMap<PanelKey, bool>,
     pub(super) queries: HashMap<PanelKey, String>,
     pub(super) active_input: Option<(PanelKey, TextInputState)>,
+    /// Inline Spec panel rule editor (Tolerance % / Grace cycles). `None`
+    /// keeps the editor collapsed; the Spec header Rules button toggles it.
+    pub(super) spec_rules: Option<SpecRulesEditor>,
     pub(super) trace_cache: HashMap<PanelKey, TraceCache>,
     pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
     pub(super) chart_views: HashMap<u32, ChartView>,
@@ -1506,6 +1513,7 @@ impl Ui {
             auto_follow: HashMap::new(),
             queries: HashMap::new(),
             active_input: None,
+            spec_rules: None,
             trace_cache: HashMap::new(),
             chart_areas: HashMap::new(),
             chart_views: HashMap::new(),
@@ -1581,6 +1589,7 @@ impl Ui {
         self.auto_follow.clear();
         self.queries.clear();
         self.active_input = None;
+        self.spec_rules = None;
         self.trace_cache.clear();
         self.chart_areas.clear();
         self.chart_views.clear();
@@ -2421,11 +2430,6 @@ impl NativeApp {
                     MenuItem::action("Measurement setup"),
                     Some(MenuAction::Measurement),
                 );
-                push(
-                    MenuItem::action("Spec rules…")
-                        .hint("Tolerance percent and missing-message grace cycles"),
-                    Some(MenuAction::SpecRules),
-                );
                 push(MenuItem::section("Automation"), None);
                 push(MenuItem::action("Scripts"), Some(MenuAction::Scripts));
                 push(MenuItem::action("Variables"), Some(MenuAction::Variables));
@@ -2771,7 +2775,6 @@ impl NativeApp {
                     &self.ui,
                 ))));
             }
-            MenuAction::SpecRules => self.open_spec_rules_modal(),
             MenuAction::ReplaySetup => self.open_replay_setup_modal(),
             MenuAction::Scripts => {
                 self.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
@@ -3584,6 +3587,24 @@ impl NativeApp {
                 }
             }
             PanelAction::GraphicExportRangeCsv => {}
+            PanelAction::SpecRulesToggle => {
+                self.toggle_spec_rules_editor();
+            }
+            PanelAction::SpecRulesFocus(index) => {
+                if let Some(editor) = self.ui.spec_rules.as_mut() {
+                    editor.focus = index.min(1);
+                    editor.editing = true;
+                    editor.error.clear();
+                }
+                self.ui.active_input = None;
+                self.position_started_text_input();
+            }
+            PanelAction::SpecRulesApply => {
+                self.apply_spec_rules();
+            }
+            PanelAction::SpecRulesCancel => {
+                self.ui.spec_rules = None;
+            }
             PanelAction::SpecClear => {
                 self.session.send(crate::bus::BusCommand::ClearSpec);
             }
@@ -3927,36 +3948,40 @@ impl NativeApp {
         self.ui.close_menu();
     }
 
-    /// Opens the Spec monitor's threshold editor. Tolerance and grace are
-    /// project-level policy knobs on `App`, applied by the next measurement
-    /// step and persisted with the project.
-    pub(super) fn open_spec_rules_modal(&mut self) {
+    /// Toggles the Spec panel's inline threshold editor. Tolerance and grace
+    /// are project-level policy knobs on `App`, applied by the next
+    /// measurement step and persisted with the project.
+    pub(super) fn toggle_spec_rules_editor(&mut self) {
+        if self.ui.spec_rules.is_some() {
+            self.ui.spec_rules = None;
+            return;
+        }
         let mut tolerance = TextInputState::with_text(self.session.spec_tol_pct.to_string());
         tolerance.move_line_edge(1, true, false);
         let mut grace = TextInputState::with_text(self.session.spec_grace.to_string());
         grace.move_line_edge(1, true, false);
-        self.ui.modal = Some(Modal::SpecRules {
+        self.ui.spec_rules = Some(SpecRulesEditor {
             tolerance,
             grace,
             focus: 0,
+            editing: true,
             error: String::new(),
         });
         self.ui.active_input = None;
-        self.ui.close_menu();
     }
 
     fn apply_spec_rules(&mut self) -> bool {
-        let parsed = match &self.ui.modal {
-            Some(Modal::SpecRules {
+        let parsed = match &self.ui.spec_rules {
+            Some(SpecRulesEditor {
                 tolerance, grace, ..
             }) => parse_spec_rules(tolerance.text(), grace.text()),
-            _ => return false,
+            None => return false,
         };
         let (tol_pct, grace_cycles) = match parsed {
             Ok(values) => values,
             Err(error) => {
-                if let Some(Modal::SpecRules { error: slot, .. }) = self.ui.modal.as_mut() {
-                    *slot = error;
+                if let Some(editor) = self.ui.spec_rules.as_mut() {
+                    editor.error = error;
                 }
                 return false;
             }
@@ -3964,7 +3989,39 @@ impl NativeApp {
         self.session.spec_tol_pct = tol_pct;
         self.session.spec_grace = grace_cycles;
         self.session.status = format!("spec rules: tolerance {tol_pct}% · grace {grace_cycles}x");
-        self.ui.modal = None;
+        self.ui.spec_rules = None;
+        true
+    }
+
+    fn handle_spec_rules_key(&mut self, ev: KeyEvent) -> bool {
+        let Some(editor) = self.ui.spec_rules.as_mut() else {
+            return false;
+        };
+        if !editor.editing {
+            return false;
+        }
+        match ev.key {
+            Key::Esc => {
+                self.ui.spec_rules = None;
+            }
+            Key::Enter => {
+                self.apply_spec_rules();
+            }
+            Key::Tab => {
+                editor.focus = 1 - editor.focus.min(1);
+                editor.error.clear();
+            }
+            _ => {
+                let input = if editor.focus == 0 {
+                    &mut editor.tolerance
+                } else {
+                    &mut editor.grace
+                };
+                if input.handle_key(ev, self.ui.ticks) {
+                    editor.error.clear();
+                }
+            }
+        }
         true
     }
 
@@ -3974,19 +4031,6 @@ impl NativeApp {
                 self.apply_reference_offset();
             }
             ModalAction::ReferenceOffsetCancel => {
-                self.ui.modal = None;
-            }
-            ModalAction::SpecFocus(index) => {
-                if let Some(Modal::SpecRules { focus, error, .. }) = self.ui.modal.as_mut() {
-                    *focus = index.min(1);
-                    error.clear();
-                }
-                self.position_started_text_input();
-            }
-            ModalAction::SpecRulesApply => {
-                self.apply_spec_rules();
-            }
-            ModalAction::SpecRulesCancel => {
                 self.ui.modal = None;
             }
             ModalAction::ReplayPlayToApply => {
@@ -6494,18 +6538,21 @@ impl NativeApp {
                     }
                 }
                 Modal::ReferenceOffset { input, .. } => Some(input),
-                Modal::SpecRules {
-                    tolerance,
-                    grace,
-                    focus,
-                    ..
-                } => Some(if *focus == 0 { tolerance } else { grace }),
                 Modal::ReplayPlayTo { input, .. } => Some(input),
                 _ => None,
             };
         }
         if self.ui.shell_mode == ShellMode::Panel {
             return self.ui.panel_input.as_mut().map(|(_, input)| input);
+        }
+        if let Some(editor) = self.ui.spec_rules.as_mut()
+            && editor.editing
+        {
+            return Some(if editor.focus == 0 {
+                &mut editor.tolerance
+            } else {
+                &mut editor.grace
+            });
         }
         self.ui.active_input.as_mut().map(|(_, input)| input)
     }
@@ -6593,10 +6640,15 @@ impl NativeApp {
                 Some(Modal::Measurement(state)) => state.error.clear(),
                 Some(Modal::Filter(modal)) => modal.error.clear(),
                 Some(Modal::ReferenceOffset { error, .. })
-                | Some(Modal::SpecRules { error, .. })
                 | Some(Modal::ReplayPlayTo { error, .. }) => error.clear(),
                 _ => {}
             }
+            return;
+        }
+        if let Some(editor) = self.ui.spec_rules.as_mut()
+            && editor.editing
+        {
+            editor.error.clear();
             return;
         }
         if self.ui.shell_mode == ShellMode::Panel {
@@ -6691,6 +6743,9 @@ impl NativeApp {
         }
         if self.ui.modal.is_some() {
             self.handle_modal_key(ctx, ev);
+            return;
+        }
+        if self.handle_spec_rules_key(ev) {
             return;
         }
         if let Some((key, input)) = self.ui.active_input.as_mut() {
@@ -6882,30 +6937,6 @@ impl NativeApp {
             Some(Modal::Filter(_)) => {
                 self.handle_filter_key(ev);
             }
-            Some(Modal::SpecRules { .. }) => match ev.key {
-                Key::Esc => self.ui.modal = None,
-                Key::Enter => self.execute_modal_action(ctx, ModalAction::SpecRulesApply),
-                Key::Tab => {
-                    if let Some(Modal::SpecRules { focus, error, .. }) = self.ui.modal.as_mut() {
-                        *focus = 1 - (*focus).min(1);
-                        error.clear();
-                    }
-                }
-                _ => {
-                    if let Some(Modal::SpecRules {
-                        tolerance,
-                        grace,
-                        focus,
-                        error,
-                    }) = self.ui.modal.as_mut()
-                    {
-                        let input = if *focus == 0 { tolerance } else { grace };
-                        if input.handle_key(ev, self.ui.ticks) {
-                            error.clear();
-                        }
-                    }
-                }
-            },
             Some(Modal::ReferenceOffset { .. }) => match ev.key {
                 Key::Esc => self.ui.modal = None,
                 Key::Enter => self.execute_modal_action(ctx, ModalAction::ReferenceOffsetApply),
@@ -7103,6 +7134,35 @@ impl NativeApp {
     fn handle_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
         self.ui.pending_text_click =
             matches!(m.kind, MouseKind::Down(MouseButton::Left)).then_some(m);
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+            && self
+                .ui
+                .spec_rules
+                .as_ref()
+                .is_some_and(|editor| editor.editing)
+        {
+            let on_rules_control = self
+                .ui
+                .hits
+                .iter()
+                .rev()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
+                .is_some_and(|(_, hit)| {
+                    matches!(
+                        hit,
+                        Hit::PanelAction {
+                            action: PanelAction::SpecRulesToggle
+                                | PanelAction::SpecRulesFocus(_)
+                                | PanelAction::SpecRulesApply
+                                | PanelAction::SpecRulesCancel,
+                            ..
+                        }
+                    )
+                });
+            if !on_rules_control && let Some(editor) = self.ui.spec_rules.as_mut() {
+                editor.editing = false;
+            }
+        }
         self.dispatch_mouse(ctx, m);
         self.ui.pending_text_click = None;
     }
@@ -9283,7 +9343,20 @@ impl CanvatApp for NativeApp {
                 }
             }
             Event::Paste(text) => {
-                if let Some((key, input)) = self.ui.active_input.as_mut() {
+                if self.ui.modal.is_none()
+                    && self.ui.picker.is_none()
+                    && self.ui.menu.is_none()
+                    && let Some(editor) = self.ui.spec_rules.as_mut()
+                    && editor.editing
+                {
+                    let input = if editor.focus == 0 {
+                        &mut editor.tolerance
+                    } else {
+                        &mut editor.grace
+                    };
+                    input.insert(&text);
+                    editor.error.clear();
+                } else if let Some((key, input)) = self.ui.active_input.as_mut() {
                     input.insert(&text);
                     let text = input.text().to_string();
                     self.ui.queries.insert(*key, text);
@@ -9342,16 +9415,6 @@ impl CanvatApp for NativeApp {
                 {
                     input.insert(&text);
                     error.clear();
-                } else if let Some(Modal::SpecRules {
-                    tolerance,
-                    grace,
-                    focus,
-                    error,
-                }) = self.ui.modal.as_mut()
-                {
-                    let input = if *focus == 0 { tolerance } else { grace };
-                    input.insert(&text);
-                    error.clear();
                 } else if let Some(Modal::ReplayPlayTo { input, error }) = self.ui.modal.as_mut() {
                     input.insert(&text);
                     error.clear();
@@ -9360,7 +9423,22 @@ impl CanvatApp for NativeApp {
                 }
             }
             Event::Composition(text) => {
-                if let Some((_, input)) = self.ui.active_input.as_mut() {
+                if self.ui.modal.is_none()
+                    && self.ui.picker.is_none()
+                    && self.ui.menu.is_none()
+                    && let Some(editor) = self.ui.spec_rules.as_mut()
+                    && editor.editing
+                {
+                    let input = if editor.focus == 0 {
+                        &mut editor.tolerance
+                    } else {
+                        &mut editor.grace
+                    };
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some((_, input)) = self.ui.active_input.as_mut() {
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
@@ -9435,18 +9513,6 @@ impl CanvatApp for NativeApp {
                         }
                     }
                 } else if let Some(Modal::ReferenceOffset { input, .. }) = self.ui.modal.as_mut() {
-                    match text {
-                        Some(text) => input.set_composition(text),
-                        None => input.clear_composition(),
-                    }
-                } else if let Some(Modal::SpecRules {
-                    tolerance,
-                    grace,
-                    focus,
-                    ..
-                }) = self.ui.modal.as_mut()
-                {
-                    let input = if *focus == 0 { tolerance } else { grace };
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
@@ -16036,22 +16102,30 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
     #[test]
-    fn spec_rules_modal_validates_applies_and_is_in_setup_menu() {
+    fn spec_rules_editor_lives_in_the_spec_panel_and_validates_applies() {
+        let key = |key: Key| KeyEvent {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        let (_, actions) = native.build_top_menu(2);
+        native.ui.layout = LayoutId::Focus;
+        native.ui.slots[LayoutId::Focus.index()][0] = first_ref(&native.session, PanelKind::Spec);
+        let spec_key = panel_key(&native.session, native.ui.slots[LayoutId::Focus.index()][0]);
+        // The Setup menu no longer carries Spec rules; the Spec slot header
+        // owns the toggle.
+        let (items, _) = native.build_top_menu(2);
         assert!(
-            actions
-                .iter()
-                .any(|action| matches!(action, Some(MenuAction::SpecRules))),
-            "Setup menu exposes Spec rules…"
+            items.iter().all(|item| !matches!(
+                item,
+                canvat::MenuItem::Action { label, .. } if label.contains("Spec")
+            )),
+            "Spec rules is not a top-level menu action"
         );
-        native.open_spec_rules_modal();
-        assert!(matches!(
-            native.ui.modal,
-            Some(Modal::SpecRules { focus: 0, .. })
-        ));
+        assert!(native.ui.spec_rules.is_none());
         let render = |native: &mut NativeApp| -> (String, canvat::Buffer) {
             let mut buffer = canvat::Buffer::new(112, 32);
             {
@@ -16071,32 +16145,53 @@ mod tests {
             (out, buffer)
         };
         let (out, _) = render(&mut native);
-        assert!(out.contains("Spec rules"), "{out}");
+        assert!(out.contains("Rules") && out.contains("Clear"), "{out}");
+        assert!(
+            !out.contains("Setup → Spec rules"),
+            "Spec hint does not point at a Setup menu entry: {out}"
+        );
+        assert!(native.ui.hits.iter().any(|(_, hit)| matches!(
+            hit,
+            Hit::PanelAction {
+                action: PanelAction::SpecRulesToggle,
+                ..
+            }
+        )));
+
+        native.panel_action(spec_key, PanelAction::SpecRulesToggle);
+        assert!(native.ui.modal.is_none());
+        assert!(matches!(
+            native.ui.spec_rules.as_ref(),
+            Some(SpecRulesEditor {
+                focus: 0,
+                editing: true,
+                ..
+            })
+        ));
+        let (out, _) = render(&mut native);
+        assert!(out.contains("Hide"), "{out}");
         assert!(
             out.contains("Tolerance %") && out.contains("Grace cycles"),
             "{out}"
         );
-        assert!(out.contains("Apply") && out.contains("Esc"), "{out}");
+        assert!(out.contains("Apply") && out.contains("Cancel"), "{out}");
         for index in 0..2usize {
             assert!(
                 native.ui.hits.iter().any(|(_, hit)| matches!(
                     hit,
-                    Hit::ModalAction(ModalAction::SpecFocus(found)) if *found == index
+                    Hit::PanelAction {
+                        action: PanelAction::SpecRulesFocus(found),
+                        ..
+                    } if *found == index
                 )),
-                "both threshold fields are focusable"
+                "both threshold fields are focusable inside the Spec slot"
             );
         }
-        if let Some(Modal::SpecRules {
-            tolerance,
-            grace,
-            focus,
-            error,
-        }) = native.ui.modal.as_mut()
-        {
-            tolerance.set_text("101");
-            grace.set_text("3");
-            *focus = 0;
-            error.clear();
+        if let Some(editor) = native.ui.spec_rules.as_mut() {
+            editor.tolerance.set_text("101");
+            editor.grace.set_text("3");
+            editor.focus = 0;
+            editor.error.clear();
         }
         assert!(!native.apply_spec_rules());
         assert_eq!(
@@ -16104,37 +16199,37 @@ mod tests {
             crate::spec::TOLERANCE_PERCENT,
             "an invalid tolerance never changes the project"
         );
-        assert!(matches!(
-            &native.ui.modal,
-            Some(Modal::SpecRules { error, .. }) if error.contains("0 to 100")
-        ));
-        if let Some(Modal::SpecRules {
-            tolerance,
-            grace,
-            error,
-            ..
-        }) = native.ui.modal.as_mut()
-        {
-            tolerance.set_text("25");
-            grace.set_text("0");
-            error.clear();
+        assert!(
+            native
+                .ui
+                .spec_rules
+                .as_ref()
+                .is_some_and(|editor| editor.error.contains("0 to 100"))
+        );
+        let (out, _) = render(&mut native);
+        assert!(out.contains("0 to 100"), "{out}");
+        if let Some(editor) = native.ui.spec_rules.as_mut() {
+            editor.tolerance.set_text("25");
+            editor.grace.set_text("0");
+            editor.error.clear();
         }
         assert!(!native.apply_spec_rules());
-        assert!(matches!(
-            &native.ui.modal,
-            Some(Modal::SpecRules { error, .. }) if error.contains("1 to 1000")
-        ));
-        if let Some(Modal::SpecRules {
-            tolerance, grace, ..
-        }) = native.ui.modal.as_mut()
-        {
-            tolerance.set_text("25");
-            grace.set_text("8");
+        assert!(
+            native
+                .ui
+                .spec_rules
+                .as_ref()
+                .is_some_and(|editor| editor.error.contains("1 to 1000"))
+        );
+        if let Some(editor) = native.ui.spec_rules.as_mut() {
+            editor.tolerance.set_text("25");
+            editor.grace.set_text("8");
+            editor.error.clear();
         }
         assert!(native.apply_spec_rules());
         assert_eq!(native.session.spec_tol_pct, 25);
         assert_eq!(native.session.spec_grace, 8);
-        assert!(native.ui.modal.is_none());
+        assert!(native.ui.spec_rules.is_none());
         assert!(
             native.session.status.contains("tolerance 25%")
                 && native.session.status.contains("grace 8x"),
@@ -16145,6 +16240,24 @@ mod tests {
             native.session.is_dirty(),
             "changing rules marks the project dirty"
         );
+
+        // Keyboard editing: Tab switches fields, Enter applies, Esc closes.
+        native.panel_action(spec_key, PanelAction::SpecRulesToggle);
+        if let Some(editor) = native.ui.spec_rules.as_mut() {
+            editor.tolerance.set_text("30");
+            editor.grace.set_text("5");
+            editor.focus = 0;
+        }
+        assert!(native.handle_spec_rules_key(key(Key::Tab)));
+        assert_eq!(native.ui.spec_rules.as_ref().unwrap().focus, 1);
+        assert!(native.handle_spec_rules_key(key(Key::Enter)));
+        assert!(native.ui.spec_rules.is_none());
+        assert_eq!(native.session.spec_tol_pct, 30);
+        assert_eq!(native.session.spec_grace, 5);
+        native.panel_action(spec_key, PanelAction::SpecRulesToggle);
+        assert!(native.handle_spec_rules_key(key(Key::Esc)));
+        assert!(native.ui.spec_rules.is_none());
+
         // Project save carries the values through the existing SpecCfg path.
         let json = serde_json::to_string(&crate::model::ProjectV2::from_app(&native.session, None))
             .unwrap();
@@ -16152,9 +16265,10 @@ mod tests {
         serde_json::from_str::<crate::model::ProjectV2>(&json)
             .unwrap()
             .apply(&mut restored);
-        assert_eq!(restored.spec_tol_pct, 25);
-        assert_eq!(restored.spec_grace, 8);
+        assert_eq!(restored.spec_tol_pct, 30);
+        assert_eq!(restored.spec_grace, 5);
     }
+
     #[test]
     fn write_panel_filters_exports_and_jumps_to_trace() {
         use crate::bus::WriteKind;
