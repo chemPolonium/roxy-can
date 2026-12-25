@@ -1495,6 +1495,7 @@ pub(super) struct Ui {
     pub(super) panel_inspector: Option<Rect>,
     pub(super) panel_add_select: canvat::SelectState,
     pub(super) panel_add_popup: Option<canvat::SelectPopupLayout>,
+    pub(super) panel_tabs: Vec<(Rect, String)>,
     pub(super) panel_undo: Vec<(PanelBook, Option<String>)>,
     pub(super) panel_redo: Vec<(PanelBook, Option<String>)>,
     pub(super) panel_clipboard: Option<serde_json::Map<String, serde_json::Value>>,
@@ -1575,6 +1576,7 @@ impl Ui {
             panel_inspector: None,
             panel_add_select,
             panel_add_popup: None,
+            panel_tabs: Vec::new(),
             panel_undo: Vec::new(),
             panel_redo: Vec::new(),
             panel_clipboard: None,
@@ -1622,6 +1624,7 @@ impl Ui {
         self.panel_undo.clear();
         self.panel_redo.clear();
         self.panel_clipboard = None;
+        self.panel_tabs.clear();
     }
 
     pub(super) fn close_menu(&mut self) {
@@ -13449,6 +13452,19 @@ mod tests {
             .ui
             .panel_add_popup
             .expect("the Add dropdown computes a popup layout");
+        let add_button = native
+            .ui
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| {
+                matches!(hit, Hit::Panel(PanelShellAction::OpenAddMenu)).then_some(*rect)
+            })
+            .expect("the + Add trigger has a hit rect");
+        assert_eq!(
+            layout.rect.y,
+            add_button.y + add_button.h,
+            "the menu opens directly below + Add without an extra row"
+        );
         let row = layout.list.y + 4;
         let event = MouseEvent {
             x: layout.list.x + 1,

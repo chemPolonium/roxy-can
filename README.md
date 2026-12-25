@@ -154,13 +154,12 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
   仍保留第 0 行菜单、播放工具条/统计与回放条，Panel 自己的顶栏从工具条下方开始；
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1
-  即 5 字符宽、1 字符高）；多页面 book。顶栏显示 `[EDIT]` / `[OPERATE]`，按键分组为
-  Prev / Next / + Page / Duplicate / Rename / Delete · Edit(Operate) · Export… / Import…；
-  Edit 下额外出现 `+ Add ▾` 下拉菜单，选择 Button / Value / Bar / Lamp / Toggle / Setpoint
-  即可直接按该类型创建控件，并提供 Undo / Redo / Copy / Paste（`Ctrl+Z` / `Ctrl+Y` 或
-  `Ctrl+Shift+Z` / `Ctrl+C` / `Ctrl+V`，覆盖页面操作、增删、属性编辑、拖拽移动缩放与粘贴，
-  最多 64 步）。画布上拖动移动、拖右下角 `█` 手柄缩放（按字符格吸附），
-  Edit 模式右侧 inspector 常驻：选中控件时编辑属性并 Duplicate / Delete；未选中控件时显示
+  即 5 字符宽、1 字符高）；多页面 book。顶栏左侧是页面 Tab 栏（当前页高亮，`+ Page` 新建页），
+  右键页面 Tab 提供 Duplicate / Rename / Delete；右侧保留 Edit / Export… / Import…。Edit 下第二行
+  只有 Undo / Redo / `+ Add ▾`（选择 Button / Value / Bar / Lamp / Toggle / Setpoint 直接创建控件；
+  `Ctrl+Z` / `Ctrl+Y` 或 `Ctrl+Shift+Z` / `Ctrl+C` / `Ctrl+V` 快捷键与最多 64 步撤销/重做保留），
+  控件的右键菜单提供 Copy / Paste / Duplicate / Delete。画布上拖动移动、拖右下角 `█` 手柄缩放
+  （按字符格吸附）；Edit 模式右侧 inspector 常驻：选中控件时编辑属性，未选中控件时显示
   Page inspector，可直接编辑 Name / Width / Height（画幅 20–400 × 5–300 字符格，缩小不能把现有
   控件裁到画幅外），点击画布空白取消选中。控件有
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /

@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use canvat::{
-    BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect,
-    ScrollState, Style, TableState, TextInputOptions, TextInputState, View, text_width,
+    BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent,
+    MouseKind, Rect, ScrollState, Style, TableState, TextInputOptions, TextInputState, View,
+    text_width,
 };
 
 use super::app::{Hit, MenuAction, NativeApp, Ui};
@@ -1122,10 +1123,102 @@ impl NativeApp {
         }
     }
 
+    fn open_panel_page_menu(&mut self, m: MouseEvent) {
+        let multi = self.ui.panel_book.pages.len() > 1;
+        let delete_item = if multi {
+            MenuItem::action("Delete").danger()
+        } else {
+            MenuItem::action("Delete").danger().disabled()
+        };
+        let items = vec![
+            MenuItem::action("Duplicate"),
+            MenuItem::action("Rename"),
+            delete_item,
+        ];
+        let actions = vec![
+            Some(MenuAction::PanelShellCmd(PanelShellAction::PageDuplicate)),
+            Some(MenuAction::PanelShellCmd(PanelShellAction::RenamePage)),
+            multi.then_some(MenuAction::PanelShellCmd(PanelShellAction::PageDelete)),
+        ];
+        self.open_context_menu_at_size(
+            self.ui.view_width,
+            self.ui.view_height,
+            Rect::new(m.x, m.y, 1, 1),
+            items,
+            actions,
+        );
+    }
+
+    fn open_panel_widget_menu(&mut self, m: MouseEvent) {
+        let can_paste = self.ui.panel_clipboard.is_some();
+        let paste_item = if can_paste {
+            MenuItem::action("Paste")
+        } else {
+            MenuItem::action("Paste").disabled()
+        };
+        let items = vec![
+            MenuItem::action("Copy"),
+            paste_item,
+            MenuItem::separator(),
+            MenuItem::action("Duplicate"),
+            MenuItem::action("Delete").danger(),
+        ];
+        let actions = vec![
+            Some(MenuAction::PanelShellCmd(PanelShellAction::CopyWidget)),
+            can_paste.then_some(MenuAction::PanelShellCmd(PanelShellAction::PasteWidget)),
+            None,
+            Some(MenuAction::PanelShellCmd(PanelShellAction::DuplicateWidget)),
+            Some(MenuAction::PanelShellCmd(PanelShellAction::DeleteWidget)),
+        ];
+        self.open_context_menu_at_size(
+            self.ui.view_width,
+            self.ui.view_height,
+            Rect::new(m.x, m.y, 1, 1),
+            items,
+            actions,
+        );
+    }
+
     pub(super) fn handle_panel_mouse(&mut self, m: MouseEvent) {
         if self.ui.panel_edit && self.ui.panel_add_select.is_open() {
             self.handle_panel_add_mouse(m);
             return;
+        }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Right)) {
+            let tab_id = self
+                .ui
+                .panel_tabs
+                .iter()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
+                .map(|(_, id)| id.clone());
+            if let Some(id) = tab_id {
+                self.ui.panel_book.active_id = id;
+                self.ui.panel_selected = None;
+                self.ui.panel_input = None;
+                self.ui.panel_scroll = ScrollState::new();
+                self.ui.panel_notice.clear();
+                self.open_panel_page_menu(m);
+                return;
+            }
+            if self.ui.panel_edit
+                && let Some(canvas) = self.ui.panel_canvas
+                && canvas.contains(m.x, m.y)
+            {
+                let target = self.ui.panel_book.active().and_then(|page| {
+                    page.widgets.iter().rev().find_map(|widget| {
+                        widget_rect(widget, canvas)
+                            .contains(m.x, m.y)
+                            .then(|| widget_str(widget, "id").to_string())
+                    })
+                });
+                if let Some(id) = target {
+                    self.ui.panel_selected = Some(id);
+                    self.ui.panel_input = None;
+                    self.ui.panel_notice.clear();
+                    self.open_panel_widget_menu(m);
+                    return;
+                }
+            }
         }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
             && let Some(rect) = self.ui.panel_inspector
@@ -1291,29 +1384,14 @@ impl NativeApp {
                 self.ui.panel_add_select.set_selected(None);
                 self.ui.panel_add_popup = None;
             }
-            PanelShellAction::PagePrev | PanelShellAction::PageNext => {
-                let len = self.ui.panel_book.pages.len();
-                if len <= 1 {
-                    return;
+            PanelShellAction::SelectPage(id) => {
+                if self.ui.panel_book.pages.iter().any(|page| page.id == id) {
+                    self.ui.panel_book.active_id = id;
+                    self.ui.panel_selected = None;
+                    self.ui.panel_input = None;
+                    self.ui.panel_scroll = ScrollState::new();
+                    self.ui.panel_notice.clear();
                 }
-                let active = self.ui.panel_book.active_id.clone();
-                let index = self
-                    .ui
-                    .panel_book
-                    .pages
-                    .iter()
-                    .position(|page| page.id == active)
-                    .unwrap_or(0);
-                let next = if matches!(action, PanelShellAction::PagePrev) {
-                    (index + len - 1) % len
-                } else {
-                    (index + 1) % len
-                };
-                self.ui.panel_book.active_id = self.ui.panel_book.pages[next].id.clone();
-                self.ui.panel_selected = None;
-                self.ui.panel_input = None;
-                self.ui.panel_scroll = ScrollState::new();
-                self.ui.panel_edit = false;
             }
             PanelShellAction::RenamePage => {
                 self.start_panel_input(PanelInput::PageName);
@@ -2400,8 +2478,7 @@ fn send_widget_frame(
 #[derive(Clone, Debug)]
 pub(super) enum PanelShellAction {
     EditToggle,
-    PagePrev,
-    PageNext,
+    SelectPage(String),
     PageNew,
     PageDuplicate,
     PageDelete,
@@ -2804,6 +2881,7 @@ pub(super) fn draw_panel_shell(
     ui.panel_inspector = None;
     ui.panel_canvas = None;
     ui.panel_add_popup = None;
+    ui.panel_tabs.clear();
 
     let hits = {
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -2812,7 +2890,7 @@ pub(super) fn draw_panel_shell(
         };
         let toolbar_y = area.y;
         let mode_label = if ui.panel_edit { "Operate" } else { "Edit" };
-        // Top row: title/status on the left, mode and file actions on the right.
+        // Top row: file/mode actions on the right, page tabs fill the left.
         let mut rx = area.right().saturating_sub(1);
         for (label, action, style, w) in [
             (
@@ -2849,37 +2927,52 @@ pub(super) fn draw_panel_shell(
             );
             rx = rx.saturating_sub(1);
         }
-        let header = format!(
-            " Panel  ·  {}/{}  {}{} ",
-            ui.panel_book
-                .pages
-                .iter()
-                .position(|entry| entry.id == page.id)
-                .unwrap_or(0)
-                + 1,
-            ui.panel_book.pages.len(),
-            page.name,
-            if ui.panel_edit {
-                "  [EDIT]"
-            } else {
-                "  [OPERATE]"
+        let tabs_end = rx;
+        let mut tx = area.x + 1;
+        for entry in ui.panel_book.pages.clone() {
+            let label = TableState::clip_text(&entry.name, 16);
+            let w = (text_width(&label) + 2).max(4);
+            if tx + w > tabs_end {
+                break;
             }
-        );
-        let header_w = rx.saturating_sub(area.x + 2);
-        if header_w > 0 {
-            view.print(
-                area.x + 1,
-                toolbar_y,
-                &TableState::clip_text(&header, header_w),
-                bold,
+            let rect = Rect::new(tx, toolbar_y, w, 1);
+            let active = entry.id == page.id;
+            let style = if active { primary } else { btn };
+            draw_p_action_button(
+                &mut hits,
+                view,
+                rect,
+                &label,
+                style,
+                PanelShellAction::SelectPage(entry.id.clone()),
+                true,
+            );
+            ui.panel_tabs.push((rect, entry.id));
+            tx += w + 1;
+        }
+        let add_page = "+ Page";
+        let add_page_w = (text_width(add_page) + 2) as u16;
+        if tx + add_page_w <= tabs_end {
+            draw_p_action_button(
+                &mut hits,
+                view,
+                Rect::new(tx, toolbar_y, add_page_w, 1),
+                add_page,
+                btn,
+                PanelShellAction::PageNew,
+                true,
             );
         }
 
-        // Second row: page operations and (in Edit mode) add-control tools.
-        let page_y = toolbar_y + 1;
-        let mut bx = area.x + 1;
-        let mut place =
-            |bx: &mut u16, label: &str, action: PanelShellAction, style: Style, enabled: bool| {
+        // Second row exists only in Edit mode: undo/redo and + Add.
+        if ui.panel_edit {
+            let page_y = toolbar_y + 1;
+            let mut bx = area.x + 1;
+            let mut place = |bx: &mut u16,
+                             label: &str,
+                             action: PanelShellAction,
+                             style: Style,
+                             enabled: bool| {
                 let w = text_width(label) + 2;
                 if *bx + w > area.right() {
                     return;
@@ -2895,47 +2988,10 @@ pub(super) fn draw_panel_shell(
                 );
                 *bx += w + 1;
             };
-        let multi_page = ui.panel_book.pages.len() > 1;
-        place(&mut bx, "Prev", PanelShellAction::PagePrev, btn, multi_page);
-        place(&mut bx, "Next", PanelShellAction::PageNext, btn, multi_page);
-        place(&mut bx, "+ Page", PanelShellAction::PageNew, btn, true);
-        place(
-            &mut bx,
-            "Duplicate",
-            PanelShellAction::PageDuplicate,
-            btn,
-            true,
-        );
-        place(&mut bx, "Rename", PanelShellAction::RenamePage, btn, true);
-        place(
-            &mut bx,
-            "Delete",
-            PanelShellAction::PageDelete,
-            danger,
-            multi_page,
-        );
-        if ui.panel_edit {
             let can_undo = !ui.panel_undo.is_empty();
             let can_redo = !ui.panel_redo.is_empty();
-            let can_paste = ui.panel_clipboard.is_some();
             place(&mut bx, "Undo", PanelShellAction::Undo, btn, can_undo);
             place(&mut bx, "Redo", PanelShellAction::Redo, btn, can_redo);
-            place(
-                &mut bx,
-                "Copy",
-                PanelShellAction::CopyWidget,
-                btn,
-                ui.panel_selected.is_some(),
-            );
-            place(
-                &mut bx,
-                "Paste",
-                PanelShellAction::PasteWidget,
-                btn,
-                can_paste,
-            );
-        }
-        if ui.panel_edit {
             bx += 1;
             let label = "+ Add ▾";
             let w = (text_width(label) + 2) as u16;
@@ -2950,7 +3006,6 @@ pub(super) fn draw_panel_shell(
                     PanelShellAction::OpenAddMenu,
                     true,
                 );
-                bx += w + 1;
                 if ui.panel_add_select.is_open() {
                     let bounds = Rect::new(0, 0, view.width(), view.height());
                     let layout = ui.panel_add_select.popup_layout(
@@ -2958,21 +3013,21 @@ pub(super) fn draw_panel_shell(
                         bounds,
                         WIDGET_KINDS.len() as u16,
                         canvat::PopupPlacement::Below,
-                        1,
+                        0,
                     );
                     ui.panel_add_popup = Some(layout);
                 }
             }
         }
-        let _ = bx;
 
         let has_inspector = ui.panel_edit;
         let notice_y = area.bottom().saturating_sub(1);
+        let canvas_top = toolbar_y + 1 + u16::from(ui.panel_edit);
         let canvas_rect = Rect::new(
             area.x,
-            toolbar_y + 2,
+            canvas_top,
             area.w,
-            area.bottom().saturating_sub(toolbar_y + 3),
+            notice_y.saturating_sub(canvas_top),
         );
         view.fill_bg(canvas_rect, p.background);
         view.outline(canvas_rect, Line::thin(p.border));
@@ -3447,10 +3502,10 @@ pub(super) fn draw_panel_shell(
                 format!(" {}", ui.panel_notice)
             } else if ui.panel_edit {
                 if ui.panel_selected.is_some() {
-                    " Drag a control to move; drag its █ corner to resize; arrow keys scroll the inspector."
+                    " Right-click a control for Copy / Paste / Duplicate / Delete; drag its █ corner to resize."
                         .to_string()
                 } else {
-                    " Page inspector: edit Name / Width / Height; click a control to edit it."
+                    " Page inspector: Name / Width / Height; right-click a page tab for Duplicate / Rename / Delete."
                         .to_string()
                 }
             } else {
@@ -3780,6 +3835,129 @@ mod tests {
         assert!(set(&mut native, PanelInput::PageWidth, "80"));
         native.execute_panel_action(PanelShellAction::Undo);
         assert_eq!(native.ui.panel_book.active().unwrap().width, 100);
+    }
+
+    #[test]
+    fn panel_tabs_and_context_menus_cover_page_and_widget_actions() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::PageNew);
+        native.execute_panel_action(PanelShellAction::PageNew);
+        assert_eq!(native.ui.panel_book.pages.len(), 3);
+        let render = |native: &mut NativeApp, w: u16, h: u16| {
+            let mut buffer = canvat::Buffer::new(w, h);
+            {
+                let mut view = buffer.view();
+                crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        };
+        let out = render(&mut native, 112, 40);
+        assert!(
+            out.contains("Overview") && out.contains("Page 2") && out.contains("+ Page"),
+            "{out}"
+        );
+        assert!(!out.contains("Prev") && !out.contains("Next"), "{out}");
+        assert!(
+            !out.contains("Panel  ·") && !out.contains("[EDIT]"),
+            "{out}"
+        );
+        assert_eq!(native.ui.panel_tabs.len(), 3);
+
+        let mouse = |x: u16, y: u16, kind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let first_tab = native.ui.panel_tabs[0].0;
+        let first_id = native.ui.panel_book.pages[0].id.clone();
+        native.handle_panel_mouse(mouse(
+            first_tab.x + 1,
+            first_tab.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        assert_eq!(native.ui.panel_book.active_id, first_id);
+
+        native.handle_panel_mouse(mouse(
+            first_tab.x + 1,
+            first_tab.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        let menu = native.ui.menu.as_ref().expect("page context menu opens");
+        assert!(matches!(
+            menu.actions.as_slice(),
+            [
+                Some(MenuAction::PanelShellCmd(PanelShellAction::PageDuplicate)),
+                Some(MenuAction::PanelShellCmd(PanelShellAction::RenamePage)),
+                Some(MenuAction::PanelShellCmd(PanelShellAction::PageDelete)),
+            ]
+        ));
+        native.ui.close_menu();
+
+        // Widget right-click in Edit exposes Copy / Paste / Duplicate / Delete.
+        assert!(native.ui.panel_edit, "+ Page enters Edit mode");
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
+        let id = native.ui.panel_selected.clone().expect("button selected");
+        let _ = render(&mut native, 112, 40);
+        let canvas = native.ui.panel_canvas.expect("canvas");
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .unwrap();
+        let rect = widget_rect(&widget, canvas);
+        native.handle_panel_mouse(mouse(rect.x, rect.y, MouseKind::Down(MouseButton::Right)));
+        let menu = native.ui.menu.as_ref().expect("widget context menu opens");
+        assert!(matches!(
+            menu.actions.as_slice(),
+            [
+                Some(MenuAction::PanelShellCmd(PanelShellAction::CopyWidget)),
+                None,
+                None,
+                Some(MenuAction::PanelShellCmd(PanelShellAction::DuplicateWidget)),
+                Some(MenuAction::PanelShellCmd(PanelShellAction::DeleteWidget)),
+            ]
+        ));
+        native.ui.close_menu();
+        native.execute_panel_action(PanelShellAction::CopyWidget);
+        native.handle_panel_mouse(mouse(rect.x, rect.y, MouseKind::Down(MouseButton::Right)));
+        let menu = native
+            .ui
+            .menu
+            .as_ref()
+            .expect("widget context menu reopens");
+        assert!(matches!(
+            menu.actions.get(1),
+            Some(Some(MenuAction::PanelShellCmd(
+                PanelShellAction::PasteWidget
+            )))
+        ));
+        native.ui.close_menu();
     }
 
     #[test]

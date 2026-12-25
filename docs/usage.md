@@ -319,22 +319,24 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 工作区切换只在 **View → Workspace** 中：**Standard workspace** / **Panel page** 两个单选项显示
 当前所在页，进入 Panel 后不再在顶栏重复放 Standard 按钮。Panel 是多页面 book：
 
-- 顶栏：在全局菜单、播放工具条/统计与回放条下方显示 `Panel · 当前页/总页数 页名 [EDIT|OPERATE]`；
-  按键按用途分组：Prev / Next / + Page /
-  Duplicate / Rename / Delete；Edit / Operate 模式切换；Export… / Import…；Edit 下额外显示
-  Undo / Redo / Copy / Paste 与 `+ Add ▾` 下拉菜单（展开后选择 Button / Value / Bar / Lamp / Toggle /
-  Setpoint 会直接创建对应控件；快捷键 `Ctrl+Z` 撤销、`Ctrl+Y` / `Ctrl+Shift+Z` 重做、`Ctrl+C`
-  复制选中控件、`Ctrl+V` 粘贴并偏移 2 格生成新 id）。这里没有名为 Run 的模式，与测量工具条的
+- 顶栏：在全局菜单、播放工具条/统计与回放条下方是 Panel 页面 Tab 栏：每个页面一个 Tab（当前页
+  高亮，点击切换）和 `+ Page` 新建按钮，不再显示 `Panel 1/1 页名` 或 Prev / Next；右键页面 Tab
+  打开 Duplicate / Rename / Delete 菜单（至少保留一页，删除禁用）。右侧保留 Edit / Operate 模式切换与
+  Export… / Import…；Edit 下第二行显示 Undo / Redo 与 `+ Add ▾` 下拉菜单（展开后选择 Button /
+  Value / Bar / Lamp / Toggle / Setpoint 会直接创建对应控件；快捷键 `Ctrl+Z` 撤销、`Ctrl+Y` /
+  `Ctrl+Shift+Z` 重做、`Ctrl+C` 复制选中控件、`Ctrl+V` 粘贴并偏移 2 格生成新 id）。Edit 下控件右键
+  菜单提供 Copy / Paste / Duplicate / Delete；这里没有名为 Run 的模式，与测量工具条的
   Mode（Simulation / Replay）区分。
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
   `Rename` 在底栏编辑页名（Edit 下也可直接在右侧 Page inspector 的 Name 编辑），`Delete` 至少保留一页。
-- **Edit 模式**：右侧 inspector 常驻；点击控件选中并显示控件属性，点击画布空白取消选中后显示
+- **Edit 模式**：右侧 inspector 常驻；点击控件选中并显示控件属性与底部 Duplicate / Delete，右键控件
+  提供 Copy / Paste / Duplicate / Delete；点击画布空白取消选中后显示
   **Page inspector**（Name / Width / Height，可直接设置页面画幅；宽 20–400、高 5–300 字符格，
   缩小画幅时不能把已有控件裁到画幅外，非法值在底栏提示且不生效）；点击并拖动控件移动，拖右下角
   实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
-  画幅与最小尺寸内；控件 Duplicate / Delete 在 inspector 底部。页面操作、增删、属性编辑、拖拽移动/
+  画幅与最小尺寸内。页面操作、增删、属性编辑、拖拽移动/
   缩放、粘贴与导入都会进入最多 64 步的撤销栈，Undo / Redo 与快捷键可逐步恢复（并恢复当时的
   选中控件）。类型有 Button / Value / Bar / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，
   默认尺寸为 Button 12×1 / Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。

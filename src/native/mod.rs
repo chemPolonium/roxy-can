@@ -2554,16 +2554,35 @@ mod tests {
             toolbar.contains('▶') && toolbar.contains('■'),
             "Panel page toolbar keeps symbol playback controls: {toolbar}"
         );
-        assert!(out.contains("Panel"), "{out}");
         assert!(out.contains("Overview"), "{out}");
-        assert!(out.contains("[OPERATE]"), "{out}");
+        assert!(out.contains("+ Page"), "{out}");
         assert!(out.contains("Edit"), "{out}");
+        assert!(!out.contains("Panel  ·"), "{out}");
+        assert!(
+            !out.contains("[OPERATE]") && !out.contains("[EDIT]"),
+            "{out}"
+        );
+        assert!(!out.contains("Prev") && !out.contains("Next"), "{out}");
         assert!(!out.contains("Standard"), "{out}");
         assert!(out.contains("Empty panel page"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("+ Add"), "{out}");
+        assert!(out.contains("Undo") && out.contains("Redo"), "{out}");
+        assert!(
+            !native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                super::app::Hit::Panel(
+                    super::panel::PanelShellAction::CopyWidget
+                        | super::panel::PanelShellAction::PasteWidget
+                        | super::panel::PanelShellAction::PageDuplicate
+                        | super::panel::PanelShellAction::RenamePage
+                        | super::panel::PanelShellAction::PageDelete
+                )
+            )),
+            "page and copy/paste actions live in context menus, not the toolbar"
+        );
         native.execute_panel_action(super::panel::PanelShellAction::OpenAddMenu);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
@@ -2581,7 +2600,7 @@ mod tests {
         assert!(out.contains("Label"), "{out}");
         assert!(out.contains("Value"), "{out}");
         assert!(out.contains("Operate"), "{out}");
-        assert!(out.contains("[EDIT]"), "{out}");
+        assert!(out.contains("Overview"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
