@@ -2719,10 +2719,11 @@ fn draw_p_field(
         hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
         return;
     }
+    view.fill_bg(rect, p.input);
     view.print(
         rect.x,
         rect.y,
-        &TableState::clip_text(&format!("[{display}]"), rect.w),
+        &TableState::clip_text(&format!(" {display}"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
             .bg(p.input),

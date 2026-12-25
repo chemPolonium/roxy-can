@@ -1221,7 +1221,8 @@ fn draw_script_field(
         hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
         return;
     }
-    let text = format!("[{display}]");
+    view.fill_bg(rect, p.input);
+    let text = format!(" {display}");
     let style = Style::new()
         .fg(if placeholder { p.dim } else { p.text })
         .bg(p.input);

@@ -5593,7 +5593,7 @@ fn gen_wrapped(lines: &mut Vec<GenLine>, text: &str, style: Style, width: u16) {
 
 fn gen_field(text: impl Into<String>, placeholder: bool, p: &Palette, key: GenInput) -> GenSpan {
     GenSpan {
-        text: format!("[{}]", text.into()),
+        text: format!(" {}", text.into()),
         style: Style::new()
             .fg(if placeholder { p.dim } else { p.text })
             .bg(p.input),

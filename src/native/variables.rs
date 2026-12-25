@@ -1247,10 +1247,11 @@ fn draw_var_field(
         hits.push((rect, Hit::Variables(VariablesAction::StartInput(key))));
         return;
     }
+    view.fill_bg(rect, p.input);
     view.print(
         rect.x,
         rect.y,
-        &TableState::clip_text(&format!("[{display}]"), rect.w),
+        &TableState::clip_text(&format!(" {display}"), rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
             .bg(p.input),
