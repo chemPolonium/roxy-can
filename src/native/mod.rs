@@ -2204,7 +2204,7 @@ mod tests {
 
     #[test]
     fn dark_theme_two_desktop_sizes_and_dialog_footers_audit() {
-        use canvat::{Color, Theme};
+        use canvat::Theme;
         let previous = super::theme::active_theme();
         super::theme::set_theme(super::theme::UiTheme::Dark);
         let mut native = NativeApp::new();
@@ -2246,13 +2246,13 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
             buffer.cell(0, 2).style.bg,
-            super::theme::role_color(&p, super::theme::panel_role(PanelKind::Graphic)),
-            "dark Graphic title bar uses its role color"
+            p.header,
+            "dark Graphic title bar uses the neutral theme header surface"
         );
         assert_eq!(
             buffer.cell(0, 2).style.fg,
-            Color::rgb(0, 0, 0),
-            "dark role color uses black title text"
+            p.strong,
+            "dark panel title uses strong body text"
         );
         native.ui.slots[super::app::LayoutId::Focus.index()][0] =
             super::app::first_ref(&native.session, PanelKind::Values);

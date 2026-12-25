@@ -30,7 +30,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Trace / Messages / Graphic / Values / State 多实例；Recorder 是特殊的 Measurement 面板，可在
   Measurement Setup 的 Slot 下拉中放入槽位（也可在槽位菜单中直接选择已有 Recorder）；其余为单例。
   每种布局各自记录槽位分配。
-- **面板页眉**：槽位标题栏底色按观测器语义区分（Trace 蓝、Messages 绿、Rate 琥珀、Graphic 紫、Values 青、State 品红、Messages stats 天蓝、Bus load 灰、Spec 警示橙、SOME/IP 亮蓝、Write 错误红、Recorder 珊瑚红），标题文字按底色亮度自动取黑/白；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
+- **面板页眉**：槽位标题栏统一使用克制的主题 `header` 表面底色与 `strong` 粗体标题，优先保证文字对比度和可读性，不再按观测器类型整条填充高饱和色；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
@@ -95,7 +95,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   页面底、Surface `#F3F1EF` 容器、Blush `#F6E7DF` 辅助高亮、Charcoal `#2B2118` 正文、Taupe `#7A6A5B`
   次级文字、Orange `#D97757` 主操作/激活态、Brown `#6B4F3B` 强调、Border `#E0DAD6` 分隔线与 Blue/Green/Gold/Red
   语义色；深色主题保持深蓝高对比），并记住选择（下次启动首帧即恢复）；
-  颜色按语义角色分配：各观测器按语义使用不同色相/语义 token（原始流、解码消息、速率、波形、实时值、状态、统计、总线、规格告警、服务、输出日志与录制），槽位标题栏用对应角色色填充、标题文字自动取黑/白，
+  颜色按语义角色克制使用：面板标题栏统一使用主题中性 header 底色与 strong 粗体文字，语义色只用于总线、收发方向、状态/告警与数据强调，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
   对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。
   全屏/最大化时角色网格以外的剩余像素区域也填充

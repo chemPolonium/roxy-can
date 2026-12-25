@@ -11,8 +11,6 @@ use canvat::{
 };
 use std::cell::Cell;
 
-use super::app::PanelKind;
-
 thread_local! {
     static ACTIVE: Cell<u8> = const { Cell::new(1) };
 }
@@ -144,6 +142,17 @@ pub fn menu_bar_style() -> ControlStyle {
     }
 }
 
+/// Restrained panel header: neutral theme header surface with strong body text;
+/// keeps every panel title readable without a saturated full-width fill.
+pub(super) fn panel_header_style(p: &Palette) -> Style {
+    Style::new().fg(p.strong).bg(p.header).bold()
+}
+
+/// Neutral modal/section title style on panel surfaces.
+pub(super) fn title_style(p: &Palette) -> Style {
+    Style::new().fg(p.strong).bold()
+}
+
 /// Main-action fill: Claude primary orange in light mode (dark cyan in dark
 /// mode) with a contrast-selected foreground so labels keep WCAG AA contrast.
 pub(super) fn primary_style(p: &Palette) -> Style {
@@ -226,18 +235,6 @@ pub(super) fn color_slot_name(slot: u8) -> &'static str {
 /// the role maps to a fixed slot or a semantic palette token per theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Role {
-    PanelTrace,
-    PanelMessages,
-    PanelRate,
-    PanelGraphic,
-    PanelValues,
-    PanelState,
-    PanelStatistics,
-    PanelBus,
-    PanelSpec,
-    PanelSomeIp,
-    PanelWrite,
-    PanelRecorder,
     BusCan,
     BusFlexRay,
     BusEthernet,
@@ -246,35 +243,8 @@ pub(super) enum Role {
     StatusError,
     StatusInfo,
     ActionPrimary,
-    Section,
     Tx,
     Rx,
-    ModalBuses,
-    ModalGenerator,
-    ModalScripts,
-    ModalVariables,
-    ModalTriggers,
-    ModalMeasurement,
-    ModalReplay,
-    ModalFilter,
-    ModalHelp,
-}
-
-pub(super) fn panel_role(kind: PanelKind) -> Role {
-    match kind {
-        PanelKind::Trace => Role::PanelTrace,
-        PanelKind::Messages => Role::PanelMessages,
-        PanelKind::Rate => Role::PanelRate,
-        PanelKind::Graphic => Role::PanelGraphic,
-        PanelKind::Values => Role::PanelValues,
-        PanelKind::State => Role::PanelState,
-        PanelKind::Statistics => Role::PanelStatistics,
-        PanelKind::Bus => Role::PanelBus,
-        PanelKind::Spec => Role::PanelSpec,
-        PanelKind::SomeIp => Role::PanelSomeIp,
-        PanelKind::Write => Role::PanelWrite,
-        PanelKind::Recorder => Role::PanelRecorder,
-    }
 }
 
 pub(super) fn bus_role(kind: &str) -> Role {
@@ -287,38 +257,13 @@ pub(super) fn bus_role(kind: &str) -> Role {
 
 pub(super) fn role_color(p: &Palette, role: Role) -> Color {
     match role {
-        // Observer panels: each kind gets its own hue/token chosen by meaning.
-        // Raw trace stream = blue; decoded messages = green; rate = amber;
-        // waveform/plot = purple; live numeric values = cyan; state timeline =
-        // magenta; timing/statistics = info sky; physical bus/load = neutral
-        // slate; spec compliance findings = warning; SOME/IP services = bright
-        // accent blue; output/error log = error red; recorder = coral red.
-        Role::PanelTrace => slot_color(p, ColorSlot::Blue),
-        Role::PanelMessages => slot_color(p, ColorSlot::Green),
-        Role::PanelRate => slot_color(p, ColorSlot::Amber),
-        Role::PanelGraphic => slot_color(p, ColorSlot::Purple),
-        Role::PanelValues => slot_color(p, ColorSlot::Cyan),
-        Role::PanelState => slot_color(p, ColorSlot::Magenta),
-        Role::PanelStatistics => p.info,
-        Role::PanelBus => slot_color(p, ColorSlot::Slate),
-        Role::PanelSpec => p.warning,
-        Role::PanelSomeIp => p.accent,
-        Role::PanelWrite => p.error,
-        Role::PanelRecorder => slot_color(p, ColorSlot::Red),
-        Role::BusCan | Role::ModalBuses => slot_color(p, ColorSlot::Blue),
-        Role::ModalMeasurement => slot_color(p, ColorSlot::Green),
-        Role::ModalGenerator => slot_color(p, ColorSlot::Amber),
-        Role::BusFlexRay | Role::ModalScripts => slot_color(p, ColorSlot::Purple),
-        Role::BusEthernet | Role::ModalVariables | Role::ModalFilter => {
-            slot_color(p, ColorSlot::Cyan)
-        }
-        Role::ModalReplay => slot_color(p, ColorSlot::Magenta),
-        Role::ModalTriggers => slot_color(p, ColorSlot::Red),
-        Role::ModalHelp => slot_color(p, ColorSlot::Slate),
+        Role::BusCan => slot_color(p, ColorSlot::Blue),
+        Role::BusFlexRay => slot_color(p, ColorSlot::Purple),
+        Role::BusEthernet => slot_color(p, ColorSlot::Cyan),
         Role::StatusOk => p.success,
         Role::StatusWarning | Role::Tx => p.warning,
         Role::StatusError => p.error,
-        Role::StatusInfo | Role::Section => p.info,
+        Role::StatusInfo => p.info,
         Role::ActionPrimary => p.accent,
         Role::Rx => p.success,
     }
@@ -484,29 +429,12 @@ mod tests {
                 "series color {color:?} with {fg:?} keeps WCAG AA contrast"
             );
         }
-        for (palette, colors) in [
-            (
-                light,
-                PanelKind::ALL
-                    .iter()
-                    .map(|kind| role_color(&light, panel_role(*kind)))
-                    .collect::<Vec<_>>(),
-            ),
-            (
-                dark,
-                PanelKind::ALL
-                    .iter()
-                    .map(|kind| role_color(&dark, panel_role(*kind)))
-                    .collect::<Vec<_>>(),
-            ),
-        ] {
-            for color in colors {
-                let fg = contrast_text_color(color);
-                assert!(
-                    contrast(color, fg) >= 4.5,
-                    "panel header {color:?} with {fg:?} keeps WCAG AA contrast in {palette:?}"
-                );
-            }
+        for palette in [light, dark] {
+            let header = panel_header_style(&palette);
+            assert!(
+                contrast(header.fg, header.bg) >= 4.5,
+                "neutral panel header keeps WCAG AA contrast in {palette:?}"
+            );
         }
         // Claude light palette uses only documented system colors.
         for color in light.series {
@@ -556,19 +484,20 @@ mod tests {
         assert_eq!(bus_role("can"), Role::BusCan);
         assert_eq!(bus_role("fr"), Role::BusFlexRay);
         assert_eq!(bus_role("eth"), Role::BusEthernet);
-        // Panel roles cover all panel kinds and keep the main panels distinct.
-        let roles: Vec<Role> = PanelKind::ALL.into_iter().map(panel_role).collect();
-        assert_eq!(roles.len(), PanelKind::ALL.len());
-        assert_ne!(roles[0], roles[1]);
-        assert_ne!(roles[1], roles[2]);
         // Status roles use semantic palette tokens rather than series slots.
         assert_eq!(role_color(&light, Role::StatusOk), light.success);
         assert_eq!(role_color(&dark, Role::StatusWarning), dark.warning);
         assert_eq!(role_color(&light, Role::StatusError), light.error);
         assert_eq!(role_color(&dark, Role::StatusInfo), dark.info);
+        // Panel headers use the neutral theme header surface with strong text.
+        for p in [light, dark] {
+            let header = panel_header_style(&p);
+            assert_eq!(header.fg, p.strong);
+            assert_eq!(header.bg, p.header);
+        }
         // Role styles keep the requested foreground and bold emphasis.
-        let style = role_style(&light, Role::PanelGraphic);
-        assert_eq!(style.fg, role_color(&light, Role::PanelGraphic));
+        let style = role_style(&light, Role::StatusInfo);
+        assert_eq!(style.fg, role_color(&light, Role::StatusInfo));
         assert!(style.mods.contains(canvat::Mods::BOLD));
     }
 

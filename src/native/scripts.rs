@@ -11,7 +11,7 @@ use canvat::{
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::form;
 use super::scripts_language::RxcanLanguage;
-use super::theme::{self, Palette, Role, role_style, st};
+use super::theme::{self, Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 use crate::script::debug::DebugView;
@@ -1303,12 +1303,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let mut modal_editor_rect: Option<Rect> = None;
 
         let nodes = &app.snap.nodes;
-        view.print(
-            rect.x + 1,
-            rect.y,
-            " Node Scripts ",
-            role_style(p, Role::ModalScripts),
-        );
+        view.print(rect.x + 1, rect.y, " Node Scripts ", theme::title_style(p));
         let title_w = 15u16;
         let close_w = 7u16;
         let close_x = rect.right().saturating_sub(close_w + 1);

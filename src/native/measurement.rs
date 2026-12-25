@@ -8,7 +8,7 @@ use canvat::{
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, PanelKey, PanelKind, PanelRef, Ui};
 use super::form;
-use super::theme::{self, Palette, Role, role_style, st};
+use super::theme::{self, Palette, st, title_style};
 use crate::app::App as Session;
 use crate::bus::{BusCommand, WriteKind};
 use crate::observation::{
@@ -2071,12 +2071,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
             "s"
         }
     );
-    view.print(
-        rect.x + 1,
-        rect.y,
-        &title,
-        role_style(p, Role::ModalMeasurement),
-    );
+    view.print(rect.x + 1, rect.y, &title, title_style(p));
     let close_x = rect.right().saturating_sub(8);
     view.hline(
         rect.x + 1,

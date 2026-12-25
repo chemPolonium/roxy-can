@@ -36,9 +36,9 @@ use super::model::{
 };
 use super::replay::ReplayBarAction;
 use super::theme::{
-    self, Palette, Role, bus_color, bus_kind_color, bus_role, contrast_text_color, dialog_style,
-    max_label_width, menu_bar_style, palette, panel_role, popup_style, role_color, role_fill_style,
-    role_style, st, table_style,
+    self, Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, max_label_width,
+    menu_bar_style, palette, panel_header_style, popup_style, role_color, role_fill_style,
+    role_style, st, table_style, title_style,
 };
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -913,8 +913,7 @@ fn draw_panel(
         id: pref.id,
     };
     let header = Rect::new(slot_rect.x, slot_rect.y, slot_rect.w, 1);
-    let header_color = role_color(p, panel_role(pref.kind));
-    view.fill_bg(header, header_color);
+    view.fill_bg(header, p.header);
     if slot_rect.y < slot_rect.bottom() {
         view.hline(
             slot_rect.x,
@@ -962,12 +961,7 @@ fn draw_panel(
         &title_text,
         occupied.saturating_sub(slot_rect.x).min(slot_rect.w),
     );
-    view.print(
-        slot_rect.x,
-        slot_rect.y,
-        &title_clip,
-        Style::new().fg(contrast_text_color(header_color)).bold(),
-    );
+    view.print(slot_rect.x, slot_rect.y, &title_clip, panel_header_style(p));
     ui.hits.push((
         Rect::new(
             slot_rect.x,
@@ -3698,7 +3692,7 @@ fn draw_cursor_analysis(
             },
         )
     };
-    view.print(rect.x + 1, rect.y, title, role_style(p, Role::PanelGraphic));
+    view.print(rect.x + 1, rect.y, title, title_style(p));
     let title_w = text_width(title) as u16;
     let mut export_w = 0u16;
     if paired {
@@ -4264,7 +4258,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let title = format!(" {} ", picker.target.title());
-    view.print(rect.x + 1, rect.y, &title, role_style(p, Role::Section));
+    view.print(rect.x + 1, rect.y, &title, title_style(p));
     let close_rect = Rect::new(rect.right().saturating_sub(6), rect.y, 5, 1);
     super::theme::render_button(
         view,
@@ -4524,7 +4518,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " Help ", role_style(p, Role::ModalHelp));
+    view.print(rect.x + 1, rect.y, " Help ", title_style(p));
     let close_w = 5u16;
     draw_button(
         ui,
@@ -4745,12 +4739,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     let buses = model::bus_views(app);
     let probing = ui.hardware_probe.is_some();
     let attached = buses.iter().filter(|bus| bus.attached()).count();
-    view.print(
-        rect.x + 1,
-        rect.y,
-        " Buses ",
-        role_style(p, Role::ModalBuses),
-    );
+    view.print(rect.x + 1, rect.y, " Buses ", title_style(p));
     let summary = format!(
         "{} bus{} · {attached} attached",
         buses.len(),
@@ -6055,12 +6044,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let bold = Style::new().fg(p.strong).bold();
 
     let title = " Interactive Generator ";
-    view.print(
-        rect.x + 1,
-        rect.y,
-        title,
-        role_style(p, Role::ModalGenerator),
-    );
+    view.print(rect.x + 1, rect.y, title, title_style(p));
     let close_label = " Esc ";
     let close_w = text_width(close_label) as u16;
     let close_x = rect.right().saturating_sub(close_w + 2);
@@ -7650,7 +7634,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let title = format!(" Filter — {} ", modal.scope.label());
-    view.print(rect.x + 1, rect.y, &title, role_style(p, Role::ModalFilter));
+    view.print(rect.x + 1, rect.y, &title, title_style(p));
     view.print(
         rect.x + 2,
         rect.y + 1,
@@ -8028,12 +8012,7 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(
-        rect.x + 1,
-        rect.y,
-        " Reference offset ",
-        role_style(p, Role::Section),
-    );
+    view.print(rect.x + 1, rect.y, " Reference offset ", title_style(p));
     let source = app
         .reference
         .as_ref()
@@ -8136,12 +8115,7 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         " Values row — {} ",
         TableState::clip_text(&label, rect.w.saturating_sub(16))
     );
-    view.print(
-        rect.x + 1,
-        rect.y,
-        &title,
-        role_style(p, Role::ModalVariables),
-    );
+    view.print(rect.x + 1, rect.y, &title, title_style(p));
     draw_button(
         ui,
         view,
@@ -8276,12 +8250,7 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(
-        rect.x + 1,
-        rect.y,
-        " ▶ to time ",
-        role_style(p, Role::ModalReplay),
-    );
+    view.print(rect.x + 1, rect.y, " ▶ to time ", title_style(p));
     view.print(
         rect.x + 2,
         rect.y + 2,
