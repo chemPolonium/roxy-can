@@ -71,9 +71,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   总时长不足或 Live 回放刚开始时左边界停在 0、曲线从左向右延伸且右侧保留空白，满窗后才随
   播放头向左平移（回放精确查询只解码到当前播放头，不提前显示未播放帧）；Graphic 曲线只走
   精确路径，搜索行状态区分
-  `loading exact` / `EXACT` / `exact/partial` / `exact unavailable` / `exact failed`（不再有 sampled
+  加载中显示 `loading`，正常完成不额外显示徽标，缺数据/失败才显示 `exact/partial` / `exact unavailable` / `exact failed`（不再有 sampled
   回退曲线）：LIVE 回放的当前窗口在订阅的全帧率 recent ring 覆盖时直接同步读取 ring，保持
-  `EXACT` 不逐帧发起/取消日志查询（大文件回放不再闪烁）；HOLD/平移/缩放或 ring 未覆盖时，在后台
+  完整的精确数据，不逐帧发起/取消日志查询（大文件回放不再闪烁）；HOLD/平移/缩放或 ring 未覆盖时，在后台
   用原始日志稀疏时间索引按当前可见窗口精确解码（只处理当前可见信号，旧查询自动取消，窗口结果受
   LRU 限制；ASC/BLF/PCAP/PCAPNG 都按稀疏块索引接近目标时间），拖动/缩放后的加载期间保留该面板上一次精确曲线（按新窗口裁剪显示，
   不显示 sampled 数据），新结果到达后替换，避免空白闪烁；精确窗口内每个 1000 Hz / 0.1 ms 采样都参与绘制、游标读数和 A/B 统计，

@@ -394,8 +394,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 - **Graphic**：信号通过 `+ Add` 选择；页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。搜索行 Filter 右侧显示当前
-  `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（`loading exact` / `EXACT` /
-  `exact/partial` / `exact unavailable` / `exact failed`；有 Reference 时附 `REF ±x.xxx s`），不再有单独的
+  `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（后台精确窗口未返回时显示 `loading`，
+  正常精确完成不额外加标记；缺数据/失败才显示 `exact/partial` / `exact unavailable` / `exact failed`；
+  有 Reference 时附 `REF ±x.xxx s`），不再有单独的
   提示/状态条行；游标时刻标在图上，A/B 读数/`Δt` 见最大化后的分析区。时间窗是一组按约 1.5 倍率加密的预设档位（100/150/200/300/500/750 ms，
   1/1.5/2/3/5/7.5/10/15/20/30/45 s，1 min、90 s、2/3/5/8/10/15/20/30/45 min，1/1.5/2/3/4/6/8/12/18 h，
   1/1.5/2/3/5/7/10/15/20/30 days），滚轮逐档缩放、Fit 与工程恢复都会吸附到这些档位，
@@ -421,13 +422,13 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
   工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。回放已加载日志（非 generator
   注入）时，LIVE 跟随的当前窗口优先从订阅的全帧率 recent ring 同步读取（完整覆盖时保持
-  `EXACT`，不因播放头逐帧移动而反复发起/取消日志查询，避免大文件回放闪烁）；HOLD/平移/缩放
+  完整的精确数据，不因播放头逐帧移动而反复发起/取消日志查询，避免大文件回放闪烁）；HOLD/平移/缩放
   或 ring 未覆盖当前窗口时仍用原始日志做精确窗口：缩放、平移、切换时间窗或移动游标会异步取消旧查询，
   只读取当前查看窗口（Live 模式下截止到当前播放头）并解码当前可见的 CAN / FlexRay / Ethernet 信号；ASC 按行偏移、BLF 按
   LOG_CONTAINER、PCAP/PCAPNG 按 packet block 与接口/段状态的稀疏索引直接接近目标时间，
   1000 Hz / 0.1 ms 时间戳保持微秒精度。查询中保留该面板上一次精确曲线（按新窗口裁剪显示，
-  不拿 sampled 数据顶替）并标 `loading exact`，完成后切换为
-  `EXACT`（派生通道按依赖源重算，含窗口函数与累计积分/低通的状态边界；纯表达式/窗口函数从视口
+  不拿 sampled 数据顶替）并显示 `loading`，完成后移除加载标记
+  （派生通道按依赖源重算，含窗口函数与累计积分/低通的状态边界；纯表达式/窗口函数从视口
   所需前缀起步，累计积分/低通在 worker 按文件/上下文缓存最近 8 个稀疏 checkpoint 状态快照，
   重复缩放可从最近 checkpoint 续算；脚本 `emit_value`/系统变量等无法从日志回源的合成流由订阅
   的全帧率精确历史补齐，该历史未覆盖窗口时对应曲线留空并标 `[no exact data]`，窗口状态标

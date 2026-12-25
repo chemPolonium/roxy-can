@@ -1673,8 +1673,8 @@ mod tests {
             }];
         };
 
-        // Two consecutive live frames at different playheads must both show
-        // EXACT synchronously from the full-rate rings, never queueing a
+        // Two consecutive live frames at different playheads must both resolve
+        // exact synchronously from the full-rate rings, never queueing a
         // moving-viewport log query that cancels itself every frame.
         for end_us in [2_000_000u64, 2_100_000] {
             install_recent(&mut native, end_us);
@@ -1686,8 +1686,9 @@ mod tests {
                 super::exact::ExactPanelStatus::Exact,
                 "live replay exact stays exact at {end_us} us: {out}"
             );
-            assert!(out.contains("LIVE") && out.contains("EXACT"), "{out}");
-            assert!(!out.contains("loading exact"), "{out}");
+            assert!(out.contains("LIVE"), "{out}");
+            assert!(!out.contains("EXACT"), "{out}");
+            assert!(!out.contains("loading"), "{out}");
             assert!(
                 native.ui.exact.last_ready_window(window_id).is_none(),
                 "live tail is served from recent rings, not an async log job"

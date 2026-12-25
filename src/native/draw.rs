@@ -2596,8 +2596,10 @@ fn graphic_status_text(
     };
     let mut text = format!("{mode} · {}", super::chart::chart_window_label(window_s));
     match ui.exact.panel_status(cfg.id) {
-        super::exact::ExactPanelStatus::Loading => text.push_str(" · loading exact"),
-        super::exact::ExactPanelStatus::Exact => text.push_str(" · EXACT"),
+        super::exact::ExactPanelStatus::Loading => text.push_str(" · loading"),
+        // 完整精确结果是 Graphic 的默认状态，不再额外显示徽标；只有加载中、
+        // 部分覆盖、不可用或失败才在状态行提示。
+        super::exact::ExactPanelStatus::Exact => {}
         super::exact::ExactPanelStatus::Partial => text.push_str(" · exact/partial"),
         super::exact::ExactPanelStatus::Unavailable => text.push_str(" · exact unavailable"),
         super::exact::ExactPanelStatus::Failed(error) => {
@@ -2786,7 +2788,7 @@ fn draw_graphic_panel(
     let mut exact_status = super::exact::ExactPanelStatus::Loading;
     // While a recording is replaying in LIVE follow mode, the playhead moves
     // every frame, so an async log query keyed on the exact window would be
-    // superseded continuously and flash loading/EXACT forever on a large log.
+    // superseded continuously and flash loading forever on a large log.
     // The replay pipeline already feeds every played frame into the full-rate
     // recent rings; when those cover the visible window, query them
     // synchronously instead and keep log-backed async queries for HOLD/pan/
@@ -8389,5 +8391,32 @@ mod tests {
             let text: String = (x..x + w).map(|cx| buffer.cell(cx, 1).ch).collect();
             assert!(text.contains("PAUSED"), "{text:?}");
         }
+    }
+
+    #[test]
+    fn graphic_status_shows_loading_but_not_a_completed_exact_badge() {
+        let mut native = NativeApp::new();
+        native.session = App::headless();
+        native.ensure_windows();
+        let id = native.session.graphics[0].id;
+        let key = PanelKey {
+            kind: PanelKind::Graphic,
+            id,
+        };
+        let p = palette();
+        let (loading, _) = graphic_status_text(&native.session, &native.ui, key, p)
+            .expect("graphic header status");
+        assert!(loading.contains("loading"), "{loading}");
+        assert!(!loading.contains("EXACT"), "{loading}");
+
+        native
+            .ui
+            .exact
+            .set_panel_status(id, crate::native::exact::ExactPanelStatus::Exact);
+        let (done, _) = graphic_status_text(&native.session, &native.ui, key, p)
+            .expect("graphic header status");
+        assert!(!done.contains("loading"), "{done}");
+        assert!(!done.contains("EXACT"), "{done}");
+        assert!(done.contains("STOPPED"), "{done}");
     }
 }

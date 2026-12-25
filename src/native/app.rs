@@ -15640,7 +15640,7 @@ mod tests {
             "exact window resolved: {output}"
         );
         // The search-row state is drawn before the panel body; render one
-        // more frame once the exact window is active to show its label.
+        // more frame once the exact window is active to show its final row.
         let mut buffer = canvat::Buffer::new(160, 36);
         {
             let mut view = buffer.view();
@@ -15657,8 +15657,8 @@ mod tests {
             output.push('\n');
         }
         assert!(
-            output.contains("EXACT"),
-            "status marks exact data: {output}"
+            !output.contains("EXACT") && !output.contains("loading"),
+            "completed exact data needs no badge or loading text: {output}"
         );
         assert!(
             output.contains("avg 4.45") && output.contains("51 pts"),
@@ -15915,7 +15915,7 @@ mod tests {
             super::super::exact::ExactPanelStatus::Exact,
             "{out}"
         );
-        assert!(out.contains("HOLD") && out.contains("EXACT"), "{out}");
+        assert!(out.contains("HOLD") && !out.contains("EXACT"), "{out}");
         assert!(
             out.contains("A/B analysis") && out.contains("pts"),
             "live full-rate recent ring feeds exact cursor and A/B readouts: {out}"
@@ -15929,7 +15929,7 @@ mod tests {
             super::super::exact::ExactPanelStatus::Exact,
             "{out}"
         );
-        assert!(out.contains("PAUSED") && out.contains("EXACT"), "{out}");
+        assert!(out.contains("PAUSED") && !out.contains("EXACT"), "{out}");
         native.set_simulation_paused(false);
         native.session.refresh_snapshot();
 
@@ -16028,10 +16028,10 @@ mod tests {
                 super::super::exact::ExactPanelStatus::Exact,
                 "window {window_s}s at {end_s}s: {out}"
             );
-            assert!(out.contains("EXACT"), "{out}");
+            assert!(!out.contains("EXACT"), "{out}");
         }
-        // 1280x800 and 1024x768 character grids: the exact status line stays
-        // inside the Graphic panel and remains readable at both sizes.
+        // 1280x800 and 1024x768 character grids: no exact badge is added on
+        // either size, keeping the status row compact.
         for (w, h) in [(140u16, 40u16), (112u16, 32u16)] {
             let mut buffer = canvat::Buffer::new(w, h);
             {
@@ -16049,8 +16049,8 @@ mod tests {
                 out.push('\n');
             }
             assert!(
-                out.lines().any(|line| line.contains("EXACT")),
-                "exact status visible at {w}x{h}: {out}"
+                out.lines().all(|line| !line.contains("EXACT")),
+                "no exact badge at {w}x{h}: {out}"
             );
         }
     }
@@ -16156,7 +16156,7 @@ mod tests {
             status = native.ui.exact.panel_status(window_id);
             if status == super::super::exact::ExactPanelStatus::Exact {
                 // The search row is drawn before the body computes the exact
-                // status, so paint the frame that displays EXACT.
+                // status, so paint one more frame after the status settles.
                 output = render_frame(&mut native);
                 break;
             }
@@ -16167,7 +16167,7 @@ mod tests {
             super::super::exact::ExactPanelStatus::Exact,
             "final viewport resolved after rapid switches: {output}"
         );
-        assert!(output.contains("EXACT"), "{output}");
+        assert!(!output.contains("EXACT"), "{output}");
         assert!(
             output.contains("avg 9.35") && output.contains("31 pts"),
             "A/B stats came from the final 920-950 ms window, not an older cancelled request: {output}"
