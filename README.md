@@ -14,16 +14,23 @@
 
 ![Panel workspace in edit mode](screenshot-panel.png)
 
-截图来自原生 canvat 窗口，使用浅色主题：首图是 Main + side（Graphic / Values / Rate）；随后是
+截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是 Main + side（Graphic / Values / Rate）；随后是
 Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与区间
 读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
-深/浅主题。浅色主题采用实测 Claude/Anthropic 配色：Ivory `#FAF9F5` 页面底、White `#FFFFFF` 卡片/输入/弹窗、
-Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC` 中性表面、Ink `#141413` 正文与主按钮（配 Ivory 文字）、
-`#5E5D59` 次级文字、`#D1CFC5` / `#DEDCD1` 边框；Clay `#D97757` 仅小面积强调（hover `#C6613F` / focus `#C46849`），
-语义色用 muted Olive `#788C5D`、Sky `#6A9BCC`、Error `#BF4D43`，禁用控件保持可读对比度；深色主题保持深蓝高对比。
+Roxy / Orange / Dark 三套主题。Roxy 默认主题灵感来自 `Roxy.jpg` 角色的低饱和冷蓝配色：
+Mist `#F4F6FB` 页面底、White `#FFFFFF` 卡片/输入/弹窗、`#E9EDF6` / `#EDF0F7` / `#DDE3F0` 冷中性表面、
+`#C9D2E5` 柔和长春花蓝选中行、`#1B2233` / `#121826` 墨蓝正文、`#4E586C` 可读次级/禁用文字、
+`#B9C3D6` / `#D8DEEA` 边框；深去饱和海军蓝 `#1E2840` 主按钮配浅色文字，长春花蓝 `#5D6BA8`
+（hover `#4E5C93` / focus `#56649E` / tint `#DCE2F3`）仅做小面积强调，语义色用 muted `#557D6E` /
+`#9A6A45` / `#A84E55` / `#5878A8`，保持克制、可读性优先的层次而不是高饱和“科技蓝”。
+Orange 是原浅色主题，采用实测 Claude/Anthropic 配色：
+Ivory `#FAF9F5` 页面底、White `#FFFFFF` 卡片/输入/弹窗、Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC`
+中性表面、Ink `#141413` 正文与主按钮（配 Ivory 文字）、`#5E5D59` 次级文字、`#D1CFC5` / `#DEDCD1` 边框；
+Clay `#D97757` 仅小面积强调（hover `#C6613F` / focus `#C46849`），语义色用 muted Olive `#788C5D`、
+Sky `#6A9BCC`、Error `#BF4D43`；Dark 保持深蓝高对比。三套主题的禁用控件都保持可读对比度。
 主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗、Scripts 代码编辑器与图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
 三层：所有槽位标题栏统一使用克制的主题 `header` 表面底色 + `strong` 粗体文字，不再用高饱和角色色整块填充；面板类型角色色仅保留给总线/状态/数据等有语义的内容强调，标题与弹窗标题以高对比易读为优先。总线按 CAN / FlexRay / Ethernet 着色，
-状态栏、工具条、收发方向与 Buses 详情使用语义角色；主操作使用 Ink `#141413` + Ivory 文字的 `primary`，普通/次要按钮使用 Oat 中性底 + Ink 文字的 `secondary`，Clay 只做小面积强调；控件只请求角色，不直接写颜色。
+状态栏、工具条、收发方向与 Buses 详情使用语义角色；主操作使用深色 `primary` + 浅色文字的 `primary_style`，普通/次要按钮使用中性 `secondary` 底色 + 正文 `secondary_style`，强调色只做小面积强调；控件只请求角色，不直接写颜色。
 截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
 `cargo test generate_readme_screenshots -- --ignored` 重新生成。
 
@@ -40,7 +47,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主�
 按钮打开时长预设菜单；`▶ to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，
 槽位页眉 **▾** 直接列出已有面板供切换或移动，不再重复显示槽位标题或提供新建入口（新建面板在 Measurement Setup）；所有横向/竖向分隔条都用细矢量线画在面板边界上，不占字符行/列，分隔线本身只显示不接收鼠标；每条分隔条在右上角提供一个 1 格竖向实心块 `█`（统一高对比配色，不随面板页眉颜色变化），拖动小方块调整比例、双击小方块重置，比例随工程保存；悬停或拖动小方块时鼠标显示水平或垂直双向箭头，小方块命中优先于页眉控件，其它内容与滚动条保持原有命中。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
-`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
+`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 在 Roxy / Orange / Dark 主题间循环切换（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行；所有文本输入框（面板搜索、弹窗表单、Panel 属性栏等）支持左键点击定位光标、拖动选区、双击选词，选中后可用 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` 复制、剪切、粘贴或全选。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
 快捷键提示，完整快捷键表统一放在 **Help** 页（`F1`）里；弹窗表单统一标签列宽、正文/底部提示分隔线、底部错误/提示行裁剪方式，主操作与危险操作靠右；所有弹出窗口都可用键盘 Esc 或右上/底部的
 **Esc** 按钮关闭。勾选项统一使用 canvat `CheckboxState`（原生窗口/离屏为 2×1 格矢量直角方框与对勾；Filter 启用、Trigger 启用与 Ext/Edge up、Replay generators、Scripts Enabled、Generator On/FD/BRS 及 Filter NOT 共用），宿主只保留点击命中与命令映射；原生窗口默认字体链为 `Sarasa Fixed SC` → `SimHei`，缺符号交给 DirectWrite 系统 fallback。选择型控件统一用下拉菜单（选中项带 `●`），不再点击轮换选项；槽位页眉菜单等下拉按钮交互统一由 canvat `DropdownButton` 处理（完整触发区松开保持打开，长菜单被窗口边缘夹取后即使压在光标下，普通点击松开也不会误选菜单项，菜单打开后重叠区域内仍可正常悬停、点击或滚轮选择；按下后显式拖离触发区，拖走再拖回任意可见菜单项（含与触发区重叠处）松开仍会选中，仅在触发区内抖动不选中、拖离后在弹窗外松开取消），不再在 roxy-can 手搓触发区矩形。
@@ -149,7 +156,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.12.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字；单字符只按前缀匹配，多字符做前缀/子串/按序子序列模糊排序）、
-  签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随深浅主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
+  签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随 Roxy / Orange / Dark 主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
   `$1` 展开并就地显示非法正则原因）；调试支持 Step Into / Step Over / Step Out。
@@ -233,8 +240,8 @@ cargo run -- --native --replay <path.asc|blf|pcap|pcapng> # 载入并开始回�
 cargo test
 ```
 
-`cargo build --release` 产出的 exe 可单独拷走运行：默认直接打开原生窗口，窗口位置/大小与深浅主题选择
-一起写入同一个 `%LOCALAPPDATA%\roxy-can\window.state`（`x/y/cols/rows/maximized` 与 `theme=light|dark`；
+`cargo build --release` 产出的 exe 可单独拷走运行：默认直接打开原生窗口，窗口位置/大小与 Roxy / Orange / Dark 主题选择
+一起写入同一个 `%LOCALAPPDATA%\roxy-can\window.state`（`x/y/cols/rows/maximized` 与 `theme=roxy|orange|dark`；旧 `light` 值按已改名的 Orange 读取；
 环境变量缺失时回退系统临时目录，不依赖编译机源码路径）。窗口图标作为 PE 资源嵌入 exe，不依赖源码目录或外部 `.ico`；
 目标系统是 Windows 10 / 11 x64：Direct2D / DirectWrite 等系统 DLL 由系统自带，MSVC CRT 静态链接。
 Kvaser / Vector / Npcap 驱动 DLL 只在使用对应实时硬件时需要，缺失时在对应硬件页面报错，不影响程序启动。

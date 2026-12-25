@@ -60,8 +60,8 @@ roxy-can 是一个免费的、轻量的 CAN / FlexRay / 车载以太网**监测�
    功能变了，`README.md`、`docs/usage.md`、`TODO.md` 同一次提交更新；过时说法直接删，不保留“历史遗留”段落。
 10. **界面风格保持窄边距、直角、无装饰阴影/渐变。**
    状态灯等小指示器保留圆形；新增组件不要引入圆角卡片、发光或大面积阴影。主题色板由
-   `canvat::Theme` 的 `ThemePalette` 统一提供，`src/native/theme.rs` 只选择 light/dark 与做
-   领域色映射，保持窄边距、直角、无装饰约束。
+   `canvat::Theme` 的 `ThemePalette` 统一提供，`src/native/theme.rs` 只选择 Roxy / Orange / Dark
+   三套预设与做领域色映射，保持窄边距、直角、无装饰约束。
 
 ## 4. 当前体验债
 

@@ -2462,7 +2462,8 @@ impl NativeApp {
                 );
                 push(MenuItem::separator(), None);
                 let theme_label = match theme::active_theme() {
-                    UiTheme::Light => "Theme: Light",
+                    UiTheme::Roxy => "Theme: Roxy",
+                    UiTheme::Orange => "Theme: Orange",
                     UiTheme::Dark => "Theme: Dark",
                 };
                 push(MenuItem::action(theme_label), Some(MenuAction::ToggleTheme));
@@ -10607,8 +10608,8 @@ mod tests {
     #[test]
     #[ignore = "regenerates the README screenshots; run manually with --ignored"]
     fn generate_readme_screenshots() {
-        if super::super::theme::active_theme() != UiTheme::Light {
-            super::super::theme::toggle_theme();
+        if super::super::theme::active_theme() != UiTheme::Roxy {
+            super::super::theme::set_theme(UiTheme::Roxy);
         }
         let (mut native, dir) = screenshot_workspace();
         native.ui.project_label = "roxy-can-sample.rxproj".to_string();

@@ -63,7 +63,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         let state_path = window_state_path();
         // Restore the theme before constructing/drawing the app so the first
-        // frame already uses the persisted light/dark mode; the same
+        // frame already uses the persisted Roxy/Orange/Dark preset; the same
         // window.state file also holds the window placement.
         let persisted = canvat::PersistedState::load(&state_path);
         if let Some(value) = persisted.value(theme::THEME_STATE_KEY) {

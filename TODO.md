@@ -18,7 +18,7 @@
    接入现有 `App::new()` 的 `bus-core` 线程驱动，不先引入协作式运行时。
 
 **canvat 框架需求**：canvat v0.12.0 已提供 `ThemePalette` 与
-`Theme::dark()/light()`、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
+`Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语

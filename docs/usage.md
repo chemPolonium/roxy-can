@@ -9,7 +9,7 @@ Save / Discard / Cancel 确认。
 各面板能做什么、数字按什么口径算、出错时说什么，下面按窗口说明。总览与快速上手见 `README.md`，
 脚本语法见 `docs/script_language.md`。
 
-原生窗口快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅
+原生窗口快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、`Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 循环切换 Roxy / Orange / Dark
 主题、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、`Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行；文本输入框获得焦点时 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` 分别复制、剪切、粘贴或全选输入内容。
 界面按钮、菜单、状态栏、底部提示和弹窗内不重复显示快捷键提示，完整快捷键表（含 Scripts 编辑器）
 统一放在 **Help** 弹窗（`F1` 或 **View → Keyboard shortcuts**）里。顶栏菜单打开后
@@ -91,15 +91,21 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   过滤；Recorder 的 CAN / FR / Ethernet 三套白名单互相独立，只写 CAN/FR token 时 Ethernet
   sidecar 仍记录全部流量，写 ETH token 后被拒帧计入 Filtered 且不会创建空 sidecar。这些分配、
   嵌套关系和 Filter 文本随工程保存，旧的扁平工程按顶层 Filter 兼容加载。
-- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题（浅色主题采用实测 Claude/Anthropic 配色：Ivory `#FAF9F5`
-  页面底、White `#FFFFFF` 卡片/输入/弹窗、Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC` 中性表面、Ink `#141413`
+- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 在 Roxy / Orange / Dark 三套主题间循环切换，并记住选择（下次启动首帧即恢复）。
+  Roxy 是默认主题：灵感来自 `Roxy.jpg` 角色的低饱和冷蓝配色，Mist `#F4F6FB` 页面底、White `#FFFFFF`
+  卡片/输入/弹窗、`#E9EDF6` / `#EDF0F7` / `#DDE3F0` 冷中性表面、`#C9D2E5` 柔和长春花蓝选中行、`#1B2233` /
+  `#121826` 墨蓝正文、`#4E586C` 可读次级/禁用文字、`#B9C3D6` / `#D8DEEA` 边框；深去饱和海军蓝 `#1E2840`
+  主按钮配浅色文字，长春花蓝 `#5D6BA8`（hover `#4E5C93` / focus `#56649E` / tint `#DCE2F3`）仅做小面积强调，
+  语义色用 muted `#557D6E` / `#9A6A45` / `#A84E55` / `#5878A8`，保留克制、可读性优先的层次与窄边距/直角风格，
+  而不是高饱和“科技蓝”。Orange 是原浅色主题（实测 Claude/Anthropic 暖纸配色：Ivory `#FAF9F5` 页面底、White `#FFFFFF`
+  卡片/输入/弹窗、Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC` 中性表面、Ink `#141413`
   正文与主按钮 + Ivory 文字、`#5E5D59` 次级文字、`#D1CFC5` / `#DEDCD1` 边框；Clay `#D97757` 仅小面积强调，语义色用 muted
-  Olive `#788C5D` / Sky `#6A9BCC` / Error `#BF4D43`，禁用控件文字仍保持可读；深色主题保持深蓝高对比），并记住选择（下次启动首帧即恢复）；
+  Olive `#788C5D` / Sky `#6A9BCC` / Error `#BF4D43`，禁用控件文字仍保持可读）；Dark 保持深蓝高对比。
   颜色按语义角色克制使用：面板标题栏统一使用主题中性 header 底色与 strong 粗体文字，语义色只用于总线、收发方向、状态/告警与数据强调，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
-  对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。
+  对应角色；底层只保留少量固定色槽，由 Roxy / Orange / Dark 主题映射到具体 RGB，控件不直接写颜色。
   全屏/最大化时角色网格以外的剩余像素区域也填充
-  当前主题背景色而不是黑色；主题（`theme=light|dark`）与窗口位置/大小/最大化状态一起写入同一个
+  当前主题背景色而不是黑色；主题（`theme=roxy|orange|dark`，旧 `light` 值按已改名的 Orange 读取）与窗口位置/大小/最大化状态一起写入同一个
   `%LOCALAPPDATA%\roxy-can\window.state`，共用 canvat 状态文件机制。最近打开的 8 个工程保存在
   `%LOCALAPPDATA%\roxy-can\recent-projects.json`，可在 **Project** 菜单直接重开或清除。
   未修改时点击窗口右上角关闭立即退出；有未保存改动时先弹出 Save / Discard / Cancel。
@@ -271,7 +277,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   名称与范围，错误留在输入处；列表显示实时值，可直接编辑运行时值，右侧 `edit / ×` 为文本操作。
 - **Band sets**：新建/删除 BandSet，编辑区段上限、是否包含边界（`<` / `≤`）、文字与颜色槽位，
   三者都用下拉菜单选择；颜色按调色板名称显示为 None / Blue / Green / Amber / Red / Purple / Cyan /
-  Magenta / Slate 并用对应颜色着色（随 light/dark 主题映射），不显示内部槽位编号；
+  Magenta / Slate 并用对应颜色着色（随 Roxy / Orange / Dark 主题映射），不显示内部槽位编号；
   区段编辑带 `# / Upper / Op / Color / Text` 表头；删除被引用的 BandSet 前确认并清理引用。
 - **Computed channels**：新建/编辑派生表达式、名称、单位与 Bands；可从当前目录插入信号引用；
   Save 应用定义，Recompute 从已加载源历史重建，Remove 删除。参数引用 `[Bus:Frame:Signal]` 或
@@ -305,7 +311,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或
   保存工程，错误显示在编辑器附近。
-- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随深浅主题）：行号、语法高亮、补全（按光标位置确定上下文：`on` 后只列出事件关键字并按前缀过滤，`on message` 后只补当前脚本节点所在 CAN 通道数据库的报文名且含空格名称自动插入字符串字面量，`on can N`/`on extended` 后补 `message`，`on fr` 后补 `slot`，普通表达式内才补函数/局部变量/语句关键字；单字符只按前缀匹配，较长前缀使用前缀优先、子串其次、按序子序列再其次并考虑词边界与间隔的模糊排序）、签名提示、
+- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随 Roxy / Orange / Dark 主题）：行号、语法高亮、补全（按光标位置确定上下文：`on` 后只列出事件关键字并按前缀过滤，`on message` 后只补当前脚本节点所在 CAN 通道数据库的报文名且含空格名称自动插入字符串字面量，`on can N`/`on extended` 后补 `message`，`on fr` 后补 `slot`，普通表达式内才补函数/局部变量/语句关键字；单字符只按前缀匹配，较长前缀使用前缀优先、子串其次、按序子序列再其次并考虑词边界与间隔的模糊排序）、签名提示、
   outline、诊断/断点（`on message X {}` 光标位于 `{}` 中间时按 Enter 由 `.rxcan` 语言规则展开为多行缩进块，闭括号回到原缩进）；F9 在编辑器中切换断点，`Ctrl+S` 保存当前 `.rxcan` 文件（未链接时走
   Save As），保存工程用全局保存快捷键。支持多光标（`Ctrl+D` 选择下一个相同词/选区，
   `Ctrl+Alt+Up/Down` 上下加光标，`Alt+Click` 切换额外光标，`Esc` 清除额外光标；多光标编辑合并为一个
@@ -423,7 +429,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   空一格对齐。图例右键可 Move up/down、Add to
   Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
   显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
-  绘制样本点。曲线使用加粗描边（2 px）与高区分度 8 色 series 调色板，在深/浅主题下都保持对
+  绘制样本点。曲线使用加粗描边（2 px）与高区分度 8 色 series 调色板，在 Roxy / Orange / Dark 主题下都保持对
   表格背景的对比；Input filter 与搜索行可过滤 lane；`Y: Auto` 按可见窗口计算，`Lock` 冻结首次
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
   回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，

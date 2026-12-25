@@ -2271,7 +2271,11 @@ mod tests {
         native.open_project_path(&project);
         native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
         let previous = theme::active_theme();
-        for mode in [theme::UiTheme::Light, theme::UiTheme::Dark] {
+        for mode in [
+            theme::UiTheme::Roxy,
+            theme::UiTheme::Orange,
+            theme::UiTheme::Dark,
+        ] {
             theme::set_theme(mode);
             let mut buffer = canvat::Buffer::new(112, 40);
             {
