@@ -72,7 +72,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
-  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 直接打开同一信号选择器；表单是逐行表格，每个信号一行，后面固定两列 **Plot** / **Read** 勾选框（可独立勾选：Plot 画曲线，Read 在图例与底部读数表显示数值；两者可同时开启，全部取消即从 Graphic 移除），点击勾选框立即生效并保持表格打开。图例右键的 **Mode** 可独立切换已有信号的 Plot / Read；仅 Read 的信号用 `◇` 标记且不画曲线，模式随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
+  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 直接打开同一信号选择器；表单是逐行表格，每个信号一行，后面固定两列 **Plot** / **Read** 勾选框（可独立勾选：Plot 画曲线，Read 在图例与底部读数表显示数值；两者可同时开启，全部取消即从 Graphic 移除），点击勾选框立即生效并保持表格打开；表头 Plot / Read 勾选框可全选或取消全选**当前筛选后的行**（输入 filter 后只作用于筛选结果，不影响被过滤掉的行）。图例右键的 **Mode** 可独立切换已有信号的 Plot / Read；仅 Read 的信号用 `◇` 标记且不画曲线，模式随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、每信号独立 Plot/Read 勾选框（Read 在图例与底部读数表显示数值，Plot 画曲线，可同时开启）、

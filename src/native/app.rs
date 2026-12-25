@@ -8869,6 +8869,66 @@ impl NativeApp {
                 return;
             }
         }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+            && m.y == layout.list.y.saturating_sub(1)
+        {
+            let header_click = self.ui.picker.as_ref().and_then(|picker| {
+                let PickTarget::Graphic { window } = picker.target else {
+                    return None;
+                };
+                let plot_col = layout.plot_column?;
+                let read_col = layout.read_column?;
+                let plot_box = Rect::new(plot_col.x, m.y, plot_col.w, 1);
+                let read_box = Rect::new(read_col.x, m.y, read_col.w, 1);
+                let plot_column = if plot_box.contains(m.x, m.y) {
+                    true
+                } else if read_box.contains(m.x, m.y) {
+                    false
+                } else {
+                    return None;
+                };
+                let mut rows = Vec::with_capacity(picker.filtered.len());
+                for &entry_index in &picker.filtered {
+                    let Some(entry) = picker.entries.get(entry_index) else {
+                        continue;
+                    };
+                    let key = entry.signal.key.clone();
+                    let (plot, read) = self
+                        .session
+                        .graphics
+                        .get(window)
+                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
+                        .map(|signal| (signal.plot, signal.read))
+                        .unwrap_or((false, false));
+                    rows.push((key, plot, read));
+                }
+                if rows.is_empty() {
+                    return Some((window, Vec::new()));
+                }
+                let all_checked = rows
+                    .iter()
+                    .all(|(_, plot, read)| if plot_column { *plot } else { *read });
+                let next = !all_checked;
+                let updates = rows
+                    .into_iter()
+                    .map(|(key, plot, read)| {
+                        if plot_column {
+                            (key, next, read)
+                        } else {
+                            (key, plot, next)
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                Some((window, updates))
+            });
+            if let Some((window, updates)) = header_click {
+                for (key, plot, read) in updates {
+                    self.session
+                        .set_graphic_signal_mode(window, key, plot, read);
+                }
+                return;
+            }
+        }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && layout.list.contains(m.x, m.y) {
             let graphic_click = self.ui.picker.as_ref().and_then(|picker| {
                 if !matches!(picker.target, PickTarget::Graphic { .. }) {
@@ -10861,8 +10921,8 @@ mod tests {
             "picker renders a table header with Plot/Read columns: {out}"
         );
         assert!(
-            out.contains("Toggle Plot / Read checkboxes per signal"),
-            "picker footer explains the checkbox table: {out}"
+            out.contains("Header boxes select all filtered rows; Plot / Read are independent"),
+            "picker footer explains the checkbox table and filtered select-all: {out}"
         );
         let layout = native
             .ui
@@ -10916,6 +10976,85 @@ mod tests {
             native.session.graphics[0].signals.is_empty(),
             "clicking the name cell selects the row without adding"
         );
+    }
+
+    #[test]
+    fn graphic_picker_header_checkboxes_select_only_filtered_rows() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicAdd);
+        {
+            let picker = native.ui.picker.as_mut().expect("Graphic picker");
+            picker.input.set_text("Engine");
+            picker.refilter();
+            assert!(
+                picker.filtered.len() >= 2 && picker.filtered.len() < picker.entries.len(),
+                "Engine filter narrows the table without selecting everything"
+            );
+        }
+        let filtered_keys: Vec<_> = {
+            let picker = native.ui.picker.as_ref().unwrap();
+            picker
+                .filtered
+                .iter()
+                .map(|&index| picker.entries[index].signal.key.clone())
+                .collect()
+        };
+        let total_entries = native.ui.picker.as_ref().unwrap().entries.len();
+        let mut buffer = canvat::Buffer::new(100, 30);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let layout = native
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.layout)
+            .expect("picker layout");
+        let plot_column = layout.plot_column.expect("Plot column");
+        let read_column = layout.read_column.expect("Read column");
+        let header_y = layout.list.y.saturating_sub(1);
+        let click = |x: u16, y: u16| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+
+        native.handle_picker_mouse(click(plot_column.x + 1, header_y));
+        let signals = &native.session.graphics[0].signals;
+        assert_eq!(signals.len(), filtered_keys.len());
+        for signal in signals {
+            assert!(
+                filtered_keys.contains(&signal.key),
+                "only filtered rows were selected"
+            );
+            assert!(signal.plot && !signal.read);
+        }
+        assert!(signals.len() < total_entries);
+
+        native.handle_picker_mouse(click(read_column.x + 1, header_y));
+        let signals = &native.session.graphics[0].signals;
+        assert_eq!(signals.len(), filtered_keys.len());
+        assert!(signals.iter().all(|signal| signal.plot && signal.read));
+
+        native.handle_picker_mouse(click(plot_column.x + 1, header_y));
+        let signals = &native.session.graphics[0].signals;
+        assert_eq!(signals.len(), filtered_keys.len());
+        assert!(signals.iter().all(|signal| !signal.plot && signal.read));
     }
 
     #[test]

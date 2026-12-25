@@ -4393,26 +4393,53 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         let plot_x = read_x.saturating_sub(1 + plot_w);
         (plot_x, read_x, plot_w, read_w)
     });
+    let graphic_cfg = match picker.target {
+        super::app::PickTarget::Graphic { window } => app.graphics.get(window),
+        _ => None,
+    };
     if let Some((plot_x, read_x, plot_w, read_w)) = columns {
         let header = Rect::new(list.x, list.y.saturating_sub(1), list.w, 1);
         view.fill_bg(header, p.header);
         let header_style = Style::new().fg(p.strong).bg(p.header).bold();
         view.print(list.x + 1, header.y, "Signal", header_style);
-        view.print_aligned(
-            plot_x,
-            header.y,
-            plot_w,
+        let all_filtered = |plot_column: bool| {
+            !picker.filtered.is_empty()
+                && picker.filtered.iter().all(|&entry_index| {
+                    picker
+                        .entries
+                        .get(entry_index)
+                        .and_then(|entry| {
+                            graphic_cfg.and_then(|cfg| {
+                                cfg.signals
+                                    .iter()
+                                    .find(|signal| signal.key == entry.signal.key)
+                            })
+                        })
+                        .is_some_and(|signal| {
+                            if plot_column {
+                                signal.plot
+                            } else {
+                                signal.read
+                            }
+                        })
+                })
+        };
+        let check_style = Style::new().fg(p.text).bg(p.header);
+        super::theme::render_checkbox(
+            view,
+            Rect::new(plot_x, header.y, plot_w, 1),
             "Plot",
-            Align::Center,
-            header_style,
+            all_filtered(true),
+            check_style,
+            true,
         );
-        view.print_aligned(
-            read_x,
-            header.y,
-            read_w,
+        super::theme::render_checkbox(
+            view,
+            Rect::new(read_x, header.y, read_w, 1),
             "Read",
-            Align::Center,
-            header_style,
+            all_filtered(false),
+            check_style,
+            true,
         );
     }
     view.fill_bg(list, p.table_row);
@@ -4421,10 +4448,6 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let rows_n = rows.max(1) as usize;
     let offset = picker.scroll.offset();
     let selected = picker.selected;
-    let graphic_cfg = match picker.target {
-        super::app::PickTarget::Graphic { window } => app.graphics.get(window),
-        _ => None,
-    };
     for row in 0..rows_n {
         let pos = offset + row;
         let Some(&entry_index) = picker.filtered.get(pos) else {
@@ -4480,7 +4503,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Style::new().fg(p.muted).bg(row_bg),
             );
         }
-        if let Some((plot_x, read_x, plot_w, read_w)) = columns {
+        if let Some((plot_x, read_x, ..)) = columns {
             let (plot_checked, read_checked) = graphic_cfg
                 .and_then(|cfg| {
                     cfg.signals
@@ -4490,14 +4513,10 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 .map(|signal| (signal.plot, signal.read))
                 .unwrap_or((false, false));
             let box_style = Style::new().fg(p.text).bg(row_bg);
-            for (x, width, checked) in [
-                (plot_x, plot_w, plot_checked),
-                (read_x, read_w, read_checked),
-            ] {
-                let box_x = x + width.saturating_sub(2) / 2;
+            for (x, checked) in [(plot_x, plot_checked), (read_x, read_checked)] {
                 super::theme::render_checkbox(
                     view,
-                    Rect::new(box_x, y, 2, 1),
+                    Rect::new(x, y, 2, 1),
                     "",
                     checked,
                     box_style,
@@ -4530,7 +4549,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         let footer = if picker.target.is_panel() {
             " Click row to select"
         } else if matches!(picker.target, super::app::PickTarget::Graphic { .. }) {
-            " Toggle Plot / Read checkboxes per signal"
+            " Header boxes select all filtered rows; Plot / Read are independent"
         } else {
             " Click row to add"
         };
