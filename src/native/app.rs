@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use canvat::{
-    App as CanvatApp, CommandItem, CommandPaletteState, ConfirmDialog, Context, DialogOutcome,
+    App as CanvatApp, CommandItem, CommandPaletteState, CompletionItem, CompletionOutcome,
+    CompletionPopupLayout, CompletionPopupState, ConfirmDialog, Context, DialogOutcome,
     DropdownButton, DropdownOutcome, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
     MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, SortState, SplitState,
     TableEvent, TableState, TextInputState, View,
@@ -649,8 +650,11 @@ pub(super) struct Picker {
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
     pub(super) scroll: canvat::ScrollState,
-    pub(super) completion: Option<PickerCompletion>,
-    pub(super) completion_layout: Option<PickerCompletionLayout>,
+    pub(super) completion: Option<PickerField>,
+    pub(super) completion_popup: CompletionPopupState,
+    pub(super) completion_anchor: Rect,
+    pub(super) completion_bounds: Rect,
+    pub(super) completion_layout: Option<CompletionPopupLayout>,
     pub(super) layout: Option<PickerLayout>,
 }
 
@@ -684,20 +688,6 @@ impl PickerField {
             _ => None,
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct PickerCompletion {
-    pub(super) field: PickerField,
-    pub(super) candidates: Vec<String>,
-    pub(super) selected: usize,
-    pub(super) scroll: canvat::ScrollState,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct PickerCompletionLayout {
-    pub(super) popup: Rect,
-    pub(super) rows: Rect,
 }
 
 #[derive(Clone, Debug)]
@@ -816,7 +806,7 @@ fn picker_entry_matches(entry: &PickerEntry, term: &PickerTerm) -> bool {
             .is_some_and(|sysvar| contains_ignore_ascii_case(sysvar, value))
 }
 
-fn picker_completion(entries: &[PickerEntry], query: &str) -> Option<PickerCompletion> {
+fn picker_completion(entries: &[PickerEntry], query: &str) -> Option<(PickerField, Vec<String>)> {
     if query.is_empty() || query.chars().last().is_some_and(|ch| ch.is_whitespace()) {
         return None;
     }
@@ -848,14 +838,7 @@ fn picker_completion(entries: &[PickerEntry], query: &str) -> Option<PickerCompl
     ranked.sort_by(|(ap, al, _), (bp, bl, _)| bp.cmp(ap).then_with(|| al.cmp(bl)));
     let mut candidates: Vec<String> = ranked.into_iter().map(|(_, _, display)| display).collect();
     candidates.truncate(64);
-    let mut scroll = canvat::ScrollState::with_len(candidates.len());
-    scroll.scroll_to(0);
-    Some(PickerCompletion {
-        field,
-        candidates,
-        selected: 0,
-        scroll,
-    })
+    Some((field, candidates))
 }
 
 impl Picker {
@@ -871,8 +854,24 @@ impl Picker {
         self.selected = 0;
         self.scroll.set_len(self.filtered.len());
         self.scroll.scroll_to(0);
-        self.completion = picker_completion(&self.entries, &query);
         self.completion_layout = None;
+        match picker_completion(&self.entries, &query) {
+            Some((field, candidates)) => {
+                let items = candidates
+                    .into_iter()
+                    .map(|candidate| {
+                        let insert = format!("{}:{} ", field.key(), candidate);
+                        CompletionItem::new(candidate, insert)
+                    })
+                    .collect();
+                self.completion = Some(field);
+                self.completion_popup.open(items);
+            }
+            None => {
+                self.completion = None;
+                self.completion_popup.close();
+            }
+        }
     }
 
     fn move_selected(&mut self, delta: i32) -> bool {
@@ -893,73 +892,13 @@ impl Picker {
     }
 
     fn completion_visible(&self) -> bool {
-        self.completion
-            .as_ref()
-            .is_some_and(|completion| !completion.candidates.is_empty())
+        self.completion_popup.is_open()
     }
 
-    fn move_completion(&mut self, delta: i32) -> bool {
-        let Some(completion) = self.completion.as_mut() else {
+    fn accept_completion(&mut self, index: usize) -> bool {
+        let Some(item) = self.completion_popup.item(index).cloned() else {
             return false;
         };
-        let count = completion.candidates.len();
-        if count == 0 {
-            return false;
-        }
-        let target = completion
-            .selected
-            .saturating_add_signed(delta as isize)
-            .min(count - 1);
-        if target == completion.selected {
-            return false;
-        }
-        completion.selected = target;
-        completion.scroll.ensure_visible(target);
-        true
-    }
-
-    fn scroll_completion(&mut self, delta: i32) {
-        let Some(completion) = self.completion.as_mut() else {
-            return;
-        };
-        if !completion.scroll.scroll_by(delta) {
-            return;
-        }
-        let visible = completion.scroll.visible_range();
-        if visible.is_empty() || visible.contains(&completion.selected) {
-            return;
-        }
-        completion.selected = if delta >= 0 {
-            visible.start
-        } else {
-            visible.end.saturating_sub(1)
-        };
-    }
-
-    fn hover_completion(&mut self, rows: Rect, x: u16, y: u16) -> bool {
-        if !rows.contains(x, y) {
-            return false;
-        }
-        let Some(completion) = self.completion.as_mut() else {
-            return false;
-        };
-        let row = (y - rows.y) as usize;
-        let pos = completion.scroll.offset() + row;
-        if pos >= completion.candidates.len() || row >= rows.h as usize {
-            return false;
-        }
-        completion.selected = pos;
-        true
-    }
-
-    fn accept_completion(&mut self) -> bool {
-        let Some(completion) = self.completion.as_ref() else {
-            return false;
-        };
-        let Some(candidate) = completion.candidates.get(completion.selected).cloned() else {
-            return false;
-        };
-        let field = completion.field;
         let query = self.input.text().to_string();
         let trimmed = query.trim_end();
         let start = trimmed
@@ -967,15 +906,21 @@ impl Picker {
             .rev()
             .find(|(_, ch)| ch.is_whitespace())
             .map_or(0, |(index, ch)| index + ch.len_utf8());
-        let mut next = String::with_capacity(trimmed.len() + candidate.len() + 2);
-        next.push_str(&trimmed[..start]);
-        next.push_str(field.key());
-        next.push(':');
-        next.push_str(&candidate);
-        next.push(' ');
+        let next = format!("{}{}", &trimmed[..start], item.insert);
         self.input.set_text(next);
         self.refilter();
         true
+    }
+
+    fn accept_selected_completion(&mut self) -> bool {
+        let index = self.completion_popup.selected();
+        self.accept_completion(index)
+    }
+
+    fn dismiss_completion(&mut self) {
+        self.completion_popup.close();
+        self.completion = None;
+        self.completion_layout = None;
     }
 
     fn scroll_rows(&mut self, delta: i32) {
@@ -3334,6 +3279,9 @@ impl NativeApp {
             selected: 0,
             scroll: canvat::ScrollState::new(),
             completion: None,
+            completion_popup: CompletionPopupState::new(),
+            completion_anchor: Rect::new(0, 0, 0, 0),
+            completion_bounds: Rect::new(0, 0, 0, 0),
             completion_layout: None,
             layout: None,
         };
@@ -6841,51 +6789,22 @@ impl NativeApp {
             return;
         };
         if picker.completion_visible() {
-            match ev.key {
-                Key::Esc if !ev.ctrl && !ev.alt => {
-                    picker.completion = None;
-                    picker.completion_layout = None;
+            let outcome = if ev.shift && matches!(ev.key, Key::Tab) {
+                CompletionOutcome::Ignored
+            } else {
+                picker.completion_popup.handle_key(ev)
+            };
+            match outcome {
+                CompletionOutcome::Accept(index) => {
+                    picker.accept_completion(index);
                     return;
                 }
-                Key::Enter if !ev.ctrl && !ev.alt => {
-                    picker.accept_completion();
+                CompletionOutcome::Close => {
+                    picker.dismiss_completion();
                     return;
                 }
-                Key::Tab if !ev.ctrl && !ev.alt && !ev.shift => {
-                    picker.accept_completion();
-                    return;
-                }
-                Key::Up if !ev.ctrl && !ev.alt => {
-                    picker.move_completion(-1);
-                    return;
-                }
-                Key::Down if !ev.ctrl && !ev.alt => {
-                    picker.move_completion(1);
-                    return;
-                }
-                Key::PageUp if !ev.ctrl && !ev.alt => {
-                    let step = i32::from(
-                        picker
-                            .completion
-                            .as_ref()
-                            .map_or(0, |completion| completion.scroll.viewport())
-                            .max(1),
-                    );
-                    picker.move_completion(-step);
-                    return;
-                }
-                Key::PageDown if !ev.ctrl && !ev.alt => {
-                    let step = i32::from(
-                        picker
-                            .completion
-                            .as_ref()
-                            .map_or(0, |completion| completion.scroll.viewport())
-                            .max(1),
-                    );
-                    picker.move_completion(step);
-                    return;
-                }
-                _ => {}
+                CompletionOutcome::Changed => return,
+                CompletionOutcome::Ignored => {}
             }
         }
         match ev.key {
@@ -6911,7 +6830,7 @@ impl NativeApp {
                 picker.move_selected(step);
             }
             Key::Tab if !ev.ctrl && !ev.alt && !ev.shift => {
-                let _ = picker.accept_completion();
+                let _ = picker.accept_selected_completion();
             }
             _ => {
                 let before = picker.input.text().to_string();
@@ -8773,42 +8692,44 @@ impl NativeApp {
         let Some(layout) = self.ui.picker.as_ref().and_then(|picker| picker.layout) else {
             return;
         };
-        let completion_layout = self
+        let completion_open = self
             .ui
             .picker
             .as_ref()
-            .and_then(|picker| picker.completion_layout);
-        if let Some(popup) = completion_layout
-            && popup.popup.contains(m.x, m.y)
-        {
+            .is_some_and(|picker| picker.completion_popup.is_open());
+        if completion_open {
+            let mut accept = None;
+            let mut inside = false;
             if let Some(picker) = self.ui.picker.as_mut() {
-                match m.kind {
-                    MouseKind::ScrollUp => {
-                        picker.scroll_completion(-canvat::ScrollState::WHEEL_STEP);
+                let anchor = picker.completion_anchor;
+                let bounds = picker.completion_bounds;
+                inside = picker
+                    .completion_popup
+                    .popup_rect(anchor, bounds)
+                    .is_some_and(|rect| rect.contains(m.x, m.y));
+                if inside {
+                    match picker.completion_popup.handle_mouse(anchor, bounds, m) {
+                        CompletionOutcome::Accept(index) => accept = Some(index),
+                        CompletionOutcome::Close => picker.dismiss_completion(),
+                        CompletionOutcome::Changed | CompletionOutcome::Ignored => {}
                     }
-                    MouseKind::ScrollDown => {
-                        picker.scroll_completion(canvat::ScrollState::WHEEL_STEP);
-                    }
-                    MouseKind::Move => {
-                        picker.hover_completion(popup.rows, m.x, m.y);
-                    }
-                    MouseKind::Down(MouseButton::Left)
-                        if picker.hover_completion(popup.rows, m.x, m.y) =>
-                    {
-                        picker.accept_completion();
-                    }
-                    _ => {}
                 }
             }
-            return;
+            if inside {
+                if let Some(index) = accept
+                    && let Some(picker) = self.ui.picker.as_mut()
+                {
+                    picker.accept_completion(index);
+                }
+                return;
+            }
         }
         let activate = match self.ui.picker.as_mut() {
             Some(picker) => {
                 if matches!(m.kind, MouseKind::Down(MouseButton::Left))
                     && picker.completion_visible()
                 {
-                    picker.completion = None;
-                    picker.completion_layout = None;
+                    picker.dismiss_completion();
                 }
                 picker.handle_mouse(layout.list, m)
             }
@@ -10739,16 +10660,14 @@ mod tests {
         for ch in "bus:".chars() {
             native.handle_picker_key(key(Key::Char(ch)));
         }
-        let candidates = native
-            .ui
-            .picker
-            .as_ref()
-            .unwrap()
-            .completion
-            .as_ref()
-            .expect("bus completion")
-            .candidates
-            .clone();
+        let picker = native.ui.picker.as_ref().unwrap();
+        assert_eq!(picker.completion, Some(PickerField::Bus));
+        let candidates: Vec<String> = picker
+            .completion_popup
+            .items()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
         assert!(candidates.len() >= 2, "sample has at least two buses");
 
         native.handle_picker_key(key(Key::Down));
@@ -10758,10 +10677,8 @@ mod tests {
                 .picker
                 .as_ref()
                 .unwrap()
-                .completion
-                .as_ref()
-                .unwrap()
-                .selected,
+                .completion_popup
+                .selected(),
             1
         );
         native.handle_picker_key(key(Key::Up));
@@ -10771,10 +10688,8 @@ mod tests {
                 .picker
                 .as_ref()
                 .unwrap()
-                .completion
-                .as_ref()
-                .unwrap()
-                .selected,
+                .completion_popup
+                .selected(),
             0
         );
         native.handle_picker_key(key(Key::Up));
@@ -10784,10 +10699,8 @@ mod tests {
                 .picker
                 .as_ref()
                 .unwrap()
-                .completion
-                .as_ref()
-                .unwrap()
-                .selected,
+                .completion_popup
+                .selected(),
             0
         );
         native.handle_picker_key(key(Key::Down));
@@ -10817,27 +10730,21 @@ mod tests {
             .unwrap()
             .completion_layout
             .expect("completion popup layout");
-        let row_y = layout.rows.y + 1;
-        native.handle_picker_mouse(mouse(layout.rows.x + 1, row_y, MouseKind::Move, 0));
+        let row_y = layout.rect.y + 1;
+        let row_x = layout.rect.x + 1;
+        native.handle_picker_mouse(mouse(row_x, row_y, MouseKind::Move, 0));
         assert_eq!(
             native
                 .ui
                 .picker
                 .as_ref()
                 .unwrap()
-                .completion
-                .as_ref()
-                .unwrap()
-                .selected,
+                .completion_popup
+                .selected(),
             1,
             "hovering a popup row selects it"
         );
-        native.handle_picker_mouse(mouse(
-            layout.rows.x + 1,
-            row_y,
-            MouseKind::Down(MouseButton::Left),
-            1,
-        ));
+        native.handle_picker_mouse(mouse(row_x, row_y, MouseKind::Down(MouseButton::Left), 1));
         assert_eq!(
             native.ui.picker.as_ref().unwrap().input.text(),
             format!("bus:{} ", candidates[1]),
@@ -10855,6 +10762,7 @@ mod tests {
             picker.completion.is_none(),
             "first Esc dismisses completion"
         );
+        assert!(!picker.completion_popup.is_open());
         native.handle_picker_key(key(Key::Esc));
         assert!(native.ui.picker.is_none(), "second Esc closes the picker");
     }
@@ -10949,12 +10857,7 @@ mod tests {
         }
         let picker = native.ui.picker.as_ref().expect("picker stays open");
         assert_eq!(picker.input.text(), "bus:");
-        let first_bus = picker
-            .completion
-            .as_ref()
-            .expect("bus completion")
-            .candidates[0]
-            .clone();
+        let first_bus = picker.completion_popup.items()[0].label.clone();
         native.handle_picker_key(key(Key::Tab));
         assert_eq!(
             native.ui.picker.as_ref().unwrap().input.text(),
@@ -10989,12 +10892,11 @@ mod tests {
 
         picker.input.set_text("bus:");
         picker.refilter();
-        let completion = picker.completion.as_ref().expect("bus completion opens");
-        assert_eq!(completion.field, PickerField::Bus);
-        assert!(!completion.candidates.is_empty());
-        let first_bus = completion.candidates[0].clone();
+        assert_eq!(picker.completion, Some(PickerField::Bus));
+        assert!(!picker.completion_popup.items().is_empty());
+        let first_bus = picker.completion_popup.items()[0].label.clone();
         assert!(
-            picker.accept_completion(),
+            picker.accept_selected_completion(),
             "accepting completion replaces the token"
         );
         assert_eq!(picker.input.text(), format!("bus:{first_bus} "));
@@ -11002,6 +10904,7 @@ mod tests {
             picker.completion.is_none(),
             "a trailing space ends completion"
         );
+        assert!(!picker.completion_popup.is_open());
         assert!(
             picker
                 .filtered
@@ -11021,18 +10924,22 @@ mod tests {
             target.bus, target.message, ecu_prefix
         ));
         picker.refilter();
-        let completion = picker.completion.as_ref().expect("ecu completion opens");
-        assert_eq!(completion.field, PickerField::Ecu);
+        assert_eq!(picker.completion, Some(PickerField::Ecu));
+        let candidates: Vec<String> = picker
+            .completion_popup
+            .items()
+            .iter()
+            .map(|item| item.label.clone())
+            .collect();
         assert!(
-            completion
-                .candidates
+            candidates
                 .iter()
                 .any(|candidate| candidate.eq_ignore_ascii_case(&target.ecu)),
             "matching ECU is offered: {:?}",
-            completion.candidates
+            candidates
         );
-        let first_ecu = completion.candidates[0].clone();
-        assert!(picker.accept_completion());
+        let first_ecu = candidates[0].clone();
+        assert!(picker.accept_selected_completion());
         assert_eq!(
             picker.input.text(),
             format!("bus:{} msg:{} ecu:{first_ecu} ", target.bus, target.message)
@@ -11049,16 +10956,13 @@ mod tests {
             .input
             .set_text(format!("bus:{} msg:Engine", target.bus));
         picker.refilter();
-        let completion = picker
-            .completion
-            .as_ref()
-            .expect("message completion opens");
-        assert_eq!(completion.field, PickerField::Msg);
+        assert_eq!(picker.completion, Some(PickerField::Msg));
         assert!(
-            completion
-                .candidates
+            picker
+                .completion_popup
+                .items()
                 .iter()
-                .all(|candidate| candidate.to_lowercase().contains("engine"))
+                .all(|item| item.label.to_lowercase().contains("engine"))
         );
     }
 

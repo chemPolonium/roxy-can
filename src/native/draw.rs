@@ -5,9 +5,9 @@
 //! exact layout without recomputing nested split rectangles.
 
 use canvat::{
-    Align, BarOrientation, BarStyle, BigTextOptions, Color, Fill, Line, PopupPlacement, Rect,
-    SortState, SplitStyle, Stroke, Style, TableColumn, TableState, TextInputOptions,
-    TextInputState, VAlign, View, text_width, wrap_text,
+    Align, BarOrientation, BarStyle, BigTextOptions, Color, CompletionPopupStyle, Fill, Line,
+    PopupPlacement, Rect, SortState, SplitStyle, Stroke, Style, TableColumn, TableState,
+    TextInputOptions, TextInputState, VAlign, View, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -4133,14 +4133,23 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         .placeholder("signal, message, bus, ecu or unit")
         .background(Style::new().fg(p.text).bg(p.input));
     picker.input.render(view, input_rect, ui.ticks, &options);
+    let popup_anchor = Rect::new(input_rect.x, search.y, 1, 1);
+    let popup_bounds = Rect::new(
+        rect.x + 1,
+        rect.y + 2,
+        rect.w.saturating_sub(2),
+        rect.h.saturating_sub(3),
+    );
+    picker.completion_anchor = popup_anchor;
+    picker.completion_bounds = popup_bounds;
     let hint_rect = Rect::new(rect.x + 2, rect.y + 2, rect.w.saturating_sub(4), 1);
     view.fill_bg(hint_rect, p.panel_alt);
     let count = format!("{} / {} ", picker.filtered.len(), picker.entries.len());
     let count_w = text_width(&count) as u16;
     let hint_w = hint_rect.w.saturating_sub(count_w);
-    match &picker.completion {
-        Some(completion) => {
-            let key = format!(" {}: ", completion.field.key());
+    match picker.completion {
+        Some(field) => {
+            let key = format!(" {}: ", field.key());
             let key_w = text_width(&key).min(hint_w) as u16;
             view.print(
                 hint_rect.x,
@@ -4148,19 +4157,20 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 &TableState::clip_text(&key, key_w),
                 Style::new().fg(p.accent),
             );
-            let values = if completion.candidates.is_empty() {
+            let completion_count = picker.completion_popup.items().len();
+            let values = if completion_count == 0 {
                 "no matching values".to_string()
-            } else if completion.candidates.len() == 1 {
+            } else if completion_count == 1 {
                 "1 match".to_string()
             } else {
-                format!("{} matches", completion.candidates.len())
+                format!("{completion_count} matches")
             };
             let value_w = hint_w.saturating_sub(key_w);
             view.print(
                 hint_rect.x + key_w,
                 hint_rect.y,
                 &TableState::clip_text(&values, value_w),
-                if completion.candidates.is_empty() {
+                if completion_count == 0 {
                     st(p.muted)
                 } else {
                     st(p.text)
@@ -4280,79 +4290,18 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             st(p.muted),
         );
     }
-    let mut completion_layout = None;
-    if list.h >= 3
-        && let Some(completion) = picker.completion.as_mut()
-        && !completion.candidates.is_empty()
-    {
-        let max_rows = list.h.saturating_sub(2).clamp(1, 8) as usize;
-        let row_count = completion.candidates.len().min(max_rows);
-        completion.scroll.set_len(completion.candidates.len());
-        completion.scroll.set_viewport(row_count as u16);
-        completion.scroll.ensure_visible(completion.selected);
-        let popup_x = input_rect.x.min(rect.right().saturating_sub(12));
-        let max_width = rect
-            .right()
-            .saturating_sub(1)
-            .saturating_sub(popup_x)
-            .max(12);
-        let widest = completion
-            .candidates
-            .iter()
-            .map(|candidate| text_width(candidate))
-            .max()
-            .unwrap_or(0);
-        let width = widest.saturating_add(4).min(max_width).max(12);
-        let popup = Rect::new(popup_x, list.y, width, row_count as u16 + 2);
-        view.cover(popup, Style::new().fg(p.text).bg(p.popup));
-        view.outline(popup, Line::thin(p.border));
-        let rows_rect = Rect::new(
-            popup.x + 1,
-            popup.y + 1,
-            popup.w.saturating_sub(2),
-            row_count as u16,
-        );
-        let offset = completion.scroll.offset();
-        let selected = completion.selected;
-        for row in 0..row_count {
-            let pos = offset + row;
-            let Some(candidate) = completion.candidates.get(pos) else {
-                break;
-            };
-            let y = rows_rect.y + row as u16;
-            if pos == selected {
-                view.fill_bg(Rect::new(rows_rect.x, y, rows_rect.w, 1), p.selection_row);
-            }
-            let text = format!(" {candidate}");
-            view.print(
-                rows_rect.x,
-                y,
-                &TableState::clip_text(&text, rows_rect.w),
-                if pos == selected {
-                    Style::new().fg(p.strong).bold()
-                } else {
-                    st(p.text)
-                },
-            );
-        }
-        if completion.candidates.len() > row_count {
-            let more = format!("+{} ", completion.candidates.len() - row_count);
-            let w = text_width(&more) as u16;
-            if rows_rect.w > w {
-                view.print(
-                    rows_rect.right().saturating_sub(w),
-                    rows_rect.y,
-                    &more,
-                    st(p.muted),
-                );
-            }
-        }
-        completion_layout = Some(super::app::PickerCompletionLayout {
-            popup,
-            rows: rows_rect,
-        });
+    if picker.completion_popup.is_open() {
+        let style = CompletionPopupStyle {
+            background: Style::new().fg(p.text).bg(p.popup),
+            border: Line::thin(p.border),
+            selected: Style::new().fg(p.strong).bold().bg(p.selection_row),
+            detail: st(p.muted),
+        };
+        let layout = picker
+            .completion_popup
+            .render(view, popup_anchor, popup_bounds, &style);
+        picker.completion_layout = layout;
     }
-    picker.completion_layout = completion_layout;
     picker.layout = Some(PickerLayout {
         rect,
         close: close_rect,

@@ -326,12 +326,7 @@ mod tests {
         let picker = native.ui.picker.as_mut().expect("picker opens");
         picker.input.set_text("bus:");
         picker.refilter();
-        let first_bus = picker
-            .completion
-            .as_ref()
-            .expect("bus completion")
-            .candidates[0]
-            .clone();
+        let first_bus = picker.completion_popup.items()[0].label.clone();
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
         assert!(out.contains("bus:"), "{out}");
