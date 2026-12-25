@@ -818,9 +818,11 @@ impl Ord for SigKey {
 
 pub struct GfxSignal {
     pub key: SigKey,
-    /// Graphic mode: `true` = Plot (draw the curve / lane), `false` = Read
-    /// (keep the subscription and numeric readout only, no plotted lane).
-    pub visible: bool,
+    /// Graphic Plot checkbox: draw the curve / lane.
+    pub plot: bool,
+    /// Graphic Read checkbox: show numeric readouts (legend value and the
+    /// read/analysis table). Plot and Read can be enabled independently.
+    pub read: bool,
     /// This signal's value-axis policy. Each curve scales on its own: one
     /// signal riding Auto breathes with its window while a neighbour stays
     /// locked, and in one-plot-per-signal mode every pane follows its own
@@ -1159,7 +1161,7 @@ impl App {
         let keys: Vec<SigKey> = self.graphics[i]
             .signals
             .iter()
-            .filter(|s| s.visible)
+            .filter(|s| s.read)
             .map(|s| s.key.clone())
             .collect();
         if self.graphics[i].legend_keys == keys && !self.text_fresh {

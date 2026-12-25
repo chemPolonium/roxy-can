@@ -952,7 +952,8 @@ fn gfx_app(mode: YMode) -> (App, crate::observe::SigKey) {
     app.graphics[0].opened = true;
     app.graphics[0].signals.push(GfxSignal {
         key: key.clone(),
-        visible: true,
+        plot: true,
+        read: true,
         y_mode: mode,
     });
     (app, key)
@@ -984,7 +985,8 @@ fn the_state_tracker_round_trips_through_a_project() {
     let key = SigKey::can_in(crate::model::ClusterId(1), 0x100, false, "EngineSpeed");
     app.state_trackers[0].signals.push(GfxSignal {
         key: key.clone(),
-        visible: true,
+        plot: true,
+        read: true,
         y_mode: YMode::Auto,
     });
     app.state_trackers[0].time_window_s = 60.0;

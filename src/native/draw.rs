@@ -2723,16 +2723,17 @@ fn draw_graphic_panel(
     if let Some(filter) = ui.panel_filters.get(&key) {
         series.retain(|entry| filter::matches_chart_series(filter, entry));
     }
+    series.retain(|entry| entry.plot || entry.read);
     let visible: Vec<usize> = series
         .iter()
         .enumerate()
-        .filter(|(_, entry)| entry.visible)
+        .filter(|(_, entry)| entry.plot)
         .map(|(index, _)| index)
         .collect();
     let reads: Vec<usize> = series
         .iter()
         .enumerate()
-        .filter(|(_, entry)| !entry.visible)
+        .filter(|(_, entry)| !entry.plot && entry.read)
         .map(|(index, _)| index)
         .collect();
     if visible.is_empty() && reads.is_empty() {
@@ -3488,7 +3489,7 @@ fn draw_graphic_panel(
                 &TableState::clip_text(&display_name(entry), text_w),
                 if plotted { st(p.text) } else { st(p.muted) },
             );
-            if rows >= 2 {
+            if rows >= 2 && entry.read {
                 let value_text = legend_value_text(entry);
                 view.print_aligned(
                     text_x,
@@ -3524,30 +3525,32 @@ fn draw_graphic_panel(
             view.print(
                 body.x + 1,
                 y,
-                if entry.visible { "●" } else { "◇" },
-                Style::new().fg(if entry.visible { color } else { p.muted }),
+                if entry.plot { "●" } else { "◇" },
+                Style::new().fg(if entry.plot { color } else { p.muted }),
             );
-            let value_text = legend_value_text(entry);
+            let value_text = if entry.read {
+                legend_value_text(entry)
+            } else {
+                String::new()
+            };
             let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
-            let name_w = gutter_w.saturating_sub(value_w + 4);
+            let name_w = gutter_w.saturating_sub(value_w + if entry.read { 4 } else { 3 });
             view.print(
                 body.x + 2,
                 y,
                 &TableState::clip_text(&display_name(entry), name_w),
-                if entry.visible {
-                    st(p.text)
-                } else {
-                    st(p.muted)
-                },
+                if entry.plot { st(p.text) } else { st(p.muted) },
             );
-            view.print_aligned(
-                body.x + gutter_w.saturating_sub(value_w + 1),
-                y,
-                value_w,
-                &value_text,
-                Align::Right,
-                st(p.muted),
-            );
+            if entry.read {
+                view.print_aligned(
+                    body.x + gutter_w.saturating_sub(value_w + 1),
+                    y,
+                    value_w,
+                    &value_text,
+                    Align::Right,
+                    st(p.muted),
+                );
+            }
             ui.hits.push((
                 Rect::new(body.x, y, gutter_w, 1),
                 Hit::ChartLegend {
@@ -3657,6 +3660,9 @@ fn draw_cursor_analysis(
                 None
             }
         };
+    // Read-checked signals populate the numeric table; Plot-only signals stay
+    // on the chart without a numeric row here.
+    let read_series: Vec<&model::ChartSeries> = series.iter().filter(|entry| entry.read).collect();
     let single = if paired { None } else { cursor_a };
     let from_us = match (cursor_a, cursor_b) {
         (Some(a), Some(b)) if paired => a.t_us.min(b.t_us),
@@ -3684,7 +3690,7 @@ fn draw_cursor_analysis(
             format!("{:.3} s", cursor.t_us as f64 / 1e6),
         )
     } else {
-        let latest = series
+        let latest = read_series
             .iter()
             .filter_map(|entry| entry.latest.map(|(t, _)| t))
             .max()
@@ -3738,7 +3744,7 @@ fn draw_cursor_analysis(
     // Fullscreen analysis uses two side-by-side table columns so more signals
     // stay visible without scrolling; narrow panels fall back to one column.
     let columns = if body.w >= 88 { 2usize } else { 1usize };
-    let row_count = series.len().div_ceil(columns);
+    let row_count = read_series.len().div_ceil(columns);
     let viewport_rows = (body.h / row_h).max(1) as usize;
     let scroll = ui.scrolls.entry(key).or_default();
     scroll.set_len(row_count);
@@ -3761,7 +3767,7 @@ fn draw_cursor_analysis(
         }
         for col in 0..columns {
             let index = row_index * columns + col;
-            let Some(entry) = series.get(index) else {
+            let Some(entry) = read_series.get(index).copied() else {
                 continue;
             };
             let x = if col == 0 { body.x } else { body.x + col_w + 1 };
@@ -3774,7 +3780,7 @@ fn draw_cursor_analysis(
             } else {
                 format!(" [{}]", entry.unit)
             };
-            let read = if entry.visible { "" } else { " [Read]" };
+            let read = if entry.plot { "" } else { " [Read]" };
             let left = format!(" {}{}{}", entry.name, unit, read);
             let value_a = if paired {
                 cursor_a.and_then(|cursor| cursor_value(entry, cursor))
@@ -3855,11 +3861,11 @@ fn draw_cursor_analysis(
         }
         y += row_h;
     }
-    if series.is_empty() {
+    if read_series.is_empty() {
         view.print(
             body.x + 1,
             body.y,
-            &TableState::clip_text(" No signals match the filter", body.w.saturating_sub(2)),
+            &TableState::clip_text(" No Read signals", body.w.saturating_sub(2)),
             st(p.dim),
         );
     }
@@ -4321,52 +4327,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     picker.completion_anchor = popup_anchor;
     picker.completion_bounds = popup_bounds;
     let graphic_mode = matches!(picker.target, super::app::PickTarget::Graphic { .. });
-    let (mut mode_plot, mut mode_read) = (None, None);
-    let hint_y = if graphic_mode {
-        let mode_y = rect.y + 2;
-        let mode_row = Rect::new(rect.x + 2, mode_y, rect.w.saturating_sub(4), 1);
-        view.fill_bg(mode_row, p.panel);
-        view.print(mode_row.x, mode_y, " Mode ", st(p.muted));
-        let plot_selected = matches!(
-            picker.target,
-            super::app::PickTarget::Graphic { plot: true, .. }
-        );
-        let plot_rect = Rect::new(mode_row.x + 6, mode_y, 8, 1);
-        let read_rect = Rect::new(plot_rect.x + 9, mode_y, 8, 1);
-        let selected = super::theme::primary_style(p);
-        let normal = Style::new().fg(p.text).bg(p.button);
-        super::theme::render_button(
-            view,
-            plot_rect,
-            if plot_selected { "● Plot" } else { "Plot" },
-            if plot_selected { selected } else { normal },
-            true,
-        );
-        super::theme::render_button(
-            view,
-            read_rect,
-            if plot_selected { "Read" } else { "● Read" },
-            if plot_selected { normal } else { selected },
-            true,
-        );
-        let info_x = read_rect.right().saturating_add(2);
-        if info_x < mode_row.right() {
-            view.print(
-                info_x,
-                mode_y,
-                &TableState::clip_text(
-                    "Plot draws curves · Read shows numeric values only",
-                    mode_row.right().saturating_sub(info_x),
-                ),
-                st(p.muted),
-            );
-        }
-        mode_plot = Some(plot_rect);
-        mode_read = Some(read_rect);
-        rect.y + 3
-    } else {
-        rect.y + 2
-    };
+    let hint_y = rect.y + 2;
     let hint_rect = Rect::new(rect.x + 2, hint_y, rect.w.saturating_sub(4), 1);
     view.fill_bg(hint_rect, p.panel_alt);
     let count = format!("{} / {} ", picker.filtered.len(), picker.entries.len());
@@ -4425,12 +4386,45 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect.w.saturating_sub(2),
         rect.h.saturating_sub(if graphic_mode { 6 } else { 5 }),
     );
+    let columns = graphic_mode.then(|| {
+        let plot_w = super::theme::checkbox_width("Plot");
+        let read_w = super::theme::checkbox_width("Read");
+        let read_x = list.right().saturating_sub(read_w);
+        let plot_x = read_x.saturating_sub(1 + plot_w);
+        (plot_x, read_x, plot_w, read_w)
+    });
+    if let Some((plot_x, read_x, plot_w, read_w)) = columns {
+        let header = Rect::new(list.x, list.y.saturating_sub(1), list.w, 1);
+        view.fill_bg(header, p.header);
+        let header_style = Style::new().fg(p.strong).bg(p.header).bold();
+        view.print(list.x + 1, header.y, "Signal", header_style);
+        view.print_aligned(
+            plot_x,
+            header.y,
+            plot_w,
+            "Plot",
+            Align::Center,
+            header_style,
+        );
+        view.print_aligned(
+            read_x,
+            header.y,
+            read_w,
+            "Read",
+            Align::Center,
+            header_style,
+        );
+    }
     view.fill_bg(list, p.table_row);
     let rows = list.h;
     picker.scroll.set_viewport(rows);
     let rows_n = rows.max(1) as usize;
     let offset = picker.scroll.offset();
     let selected = picker.selected;
+    let graphic_cfg = match picker.target {
+        super::app::PickTarget::Graphic { window } => app.graphics.get(window),
+        _ => None,
+    };
     for row in 0..rows_n {
         let pos = offset + row;
         let Some(&entry_index) = picker.filtered.get(pos) else {
@@ -4440,16 +4434,22 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             break;
         };
         let y = list.y + row as u16;
-        if pos == selected {
+        let row_bg = if pos == selected {
             view.fill_bg(Rect::new(list.x, y, list.w, 1), p.selection_row);
-        }
+            p.selection_row
+        } else {
+            p.table_row
+        };
         let unit = if entry.clear || entry.signal.unit.is_empty() {
             String::new()
         } else {
             format!(" [{}]", entry.signal.unit)
         };
-        let unit_w = text_width(&unit).min(list.w / 3) as u16;
-        let left_w = list.w.saturating_sub(unit_w + 2);
+        let text_area_w = columns.map_or(list.w, |(plot_x, ..)| {
+            plot_x.saturating_sub(list.x).saturating_sub(1)
+        });
+        let unit_w = text_width(&unit).min(text_area_w / 3) as u16;
+        let left_w = text_area_w.saturating_sub(unit_w + 2);
         let text = if entry.clear {
             " — clear source".to_string()
         } else if entry.bus.is_empty() {
@@ -4467,18 +4467,43 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             y,
             &TableState::clip_text(&text, left_w),
             if pos == selected {
-                Style::new().fg(p.strong).bold()
+                Style::new().fg(p.strong).bg(row_bg).bold()
             } else {
-                st(p.text)
+                Style::new().fg(p.text).bg(row_bg)
             },
         );
         if unit_w > 0 {
             view.print(
-                list.x + list.w.saturating_sub(unit_w),
+                list.x + text_area_w.saturating_sub(unit_w),
                 y,
                 &unit,
-                st(p.muted),
+                Style::new().fg(p.muted).bg(row_bg),
             );
+        }
+        if let Some((plot_x, read_x, plot_w, read_w)) = columns {
+            let (plot_checked, read_checked) = graphic_cfg
+                .and_then(|cfg| {
+                    cfg.signals
+                        .iter()
+                        .find(|signal| signal.key == entry.signal.key)
+                })
+                .map(|signal| (signal.plot, signal.read))
+                .unwrap_or((false, false));
+            let box_style = Style::new().fg(p.text).bg(row_bg);
+            for (x, width, checked) in [
+                (plot_x, plot_w, plot_checked),
+                (read_x, read_w, read_checked),
+            ] {
+                let box_x = x + width.saturating_sub(2) / 2;
+                super::theme::render_checkbox(
+                    view,
+                    Rect::new(box_x, y, 2, 1),
+                    "",
+                    checked,
+                    box_style,
+                    true,
+                );
+            }
         }
     }
     if picker.filtered.is_empty() {
@@ -4504,12 +4529,8 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     if rect.h >= 2 {
         let footer = if picker.target.is_panel() {
             " Click row to select"
-        } else if let super::app::PickTarget::Graphic { plot, .. } = picker.target {
-            if plot {
-                " Click row to add as Plot"
-            } else {
-                " Click row to add as Read"
-            }
+        } else if matches!(picker.target, super::app::PickTarget::Graphic { .. }) {
+            " Toggle Plot / Read checkboxes per signal"
         } else {
             " Click row to add"
         };
@@ -4538,10 +4559,11 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect,
         close: close_rect,
         list,
-        mode_plot,
-        mode_read,
+        plot_column: columns
+            .map(|(plot_x, _, plot_w, _)| Rect::new(plot_x, list.y, plot_w, list.h)),
+        read_column: columns
+            .map(|(_, read_x, _, read_w)| Rect::new(read_x, list.y, read_w, list.h)),
     });
-    let _ = app;
 }
 
 fn picker_width(w: u16) -> u16 {
@@ -4612,7 +4634,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
         "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
         "  Rate        frame rate and per-bus rate/load, last 12 s",
-        "  Graphic     Plot/Read picker (+ Add), A/B cursors, legend menu",
+        "  Graphic     Plot/Read checkbox table (+ Add), A/B cursors, legend menu",
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",

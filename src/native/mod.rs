@@ -1986,7 +1986,8 @@ mod tests {
             native.session.tick(now);
         }
         native.session.graphics[0].stacked = true;
-        native.session.graphics[0].signals[2].visible = false;
+        native.session.graphics[0].signals[2].plot = false;
+        native.session.graphics[0].signals[2].read = true;
         native.ui.layout = super::app::LayoutId::Focus;
         native.ui.slots[super::app::LayoutId::Focus.index()][0] =
             super::app::first_ref(&native.session, PanelKind::Graphic);
@@ -2398,7 +2399,8 @@ mod tests {
                 true,
             );
         }
-        native.session.graphics[0].signals[3].visible = false;
+        native.session.graphics[0].signals[3].plot = false;
+        native.session.graphics[0].signals[3].read = true;
         native.session.start_virtual();
         for step in 1..=20u64 {
             let now = step * 100_000;

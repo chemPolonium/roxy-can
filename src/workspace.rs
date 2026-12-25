@@ -286,7 +286,8 @@ impl App {
         if on {
             signals.push(GfxSignal {
                 key: key.clone(),
-                visible: true,
+                plot: true,
+                read: true,
                 y_mode: crate::observe::YMode::Auto,
             });
         } else {
@@ -303,6 +304,42 @@ impl App {
             }
         }
         if on {
+            self.subscribe(key);
+        } else {
+            self.prune_signal(&key);
+        }
+    }
+
+    /// Sets one Graphic signal's Plot/Read checkboxes. A signal with both
+    /// boxes off is removed; a new signal is added when either box is on.
+    pub fn set_graphic_signal_mode(
+        &mut self,
+        window: usize,
+        key: crate::observe::SigKey,
+        plot: bool,
+        read: bool,
+    ) {
+        let Some(win) = self.graphics.get_mut(window) else {
+            return;
+        };
+        if let Some(index) = win.signals.iter().position(|signal| signal.key == key) {
+            if !plot && !read {
+                win.signals.remove(index);
+            } else {
+                win.signals[index].plot = plot;
+                win.signals[index].read = read;
+            }
+        } else if plot || read {
+            win.signals.push(GfxSignal {
+                key: key.clone(),
+                plot,
+                read,
+                y_mode: crate::observe::YMode::Auto,
+            });
+        } else {
+            return;
+        }
+        if plot || read {
             self.subscribe(key);
         } else {
             self.prune_signal(&key);

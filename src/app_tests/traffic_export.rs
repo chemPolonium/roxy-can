@@ -1185,7 +1185,8 @@ fn restored_signals_are_resubscribed() {
     app.subscribe(key.clone());
     app.graphics[0].signals.push(GfxSignal {
         key: key.clone(),
-        visible: true,
+        plot: true,
+        read: true,
         y_mode: YMode::Auto,
     });
     let path = std::env::temp_dir().join("roxy_can_resub.rxproj");

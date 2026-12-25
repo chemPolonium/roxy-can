@@ -497,8 +497,10 @@ pub(super) enum ChartSignalAction {
     AddState,
     MoveUp,
     MoveDown,
-    /// `true` = Plot (draw curve), `false` = Read (numeric readout only).
+    /// `true` = Plot (draw curve).
     SetPlot(bool),
+    /// `true` = Read (show numeric readouts).
+    SetRead(bool),
     SetYMode(crate::observe::YMode),
 }
 
@@ -697,7 +699,7 @@ impl PickerField {
 #[derive(Clone, Debug)]
 pub(super) enum PickTarget {
     Values(usize),
-    Graphic { window: usize, plot: bool },
+    Graphic { window: usize },
     State(usize),
     PanelSource(String),
     PanelSysvar(String),
@@ -740,9 +742,9 @@ pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
-    /// Graphic picker in-form mode buttons (`Some` only for Graphic targets).
-    pub(super) mode_plot: Option<Rect>,
-    pub(super) mode_read: Option<Rect>,
+    /// Per-row Plot / Read checkbox columns (`Some` only for Graphic targets).
+    pub(super) plot_column: Option<Rect>,
+    pub(super) read_column: Option<Rect>,
 }
 
 struct PickerTerm {
@@ -2985,11 +2987,26 @@ impl NativeApp {
                     }
                 }
                 ChartSignalAction::SetPlot(plot) => {
-                    if let Some(cfg) = self.session.graphics.get_mut(window)
-                        && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
-                    {
-                        signal.visible = plot;
-                    }
+                    let read = self
+                        .session
+                        .graphics
+                        .get(window)
+                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
+                        .map(|signal| signal.read)
+                        .unwrap_or(true);
+                    self.session
+                        .set_graphic_signal_mode(window, key.clone(), plot, read);
+                }
+                ChartSignalAction::SetRead(read) => {
+                    let plot = self
+                        .session
+                        .graphics
+                        .get(window)
+                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
+                        .map(|signal| signal.plot)
+                        .unwrap_or(true);
+                    self.session
+                        .set_graphic_signal_mode(window, key.clone(), plot, read);
                 }
                 ChartSignalAction::SetYMode(mode) => {
                     if let Some(cfg) = self.session.graphics.get_mut(window)
@@ -3361,7 +3378,7 @@ impl NativeApp {
                     .map_or(0, |w| w.rows.len())
                     > before
             }
-            PickTarget::Graphic { window, plot } => {
+            PickTarget::Graphic { window } => {
                 let before = self
                     .session
                     .graphics
@@ -3372,11 +3389,6 @@ impl NativeApp {
                     key.clone(),
                     true,
                 );
-                if let Some(cfg) = self.session.graphics.get_mut(*window)
-                    && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
-                {
-                    signal.visible = *plot;
-                }
                 self.session
                     .graphics
                     .get(*window)
@@ -3407,6 +3419,41 @@ impl NativeApp {
         } else {
             self.session.status = format!("{} is already in {}", entry.signal.name, target.title());
         }
+    }
+
+    /// Toggles one Graphics signal's Plot or Read checkbox from the picker
+    /// table row. Both on keeps curve + readout; both off removes the signal.
+    fn toggle_graphic_picker_mode(&mut self, entry_index: usize, plot_box: bool) -> bool {
+        let Some((window, key, name, plot, read)) = self.ui.picker.as_ref().and_then(|picker| {
+            let PickTarget::Graphic { window } = picker.target else {
+                return None;
+            };
+            let entry = picker.entries.get(entry_index)?;
+            let key = entry.signal.key.clone();
+            let (plot, read) = self
+                .session
+                .graphics
+                .get(window)
+                .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
+                .map(|signal| (signal.plot, signal.read))
+                .unwrap_or((false, false));
+            Some((window, key, entry.signal.name.clone(), plot, read))
+        }) else {
+            return false;
+        };
+        let (new_plot, new_read) = if plot_box {
+            (!plot, read)
+        } else {
+            (plot, !read)
+        };
+        self.session
+            .set_graphic_signal_mode(window, key, new_plot, new_read);
+        self.session.status = format!(
+            "{name} · Plot {} · Read {}",
+            if new_plot { "on" } else { "off" },
+            if new_read { "on" } else { "off" },
+        );
+        true
     }
 
     // -----------------------------------------------------------------------
@@ -3529,10 +3576,7 @@ impl NativeApp {
             }
             PanelAction::GraphicAdd => {
                 if let Some(idx) = window_idx {
-                    self.open_picker(PickTarget::Graphic {
-                        window: idx,
-                        plot: true,
-                    });
+                    self.open_picker(PickTarget::Graphic { window: idx });
                 }
             }
             PanelAction::GraphicStackMenu => {
@@ -6919,7 +6963,15 @@ impl NativeApp {
             }
         }
         if let Some(index) = activate {
-            self.picker_add(index);
+            let graphic = matches!(
+                self.ui.picker.as_ref().map(|picker| &picker.target),
+                Some(PickTarget::Graphic { .. })
+            );
+            if graphic {
+                let _ = self.toggle_graphic_picker_mode(index, true);
+            } else {
+                self.picker_add(index);
+            }
         }
     }
 
@@ -8425,7 +8477,8 @@ impl NativeApp {
         };
         let signal_key = signal.key.clone();
         let mode = signal.y_mode;
-        let visible = signal.visible;
+        let plot = signal.plot;
+        let read = signal.read;
         let mut items = vec![
             MenuItem::action("Add to Values"),
             MenuItem::action("Add to State"),
@@ -8446,15 +8499,18 @@ impl NativeApp {
             None,
             None,
         ];
-        for (plot, label) in [(true, "Plot (draw curve)"), (false, "Read (value only)")] {
+        for (checked, label, action) in [
+            (plot, "Plot (draw curve)", ChartSignalAction::SetPlot(!plot)),
+            (read, "Read (value only)", ChartSignalAction::SetRead(!read)),
+        ] {
             items.push(MenuItem::action(format!(
                 "{}{label}",
-                if visible == plot { "● " } else { "  " }
+                if checked { "● " } else { "  " }
             )));
             actions.push(Some(MenuAction::ChartSignal {
                 window,
                 key: signal_key.clone(),
-                action: ChartSignalAction::SetPlot(plot),
+                action,
             }));
         }
         items.push(MenuItem::separator());
@@ -8813,20 +8869,35 @@ impl NativeApp {
                 return;
             }
         }
-        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
-            let mut switched = false;
-            if let Some(picker) = self.ui.picker.as_mut()
-                && let PickTarget::Graphic { plot, .. } = &mut picker.target
-            {
-                if layout.mode_plot.is_some_and(|rect| rect.contains(m.x, m.y)) {
-                    *plot = true;
-                    switched = true;
-                } else if layout.mode_read.is_some_and(|rect| rect.contains(m.x, m.y)) {
-                    *plot = false;
-                    switched = true;
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && layout.list.contains(m.x, m.y) {
+            let graphic_click = self.ui.picker.as_ref().and_then(|picker| {
+                if !matches!(picker.target, PickTarget::Graphic { .. }) {
+                    return None;
                 }
-            }
-            if switched {
+                let row = (m.y - layout.list.y) as usize;
+                let pos = picker.scroll.offset() + row;
+                let hit_plot = layout
+                    .plot_column
+                    .is_some_and(|rect| rect.contains(m.x, m.y));
+                let hit_read = layout
+                    .read_column
+                    .is_some_and(|rect| rect.contains(m.x, m.y));
+                let check = (hit_plot || hit_read).then(|| {
+                    picker
+                        .filtered
+                        .get(pos)
+                        .copied()
+                        .map(|entry| (pos, entry, hit_plot))
+                });
+                Some((pos, check.flatten()))
+            });
+            if let Some((pos, check)) = graphic_click {
+                if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.selected = pos.min(picker.filtered.len().saturating_sub(1));
+                }
+                if let Some((_, entry_index, plot_box)) = check {
+                    let _ = self.toggle_graphic_picker_mode(entry_index, plot_box);
+                }
                 return;
             }
         }
@@ -8841,7 +8912,12 @@ impl NativeApp {
             }
             None => return,
         };
-        if let Some(index) = activate {
+        if let Some(index) = activate
+            && !matches!(
+                self.ui.picker.as_ref().map(|picker| &picker.target),
+                Some(PickTarget::Graphic { .. })
+            )
+        {
             self.picker_add(index);
         }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left))
@@ -10732,13 +10808,7 @@ mod tests {
         native.ensure_windows();
         for (target, kind) in [
             (PickTarget::Values(0), PanelKind::Values),
-            (
-                PickTarget::Graphic {
-                    window: 0,
-                    plot: true,
-                },
-                PanelKind::Graphic,
-            ),
+            (PickTarget::Graphic { window: 0 }, PanelKind::Graphic),
             (PickTarget::State(0), PanelKind::State),
         ] {
             native.open_picker(target);
@@ -10757,7 +10827,7 @@ mod tests {
     }
 
     #[test]
-    fn graphic_add_picker_selects_plot_and_read_inside_the_form() {
+    fn graphic_add_picker_checkboxes_toggle_plot_and_read_per_row() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -10766,32 +10836,45 @@ mod tests {
             first_ref(&native.session, PanelKind::Graphic),
         );
         native.panel_action(graphic_key, PanelAction::GraphicAdd);
-        assert!(
-            native.ui.menu.is_none(),
-            "Graphic + Add opens the picker directly, not a nested mode menu"
-        );
-        assert!(
-            matches!(
-                native.ui.picker.as_ref().map(|picker| &picker.target),
-                Some(PickTarget::Graphic { plot: true, .. })
-            ),
-            "Graphic picker starts in Plot mode"
-        );
+        assert!(native.ui.menu.is_none(), "Graphic + Add opens the picker");
+        assert!(matches!(
+            native.ui.picker.as_ref().map(|picker| &picker.target),
+            Some(PickTarget::Graphic { window: 0 })
+        ));
         let mut buffer = canvat::Buffer::new(100, 30);
         {
             let mut view = buffer.view();
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
+        let mut out = String::new();
+        for y in 0..30u16 {
+            for x in 0..100u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+        assert!(
+            out.contains("Signal") && out.contains("Plot") && out.contains("Read"),
+            "picker renders a table header with Plot/Read columns: {out}"
+        );
+        assert!(
+            out.contains("Toggle Plot / Read checkboxes per signal"),
+            "picker footer explains the checkbox table: {out}"
+        );
         let layout = native
             .ui
             .picker
             .as_ref()
             .and_then(|picker| picker.layout)
             .expect("picker layout");
-        let read_rect = layout.mode_read.expect("in-form Read mode button");
-        let mouse = MouseEvent {
-            x: read_rect.x,
-            y: read_rect.y,
+        let plot_column = layout.plot_column.expect("Plot checkbox column");
+        let read_column = layout.read_column.expect("Read checkbox column");
+        let click = |x: u16, y: u16| MouseEvent {
+            x,
+            y,
             x_frac: 0,
             y_frac: 0,
             kind: MouseKind::Down(MouseButton::Left),
@@ -10802,27 +10885,36 @@ mod tests {
             wheel_x: 0,
             wheel_y: 0,
         };
-        native.handle_picker_mouse(mouse);
-        assert!(
-            matches!(
-                native.ui.picker.as_ref().map(|picker| &picker.target),
-                Some(PickTarget::Graphic { plot: false, .. })
-            ),
-            "clicking Read in the picker form switches the add mode"
-        );
-        native.picker_add(0);
-        assert_eq!(native.session.graphics[0].signals.len(), 1);
-        assert!(
-            !native.session.graphics[0].signals[0].visible,
-            "signal added from Read mode is not plotted"
-        );
-        native.ui.picker = None;
+        let row_y = layout.list.y;
+        let plot_x = plot_column.x + 1;
+        let read_x = read_column.x + 1;
 
-        native.panel_action(graphic_key, PanelAction::GraphicAdd);
-        native.picker_add(0);
+        native.handle_picker_mouse(click(plot_x, row_y));
+        assert_eq!(native.session.graphics[0].signals.len(), 1);
+        let signal = &native.session.graphics[0].signals[0];
+        assert!(signal.plot && !signal.read, "Plot checked, Read unchecked");
+
+        native.handle_picker_mouse(click(read_x, row_y));
+        let signal = &native.session.graphics[0].signals[0];
+        assert!(signal.plot && signal.read, "both checkboxes can be on");
+
+        native.handle_picker_mouse(click(plot_x, row_y));
+        let signal = &native.session.graphics[0].signals[0];
+        assert!(!signal.plot && signal.read, "Read-only row");
+
+        native.handle_picker_mouse(click(read_x, row_y));
         assert!(
-            native.session.graphics[0].signals[0].visible,
-            "default Plot mode or re-adding switches the signal back to Plot"
+            native.session.graphics[0].signals.is_empty(),
+            "unchecking both removes the signal"
+        );
+        assert!(
+            native.ui.picker.is_some(),
+            "checkbox clicks keep the form open for more signals"
+        );
+        native.handle_picker_mouse(click(layout.list.x + 2, row_y));
+        assert!(
+            native.session.graphics[0].signals.is_empty(),
+            "clicking the name cell selects the row without adding"
         );
     }
 

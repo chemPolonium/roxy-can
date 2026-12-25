@@ -230,6 +230,10 @@ pub struct SignalCfg {
     pub signal: String,
     #[serde(default = "true_default")]
     pub visible: bool,
+    /// Graphic Read checkbox; absent on old projects means true so old
+    /// Plot-only signals keep their readouts and hidden signals stay Read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<bool>,
     /// [`crate::observe::YMode`] code; unknown values load as Auto.
     #[serde(default)]
     pub y_mode: u8,
@@ -924,7 +928,8 @@ fn sig_cfgs(app: &App, signals: &[GfxSignal]) -> Vec<SignalCfg> {
                 eth_frame,
                 derived,
                 signal: s.key.name().to_string(),
-                visible: s.visible,
+                visible: s.plot,
+                read: Some(s.read),
                 y_mode: s.y_mode.to_u8(),
                 state_rule: None,
                 state_overrides: None,
@@ -967,7 +972,8 @@ fn sig_keys(maps: &KeyMaps<'_>, signals: &[SignalCfg]) -> Vec<GfxSignal> {
         .iter()
         .map(|s| GfxSignal {
             key: sig_key(maps, s),
-            visible: s.visible,
+            plot: s.visible,
+            read: s.read.unwrap_or(true),
             y_mode: YMode::from_u8(s.y_mode),
         })
         .collect()
@@ -1156,7 +1162,8 @@ impl ProjectSettings {
                                 eth_frame,
                                 derived,
                                 signal: s.key.name().to_string(),
-                                visible: s.visible,
+                                visible: s.plot,
+                                read: None,
                                 y_mode: s.y_mode.to_u8(),
                                 state_rule: w.rules.get(&s.key).map(|r| RuleCfg {
                                     bands: if r.band_set_id.is_some() {
@@ -2577,6 +2584,33 @@ mod tests {
 
     /// Omitted keys keep markers on.
     #[test]
+    fn graphic_plot_and_read_flags_round_trip_through_a_project() {
+        let mut app = App::headless();
+        let cluster = app
+            .can_cluster_ids
+            .first()
+            .copied()
+            .unwrap_or(crate::model::ClusterId(1));
+        let key = crate::observe::SigKey::can_in(cluster, 0x100, false, "EngineSpeed");
+        app.graphics[0].signals.push(crate::observe::GfxSignal {
+            key,
+            plot: true,
+            read: false,
+            y_mode: crate::observe::YMode::Auto,
+        });
+        let json = serde_json::to_string(&ProjectV2::from_app(&app, None)).unwrap();
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        assert!(restored.graphics[0].signals[0].plot);
+        assert!(
+            !restored.graphics[0].signals[0].read,
+            "Plot-only mode survives save/load"
+        );
+    }
+
+    #[test]
     fn graphics_config_defaults_markers_on() {
         let g: GfxCfg = serde_json::from_str(r#"{"name":"G1","opened":true}"#).unwrap();
         assert!(g.show_markers, "absent key keeps markers on");
@@ -2708,7 +2742,8 @@ mod eth_config_tests {
         let key = app.eth_key(2, "SpeedFrame".to_string(), "Speed".to_string());
         let gfx = GfxSignal {
             key: key.clone(),
-            visible: true,
+            plot: true,
+            read: true,
             y_mode: YMode::Auto,
         };
         let cfg = sig_cfgs(&app, &[gfx]);
