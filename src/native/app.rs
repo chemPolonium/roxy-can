@@ -13,8 +13,8 @@ use canvat::{
     App as CanvatApp, CommandItem, CommandPaletteState, CompletionItem, CompletionOutcome,
     CompletionPopupLayout, CompletionPopupState, ConfirmDialog, Context, DialogOutcome,
     DropdownButton, DropdownOutcome, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
-    MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, SortState, SplitState,
-    TableEvent, TableState, TextInputState, View,
+    MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, RepaintHandle,
+    SortState, SplitState, TableEvent, TableState, TextInputState, View,
 };
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog, SelectFolderDialog};
@@ -37,6 +37,9 @@ use crate::observation::ObservationPlan;
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
 pub(super) const MENU_TITLES: [&str; 4] = ["Project", "Layout", "Setup", "View"];
+/// Fast 回放每个窗口帧的核心推进预算；到预算后在当前批次结束时返回绘制并处理输入，
+/// 绘制结束后再请求下一帧。
+const FAST_FRAME_BUDGET: Duration = Duration::from_millis(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1633,6 +1636,8 @@ pub(super) struct NativeApp {
     /// Machine-local recent-project list file; `None` in tests constructs a
     /// scratch app without touching the user's profile.
     recent_store: Option<PathBuf>,
+    /// 当前窗口的唤醒/重绘句柄；Fast 时间片结束后在 draw() 里请求下一帧。
+    repaint: RepaintHandle,
 }
 
 impl NativeApp {
@@ -1652,6 +1657,7 @@ impl NativeApp {
             session,
             ui,
             recent_store: None,
+            repaint: RepaintHandle::noop(),
         }
     }
 
@@ -1838,16 +1844,18 @@ impl NativeApp {
     }
 
     fn tick(&mut self) {
+        self.tick_with_fast_budget(FAST_FRAME_BUDGET);
+    }
+
+    fn tick_with_fast_budget(&mut self, budget: Duration) {
+        let fast_start = Instant::now();
         self.poll_hardware_probe();
         self.session.update();
         self.measurement_drag_scroll_tick();
-        // Fast replay is a bulk drain: keep stepping without artificial
-        // per-tick sleeps/budgets so it runs at the parser/core ceiling. The
-        // window tick only returns once the log (or Play-for target) is
-        // reached, then the normal frame paints the final state.
-        while self.fast_replaying() {
+        // Fast 回放按时间片推进，不在一次 tick 里排空整份日志；到预算后在当前
+        // 批次结束时返回，让窗口绘制并处理键鼠，随后由 draw() 请求下一帧继续。
+        while self.fast_replaying() && fast_start.elapsed() < budget {
             self.session.update();
-            std::thread::yield_now();
         }
         self.sample_rate();
     }
@@ -9322,6 +9330,7 @@ impl CanvatApp for NativeApp {
         // frequency.
         self.ui.ticks = self.ui.ticks.max(ctx.ticks);
         self.ui.window_handle = ctx.raw_window_handle();
+        self.repaint = ctx.repaint_handle();
         let refresh_info = match &event {
             Event::Tick
             | Event::Wake
@@ -9586,6 +9595,11 @@ impl CanvatApp for NativeApp {
             self.session.update();
         }
         super::draw::draw_ui(&self.session, &mut self.ui, view);
+        if self.fast_replaying() {
+            // 在绘制完成后请求下一帧，避免在 update 中连续 PostMessage(Wake)
+            // 把 WM_PAINT 一直压在队列后面；这样每片都能刷新进度条和状态。
+            self.repaint.request_repaint();
+        }
     }
 }
 
@@ -15654,14 +15668,18 @@ mod tests {
     }
 
     #[test]
-    fn fast_replay_tick_drains_the_whole_log_before_repainting() {
+    fn fast_replay_tick_is_time_sliced_and_requests_the_next_frame() {
         use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const FRAMES: u64 = 40_000;
         let path = std::env::temp_dir().join(format!(
             "roxy_can_native_fast_drain_{}.asc",
             std::process::id()
         ));
         let mut writer = crate::log::AscWriter::new(&path.to_string_lossy()).expect("asc writer");
-        for i in 0..200u64 {
+        for i in 0..FRAMES {
             let frame = CanFrame {
                 t_us: i * 100,
                 channel: 0,
@@ -15687,18 +15705,63 @@ mod tests {
             .expect("queue recording");
         native.session.start_selected();
         assert!(native.session.snap.measuring, "fast replay started");
-        native.tick();
+
+        let repaints = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&repaints);
+        native.repaint = RepaintHandle::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+
+        // Zero budget forces exactly one core batch per tick, proving the UI
+        // yields instead of draining the whole log in one blocking tick.
+        native.tick_with_fast_budget(Duration::ZERO);
+        assert!(
+            native.session.snap.measuring,
+            "one sliced tick leaves Fast replay running: {}",
+            native.session.status
+        );
+        let partial = native.session.snap.frame_counter;
+        assert!(
+            partial > 0 && partial < FRAMES,
+            "partial frame progress={partial} status={}",
+            native.session.status
+        );
+        let mut buffer = canvat::Buffer::new(80, 24);
+        {
+            let mut view = buffer.view();
+            CanvatApp::draw(&mut native, &mut view);
+        }
+        assert_eq!(
+            repaints.load(Ordering::SeqCst),
+            1,
+            "a running Fast replay requests the next frame after drawing"
+        );
+
+        let mut ticks = 1;
+        while native.session.snap.measuring && ticks < 10 {
+            native.tick_with_fast_budget(Duration::ZERO);
+            ticks += 1;
+        }
         assert!(
             !native.session.snap.measuring,
-            "one window tick drains Fast replay to EOF: {}",
+            "repeated slices reach EOF: {}",
             native.session.status
         );
         assert!(native.session.status.contains("replay finished"));
         assert!(
-            native.session.snap.frame_counter >= 200,
+            native.session.snap.frame_counter >= FRAMES,
             "frame_counter={} status={}",
             native.session.snap.frame_counter,
             native.session.status
+        );
+        {
+            let mut view = buffer.view();
+            CanvatApp::draw(&mut native, &mut view);
+        }
+        assert_eq!(
+            repaints.load(Ordering::SeqCst),
+            1,
+            "finished Fast replay stops requesting frames"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -15743,12 +15806,22 @@ mod tests {
             .expect("queue recording");
         native.session.start_selected();
         let start = Instant::now();
-        native.tick();
-        let elapsed = start.elapsed().as_secs_f64();
+        let mut ticks = 0usize;
+        let mut max_slice = Duration::ZERO;
+        while native.session.snap.measuring && ticks < 10_000 {
+            let slice_start = Instant::now();
+            native.tick();
+            max_slice = max_slice.max(slice_start.elapsed());
+            ticks += 1;
+        }
+        let elapsed = start.elapsed();
+        let elapsed_s = elapsed.as_secs_f64();
         eprintln!(
-            "native Fast drain: {:8.0} frames/s | {:.3} s replay | {}",
-            FRAMES as f64 / elapsed.max(1e-9),
-            elapsed,
+            "native Fast drain: {:8.0} frames/s | {:.3} s replay | {} ticks | max {:.1} ms | {}",
+            FRAMES as f64 / elapsed_s.max(1e-9),
+            elapsed_s,
+            ticks,
+            max_slice.as_secs_f64() * 1000.0,
             native.session.status
         );
         assert!(!native.session.snap.measuring);
