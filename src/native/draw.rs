@@ -505,16 +505,16 @@ fn draw_replay_bar(
         _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
         _ => "no recording".to_string(),
     };
-    let queue_text = if app.replay_queue_running && !app.replay_queue.is_empty() {
+    let queue_text = if app.replay_queue.is_empty() {
+        "queue empty".to_string()
+    } else if app.replay_queue_running {
         format!(
             "Queue {}/{}",
             (app.replay_queue_pos + 1).min(app.replay_queue.len()),
             app.replay_queue.len()
         )
-    } else if app.replay_queue.is_empty() && !app.replay_scan_active() {
-        "queue empty".to_string()
     } else {
-        String::new()
+        format!("Queue -/{}", app.replay_queue.len())
     };
 
     // Fixed slots keep every control and the timeline track anchored: the queue
@@ -536,7 +536,6 @@ fn draw_replay_bar(
     x = x.saturating_add(REPLAY_STATUS_SLOT_W + 1);
 
     let can_play = !app.replay_queue.is_empty();
-    let has_markers = !app.snap.markers.is_empty();
     let put = |ui: &mut Ui,
                view: &mut View<'_>,
                x: &mut u16,
@@ -554,28 +553,6 @@ fn draw_replay_bar(
     };
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
-    // Reserve the trigger slot even when no markers exist; disabled buttons
-    // are greyed and never accept clicks.
-    put(
-        ui,
-        view,
-        &mut x,
-        "◀",
-        2,
-        btn,
-        Hit::ReplayBar(ReplayBarAction::PrevTrigger),
-        has_markers,
-    );
-    put(
-        ui,
-        view,
-        &mut x,
-        "▶",
-        2,
-        btn,
-        Hit::ReplayBar(ReplayBarAction::NextTrigger),
-        has_markers,
-    );
     let fast = app.replay_fast;
     let speed_label = if fast {
         "Fast ▾".to_string()
@@ -598,13 +575,14 @@ fn draw_replay_bar(
         x += speed_w + 1;
     }
     let play_label = format!("▶ {}", super::replay::fmt_play_for(ui.replay_play_for_us));
+    // 分体时长按钮的标签已自带符号与空格，宽度取最宽预设文本本身，不再额外加
+    // 左右各一格的留白；选中较短时长时也不会把右侧按钮推得太远。
     let play_main_w = super::replay::PLAY_FOR_CHOICES
         .iter()
         .map(|us| text_width(&format!("▶ {}", super::replay::fmt_play_for(*us))))
         .max()
         .unwrap_or(0)
-        .max(text_width(&play_label))
-        + 2;
+        .max(text_width(&play_label));
     let arrow_w = 3u16;
     let split_w = play_main_w.saturating_add(arrow_w);
     if x + split_w < w {

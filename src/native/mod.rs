@@ -1408,8 +1408,6 @@ mod tests {
             play_split: Option<Rect>,
             play_for: Option<Rect>,
             play_to: Option<Rect>,
-            prev: Option<Rect>,
-            next: Option<Rect>,
             line: String,
         }
 
@@ -1420,8 +1418,6 @@ mod tests {
                     && self.play_split == other.play_split
                     && self.play_for == other.play_for
                     && self.play_to == other.play_to
-                    && self.prev == other.prev
-                    && self.next == other.next
             }
         }
 
@@ -1464,8 +1460,6 @@ mod tests {
                 play_split: None,
                 play_for: None,
                 play_to: None,
-                prev: None,
-                next: None,
                 line: out.lines().nth(2).unwrap_or("").to_string(),
             };
             for (rect, hit) in &native.ui.hits {
@@ -1481,12 +1475,6 @@ mod tests {
                     }
                     super::app::Hit::ReplayBar(super::replay::ReplayBarAction::OpenPlayTo) => {
                         rects.play_to = Some(*rect)
-                    }
-                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::PrevTrigger) => {
-                        rects.prev = Some(*rect)
-                    }
-                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::NextTrigger) => {
-                        rects.next = Some(*rect)
                     }
                     _ => {}
                 }
@@ -1507,7 +1495,8 @@ mod tests {
                 snap.replay = None;
                 snap.markers.clear();
             }
-            let (_, base) = snapshot(&mut native, w, h);
+            let (base_out, base) = snapshot(&mut native, w, h);
+            assert!(base_out.contains("Queue -/1"), "{base_out}");
             assert!(base.speed.w > 0, "speed hit exists");
             assert!(base.play_split.is_some(), "split play hit exists");
             assert!(base.line.contains("▶ 1 s"), "{}", base.line);
@@ -1550,23 +1539,24 @@ mod tests {
             }
             let (out, state) = snapshot(&mut native, w, h);
             assert!(!out.contains("Queue 1/1"), "{out}");
+            assert!(out.contains("Queue -/1"), "{out}");
             assert!(
                 state.same_controls(&base),
                 "queue end keeps every rect at {w}x{h}: {state:?} vs {base:?}"
             );
 
-            // Markers enable the trigger buttons without shifting anything.
+            // Markers only add track segments; removing the trigger nav buttons
+            // leaves no extra row controls to shift the layout.
             {
                 let snap = Arc::make_mut(&mut native.session.snap);
                 snap.markers = vec![10_000_000];
             }
-            let (_, markers) = snapshot(&mut native, w, h);
-            assert!(markers.prev.is_some() && markers.next.is_some());
-            assert_eq!(markers.track, base.track);
-            assert_eq!(markers.speed, base.speed);
-            assert_eq!(markers.play_split, base.play_split);
-            assert_eq!(markers.play_for, base.play_for);
-            assert_eq!(markers.play_to, base.play_to);
+            let (markers_out, markers) = snapshot(&mut native, w, h);
+            assert!(
+                markers.same_controls(&base),
+                "{w}x{h}: {markers:?} vs {base:?}"
+            );
+            assert!(!markers_out.contains('◀'), "{markers_out}");
 
             // Empty queue disables Play / Play to and shows `queue empty` in its
             // fixed slot, still without moving the track or label columns.

@@ -13732,7 +13732,15 @@ mod tests {
         let play_for = labels(ToolbarMenu::ReplayPlayFor);
         assert_eq!(play_for.len(), super::super::replay::PLAY_FOR_CHOICES.len());
         assert!(play_for.iter().any(|label| label.contains("10 ms")));
+        assert!(play_for.iter().any(|label| label.contains("50 ms")));
+        assert!(play_for.iter().any(|label| label.contains(".1s")));
+        assert!(play_for.iter().any(|label| label.contains(".5s")));
         assert!(play_for.iter().any(|label| label.contains("60 s")));
+        assert!(
+            play_for
+                .iter()
+                .all(|label| !label.contains("100 ms") && !label.contains("500 ms"))
+        );
     }
 
     #[test]

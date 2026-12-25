@@ -1101,9 +1101,10 @@ pub struct Snapshot {
     /// The user's trigger rules, judged on the bus; the UI saves
     /// them with the project.
     pub triggers: Vec<crate::trigger::Trigger>,
-    /// Recent trigger edges (runtime only, oldest first). The replay bar's
-    /// previous/next navigation walks these; each also became one Write
-    /// line.
+    /// Recent trigger edges (runtime only, oldest first); each also became
+    /// one Write line. Kept in the snapshot as core observation data even
+    /// though the replay bar no longer renders trigger navigation buttons.
+    #[allow(dead_code)]
     pub trigger_fires: Vec<crate::trigger::TriggerFire>,
     /// One entry per bus: identity, timing declarations and the shared
     /// (immutable) database. Static configuration as of this frame.

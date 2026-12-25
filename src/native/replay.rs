@@ -47,8 +47,6 @@ pub(super) enum ReplayBarAction {
     PlayFor,
     OpenPlayTo,
     TrackSeek,
-    PrevTrigger,
-    NextTrigger,
 }
 
 pub(super) const PLAY_FOR_CHOICES: [u64; 9] = [
@@ -56,12 +54,14 @@ pub(super) const PLAY_FOR_CHOICES: [u64; 9] = [
 ];
 
 pub(super) fn fmt_play_for(us: u64) -> String {
-    if us >= 1_000_000 && us.is_multiple_of(1_000_000) {
-        format!("{} s", us / 1_000_000)
-    } else if us >= 1_000_000 {
-        format!("{:.1} s", us as f64 / 1e6)
-    } else {
-        format!("{:.0} ms", us as f64 / 1e3)
+    match us {
+        100_000 => ".1s".to_string(),
+        500_000 => ".5s".to_string(),
+        _ if us >= 1_000_000 && us.is_multiple_of(1_000_000) => {
+            format!("{} s", us / 1_000_000)
+        }
+        _ if us >= 1_000_000 => format!("{:.1} s", us as f64 / 1e6),
+        _ => format!("{:.0} ms", us as f64 / 1e3),
     }
 }
 
@@ -691,22 +691,6 @@ impl NativeApp {
                     } else {
                         self.view_replay_time_us(target);
                     }
-                }
-            }
-            ReplayBarAction::PrevTrigger | ReplayBarAction::NextTrigger => {
-                let pos = self.session.snap.replay.map(|(pos, _)| pos).unwrap_or(0);
-                let fires = &self.session.snap.trigger_fires;
-                let target = if matches!(action, ReplayBarAction::PrevTrigger) {
-                    fires
-                        .iter()
-                        .map(|fire| fire.at_us)
-                        .filter(|at| *at < pos)
-                        .max()
-                } else {
-                    fires.iter().map(|fire| fire.at_us).find(|at| *at > pos)
-                };
-                if let Some(target) = target {
-                    self.view_replay_time_us(target);
                 }
             }
         }

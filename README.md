@@ -202,9 +202,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **录制与回放**：读写 Vector ASC / BLF（含 FlexRay 与 Ethernet 对象），PCAP/PCAPNG 回放；
   多 Recorder 独立运行且可放入 Standard 工作区槽位作为 Recorder 面板；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
   Analyze、生成器注入、回放队列与 Channel map；回放条提供倍速菜单（只显示倍率/Fast，含 Fast）、
-  上一/下一触发、`▶ <时长>` 分体按钮（主体播放，右侧 `▾` 或右键打开时长预设菜单）、
+  `▶ <时长>` 分体按钮（主体播放，右侧 `▾` 或右键打开时长预设菜单；100/500 ms 显示为 `.1s` / `.5s`）、
   `▶ to…` 目标时间确认弹窗，以及嵌在该行右侧带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
-  图表视图；停止时 Play for / to 自动开始 Replay；Replay 行用固定槽位（Queue、时间/状态、Trigger 按钮、速度与播放按钮）保住进度轨，队列出现/消失和时间位数变化不改变进度轨长度或按钮位置）；`--convert` 支持纯流式转码。
+  图表视图；停止时 Play for / to 自动开始 Replay；Replay 行用固定槽位（Queue、时间/状态、速度与播放按钮）保住进度轨，队列出现/消失和时间位数变化不改变进度轨长度或按钮位置）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
   信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源/队列与通道映射、Panel 页与布局存一个
   JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在新建工程、打开工程或退出前
