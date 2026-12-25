@@ -361,6 +361,14 @@ fn draw_toolbar(
     x
 }
 
+/// 把统计数值裁进固定宽度并右对齐（前补空格），保证后续字段位置不随数字变化。
+fn fit_stat_number(text: &str, width: u16) -> String {
+    let clipped = TableState::clip_text(text, width);
+    let used = text_width(&clipped);
+    let pad = " ".repeat(width.saturating_sub(used) as usize);
+    format!("{pad}{clipped}")
+}
+
 fn draw_stats_bar(
     app: &Session,
     ui: &mut Ui,
@@ -387,30 +395,24 @@ fn draw_stats_bar(
     } else {
         0.0
     };
-    let items: [(&str, String, Color); 5] = [
-        (
-            "Frames",
-            snap.frame_counter.to_string(),
-            role_color(p, Role::StatusInfo),
-        ),
-        (
-            "Frame rate",
-            format!("{fps:.0} f/s"),
-            role_color(p, Role::StatusOk),
-        ),
+    let frames_text = fit_stat_number(&snap.frame_counter.to_string(), 9);
+    let fps_text = fit_stat_number(&format!("{fps:.0}"), 8);
+    let trace_text = fit_stat_number(&trace_len.to_string(), 9);
+    let sim_text = fit_stat_number(&format!("{:.2}", snap.sim_t_us as f64 / 1e6), 8);
+    let items: [(&str, String, &str, Color); 5] = [
+        ("Frames", frames_text, "", role_color(p, Role::StatusInfo)),
+        ("", fps_text, "f/s", role_color(p, Role::StatusOk)),
         (
             "Trace ring",
-            trace_len.to_string(),
+            trace_text,
+            "",
             role_color(p, Role::ActionPrimary),
         ),
-        (
-            "Sim time",
-            format!("{:.2} s", snap.sim_t_us as f64 / 1e6),
-            p.text,
-        ),
+        ("Sim time", sim_text, "s", p.text),
         (
             "Bus mode",
             bus_mode,
+            "",
             if snap.mode == crate::app::Mode::Replay {
                 role_color(p, Role::StatusInfo)
             } else if snap.real_bus {
@@ -421,14 +423,25 @@ fn draw_stats_bar(
         ),
     ];
     let mut x = start_x;
-    for (label, value, color) in items {
-        let left = format!("{label} ");
-        let right = format!(" {value}  ");
+    for (label, value, unit, color) in items {
+        let left = if label.is_empty() {
+            String::new()
+        } else {
+            format!("{label} ")
+        };
+        let unit = if unit.is_empty() {
+            String::new()
+        } else {
+            format!(" {unit}")
+        };
+        let right = format!(" {value}{unit}  ");
         let width = text_width(&left) + text_width(&right);
         if x + width > w.saturating_sub(1) {
             break;
         }
-        view.print(x, y, &left, st(p.muted));
+        if !label.is_empty() {
+            view.print(x, y, &left, st(p.muted));
+        }
         view.print(
             x + text_width(&left),
             y,
@@ -8361,6 +8374,55 @@ mod tests {
     use crate::app::App;
     use crate::native::app::{NativeApp, PanelKey, PanelKind};
     use canvat::Buffer;
+
+    #[test]
+    fn stats_bar_uses_fixed_numeric_slots_without_frame_rate_label() {
+        let mut native = NativeApp::new();
+        native.session = App::headless();
+        native.ensure_windows();
+        let render = |native: &mut NativeApp, frames: u64, fps: f64, sim_us: u64| -> String {
+            native.ui.fps = fps;
+            {
+                let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+                snap.measuring = true;
+                snap.trace_paused = false;
+                snap.frame_counter = frames;
+                snap.sim_t_us = sim_us;
+            }
+            let mut buffer = Buffer::new(160, 2);
+            {
+                let mut view = buffer.view();
+                let p = palette();
+                draw_stats_bar(&native.session, &mut native.ui, &mut view, 1, 1, 160, p);
+            }
+            (0..160u16).map(|x| buffer.cell(x, 1).ch).collect()
+        };
+
+        let small = render(&mut native, 1, 2.0, 0);
+        let large = render(&mut native, 987_654_321, 12_345.0, 99_999_999_000);
+        for line in [&small, &large] {
+            assert!(
+                !line.contains("Frame rate") && !line.contains("Frame Rate"),
+                "{line}"
+            );
+            assert!(line.contains("Frames") && line.contains("f/s"), "{line}");
+            assert!(
+                line.contains("Trace ring") && line.contains("Sim time"),
+                "{line}"
+            );
+            assert!(line.contains("Bus mode"), "{line}");
+        }
+        for label in ["Frames", "f/s", "Trace ring", "Sim time", "Bus mode"] {
+            assert_eq!(
+                small.find(label),
+                large.find(label),
+                "{label} moved between digit widths:\n{small}\n{large}"
+            );
+        }
+        for (value, width) in [("1", 9), ("1234567890", 9), ("0.00", 8), ("123456.78", 8)] {
+            assert_eq!(text_width(&fit_stat_number(value, width)), width);
+        }
+    }
 
     #[test]
     fn graphic_status_trailing_text_clips_inside_a_narrow_search_row() {

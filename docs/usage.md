@@ -47,8 +47,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   主题与 Keyboard shortcuts；Start/Stop、Pause/Resume、Record 不再在顶栏菜单重复，面板 Clear 也不在
   Setup 菜单重复。
   紧接菜单的下一行同时放 Start/Pause/Resume 合并符号键（停止时 ▶、运行中 ⏸、暂停后 ▶ 恢复）、独立
-  Stop 符号键（■，停止时灰显禁用且不接收点击）、Record、Mode 工具条与实时统计（Frames / Frame rate / Trace ring / Sim time /
-  Bus mode）；符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
+  Stop 符号键（■，停止时灰显禁用且不接收点击）、Record、Mode 工具条与实时统计（Frames / 帧率 / Trace ring / Sim time /
+  Bus mode；Frame rate 标签不显示，数值固定宽度右对齐保证位置稳定：Frames 9 格、帧率 8 格、Trace ring 9 格、
+  Sim time 8 格，均按“整数位 + 小数点 + 小数位”的总字符数计算，后接 `f/s` / `s` 单位）；
+  符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
   Panel 页也保留这行工具条/统计（及回放条）。状态条不再重复 Record 状态。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
   控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ 1 s` 是分体按钮，
   点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`▶ to…` 打开目标时间输入
@@ -134,7 +136,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   系统变量复位为初值。暂停可从工具条或 F9 触发（Trace 页眉不再放暂停按钮）：暂停时整场
   仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，
   硬件接收也不轮询；恢复后从原时刻继续并跳过暂停墙钟区间。回放的 Play for / To 完成时仍按核心语义
-  自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / Frame rate / Trace ring /
+  自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / 帧率 / Trace ring /
   Sim time / Bus mode（Record 状态只由工具条 Record 按钮显示）。
 - **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 选中 Recorder 的 Inspector，或放在布局槽位里的 Recorder 面板上。回放模式不录制。
