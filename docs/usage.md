@@ -59,8 +59,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - **信号选择器搜索**：Values / Graphic / State 的 `+ Add` 与 Panel 的 Source / Sysvar 选择器支持
   自由文本和 AND 组合的字段过滤：`bus:<总线>`、`msg:<报文>`、`ecu:<发送节点>`、`sig:<信号名>`、
   `unit:<单位>`（`message:`/`signal:`/`sender:`/`name:`/`channel:` 为其别名）；字段冒号后（如输入
-  `bus:`、`msg:`、`ecu:`）搜索行下方显示自动补全候选，按 Tab 采用首个候选并自动补空格继续输入
-  下一个字段；搜索行下方右侧显示过滤后的数量，未命中时提示可用字段语法。
+  `bus:`、`msg:`、`ecu:`）会在搜索框下方弹出 IDE 风格候选框：用 `↑`/`↓` 或鼠标悬停选择候选，
+  `Enter`/`Tab` 或鼠标点击采用并自动补空格继续输入下一个字段；`Esc` 先关闭候选框，再按一次关闭
+  选择器。搜索行下方右侧显示过滤后的数量，未命中时提示可用字段语法。
 - **高级 Filter 树**：Trace / Messages / Graphic / Values / State / Messages stats 的搜索行
   右侧有 **Filter** 按钮（有激活条件时显示数量并高亮），打开弹窗编辑共享的 AND / OR / NOT
   条件树：可添加规则或嵌套组（最多 3 层）、通过下拉菜单选择字段、操作符与 AND/OR（文本字段支持 contains /
@@ -340,8 +341,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
   Value/Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 都通过下拉按钮打开可搜索选择器
   （信号 / 派生通道 / SysVar 统一列出，首行 `— clear —` 清空，选中即订阅信号以便 Panel 读取实时值；
-  输入 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 可按字段筛选并显示候选，按 Tab 补全），
-  不再手输 `sig:` 或 `ns::name` 文本。
+  输入 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 可按字段筛选，弹出的候选框支持上下键或鼠标
+  选择、Enter/Tab 采用），不再手输 `sig:` 或 `ns::name` 文本。
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
   SOME/IP service hex）；CAN/FlexRay 还可选 Encoding（Hex / Physical），Physical 时以

@@ -334,7 +334,16 @@ mod tests {
             .clone();
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
-        assert!(out.contains(&format!("bus: {first_bus}")), "{out}");
+        assert!(out.contains("bus:"), "{out}");
+        assert!(out.contains(&first_bus), "{out}");
+        assert!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.completion_layout.is_some()),
+            "completion popup has a mouse hit rectangle"
+        );
         native.ui.picker = None;
         native.ui.modal = Some(super::app::Modal::Help);
         let buffer = render(&mut native, 120, 34);

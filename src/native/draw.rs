@@ -4088,6 +4088,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let Some(picker) = ui.picker.as_mut() else {
         return;
     };
+    picker.completion_layout = None;
     let full = view.rect();
     view.darken(full, 0.45);
     let width = picker_width(view.width()).min(view.width().saturating_sub(2));
@@ -4149,19 +4150,10 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             );
             let values = if completion.candidates.is_empty() {
                 "no matching values".to_string()
+            } else if completion.candidates.len() == 1 {
+                "1 match".to_string()
             } else {
-                let text = completion
-                    .candidates
-                    .iter()
-                    .take(4)
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join("  ");
-                if completion.candidates.len() > 4 {
-                    format!("{text}  +{}", completion.candidates.len() - 4)
-                } else {
-                    text
-                }
+                format!("{} matches", completion.candidates.len())
             };
             let value_w = hint_w.saturating_sub(key_w);
             view.print(
@@ -4288,6 +4280,79 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             st(p.muted),
         );
     }
+    let mut completion_layout = None;
+    if list.h >= 3
+        && let Some(completion) = picker.completion.as_mut()
+        && !completion.candidates.is_empty()
+    {
+        let max_rows = list.h.saturating_sub(2).clamp(1, 8) as usize;
+        let row_count = completion.candidates.len().min(max_rows);
+        completion.scroll.set_len(completion.candidates.len());
+        completion.scroll.set_viewport(row_count as u16);
+        completion.scroll.ensure_visible(completion.selected);
+        let popup_x = input_rect.x.min(rect.right().saturating_sub(12));
+        let max_width = rect
+            .right()
+            .saturating_sub(1)
+            .saturating_sub(popup_x)
+            .max(12);
+        let widest = completion
+            .candidates
+            .iter()
+            .map(|candidate| text_width(candidate))
+            .max()
+            .unwrap_or(0);
+        let width = widest.saturating_add(4).min(max_width).max(12);
+        let popup = Rect::new(popup_x, list.y, width, row_count as u16 + 2);
+        view.cover(popup, Style::new().fg(p.text).bg(p.popup));
+        view.outline(popup, Line::thin(p.border));
+        let rows_rect = Rect::new(
+            popup.x + 1,
+            popup.y + 1,
+            popup.w.saturating_sub(2),
+            row_count as u16,
+        );
+        let offset = completion.scroll.offset();
+        let selected = completion.selected;
+        for row in 0..row_count {
+            let pos = offset + row;
+            let Some(candidate) = completion.candidates.get(pos) else {
+                break;
+            };
+            let y = rows_rect.y + row as u16;
+            if pos == selected {
+                view.fill_bg(Rect::new(rows_rect.x, y, rows_rect.w, 1), p.selection_row);
+            }
+            let text = format!(" {candidate}");
+            view.print(
+                rows_rect.x,
+                y,
+                &TableState::clip_text(&text, rows_rect.w),
+                if pos == selected {
+                    Style::new().fg(p.strong).bold()
+                } else {
+                    st(p.text)
+                },
+            );
+        }
+        if completion.candidates.len() > row_count {
+            let more = format!("+{} ", completion.candidates.len() - row_count);
+            let w = text_width(&more) as u16;
+            if rows_rect.w > w {
+                view.print(
+                    rows_rect.right().saturating_sub(w),
+                    rows_rect.y,
+                    &more,
+                    st(p.muted),
+                );
+            }
+        }
+        completion_layout = Some(super::app::PickerCompletionLayout {
+            popup,
+            rows: rows_rect,
+        });
+    }
+    picker.completion_layout = completion_layout;
     picker.layout = Some(PickerLayout {
         rect,
         close: close_rect,
