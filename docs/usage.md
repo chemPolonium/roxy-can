@@ -91,10 +91,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   过滤；Recorder 的 CAN / FR / Ethernet 三套白名单互相独立，只写 CAN/FR token 时 Ethernet
   sidecar 仍记录全部流量，写 ETH token 后被拒帧计入 Filtered 且不会创建空 sidecar。这些分配、
   嵌套关系和 Filter 文本随工程保存，旧的扁平工程按顶层 Filter 兼容加载。
-- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题（浅色主题为 Claude 配色：Paper `#FFFDFB`
-  页面底、Surface `#F3F1EF` 容器、Blush `#F6E7DF` 辅助高亮、Charcoal `#2B2118` 正文、Taupe `#7A6A5B`
-  次级文字、Orange `#D97757` 主操作/激活态、Brown `#6B4F3B` 强调、Border `#E0DAD6` 分隔线与 Blue/Green/Gold/Red
-  语义色；深色主题保持深蓝高对比），并记住选择（下次启动首帧即恢复）；
+- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题（浅色主题采用实测 Claude/Anthropic 配色：Ivory `#FAF9F5`
+  页面底、White `#FFFFFF` 卡片/输入/弹窗、Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC` 中性表面、Ink `#141413`
+  正文与主按钮 + Ivory 文字、`#5E5D59` 次级文字、`#D1CFC5` / `#DEDCD1` 边框；Clay `#D97757` 仅小面积强调，语义色用 muted
+  Olive `#788C5D` / Sky `#6A9BCC` / Error `#BF4D43`，禁用控件文字仍保持可读；深色主题保持深蓝高对比），并记住选择（下次启动首帧即恢复）；
   颜色按语义角色克制使用：面板标题栏统一使用主题中性 header 底色与 strong 粗体文字，语义色只用于总线、收发方向、状态/告警与数据强调，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
   对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。

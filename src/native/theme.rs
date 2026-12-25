@@ -138,7 +138,7 @@ pub fn menu_bar_style() -> ControlStyle {
         hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
         active: primary,
         focused: primary.underline(),
-        disabled: Style::new().fg(p.dim).bg(p.header).dim(),
+        disabled: Style::new().fg(p.muted).bg(p.header).dim(),
     }
 }
 
@@ -156,10 +156,7 @@ pub(super) fn title_style(p: &Palette) -> Style {
 /// Main-action fill: Claude primary orange in light mode (dark cyan in dark
 /// mode) with a contrast-selected foreground so labels keep WCAG AA contrast.
 pub(super) fn primary_style(p: &Palette) -> Style {
-    Style::new()
-        .fg(contrast_text_color(p.primary))
-        .bg(p.primary)
-        .bold()
+    Style::new().fg(p.background).bg(p.primary).bold()
 }
 
 /// Supporting-action fill: Claude secondary blush in light mode with normal
@@ -341,7 +338,7 @@ pub(super) fn render_button(
     let mut state = ButtonState::new();
     state.set_enabled(enabled);
     let p = palette();
-    let control = ControlStyle::new(style).disabled(Style::new().fg(p.dim).bg(p.button));
+    let control = ControlStyle::new(style).disabled(Style::new().fg(p.muted).bg(p.panel_alt).dim());
     state.render(view, rect, label, &control);
 }
 
@@ -372,7 +369,7 @@ pub(super) fn render_checkbox(
     } else {
         style
     };
-    let control = ControlStyle::new(normal).disabled(Style::new().fg(p.dim).bg(normal.bg));
+    let control = ControlStyle::new(normal).disabled(Style::new().fg(p.muted).bg(normal.bg).dim());
     state.render(view, rect, label, &control);
 }
 
@@ -436,16 +433,17 @@ mod tests {
                 "neutral panel header keeps WCAG AA contrast in {palette:?}"
             );
         }
-        // Claude light palette uses only documented system colors.
-        for color in light.series {
+        // Claude light palette uses only measured Claude/Anthropic colors.
+        for color in light.series.into_iter().chain(light.state_series) {
             assert!(
                 [
-                    0x4B7DBE, 0xE05B5B, 0x6B4F3B, 0xE0DAD6, 0xD97757, 0x3AA76D, 0xF3F1EF, 0xE6A23C,
-                    0xF6E7DF, 0xB5A89C, 0xFFFDFB, 0x2B2118, 0x7A6A5B,
+                    0xFAF9F5, 0xFFFFFF, 0xF5F4ED, 0xF0EEE6, 0xE8E6DC, 0xDEDCD1, 0xD1CFC5, 0xB0AEA5,
+                    0x87867F, 0x5E5D59, 0x30302E, 0x141413, 0xD97757, 0xC6613F, 0xC46849, 0x6A9BCC,
+                    0x788C5D, 0xBF4D43, 0x2C84DB, 0xEBC9B7, 0xBCD1CA, 0xCBCADB, 0x827DBD, 0x629987,
                 ]
                 .iter()
                 .any(|hex| Color::hex(*hex) == color),
-                "light series color {color:?} comes from the Claude system"
+                "light series color {color:?} comes from the measured Claude system"
             );
         }
     }
@@ -494,6 +492,28 @@ mod tests {
             let header = panel_header_style(&p);
             assert_eq!(header.fg, p.strong);
             assert_eq!(header.bg, p.header);
+            let disabled_fg = p.muted;
+            let disabled_bg = p.panel_alt;
+            fn luminance(color: Color) -> f32 {
+                let (r, g, b) = color.resolve((0, 0, 0));
+                fn linear(v: u8) -> f32 {
+                    let s = v as f32 / 255.0;
+                    if s <= 0.04045 {
+                        s / 12.92
+                    } else {
+                        ((s + 0.055) / 1.055).powf(2.4)
+                    }
+                }
+                0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+            }
+            let ratio = {
+                let (a, b) = (luminance(disabled_fg), luminance(disabled_bg));
+                (a.max(b) + 0.05) / (a.min(b) + 0.05)
+            };
+            assert!(
+                ratio >= 4.5,
+                "disabled button text keeps readable contrast in {p:?}: {ratio:.2}"
+            );
         }
         // Role styles keep the requested foreground and bold emphasis.
         let style = role_style(&light, Role::StatusInfo);
