@@ -9,9 +9,14 @@ const KEYWORDS: &[&str] = &[
     "on",
     "start",
     "stop",
+    "panel_action",
     "timer",
     "message",
     "extended",
+    "signal",
+    "sysvar",
+    "can",
+    "someip",
     "fr",
     "slot",
     "errorFrame",
@@ -32,6 +37,26 @@ const KEYWORDS: &[&str] = &[
     "fn",
 ];
 
+const EVENT_KEYWORDS: &[&str] = &[
+    "start",
+    "stop",
+    "panel_action",
+    "message",
+    "timer",
+    "extended",
+    "signal",
+    "sysvar",
+    "can",
+    "someip",
+    "fr",
+    "errorFrame",
+];
+
+const BODY_KEYWORDS: &[&str] = &[
+    "if", "else", "for", "while", "return", "let", "var", "const", "true", "false", "break",
+    "continue", "this", "node", "fn",
+];
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct RxcanLanguage {
     /// Available CAN message names on the current script node's channel,
@@ -45,23 +70,147 @@ impl RxcanLanguage {
     }
 }
 
-/// Whether the caret is positioned where `on message <name>` expects a
-/// message name (allowing for a partially typed identifier prefix).
-fn in_on_message_name(text: &str, name_start: usize) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let end = name_start.min(chars.len());
-    let mut before: String = chars[..end].iter().collect();
-    if let Some(index) = before.rfind(['\n', ';', '{', '}']) {
-        before = before[index + 1..].to_string();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionScope {
+    General,
+    EventKeyword,
+    MessageName,
+    Only(&'static [&'static str]),
+    None,
+}
+
+/// Lightweight prefix tokenizer used to resolve what kind of completion the
+/// caret position expects (after `on`, event lines, message names, etc.).
+fn prefix_tokens(text: &str, end: usize) -> (Vec<String>, usize) {
+    let chars: Vec<char> = text.chars().take(end).collect();
+    let mut tokens = Vec::new();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            tokens.push("\"\"".to_string());
+            continue;
+        }
+        if ch.is_alphabetic() || ch == '_' {
+            let start = i;
+            i += 1;
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            tokens.push(chars[start..i].iter().collect());
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                i += 1;
+            }
+            tokens.push("0".to_string());
+            continue;
+        }
+        match ch {
+            '{' => {
+                depth += 1;
+                tokens.clear();
+            }
+            '}' => {
+                depth = depth.saturating_sub(1);
+                tokens.clear();
+            }
+            ';' if depth == 0 => tokens.clear(),
+            c if c.is_whitespace() => {}
+            c => tokens.push(c.to_string()),
+        }
+        i += 1;
     }
-    if let Some(index) = before.find("//") {
-        before.truncate(index);
+    (tokens, depth)
+}
+
+fn completion_scope(tokens: &[String], depth: usize) -> CompletionScope {
+    if depth > 0 {
+        return CompletionScope::General;
     }
-    let tokens: Vec<&str> = before
-        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '='))
-        .filter(|token| !token.is_empty())
-        .collect();
-    tokens.len() >= 2 && tokens[tokens.len() - 2] == "on" && tokens[tokens.len() - 1] == "message"
+    let lower: Vec<String> = tokens.iter().map(|token| token.to_lowercase()).collect();
+    let Some(on_index) = lower.iter().rposition(|token| token == "on") else {
+        return CompletionScope::General;
+    };
+    match &lower[on_index + 1..] {
+        [] => CompletionScope::EventKeyword,
+        rest if rest[0] == "message" => {
+            if rest.len() == 1 {
+                CompletionScope::MessageName
+            } else {
+                CompletionScope::None
+            }
+        }
+        rest if rest[0] == "can" => match rest.len() {
+            1 => CompletionScope::None,
+            2 => CompletionScope::Only(&["message"]),
+            _ => CompletionScope::None,
+        },
+        rest if rest[0] == "extended" => {
+            if rest.len() == 1 {
+                CompletionScope::Only(&["message"])
+            } else {
+                CompletionScope::None
+            }
+        }
+        rest if rest[0] == "fr" => match rest.len() {
+            1 | 2 => CompletionScope::Only(&["slot"]),
+            _ => CompletionScope::None,
+        },
+        _ => CompletionScope::None,
+    }
+}
+
+fn keyword_completions(
+    words: &[&'static str],
+    needle: &str,
+    detail: &str,
+) -> Vec<(i32, u8, CompletionItem)> {
+    words
+        .iter()
+        .filter_map(|word| {
+            if !needle.is_empty() && !word.to_lowercase().starts_with(needle) {
+                return None;
+            }
+            let score = fuzzy_score(word, needle)?;
+            Some((
+                score,
+                0,
+                CompletionItem::new(*word, *word)
+                    .detail(detail.to_string())
+                    .rank(0),
+            ))
+        })
+        .collect()
 }
 
 fn is_identifier_name(name: &str) -> bool {
@@ -384,28 +533,56 @@ impl CodeLanguage for RxcanLanguage {
             None => (ctx.caret, String::new()),
         };
         let needle = prefix.to_lowercase();
-        if in_on_message_name(ctx.text, start) {
-            let mut ranked = Vec::new();
-            for (name, detail) in &self.messages {
-                let Some(score) = fuzzy_score(name, &needle) else {
-                    continue;
-                };
-                ranked.push((
-                    score,
-                    0,
-                    CompletionItem::new(name.clone(), message_insert_text(name))
-                        .detail(detail.clone())
-                        .rank(0),
+        let (tokens, depth) = prefix_tokens(ctx.text, start);
+        let scope = completion_scope(&tokens, depth);
+        match scope {
+            CompletionScope::None => return None,
+            CompletionScope::EventKeyword => {
+                let ranked = keyword_completions(EVENT_KEYWORDS, &needle, "event");
+                if ranked.is_empty() {
+                    return None;
+                }
+                return Some(CompletionResult::new(
+                    start,
+                    ctx.caret,
+                    sorted_items(ranked),
                 ));
             }
-            if ranked.is_empty() {
-                return None;
+            CompletionScope::Only(words) => {
+                let ranked = keyword_completions(words, &needle, "keyword");
+                if ranked.is_empty() {
+                    return None;
+                }
+                return Some(CompletionResult::new(
+                    start,
+                    ctx.caret,
+                    sorted_items(ranked),
+                ));
             }
-            return Some(CompletionResult::new(
-                start,
-                ctx.caret,
-                sorted_items(ranked),
-            ));
+            CompletionScope::MessageName => {
+                let mut ranked = Vec::new();
+                for (name, detail) in &self.messages {
+                    let Some(score) = fuzzy_score(name, &needle) else {
+                        continue;
+                    };
+                    ranked.push((
+                        score,
+                        0,
+                        CompletionItem::new(name.clone(), message_insert_text(name))
+                            .detail(detail.clone())
+                            .rank(0),
+                    ));
+                }
+                if ranked.is_empty() {
+                    return None;
+                }
+                return Some(CompletionResult::new(
+                    start,
+                    ctx.caret,
+                    sorted_items(ranked),
+                ));
+            }
+            CompletionScope::General => {}
         }
         if prefix.is_empty() && !ctx.explicit {
             return None;
@@ -440,7 +617,7 @@ impl CodeLanguage for RxcanLanguage {
                     .rank(1),
             ));
         }
-        for keyword in KEYWORDS {
+        for keyword in BODY_KEYWORDS {
             if !seen.insert((*keyword).to_string()) {
                 continue;
             }
@@ -453,6 +630,16 @@ impl CodeLanguage for RxcanLanguage {
                 CompletionItem::new(*keyword, *keyword)
                     .detail("keyword")
                     .rank(2),
+            ));
+        }
+        if depth == 0
+            && seen.insert("on".to_string())
+            && let Some(score) = fuzzy_score("on", &needle)
+        {
+            ranked.push((
+                score,
+                2,
+                CompletionItem::new("on", "on").detail("event").rank(2),
             ));
         }
         if ranked.is_empty() {
@@ -597,6 +784,45 @@ mod tests {
         assert!(
             complete(&language, "let x = ", false).is_none(),
             "ordinary empty positions still wait for typing or explicit completion"
+        );
+    }
+
+    #[test]
+    fn completion_scope_matches_the_caret_position() {
+        let language = RxcanLanguage::default();
+        let events = complete(&language, "on m", false).expect("event completions");
+        let labels: Vec<&str> = events
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(labels, ["message"], "after `on` only event names appear");
+
+        let can_event = complete(&language, "on can 0 m", false).expect("can message keyword");
+        assert_eq!(can_event.items.len(), 1);
+        assert_eq!(can_event.items[0].label, "message");
+
+        let extended = complete(&language, "on extended m", false).expect("extended keyword");
+        assert_eq!(extended.items.len(), 1);
+        assert_eq!(extended.items[0].label, "message");
+
+        let fr = complete(&language, "on fr s", false).expect("fr slot keyword");
+        assert_eq!(fr.items.len(), 1);
+        assert_eq!(fr.items[0].label, "slot");
+
+        assert!(
+            complete(&language, "on message BrakeInfo ", false).is_none(),
+            "after a message name no expression candidates should pop up"
+        );
+        assert!(
+            complete(&language, "on signal ", false).is_none(),
+            "string-literal handlers do not suggest functions or keywords"
+        );
+        let body = complete(&language, "if (x) m", false).expect("body expression");
+        let labels: Vec<&str> = body.items.iter().map(|item| item.label.as_str()).collect();
+        assert!(
+            !labels.contains(&"message") && !labels.contains(&"timer"),
+            "event-only words are not suggested inside expressions: {labels:?}"
         );
     }
 

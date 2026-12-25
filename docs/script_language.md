@@ -226,7 +226,7 @@ on message EngineStatus {
     print("rpm", EngineStatus.RPM);
 }
 
-on message "Engine Cmd" {   // 名字含空格时用字符串（编辑器在 on message 后模糊补全当前通道数据库里的报文名，前缀/子串/按序子序列均匹配，含空格名字自动插入引号）
+on message "Engine Cmd" {   // 名字含空格时用字符串（编辑器按光标位置确定上下文：on 后只补事件关键字，on message 后模糊补全当前通道数据库里的报文名（前缀/子串/按序子序列均匹配，含空格名字自动插入引号），on can N / on extended 后补 message，on fr 后补 slot）
 }
 ```
 
