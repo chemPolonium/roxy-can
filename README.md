@@ -15,7 +15,7 @@
 ![Panel workspace in edit mode](screenshot-panel.png)
 
 截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是 Main + side（Graphic / Values / Rate）；随后是
-Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与区间
+Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与两列区间
 读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
 Roxy / Orange / Dark 三套主题。Roxy 默认主题灵感来自 `Roxy.jpg` 角色的低饱和冷蓝配色：
 Mist `#F4F6FB` 页面底、White `#FFFFFF` 卡片/输入/弹窗、`#E9EDF6` / `#EDF0F7` / `#DDE3F0` 冷中性表面、
@@ -72,11 +72,11 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
-  State 支持多实例；`+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`），行 / 图例 / 曲线右键菜单随面板变化。
+  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add ▾` 先选 `Plot signal…`（画曲线）或 `Read signal…`（只显示数值读数、不画曲线），再进入同一信号选择器；图例右键的 **Mode** 可随时把每个信号在 **Plot (draw curve)** 与 **Read (value only)** 间切换（Plot 用 `●`，Read 用 `◇`，保留订阅与游标/实时读数），模式随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
-  叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
-  导出、游标/视图/Y Lock 持久化与 PNG 导出；时间轴始终保持当前时间窗档位的完整跨度，数据
+  叠加与 offset 编辑、搜索过滤、每信号 Plot/Read 模式（Read 只在图例与底部读数表显示数值，不画曲线）、
+  最大化 A/B 读数统计（底部表格在宽画幅自动分两列）与区间 CSV 导出、游标/视图/Y Lock 持久化与 PNG 导出；时间轴始终保持当前时间窗档位的完整跨度，数据
   总时长不足或 Live 回放刚开始时左边界停在 0、曲线从左向右延伸且右侧保留空白，满窗后才随
   播放头向左平移（回放精确查询只解码到当前播放头，不提前显示未播放帧）；Graphic 曲线只走
   精确路径，搜索行状态区分

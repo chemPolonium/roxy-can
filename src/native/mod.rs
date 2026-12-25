@@ -2369,6 +2369,91 @@ mod tests {
     }
 
     #[test]
+    fn maximized_graphic_analysis_uses_two_columns_and_marks_read_signals() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let catalog = super::model::build_catalog(&native.session);
+        let mut keys = Vec::new();
+        let mut names = Vec::new();
+        for signal in catalog
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.messages)
+            .flat_map(|message| &message.signals)
+        {
+            if !keys.contains(&signal.key) {
+                keys.push(signal.key.clone());
+                names.push(signal.name.clone());
+            }
+            if keys.len() == 4 {
+                break;
+            }
+        }
+        assert_eq!(keys.len(), 4, "catalog needs four distinct signals");
+        for key in &keys {
+            native.session.set_win_signal(
+                crate::workspace::PopupTarget::Graphics(0),
+                key.clone(),
+                true,
+            );
+        }
+        native.session.graphics[0].signals[3].visible = false;
+        native.session.start_virtual();
+        for step in 1..=20u64 {
+            let now = step * 100_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+        }
+        let window_id = native.session.graphics[0].id;
+        native.ui.chart_views.insert(
+            window_id,
+            super::app::ChartView {
+                end_s: None,
+                cursors: vec![
+                    super::chart::ChartCursor {
+                        id: 1,
+                        t_us: 500_000,
+                    },
+                    super::chart::ChartCursor {
+                        id: 2,
+                        t_us: 1_200_000,
+                    },
+                ],
+                next_cursor: 3,
+                active_cursor: Some(2),
+                y_locks: Default::default(),
+                lane_scroll: 0,
+            },
+        );
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        let buffer = render(&mut native, 140, 40);
+        let out = text(&buffer, 140, 40);
+        let lines: Vec<&str> = out.lines().collect();
+        let title_row = lines
+            .iter()
+            .position(|line| line.contains("A/B analysis"))
+            .unwrap_or_else(|| panic!("A/B analysis title missing: {out}"));
+        let analysis = &lines[title_row..];
+        assert!(
+            analysis
+                .iter()
+                .any(|line| line.contains(&names[0]) && line.contains(&names[1])),
+            "first two signals share one analysis row as two columns: {out}"
+        );
+        assert!(
+            analysis.iter().any(|line| line.contains(&names[2])
+                && line.contains(&names[3])
+                && line.contains("[Read]")),
+            "second row holds the other two signals and tags Read mode: {out}"
+        );
+        assert!(out.contains('◇'), "legend uses the Read marker: {out}");
+    }
+
+    #[test]
     fn top_menu_registers_window_drag_area_after_menu_titles() {
         let mut native = NativeApp::new();
         let buffer = render(&mut native, 140, 40);

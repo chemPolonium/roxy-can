@@ -818,6 +818,8 @@ impl Ord for SigKey {
 
 pub struct GfxSignal {
     pub key: SigKey,
+    /// Graphic mode: `true` = Plot (draw the curve / lane), `false` = Read
+    /// (keep the subscription and numeric readout only, no plotted lane).
     pub visible: bool,
     /// This signal's value-axis policy. Each curve scales on its own: one
     /// signal riding Auto breathes with its window while a neighbour stays

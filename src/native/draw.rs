@@ -839,7 +839,7 @@ fn header_button_defs(
                     PanelAction::GraphicToggleLive,
                     &["Live", "Hold"],
                 ),
-                fixed("+ Add", PanelAction::GraphicAdd, &["+ Add"]),
+                fixed("+ Add ▾", PanelAction::GraphicAdd, &["+ Add ▾"]),
                 fixed(
                     if maximized { "Restore" } else { "Max" },
                     PanelAction::GraphicToggleMax,
@@ -2943,7 +2943,7 @@ fn draw_graphic_panel(
     let axis_h = if body.h >= 3 { 1u16 } else { 0 };
     let chart_h = body.h.saturating_sub(axis_h);
     // Visible lanes occupy the first slots; hidden lanes stay in the legend as
-    // read-only lanes after them, sharing the same integer-cell layout/scroll.
+    // Read-mode lanes after them, sharing the same integer-cell layout/scroll.
     let lane_entries = visible.len().saturating_add(reads.len());
     let stacked_lanes = stacked.then(|| super::chart::stacked_lane_layout(chart_h, lane_entries));
     let max_lane_scroll = stacked_lanes.as_ref().map_or(0, |lanes| lanes.max_scroll) as u16;
@@ -3427,7 +3427,7 @@ fn draw_graphic_panel(
         );
     }
 
-    // Legend in the left gutter: plotted lanes then read-only signals; when
+    // Legend in the left gutter: Plot lanes then Read-only readouts; when
     // stacked lanes scroll vertically the legend follows the visible lanes.
     let legend_value_text = |entry: &model::ChartSeries| -> String {
         let value = if let Some(cursor) = active_cursor {
@@ -3450,7 +3450,7 @@ fn draw_graphic_panel(
     if let Some(lanes) = &stacked_lanes {
         // Each stacked lane is at least two rows tall: align the signal name
         // with the top of its lane and put the live value on the second row.
-        // Hidden (read-only) signals occupy dedicated lane slots after the
+        // Read-mode signals occupy dedicated readout slots after the
         // plotted lanes instead of being scattered into lane whitespace.
         let legend_rows = body.h.saturating_sub(axis_h);
         let text_x = body.x + 2;
@@ -3521,7 +3521,12 @@ fn draw_graphic_panel(
             let color = p.series[entry.color % p.series.len()];
             let y = body.y + row as u16;
             view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
-            view.print(body.x + 1, y, "●", Style::new().fg(color));
+            view.print(
+                body.x + 1,
+                y,
+                if entry.visible { "●" } else { "◇" },
+                Style::new().fg(if entry.visible { color } else { p.muted }),
+            );
             let value_text = legend_value_text(entry);
             let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
             let name_w = gutter_w.saturating_sub(value_w + 4);
@@ -3529,7 +3534,11 @@ fn draw_graphic_panel(
                 body.x + 2,
                 y,
                 &TableState::clip_text(&display_name(entry), name_w),
-                st(p.text),
+                if entry.visible {
+                    st(p.text)
+                } else {
+                    st(p.muted)
+                },
             );
             view.print_aligned(
                 body.x + gutter_w.saturating_sub(value_w + 1),
@@ -3726,104 +3735,123 @@ fn draw_cursor_analysis(
 
     let body = Rect::new(rect.x, rect.y + 1, rect.w, rect.h.saturating_sub(1));
     let row_h = if paired { 2u16 } else { 1u16 };
+    // Fullscreen analysis uses two side-by-side table columns so more signals
+    // stay visible without scrolling; narrow panels fall back to one column.
+    let columns = if body.w >= 88 { 2usize } else { 1usize };
+    let row_count = series.len().div_ceil(columns);
     let viewport_rows = (body.h / row_h).max(1) as usize;
     let scroll = ui.scrolls.entry(key).or_default();
-    scroll.set_len(series.len());
+    scroll.set_len(row_count);
     scroll.set_viewport(viewport_rows as u16);
-    let visible = scroll.visible_range();
+    let visible_rows = scroll.visible_range();
+    let can_scroll = scroll.can_scroll();
+    let usable_w = body.w.saturating_sub(u16::from(can_scroll));
+    let col_w = if columns == 2 {
+        usable_w.saturating_sub(1) / 2
+    } else {
+        usable_w
+    };
+    if columns == 2 {
+        view.vline(body.x + col_w, body.y, body.h, Line::thin(p.border_soft));
+    }
     let mut y = body.y;
-    for (index, entry) in series
-        .iter()
-        .enumerate()
-        .skip(visible.start)
-        .take(visible.len())
-    {
+    for row_index in visible_rows {
         if y >= body.bottom() {
             break;
         }
-        let _ = index;
-        let unit = if entry.unit.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", entry.unit)
-        };
-        let read = if entry.visible { "" } else { " (read)" };
-        let left = format!(" {}{}{}", entry.name, unit, read);
-        let value_a = if paired {
-            cursor_a.and_then(|cursor| cursor_value(entry, cursor))
-        } else if let Some(cursor) = single {
-            cursor_value(entry, cursor)
-        } else {
-            entry.latest.map(|(_, value)| value)
-        };
-        let value_b = if paired {
-            cursor_b.and_then(|cursor| cursor_value(entry, cursor))
-        } else {
-            None
-        };
-        let right = if paired {
-            let delta = match (value_a, value_b) {
-                (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
-                    let diff = b - a;
-                    if diff >= 0.0 {
-                        format!("+{}", fmt_analysis_value(Some(diff)))
-                    } else {
-                        fmt_analysis_value(Some(diff))
-                    }
-                }
-                _ => "—".to_string(),
+        for col in 0..columns {
+            let index = row_index * columns + col;
+            let Some(entry) = series.get(index) else {
+                continue;
             };
-            format!(
-                "A {}  B {}  Δ {}",
-                fmt_analysis_value(value_a),
-                fmt_analysis_value(value_b),
-                delta
-            )
-        } else {
-            fmt_analysis_value(value_a)
-        };
-        let right_w = text_width(&right).min(body.w.saturating_sub(2)) as u16;
-        let left_w = body.w.saturating_sub(right_w + 3);
-        view.print(
-            body.x,
-            y,
-            &TableState::clip_text(&left, left_w),
-            Style::new().fg(p.text),
-        );
-        view.print_aligned(
-            body.x + body.w.saturating_sub(right_w + 1),
-            y,
-            right_w,
-            &right,
-            Align::Right,
-            Style::new().fg(p.strong).bold(),
-        );
-        let stats = if paired && from_us <= to_us {
-            entry
-                .exact_stats
-                .as_ref()
-                .map(|stats| (stats.min, stats.avg, stats.max, stats.std, stats.count))
-        } else {
-            None
-        };
-        if paired
-            && y + 1 < body.bottom()
-            && let Some((min, avg, max, std, count)) = stats
-        {
-            let text = format!(
-                "   min {} · avg {} · max {} · σ {} · {} pts",
-                fmt_analysis_value(Some(min)),
-                fmt_analysis_value(Some(avg)),
-                fmt_analysis_value(Some(max)),
-                fmt_analysis_value(Some(std)),
-                count
-            );
+            let x = if col == 0 { body.x } else { body.x + col_w + 1 };
+            let cell_w = col_w.min(body.right().saturating_sub(x));
+            if cell_w < 4 {
+                continue;
+            }
+            let unit = if entry.unit.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", entry.unit)
+            };
+            let read = if entry.visible { "" } else { " [Read]" };
+            let left = format!(" {}{}{}", entry.name, unit, read);
+            let value_a = if paired {
+                cursor_a.and_then(|cursor| cursor_value(entry, cursor))
+            } else if let Some(cursor) = single {
+                cursor_value(entry, cursor)
+            } else {
+                entry.latest.map(|(_, value)| value)
+            };
+            let value_b = if paired {
+                cursor_b.and_then(|cursor| cursor_value(entry, cursor))
+            } else {
+                None
+            };
+            let right = if paired {
+                let delta = match (value_a, value_b) {
+                    (Some(a), Some(b)) if a.is_finite() && b.is_finite() => {
+                        let diff = b - a;
+                        if diff >= 0.0 {
+                            format!("+{}", fmt_analysis_value(Some(diff)))
+                        } else {
+                            fmt_analysis_value(Some(diff))
+                        }
+                    }
+                    _ => "—".to_string(),
+                };
+                format!(
+                    "A {}  B {}  Δ {}",
+                    fmt_analysis_value(value_a),
+                    fmt_analysis_value(value_b),
+                    delta
+                )
+            } else {
+                fmt_analysis_value(value_a)
+            };
+            let right_w = text_width(&right).min(cell_w.saturating_sub(2)) as u16;
+            let left_w = cell_w.saturating_sub(right_w + 3);
             view.print(
-                body.x,
-                y + 1,
-                &TableState::clip_text(&text, body.w.saturating_sub(2)),
-                st(p.muted),
+                x,
+                y,
+                &TableState::clip_text(&left, left_w),
+                Style::new().fg(p.text),
             );
+            view.print_aligned(
+                x + cell_w.saturating_sub(right_w + 1),
+                y,
+                right_w,
+                &right,
+                Align::Right,
+                Style::new().fg(p.strong).bold(),
+            );
+            let stats = if paired && from_us <= to_us {
+                entry
+                    .exact_stats
+                    .as_ref()
+                    .map(|stats| (stats.min, stats.avg, stats.max, stats.std, stats.count))
+            } else {
+                None
+            };
+            if paired
+                && y + 1 < body.bottom()
+                && let Some((min, avg, max, std, count)) = stats
+            {
+                let text = format!(
+                    "   min {} · avg {} · max {} · σ {} · {} pts",
+                    fmt_analysis_value(Some(min)),
+                    fmt_analysis_value(Some(avg)),
+                    fmt_analysis_value(Some(max)),
+                    fmt_analysis_value(Some(std)),
+                    count
+                );
+                view.print(
+                    x,
+                    y + 1,
+                    &TableState::clip_text(&text, cell_w.saturating_sub(2)),
+                    st(p.muted),
+                );
+            }
         }
         y += row_h;
     }
@@ -3835,7 +3863,7 @@ fn draw_cursor_analysis(
             st(p.dim),
         );
     }
-    if scroll.can_scroll() {
+    if can_scroll {
         scroll.draw_scrollbar(
             view,
             Rect::new(body.right() - 1, body.y, 1, body.h),
@@ -4529,7 +4557,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
         "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
         "  Rate        frame rate and per-bus rate/load, last 12 s",
-        "  Graphic     live signal curves, A/B cursors (click = A), legend right-click menu",
+        "  Graphic     Plot curves / Read values (+ Add ▾), A/B cursors, legend menu",
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",

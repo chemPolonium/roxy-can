@@ -32,7 +32,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   每种布局各自记录槽位分配。
 - **面板页眉**：槽位标题栏统一使用克制的主题 `header` 表面底色与 `strong` 粗体标题，优先保证文字对比度和可读性，不再按观测器类型整条填充高饱和色；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
-  时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
+  时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add ▾ / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
@@ -58,7 +58,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
-- **信号选择器搜索**：Values / Graphic / State 的 `+ Add` 与 Panel 的 Source / Sysvar 选择器支持
+- **信号选择器搜索**：Values / State 的 `+ Add`、Graphic 的 `+ Add ▾`（Plot / Read）与 Panel 的 Source / Sysvar 选择器支持
   自由文本和 AND 组合的字段过滤：`bus:<总线>`、`msg:<报文>`、`ecu:<发送节点>`、`sig:<信号名>`、
   `unit:<单位>`（`message:`/`signal:`/`sender:`/`name:`/`channel:` 为其别名）；字段冒号后（如输入
   `bus:`、`msg:`、`ecu:`）会在搜索框下方弹出 IDE 风格候选框：用 `↑`/`↓` 或鼠标悬停选择候选，
@@ -406,7 +406,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 ### Graphic / Values / State
 
-- **Graphic**：信号通过 `+ Add` 选择；页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
+- **Graphic**：页眉 `+ Add ▾` 先选 **Plot signal…**（画曲线）或 **Read signal…**（只显示数值读数、不画曲线），再在可搜索信号选择器里选择信号；图例右键的 **Mode** 可随时把每个信号在 **Plot (draw curve)** 与 **Read (value only)** 间切换（Plot 用 `●`，Read 用 `◇`，Read 保留订阅、游标/实时读数与底部分析行，但不画曲线）。页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。搜索行 Filter 右侧显示当前
   `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（后台精确窗口未返回时显示 `loading`，
   正常精确完成不额外加标记；缺数据/失败才显示 `exact/partial` / `exact unavailable` / `exact failed`；
@@ -421,20 +421,19 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Center / Remove / Clear，右键空白可 Add cursor / Fit / 清除游标 / 载入或清除 Reference
   （`.asc/.blf` 引用日志或对齐 CSV，虚线叠加；载入后可 **Reference offset…** 编辑参考偏移，
   参考时间 + offset 与实时时间对齐，状态条显示 `REF ±x.xxx s`）。每个信号在自动坐标轴上带阈值触发 marker
-  虚线，Stacked 模式每 lane 有独立 Y 轴与刻度，且每 lane 的高度是字符整数倍、最小 2 字符；左侧图例按 lane 顶端对齐，每条信号分两行显示名称与实时值/大小（名称行与对应 lane 顶端同一行；隐藏的只读信号作为 `◇` 只读 lane 排在实际绘制的 lane 之后，不再插入其他 lane 的空白行），lane 太多超出一屏时 Graphic 可纵向滚动且图例跟随可见 lane（图例/轴区直接滚轮，或任意位置 Shift+滚轮；右侧显示
+  虚线，Stacked 模式每 lane 有独立 Y 轴与刻度，且每 lane 的高度是字符整数倍、最小 2 字符；左侧图例按 lane 顶端对齐，每条信号分两行显示名称与实时值/大小（名称行与对应 lane 顶端同一行；Read 信号作为 `◇` 读数 lane 排在 Plot lane 之后，不再插入其他 lane 的空白行；Overlay 图例同样用 `◇` 和弱化名称区分 Read），lane 太多超出一屏时 Graphic 可纵向滚动且图例跟随可见 lane（图例/轴区直接滚轮，或任意位置 Shift+滚轮；右侧显示
   矢量滚动条）；Overlay 模式图例高度不够时末尾显示 `… +N more`，不会静默丢掉信号名称，自动轴会先给曲线上下留白，再把两端吸附到
   1/2/2.5/4/5×10ⁿ 的整刻度，因此曲线不会顶到上下边缘。Y 轴刻度只在右侧显示，不画横向刻度
   网格线（Stacked lane 之间仅一条实线分隔，竖向保留时间刻度实线）；曲线与时间网格铺满整个绘图区宽度，右侧只留 Y 轴标签列，不再多出空白列。鼠标仅在移到游标线上时显示水平双向箭头以拖动游标，其余位置保持默认箭头（不再在
   Graphic 内容区悬停时显示拖动小手）；绘图区仍可按住左键拖动平移。左侧图例的彩色圆点/菱形相对面板左边
-  空一格对齐。图例右键可 Move up/down、Add to
-  Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range` 或移除；状态条左侧
-  显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
+  空一格对齐。图例右键的 **Mode** 分组可选 `● Plot (draw curve)` 或 `○ Read (value only)`，
+  还可 Move up/down、Add to Values/State、选择 `Y: Auto` / `Y: Lock` / `Y: Fit all` / `Y: DBC range`
+  或移除；状态条左侧显示游标读数，图例显示当前值（有活动游标时显示该游标处取值），稀疏采样时按 `show_markers`
   绘制样本点。曲线使用加粗描边（2 px）与高区分度 8 色 series 调色板，在 Roxy / Orange / Dark 主题下都保持对
   表格背景的对比；Input filter 与搜索行可过滤 lane；`Y: Auto` 按可见窗口计算，`Lock` 冻结首次
   显示的轴范围，`Fit all` 只增不减地覆盖整个运行，`DBC range` 使用数据库声明量程（无声明时
-  回退观察范围）。图例右键 `Hide lane (read only)` 可保留订阅和游标/实时读数但不画 lane，
-  再点 `Show lane` 恢复；时间窗（HOLD 的结束时刻）、游标列表、活动游标与 Y 轴 Lock 状态随
-  工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。回放已加载日志（非 generator
+  回退观察范围）。Plot/Read 模式随工程保存；时间窗（HOLD 的结束时刻）、游标列表、活动游标与
+  Y 轴 Lock 状态随工程 workspace 保存恢复（含高级 Filter 与命名筛选库）。回放已加载日志（非 generator
   注入）时，LIVE 跟随的当前窗口优先从订阅的全帧率 recent ring 同步读取（完整覆盖时保持
   完整的精确数据，不因播放头逐帧移动而反复发起/取消日志查询，避免大文件回放闪烁）；HOLD/平移/缩放
   或 ring 未覆盖当前窗口时仍用原始日志做精确窗口：缩放、平移、切换时间窗或移动游标会异步取消旧查询，
@@ -453,8 +452,9 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   最旧样本）提供精确读数，实时派生同样从源精确历史重算；历史被裁剪到窗口起点之后时不再回退
   sampled，而是标 `exact unavailable`/`[no exact data]`。Graphic 不再使用 sampled 概览曲线或
   `SampleCache` 采样历史作回退。页眉 **Max/Restore** 把当前
-  Graphic 占满工作区并在图下方显示 **Live values / Cursor values / A/B analysis**：有 A、B
-  两游标时列出每条 lane 在 A/B 处的值、`Δ` 以及区间内 min / avg / max / σ / 点数，并可点
+  Graphic 占满工作区并在图下方显示 **Live values / Cursor values / A/B analysis**：宽画幅（正文 ≥ 88 格）
+  自动排成两列表格（窄槽位回退单列）；有 A、B 两游标时列出每条信号在 A/B 处的值、`Δ` 以及区间内
+  min / avg / max / σ / 点数（Read 模式信号带 `[Read]` 标记），并可点
   **Export CSV…**：回放精确模式按真实采样时间戳输出每个事件时刻的宽表 CSV，实时/仿真模式从
   订阅的全帧率精确历史输出同样的事件宽表（`time_s` 6 位小数秒，不按 10 ms 对齐网格；派生列
   同样按精确源重算；运行时合成流由全帧率历史提供，历史未覆盖区间时导出报错，不再回退 sampled

@@ -497,7 +497,8 @@ pub(super) enum ChartSignalAction {
     AddState,
     MoveUp,
     MoveDown,
-    ToggleVisible,
+    /// `true` = Plot (draw curve), `false` = Read (numeric readout only).
+    SetPlot(bool),
     SetYMode(crate::observe::YMode),
 }
 
@@ -525,6 +526,8 @@ pub(super) enum PanelAction {
     StateSetWindow(f64),
     StateClear,
     GraphicAdd,
+    GraphicAddPlot,
+    GraphicAddRead,
     GraphicStackMenu,
     GraphicSetStack(bool),
     GraphicAddCursor,
@@ -696,7 +699,7 @@ impl PickerField {
 #[derive(Clone, Debug)]
 pub(super) enum PickTarget {
     Values(usize),
-    Graphic(usize),
+    Graphic { window: usize, plot: bool },
     State(usize),
     PanelSource(String),
     PanelSysvar(String),
@@ -706,7 +709,10 @@ impl PickTarget {
     pub(super) fn title(&self) -> String {
         match self {
             PickTarget::Values(_) => "Add signal to Values".to_string(),
-            PickTarget::Graphic(_) => "Add signal to Graphic".to_string(),
+            PickTarget::Graphic { plot, .. } => format!(
+                "Add signal to Graphic · {}",
+                if *plot { "Plot" } else { "Read" }
+            ),
             PickTarget::State(_) => "Add signal to State".to_string(),
             PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
             PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
@@ -2980,11 +2986,11 @@ impl NativeApp {
                         }
                     }
                 }
-                ChartSignalAction::ToggleVisible => {
+                ChartSignalAction::SetPlot(plot) => {
                     if let Some(cfg) = self.session.graphics.get_mut(window)
                         && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
                     {
-                        signal.visible = !signal.visible;
+                        signal.visible = plot;
                     }
                 }
                 ChartSignalAction::SetYMode(mode) => {
@@ -3357,20 +3363,25 @@ impl NativeApp {
                     .map_or(0, |w| w.rows.len())
                     > before
             }
-            PickTarget::Graphic(idx) => {
+            PickTarget::Graphic { window, plot } => {
                 let before = self
                     .session
                     .graphics
-                    .get(*idx)
+                    .get(*window)
                     .map_or(0, |w| w.signals.len());
                 self.session.set_win_signal(
-                    crate::workspace::PopupTarget::Graphics(*idx),
+                    crate::workspace::PopupTarget::Graphics(*window),
                     key.clone(),
                     true,
                 );
+                if let Some(cfg) = self.session.graphics.get_mut(*window)
+                    && let Some(signal) = cfg.signals.iter_mut().find(|s| s.key == key)
+                {
+                    signal.visible = *plot;
+                }
                 self.session
                     .graphics
-                    .get(*idx)
+                    .get(*window)
                     .map_or(0, |w| w.signals.len())
                     > before
             }
@@ -3519,8 +3530,41 @@ impl NativeApp {
                 }
             }
             PanelAction::GraphicAdd => {
+                if window_idx.is_some() {
+                    self.open_dropdown(vec![
+                        (
+                            "Plot signal…".to_string(),
+                            false,
+                            MenuAction::Panel {
+                                key,
+                                action: PanelAction::GraphicAddPlot,
+                            },
+                        ),
+                        (
+                            "Read signal…".to_string(),
+                            false,
+                            MenuAction::Panel {
+                                key,
+                                action: PanelAction::GraphicAddRead,
+                            },
+                        ),
+                    ]);
+                }
+            }
+            PanelAction::GraphicAddPlot => {
                 if let Some(idx) = window_idx {
-                    self.open_picker(PickTarget::Graphic(idx));
+                    self.open_picker(PickTarget::Graphic {
+                        window: idx,
+                        plot: true,
+                    });
+                }
+            }
+            PanelAction::GraphicAddRead => {
+                if let Some(idx) = window_idx {
+                    self.open_picker(PickTarget::Graphic {
+                        window: idx,
+                        plot: false,
+                    });
                 }
             }
             PanelAction::GraphicStackMenu => {
@@ -8417,15 +8461,8 @@ impl NativeApp {
         let mut items = vec![
             MenuItem::action("Add to Values"),
             MenuItem::action("Add to State"),
-            MenuItem::action(if visible {
-                "Hide lane (read only)"
-            } else {
-                "Show lane"
-            }),
             MenuItem::separator(),
-            MenuItem::action("Move up"),
-            MenuItem::action("Move down"),
-            MenuItem::separator(),
+            MenuItem::section("Mode"),
         ];
         let mut actions = vec![
             Some(MenuAction::ChartSignal {
@@ -8438,24 +8475,36 @@ impl NativeApp {
                 key: signal_key.clone(),
                 action: ChartSignalAction::AddState,
             }),
-            Some(MenuAction::ChartSignal {
-                window,
-                key: signal_key.clone(),
-                action: ChartSignalAction::ToggleVisible,
-            }),
             None,
-            Some(MenuAction::ChartSignal {
-                window,
-                key: signal_key.clone(),
-                action: ChartSignalAction::MoveUp,
-            }),
-            Some(MenuAction::ChartSignal {
-                window,
-                key: signal_key.clone(),
-                action: ChartSignalAction::MoveDown,
-            }),
             None,
         ];
+        for (plot, label) in [(true, "Plot (draw curve)"), (false, "Read (value only)")] {
+            items.push(MenuItem::action(format!(
+                "{}{label}",
+                if visible == plot { "● " } else { "  " }
+            )));
+            actions.push(Some(MenuAction::ChartSignal {
+                window,
+                key: signal_key.clone(),
+                action: ChartSignalAction::SetPlot(plot),
+            }));
+        }
+        items.push(MenuItem::separator());
+        actions.push(None);
+        items.push(MenuItem::action("Move up"));
+        actions.push(Some(MenuAction::ChartSignal {
+            window,
+            key: signal_key.clone(),
+            action: ChartSignalAction::MoveUp,
+        }));
+        items.push(MenuItem::action("Move down"));
+        actions.push(Some(MenuAction::ChartSignal {
+            window,
+            key: signal_key.clone(),
+            action: ChartSignalAction::MoveDown,
+        }));
+        items.push(MenuItem::separator());
+        actions.push(None);
         for (y_mode, label) in [
             (crate::observe::YMode::Auto, "Y: Auto"),
             (crate::observe::YMode::Lock, "Y: Lock"),
@@ -10698,7 +10747,13 @@ mod tests {
         native.ensure_windows();
         for (target, kind) in [
             (PickTarget::Values(0), PanelKind::Values),
-            (PickTarget::Graphic(0), PanelKind::Graphic),
+            (
+                PickTarget::Graphic {
+                    window: 0,
+                    plot: true,
+                },
+                PanelKind::Graphic,
+            ),
             (PickTarget::State(0), PanelKind::State),
         ] {
             native.open_picker(target);
@@ -10714,6 +10769,63 @@ mod tests {
             assert_eq!(count, 1, "{kind:?} received the signal");
             native.ui.picker = None;
         }
+    }
+
+    #[test]
+    fn graphic_add_menu_picker_sets_plot_and_read_modes() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicAdd);
+        let menu = native.ui.menu.as_ref().expect("Graphic + Add opens a menu");
+        assert_eq!(menu.actions.len(), 2, "menu offers Plot and Read");
+        assert!(matches!(
+            menu.actions[0],
+            Some(MenuAction::Panel {
+                action: PanelAction::GraphicAddPlot,
+                ..
+            })
+        ));
+        assert!(matches!(
+            menu.actions[1],
+            Some(MenuAction::Panel {
+                action: PanelAction::GraphicAddRead,
+                ..
+            })
+        ));
+        native.ui.close_menu();
+
+        native.panel_action(graphic_key, PanelAction::GraphicAddRead);
+        let picker = native.ui.picker.as_ref().expect("Read picker opens");
+        assert!(
+            picker.target.title().contains("Read"),
+            "picker title names Read mode: {}",
+            picker.target.title()
+        );
+        native.picker_add(0);
+        assert_eq!(native.session.graphics[0].signals.len(), 1);
+        assert!(
+            !native.session.graphics[0].signals[0].visible,
+            "Read-mode signal is not plotted"
+        );
+        native.ui.picker = None;
+
+        native.panel_action(graphic_key, PanelAction::GraphicAddPlot);
+        let picker = native.ui.picker.as_ref().expect("Plot picker opens");
+        assert!(
+            picker.target.title().contains("Plot"),
+            "picker title names Plot mode: {}",
+            picker.target.title()
+        );
+        native.picker_add(0);
+        assert!(
+            native.session.graphics[0].signals[0].visible,
+            "switching an existing signal to Plot updates its mode"
+        );
     }
 
     #[test]
