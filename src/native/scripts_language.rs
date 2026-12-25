@@ -250,6 +250,88 @@ fn call_at_caret(text: &str, caret: usize) -> Option<(String, usize)> {
     Some((name, commas))
 }
 
+fn lower_chars(text: &str) -> Vec<char> {
+    text.chars()
+        .map(|ch| ch.to_lowercase().next().unwrap_or(ch))
+        .collect()
+}
+
+fn boundary_at(chars: &[char], index: usize) -> bool {
+    if index == 0 || chars[index] == '_' {
+        return true;
+    }
+    index > 0 && chars[index - 1].is_lowercase() && chars[index].is_uppercase()
+}
+
+/// Score a candidate against the typed prefix using smart fuzzy rules: exact /
+/// prefix matches rank first, then contiguous substrings, then ordered
+/// subsequence matches (CamelCase / word-boundary hits rank higher and smaller
+/// gaps rank better). Lower score is better; `None` means no match.
+fn fuzzy_score(candidate: &str, needle: &str) -> Option<i32> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let cand_chars: Vec<char> = candidate.chars().collect();
+    let cand_lower = lower_chars(candidate);
+    let needle_lower = lower_chars(needle);
+    if needle_lower.is_empty() {
+        return Some(0);
+    }
+    if cand_lower.len() < needle_lower.len() {
+        return None;
+    }
+    if cand_lower[..needle_lower.len()] == needle_lower[..] {
+        return Some((cand_lower.len() - needle_lower.len()) as i32);
+    }
+    if let Some(pos) = cand_lower
+        .windows(needle_lower.len())
+        .position(|window| window == needle_lower.as_slice())
+    {
+        let boundary = boundary_at(&cand_chars, pos);
+        let score = 100 + pos as i32 * 4 + (cand_lower.len() - needle_lower.len()) as i32 * 2
+            - if boundary { 25 } else { 0 };
+        return Some(score);
+    }
+    let mut matched = 0usize;
+    let mut first = None;
+    let mut previous = None;
+    let mut gaps = 0i32;
+    let mut boundary_bonus = 0i32;
+    for (index, &ch) in cand_lower.iter().enumerate() {
+        if matched >= needle_lower.len() {
+            break;
+        }
+        if ch != needle_lower[matched] {
+            continue;
+        }
+        if let Some(prev) = previous {
+            gaps += index.saturating_sub(prev + 1) as i32;
+        } else {
+            first = Some(index);
+        }
+        if boundary_at(&cand_chars, index) {
+            boundary_bonus += 1;
+        }
+        previous = Some(index);
+        matched += 1;
+    }
+    if matched < needle_lower.len() {
+        return None;
+    }
+    let first = first.unwrap_or(0) as i32;
+    let length_penalty = (cand_lower.len() - needle_lower.len()) as i32 * 2;
+    Some(300 + first * 4 + gaps * 3 + length_penalty - boundary_bonus * 8)
+}
+
+fn sorted_items(mut ranked: Vec<(i32, u8, CompletionItem)>) -> Vec<CompletionItem> {
+    ranked.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.label.cmp(&b.2.label))
+    });
+    ranked.into_iter().map(|(_, _, item)| item).collect()
+}
+
 impl CodeLanguage for RxcanLanguage {
     fn name(&self) -> &str {
         "rxcan"
@@ -273,72 +355,84 @@ impl CodeLanguage for RxcanLanguage {
         };
         let needle = prefix.to_lowercase();
         if in_on_message_name(ctx.text, start) {
-            let mut items = Vec::new();
+            let mut ranked = Vec::new();
             for (name, detail) in &self.messages {
-                if !needle.is_empty() && !name.to_lowercase().starts_with(&needle) {
+                let Some(score) = fuzzy_score(name, &needle) else {
                     continue;
-                }
-                items.push(
+                };
+                ranked.push((
+                    score,
+                    0,
                     CompletionItem::new(name.clone(), message_insert_text(name))
                         .detail(detail.clone())
                         .rank(0),
-                );
+                ));
             }
-            if items.is_empty() {
+            if ranked.is_empty() {
                 return None;
             }
-            items.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.label.cmp(&b.label)));
-            return Some(CompletionResult::new(start, ctx.caret, items));
+            return Some(CompletionResult::new(
+                start,
+                ctx.caret,
+                sorted_items(ranked),
+            ));
         }
         if prefix.is_empty() && !ctx.explicit {
             return None;
         }
-        let mut items = Vec::new();
+        let mut ranked = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (name, usage) in crate::script::SCRIPT_HELP {
             if !seen.insert((*name).to_string()) {
                 continue;
             }
-            if !needle.is_empty() && !name.to_lowercase().starts_with(&needle) {
+            let Some(score) = fuzzy_score(name, &needle) else {
                 continue;
-            }
+            };
             let mut item = CompletionItem::new(*name, format!("{name}()"))
                 .detail(*usage)
                 .rank(0);
             item = item.caret(name.chars().count() + 1);
-            items.push(item);
+            ranked.push((score, 0, item));
         }
         for (name, detail) in local_names(ctx.text) {
             if !seen.insert(name.clone()) {
                 continue;
             }
-            if !needle.is_empty() && !name.to_lowercase().starts_with(&needle) {
+            let Some(score) = fuzzy_score(&name, &needle) else {
                 continue;
-            }
-            items.push(
+            };
+            ranked.push((
+                score,
+                1,
                 CompletionItem::new(name.clone(), name)
                     .detail(detail)
                     .rank(1),
-            );
+            ));
         }
         for keyword in KEYWORDS {
             if !seen.insert((*keyword).to_string()) {
                 continue;
             }
-            if !needle.is_empty() && !keyword.to_lowercase().starts_with(&needle) {
+            let Some(score) = fuzzy_score(keyword, &needle) else {
                 continue;
-            }
-            items.push(
+            };
+            ranked.push((
+                score,
+                2,
                 CompletionItem::new(*keyword, *keyword)
                     .detail("keyword")
                     .rank(2),
-            );
+            ));
         }
-        if items.is_empty() {
+        if ranked.is_empty() {
             return None;
         }
-        items.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.label.cmp(&b.label)));
-        Some(CompletionResult::new(start, ctx.caret, items))
+        Some(CompletionResult::new(
+            start,
+            ctx.caret,
+            sorted_items(ranked),
+        ))
     }
 
     fn signature(&self, ctx: &SignatureContext<'_>) -> Option<SignatureHelp> {
@@ -448,7 +542,7 @@ mod tests {
         let labels: Vec<&str> = all.items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["BrakeInfo", "Engine Cmd", "EngineStatus"]);
 
-        let filtered = complete(&language, "on message En", false).expect("filtered messages");
+        let filtered = complete(&language, "on message Eng", false).expect("filtered messages");
         let labels: Vec<&str> = filtered
             .items
             .iter()
@@ -474,5 +568,45 @@ mod tests {
             complete(&language, "let x = ", false).is_none(),
             "ordinary empty positions still wait for typing or explicit completion"
         );
+    }
+
+    #[test]
+    fn completions_use_fuzzy_subsequence_ranking() {
+        assert!(fuzzy_score("fread", "fre").is_some());
+        assert!(fuzzy_score("ferror", "fer").is_some());
+        assert!(fuzzy_score("frame", "fre").is_some());
+        assert!(fuzzy_score("_Field_range_", "fre").is_some());
+        assert!(fuzzy_score("EngineStatus", "engs").is_some());
+        assert!(fuzzy_score("EngineStatus", "xyz").is_none());
+
+        let language = RxcanLanguage::new(vec![
+            ("fread_s".into(), "0".into()),
+            ("frame".into(), "1".into()),
+            ("fread".into(), "2".into()),
+            ("ferror".into(), "3".into()),
+            ("xyz".into(), "4".into()),
+        ]);
+        let result = complete(&language, "on message fre", false).expect("fuzzy messages");
+        let labels: Vec<&str> = result
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(labels[0], "fread", "prefix matches rank first: {labels:?}");
+        assert!(labels.contains(&"fread_s"));
+        assert!(labels.contains(&"frame"));
+        assert!(
+            !labels.contains(&"ferror"),
+            "order-sensitive subsequence: {labels:?}"
+        );
+        assert!(!labels.contains(&"xyz"));
+
+        let scripts = complete(&RxcanLanguage::default(), "frs", false).expect("fuzzy builtin");
+        let labels: Vec<&str> = scripts
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert!(labels.contains(&"fr_send"), "{labels:?}");
     }
 }

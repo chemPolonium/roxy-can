@@ -305,7 +305,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或
   保存工程，错误显示在编辑器附近。
-- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随深浅主题）：行号、语法高亮、补全（`on message` 后补全当前脚本节点所在 CAN 通道数据库的报文名，含空格的名称自动插入字符串字面量）、签名提示、
+- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随深浅主题）：行号、语法高亮、补全（模糊匹配：前缀优先，其次子串，再按序子序列并考虑词边界与间隔排序；`on message` 后补全当前脚本节点所在 CAN 通道数据库的报文名，含空格的名称自动插入字符串字面量）、签名提示、
   outline、诊断/断点；F9 在编辑器中切换断点，`Ctrl+S` 保存当前 `.rxcan` 文件（未链接时走
   Save As），保存工程用全局保存快捷键。支持多光标（`Ctrl+D` 选择下一个相同词/选区，
   `Ctrl+Alt+Up/Down` 上下加光标，`Alt+Click` 切换额外光标，`Esc` 清除额外光标；多光标编辑合并为一个
