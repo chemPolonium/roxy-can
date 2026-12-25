@@ -458,6 +458,22 @@ fn replay_timeline(app: &Session) -> Option<(u64, u64)> {
         .map(|dur| (0, dur))
 }
 
+const REPLAY_QUEUE_SLOT_W: u16 = 11;
+const REPLAY_STATUS_SLOT_W: u16 = 25;
+
+/// 固定宽度时间文本：按总时长位数零填充当前位置和总时长，播放过程中
+/// 不会被当前时间数字变化撑宽或缩短。
+fn replay_time_text(pos_us: u64, dur_us: u64) -> String {
+    let dur_us = dur_us.max(1);
+    let pos_us = pos_us.min(dur_us);
+    let integer_seconds = dur_us.div_ceil(1_000_000).max(1);
+    let digits = integer_seconds.to_string().len().max(2);
+    let width = digits + 4;
+    let pos = pos_us as f64 / 1e6;
+    let dur = dur_us as f64 / 1e6;
+    format!("{pos:0width$.3} s / {dur:0width$.3} s")
+}
+
 fn draw_replay_bar(
     app: &Session,
     ui: &mut Ui,
@@ -475,36 +491,52 @@ fn draw_replay_bar(
     let tw = text_width(tag);
     view.print(x, y, tag, Style::new().fg(p.accent).bg(p.accent_bg).bold());
     x += tw + 1;
+
     let timeline = replay_timeline(app);
     let text = match (app.snap.replay, app.snap.replay_analysis.as_ref()) {
-        (Some((pos, dur)), _) => format!("{:.3} s / {:.3} s", pos as f64 / 1e6, dur as f64 / 1e6),
+        (Some((pos, dur)), _) => replay_time_text(pos, dur),
         (None, Some(analysis)) if super::replay::same_path(&analysis.path, &app.log_path) => {
             analysis
                 .duration_us
-                .map(|dur| format!("0.000 s / {:.3} s", dur as f64 / 1e6))
+                .map(|dur| replay_time_text(0, dur))
                 .unwrap_or_else(|| "no position".to_string())
         }
         _ if app.replay_scan_active() => "analyzing…".to_string(),
         _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
         _ => "no recording".to_string(),
     };
-    let text = if app.replay_queue_running && !app.replay_queue.is_empty() {
+    let queue_text = if app.replay_queue_running && !app.replay_queue.is_empty() {
         format!(
-            "Queue {}/{} · {text}",
+            "Queue {}/{}",
             (app.replay_queue_pos + 1).min(app.replay_queue.len()),
             app.replay_queue.len()
         )
     } else if app.replay_queue.is_empty() && !app.replay_scan_active() {
-        format!("{text} · queue empty")
+        "queue empty".to_string()
     } else {
-        text
+        String::new()
     };
-    let tw = text_width(&text).min(w.saturating_sub(x + 20));
-    if tw > 0 {
-        view.print(x, y, &TableState::clip_text(&text, tw), st(p.text));
-        x += tw + 1;
+
+    // Fixed slots keep every control and the timeline track anchored: the queue
+    // badge, time digits and markers can change without moving later items.
+    if x < w && !queue_text.is_empty() {
+        let slot_w = REPLAY_QUEUE_SLOT_W.min(w.saturating_sub(x));
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(&queue_text, slot_w),
+            st(p.text),
+        );
     }
+    x = x.saturating_add(REPLAY_QUEUE_SLOT_W + 1);
+    if x < w {
+        let slot_w = REPLAY_STATUS_SLOT_W.min(w.saturating_sub(x));
+        view.print(x, y, &TableState::clip_text(&text, slot_w), st(p.text));
+    }
+    x = x.saturating_add(REPLAY_STATUS_SLOT_W + 1);
+
     let can_play = !app.replay_queue.is_empty();
+    let has_markers = !app.snap.markers.is_empty();
     let put = |ui: &mut Ui,
                view: &mut View<'_>,
                x: &mut u16,
@@ -522,28 +554,28 @@ fn draw_replay_bar(
     };
     let btn = Style::new().fg(p.text).bg(p.button);
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
-    if !app.snap.markers.is_empty() {
-        put(
-            ui,
-            view,
-            &mut x,
-            "◀",
-            2,
-            btn,
-            Hit::ReplayBar(ReplayBarAction::PrevTrigger),
-            true,
-        );
-        put(
-            ui,
-            view,
-            &mut x,
-            "▶",
-            2,
-            btn,
-            Hit::ReplayBar(ReplayBarAction::NextTrigger),
-            true,
-        );
-    }
+    // Reserve the trigger slot even when no markers exist; disabled buttons
+    // are greyed and never accept clicks.
+    put(
+        ui,
+        view,
+        &mut x,
+        "◀",
+        2,
+        btn,
+        Hit::ReplayBar(ReplayBarAction::PrevTrigger),
+        has_markers,
+    );
+    put(
+        ui,
+        view,
+        &mut x,
+        "▶",
+        2,
+        btn,
+        Hit::ReplayBar(ReplayBarAction::NextTrigger),
+        has_markers,
+    );
     let fast = app.replay_fast;
     let speed_label = if fast {
         "Fast ▾".to_string()
@@ -599,12 +631,13 @@ fn draw_replay_bar(
         );
         x += split_w + 1;
     }
-    let play_to_w = text_width("Play to…") + 2;
+    let play_to_label = "▶ to…";
+    let play_to_w = text_width(play_to_label) + 2;
     put(
         ui,
         view,
         &mut x,
-        "Play to…",
+        play_to_label,
         play_to_w,
         btn,
         Hit::ReplayBar(ReplayBarAction::OpenPlayTo),
@@ -8263,7 +8296,7 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.print(
         rect.x + 1,
         rect.y,
-        " Play to time ",
+        " ▶ to time ",
         role_style(p, Role::ModalReplay),
     );
     view.print(

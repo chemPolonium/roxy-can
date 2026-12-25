@@ -36,7 +36,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
-- **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record（工具条显示 `Replay mode: recording off`）、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶` / `Play to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
+- **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record（工具条显示 `Replay mode: recording off`）、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶` / `▶ to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
 - **弹窗表单**：Buses、Generator、Measurement Setup、Replay setup、Variables、Triggers、Scripts 统一标签列宽、正文与底部提示/错误行之间的细分隔线，以及底部提示/错误的裁剪方式；主操作与危险操作在底部或行尾靠右对齐，字段与按钮在 1024×768 下不互相挤压。
 - **顶栏菜单与状态行**：悬停标题高亮，移出菜单栏后清除；打开下拉菜单后悬停其他标题会直接切换（切换时不会
   先闪亮第一项），`Left`/`Right` 切换，`Esc` 或再次点击当前标题关闭；鼠标移出下拉菜单后菜单项悬停高亮清除。
@@ -51,7 +51,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Bus mode）；符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
   Panel 页也保留这行工具条/统计（及回放条）。状态条不再重复 Record 状态。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
   控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ 1 s` 是分体按钮，
-  点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`Play to…` 打开目标时间输入
+  点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`▶ to…` 打开目标时间输入
   弹窗，确认后播放到该时刻；Replay setup 不在回放条中，统一在 **Setup → Replay setup**。
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
@@ -508,12 +508,14 @@ roxy-can -h                               完整帮助
   大文件 Fast 按批推进，Trace 环满后按批丢弃最旧帧，不写磁盘临时文件。
 - **Play for / Play to** 从当前播放头向前的目标播放并自动暂停；目标在播放头之前会被拒绝。停止
   状态下点按钮会先自动 Start。回放条 `▶ 1 s` 分体按钮的右侧 `▾`（或右键按钮）打开
-  10 ms–60 s 时长预设菜单，点击主体按当前时长播放；`Play to…` 弹窗要求输入绝对秒数并确认，
+  10 ms–60 s 时长预设菜单，点击主体按当前时长播放；`▶ to…` 弹窗要求输入绝对秒数并确认，
   非法输入在输入框下方提示。
 - **Replay bar**（有回放源或 Replay 模式时显示）：倍速下拉（0.5x / 1x / 2x / 4x / Fast，只显示
   `1x ▾` / `Fast ▾`）、上一/下一触发（只移动图表视图，播放继续）、`▶ <时长>` 分体按钮、
-  `Play to…` 按钮、录制文件名（队列播放时带 `Queue n/N`），以及嵌在该行右侧的总时长进度轨；
-  Replay setup 只在 **Setup** 菜单中。
+  `▶ to…` 按钮、录制文件名（队列播放时在固定槽位显示 `Queue n/N`），以及嵌在该行右侧的总时长进度轨。
+  Replay 行使用固定槽位布局：Queue、时间/状态、Trigger 按钮、速度和播放按钮不随队列出现/消失、
+  时间位数或 marker 状态挪动；时间按总时长位数零填充（如 `00.000 s / 60.000 s`），进度轨长度只随
+  窗口宽度变化。Replay setup 只在 **Setup** 菜单中。
   进度轨用 `BarStyle` 画填充与触发标记：正在回放时点击播放头前方会播放到该时刻并暂停，点击
   后方只移动图表视图；未回放时点击只移动视图。
 - **Analyze** 手动触发后台分析，完成后给出录制末尾时间、帧数与各协议通道行，并即时填充

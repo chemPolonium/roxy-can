@@ -33,9 +33,9 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
 Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
 （符号键保留颜色区分、不显示文字），右侧紧接 Frames / Frame rate / Trace ring / Sim time /
-Bus mode 实时统计；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record（工具条旁显示 `Replay mode: recording off`）、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`Play to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
+Bus mode 实时统计；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record（工具条旁显示 `Replay mode: recording off`）、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
-按钮打开时长预设菜单；`Play to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
+按钮打开时长预设菜单；`▶ to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，
 槽位页眉 **▾** 直接列出已有面板供切换或移动，不再重复显示槽位标题或提供新建入口（新建面板在 Measurement Setup）；所有横向/竖向分隔条都用细矢量线画在面板边界上，不占字符行/列，分隔线本身只显示不接收鼠标；每条分隔条在右上角提供一个 1 格竖向实心块 `█`（统一高对比配色，不随面板页眉颜色变化），拖动小方块调整比例、双击小方块重置，比例随工程保存；悬停或拖动小方块时鼠标显示水平或垂直双向箭头，小方块命中优先于页眉控件，其它内容与滚动条保持原有命中。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 切换深浅主题（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
@@ -203,8 +203,8 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   多 Recorder 独立运行且可放入 Standard 工作区槽位作为 Recorder 面板；命名 Input filter 可分配到 Recorder 与观测面板；Replay setup 管理源、
   Analyze、生成器注入、回放队列与 Channel map；回放条提供倍速菜单（只显示倍率/Fast，含 Fast）、
   上一/下一触发、`▶ <时长>` 分体按钮（主体播放，右侧 `▾` 或右键打开时长预设菜单）、
-  `Play to…` 目标时间确认弹窗，以及嵌在该行右侧带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
-  图表视图；停止时 Play / Play to 自动开始 Replay）；`--convert` 支持纯流式转码。
+  `▶ to…` 目标时间确认弹窗，以及嵌在该行右侧带触发标记的总时长矢量进度轨（点击前方播放到目标，点击后方只移动
+  图表视图；停止时 Play for / to 自动开始 Replay；Replay 行用固定槽位（Queue、时间/状态、Trigger 按钮、速度与播放按钮）保住进度轨，队列出现/消失和时间位数变化不改变进度轨长度或按钮位置）；`--convert` 支持纯流式转码。
 - **工程文件（.rxproj）**：总线与描述文件、硬件挂载、Recorder 与命名 Filter、观测窗口及其实例、
   信号选择、生成器、触发器、系统变量、BandSet、派生通道、Replay 源/队列与通道映射、Panel 页与布局存一个
   JSON；DBC/ARXML/FIBEX 路径相对工程目录，整个文件夹可移动。未保存改动在新建工程、打开工程或退出前

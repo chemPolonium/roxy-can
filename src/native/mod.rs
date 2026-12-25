@@ -1372,7 +1372,8 @@ mod tests {
             assert!(out.contains("1x"), "{out}");
             assert!(out.contains("▶ 1 s"), "{out}");
             assert!(!out.contains("Play 1 s"), "{out}");
-            assert!(out.contains("Play to…"), "{out}");
+            assert!(out.contains("▶ to…"), "{out}");
+            assert!(!out.contains("Play to…"), "{out}");
             assert!(
                 !out.contains("Replay setup"),
                 "Replay setup lives in the Setup menu, not the replay bar: {out}"
@@ -1392,6 +1393,196 @@ mod tests {
                 !buffer.vectors().is_empty(),
                 "the Replay timeline uses BarStyle segments at {w}x{h}"
             );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_bar_slots_stay_fixed_across_queue_time_and_marker_states() {
+        use canvat::Rect;
+        use std::sync::Arc;
+        #[derive(Debug)]
+        struct BarRects {
+            track: Rect,
+            speed: Rect,
+            play_split: Option<Rect>,
+            play_for: Option<Rect>,
+            play_to: Option<Rect>,
+            prev: Option<Rect>,
+            next: Option<Rect>,
+            line: String,
+        }
+
+        impl BarRects {
+            fn same_controls(&self, other: &Self) -> bool {
+                self.track == other.track
+                    && self.speed == other.speed
+                    && self.play_split == other.play_split
+                    && self.play_for == other.play_for
+                    && self.play_to == other.play_to
+                    && self.prev == other.prev
+                    && self.next == other.next
+            }
+        }
+
+        let dir =
+            std::env::temp_dir().join(format!("roxy_replay_bar_stable_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("stable.asc");
+        std::fs::write(
+            &file,
+            "base hex  timestamps absolute\n0.000000 1 100 Rx d 2 AA BB\n1.000000 1 101 Rx d 2 CC DD\n",
+        )
+        .expect("temp asc");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_recording_path(&file, false);
+        native.session.send(crate::bus::BusCommand::AnalyzeReplay {
+            path: native.session.log_path.clone(),
+        });
+        native
+            .session
+            .add_to_replay_queue(file.to_string_lossy().into_owned())
+            .expect("queue recording");
+
+        let snapshot = |native: &mut NativeApp, w: u16, h: u16| -> (String, BarRects) {
+            let mut buffer = Buffer::new(w, h);
+            {
+                let mut view = buffer.view();
+                super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let out = text(&buffer, w, h);
+            let mut rects = BarRects {
+                track: native
+                    .ui
+                    .replay_track
+                    .expect("replay timeline track is visible")
+                    .0,
+                speed: Rect::new(0, 0, 0, 0),
+                play_split: None,
+                play_for: None,
+                play_to: None,
+                prev: None,
+                next: None,
+                line: out.lines().nth(2).unwrap_or("").to_string(),
+            };
+            for (rect, hit) in &native.ui.hits {
+                match hit {
+                    super::app::Hit::ToolbarMenu(super::app::ToolbarMenu::ReplaySpeed, _) => {
+                        rects.speed = *rect
+                    }
+                    super::app::Hit::ToolbarMenu(super::app::ToolbarMenu::ReplayPlayFor, _) => {
+                        rects.play_split = Some(*rect)
+                    }
+                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::PlayFor) => {
+                        rects.play_for = Some(*rect)
+                    }
+                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::OpenPlayTo) => {
+                        rects.play_to = Some(*rect)
+                    }
+                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::PrevTrigger) => {
+                        rects.prev = Some(*rect)
+                    }
+                    super::app::Hit::ReplayBar(super::replay::ReplayBarAction::NextTrigger) => {
+                        rects.next = Some(*rect)
+                    }
+                    _ => {}
+                }
+            }
+            (out, rects)
+        };
+
+        for (w, h) in [(140u16, 40u16), (112u16, 32u16)] {
+            native.session.replay_queue.clear();
+            native
+                .session
+                .add_to_replay_queue(file.to_string_lossy().into_owned())
+                .expect("queue recording");
+            native.session.replay_queue_running = false;
+            native.session.replay_queue_pos = 0;
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.replay = None;
+                snap.markers.clear();
+            }
+            let (_, base) = snapshot(&mut native, w, h);
+            assert!(base.speed.w > 0, "speed hit exists");
+            assert!(base.play_split.is_some(), "split play hit exists");
+            assert!(base.line.contains("▶ 1 s"), "{}", base.line);
+            assert!(base.line.contains("▶ to…"), "{}", base.line);
+            let play_col = base.line.find("▶ 1 s").expect("play label column");
+            let to_col = base.line.find("▶ to…").expect("play-to label column");
+
+            // Queue running, early progress.
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.replay = Some((0, 2_000_000));
+                snap.markers.clear();
+                native.session.replay_queue_running = true;
+                native.session.replay_queue_pos = 0;
+            }
+            let (out, state) = snapshot(&mut native, w, h);
+            assert!(out.contains("Queue 1/1"), "{out}");
+            assert!(
+                state.same_controls(&base),
+                "early queue playback keeps every rect at {w}x{h}: {state:?} vs {base:?}"
+            );
+
+            // Longer durations exercise different digit widths while queued.
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.replay = Some((1_234_567, 60_000_000));
+            }
+            let (out, state) = snapshot(&mut native, w, h);
+            assert!(out.contains("01.235 s / 60.000 s"), "{out}");
+            assert!(
+                state.same_controls(&base),
+                "time digits do not move the track at {w}x{h}: {state:?} vs {base:?}"
+            );
+
+            // Queue finished: the badge disappears but its slot stays reserved.
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.replay = Some((60_000_000, 60_000_000));
+                native.session.replay_queue_running = false;
+            }
+            let (out, state) = snapshot(&mut native, w, h);
+            assert!(!out.contains("Queue 1/1"), "{out}");
+            assert!(
+                state.same_controls(&base),
+                "queue end keeps every rect at {w}x{h}: {state:?} vs {base:?}"
+            );
+
+            // Markers enable the trigger buttons without shifting anything.
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.markers = vec![10_000_000];
+            }
+            let (_, markers) = snapshot(&mut native, w, h);
+            assert!(markers.prev.is_some() && markers.next.is_some());
+            assert_eq!(markers.track, base.track);
+            assert_eq!(markers.speed, base.speed);
+            assert_eq!(markers.play_split, base.play_split);
+            assert_eq!(markers.play_for, base.play_for);
+            assert_eq!(markers.play_to, base.play_to);
+
+            // Empty queue disables Play / Play to and shows `queue empty` in its
+            // fixed slot, still without moving the track or label columns.
+            {
+                let snap = Arc::make_mut(&mut native.session.snap);
+                snap.replay = None;
+                snap.markers.clear();
+                native.session.replay_queue.clear();
+            }
+            let (out, empty) = snapshot(&mut native, w, h);
+            assert!(out.contains("queue empty"), "{out}");
+            assert_eq!(empty.track, base.track, "track width stable at {w}x{h}");
+            assert_eq!(empty.speed, base.speed);
+            assert!(empty.play_for.is_none() && empty.play_to.is_none());
+            assert_eq!(empty.line.find("▶ 1 s"), Some(play_col), "{}", empty.line);
+            assert_eq!(empty.line.find("▶ to…"), Some(to_col), "{}", empty.line);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
