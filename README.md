@@ -30,7 +30,7 @@ Clay `#D97757` 仅小面积强调（hover `#C6613F` / focus `#C46849`），语�
 Sky `#6A9BCC`、Error `#BF4D43`；Dark 保持深蓝高对比。三套主题的禁用控件都保持可读对比度。
 主题色板统一来自 `canvat::Theme` 的 `ThemePalette`：按钮、面板、表格、输入框、弹窗、Scripts 代码编辑器与图表/状态色共用同一套语义 token。roxy-can 在 `theme.rs` 中采用“固定少量色槽 → 主题映射 → 语义角色”
 三层：所有槽位标题栏统一使用克制的主题 `header` 表面底色 + `strong` 粗体文字，不再用高饱和角色色整块填充；面板类型角色色仅保留给总线/状态/数据等有语义的内容强调，标题与弹窗标题以高对比易读为优先。总线按 CAN / FlexRay / Ethernet 着色，
-状态栏、工具条、收发方向与 Buses 详情使用语义角色；主操作使用深色 `primary` + 浅色文字的 `primary_style`，普通/次要按钮使用中性 `secondary` 底色 + 正文 `secondary_style`，强调色只做小面积强调；所有滚动条轨道为当前主题页面背景、滑块为原轨道可读色并带主题边框；控件只请求角色，不直接写颜色。
+状态栏、工具条、收发方向与 Buses 详情使用语义角色；主操作使用深色 `primary` + 浅色文字的 `primary_style`，普通/次要按钮使用中性 `secondary` 底色 + 正文 `secondary_style`，强调色只做小面积强调；所有滚动条轨道为当前主题页面背景、滑块为原轨道基色按约 0.65 半透明呈现并带主题边框；控件只请求角色，不直接写颜色。
 截图由被忽略的测试 `generate_readme_screenshots` 离屏渲染生成，更新界面后可运行
 `cargo test generate_readme_screenshots -- --ignored` 重新生成。
 
@@ -102,7 +102,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界（左右各半格命中）显示水平调整光标）。Values 的 Range/Bands 进度条、
   Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.12.0 `BarStyle` 像素矢量条；
-  列表与表格滚动条统一走 canvat 矢量 `ScrollbarStyle`（`ThemePalette::scrollbar_style()`）：轨道为当前主题页面背景、滑块为原轨道可读色、外圈加主题边框；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
+  列表与表格滚动条统一走 canvat 矢量 `ScrollbarStyle`（`ThemePalette::scrollbar_style()`）：轨道为当前主题页面背景、滑块为原轨道基色按旧轨道约 0.65 半透明呈现、外圈加主题边框；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
   CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，文件选择器支持多选，可一次绑定多个文件；ARXML 多 cluster 依次选择并继续处理余下文件）、
