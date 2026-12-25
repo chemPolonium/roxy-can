@@ -943,8 +943,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                         1,
                         source_rows,
                     ),
-                    Style::new().fg(p.border_soft).bg(p.panel),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
         }
@@ -1073,8 +1072,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 state.recordings_scroll.draw_scrollbar(
                     view,
                     Rect::new(rows_area.right() - 1, rows_area.y, 1, rows_area.h),
-                    Style::new().fg(p.border_soft).bg(p.panel),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
         }
@@ -1221,8 +1219,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 state.queue_scroll.draw_scrollbar(
                     view,
                     Rect::new(queue_area.right() - 1, queue_area.y, 1, queue_area.h),
-                    Style::new().fg(p.border_soft).bg(p.panel),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
         }
@@ -1410,8 +1407,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 state.channels_scroll.draw_scrollbar(
                     view,
                     Rect::new(list.right() - 1, list.y, 1, list.h),
-                    Style::new().fg(p.border_soft).bg(p.panel),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
         }

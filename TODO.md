@@ -21,7 +21,7 @@
 `Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
-`BarStyle`/`BarSegment`/`ScrollbarStyle` 与矢量滚动条、菜单栏/菜单原语
+`BarStyle`/`BarSegment`/`ScrollbarStyle`（含外框与 `ThemePalette::scrollbar_style()` 主题轨道/滑块）与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section` /
 按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互（长菜单与触发区重叠时普通松开不误选，打开后重叠区域可见弹窗命中优先可正常点击，显式拖离触发区后拖走再拖回可见项仍选中）、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
 矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与

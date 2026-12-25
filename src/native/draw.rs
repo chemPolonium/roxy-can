@@ -2251,8 +2251,7 @@ fn draw_values_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 }
@@ -2575,8 +2574,7 @@ fn draw_state_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 }
@@ -3594,8 +3592,7 @@ fn draw_graphic_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(body.right().saturating_sub(1), plot.y, 1, chart_h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 
@@ -3842,8 +3839,7 @@ fn draw_cursor_analysis(
         scroll.draw_scrollbar(
             view,
             Rect::new(body.right() - 1, body.y, 1, body.h),
-            Style::new().fg(p.border_soft).bg(p.panel),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 }
@@ -4194,8 +4190,7 @@ fn draw_write_panel(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 }
@@ -4230,8 +4225,7 @@ fn draw_scrollable_lines(
         scroll.draw_scrollbar(
             view,
             Rect::new(area.right() - 1, area.y, 1, area.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 }
@@ -4881,8 +4875,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 
@@ -5405,8 +5398,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         state.detail_scroll.draw_scrollbar(
             view,
             Rect::new(detail.right().saturating_sub(1), detail.y, 1, detail.h),
-            Style::new().fg(p.border_soft).bg(p.panel),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 
@@ -6167,8 +6159,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         state.scroll.draw_scrollbar(
             view,
             Rect::new(list.right() - 1, list.y, 1, list.h),
-            Style::new().fg(p.border_soft).bg(p.table_row),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 
@@ -6367,8 +6358,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             state.entry_scroll.draw_scrollbar(
                 view,
                 Rect::new(table.right() - 1, table.y, 1, table.h),
-                Style::new().fg(p.border_soft).bg(p.table_row),
-                Style::new().fg(p.dim),
+                &p.scrollbar_style(),
             );
         }
         let separator_y = table.bottom();
@@ -6439,8 +6429,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         state.detail_scroll.draw_scrollbar(
             view,
             Rect::new(body.right().saturating_sub(1), body.y, 1, body.h),
-            Style::new().fg(p.border_soft).bg(p.panel),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
 
@@ -7992,8 +7981,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         modal.scroll.draw_scrollbar(
             view,
             Rect::new(right_x + right_w, tree_y, 1, tree_h),
-            Style::new().fg(p.border_soft).bg(p.panel),
-            Style::new().fg(p.dim),
+            &p.scrollbar_style(),
         );
     }
     ui.modal = Some(Modal::Filter(Box::new(modal)));

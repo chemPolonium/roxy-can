@@ -1559,8 +1559,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 state.list_scroll.draw_scrollbar(
                     view,
                     Rect::new(list.right() - 1, list.y, 1, list.h),
-                    Style::new().fg(p.border_soft).bg(p.table_row),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
         }

@@ -573,6 +573,24 @@ mod tests {
     }
 
     #[test]
+    fn scrollbars_use_page_background_previous_track_thumb_and_border() {
+        use canvat::Fill;
+        for (theme, thumb) in [
+            (Theme::roxy(), 0x4E586C),   // previous Roxy track = readable muted
+            (Theme::orange(), 0x5E5D59), // previous Orange track = readable muted
+            (Theme::dark(), 0x64738C),   // previous Dark track = dim
+        ] {
+            let p = theme.palette;
+            let style = p.scrollbar_style();
+            assert_eq!(style.track, Fill::new(p.background));
+            assert_eq!(style.thumb, Fill::new(Color::hex(thumb)));
+            assert_eq!(style.border, Some(Fill::new(p.border)));
+            assert_eq!(theme.table.scrollbar_style, style);
+            assert_eq!(theme.tree.scrollbar_style, style);
+        }
+    }
+
+    #[test]
     fn checkboxes_use_canvat_vector_glyphs() {
         let normal = Style::new()
             .fg(Color::rgb(200, 210, 220))

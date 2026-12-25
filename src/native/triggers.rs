@@ -2271,8 +2271,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             state.list_scroll.draw_scrollbar(
                 view,
                 Rect::new(list.right() - 1, list.y + 1, 1, list.h.saturating_sub(1)),
-                Style::new().fg(p.border_soft).bg(p.table_row),
-                Style::new().fg(p.dim),
+                &p.scrollbar_style(),
             );
         }
 
@@ -2405,8 +2404,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 state.form_scroll.draw_scrollbar(
                     view,
                     Rect::new(rows.right() - 1, rows.y, 1, rows.h),
-                    Style::new().fg(p.border_soft).bg(p.panel),
-                    Style::new().fg(p.dim),
+                    &p.scrollbar_style(),
                 );
             }
             let _ = draft_len;
