@@ -953,6 +953,21 @@ impl Picker {
         }
     }
 
+    pub(super) fn set_focus(&mut self, focus: PickerFocus) {
+        self.focus = focus;
+        let left = focus == PickerFocus::Left;
+        if self.target.is_transfer() {
+            self.input.set_focused(left);
+            self.right_input.set_focused(!left);
+            if !left {
+                self.dismiss_completion();
+            }
+        } else {
+            self.input.set_focused(true);
+            self.right_input.set_focused(false);
+        }
+    }
+
     pub(super) fn focused_input_mut(&mut self) -> &mut TextInputState {
         if self.focus == PickerFocus::Right {
             &mut self.right_input
@@ -3459,6 +3474,7 @@ impl NativeApp {
             layout: None,
         };
         picker.refilter();
+        picker.set_focus(PickerFocus::Left);
         self.ui.picker = Some(picker);
         self.ui.active_input = None;
         self.ui.close_menu();
@@ -4041,12 +4057,12 @@ impl NativeApp {
             }
             Key::Tab if !ev.ctrl && !ev.alt && !ev.shift => {
                 if let Some(picker) = self.ui.picker.as_mut() {
-                    picker.focus = if picker.focus == PickerFocus::Left {
+                    let next = if picker.focus == PickerFocus::Left {
                         PickerFocus::Right
                     } else {
                         PickerFocus::Left
                     };
-                    picker.dismiss_completion();
+                    picker.set_focus(next);
                 }
             }
             _ => {
@@ -4078,7 +4094,7 @@ impl NativeApp {
         if left_down && transfer.left_filter.contains(m.x, m.y) {
             let ticks = self.ui.ticks;
             if let Some(picker) = self.ui.picker.as_mut() {
-                picker.focus = PickerFocus::Left;
+                picker.set_focus(PickerFocus::Left);
                 let _ = picker.input.handle_mouse(transfer.left_filter, m, ticks);
             }
             return;
@@ -4086,8 +4102,7 @@ impl NativeApp {
         if left_down && transfer.right_filter.contains(m.x, m.y) {
             let ticks = self.ui.ticks;
             if let Some(picker) = self.ui.picker.as_mut() {
-                picker.focus = PickerFocus::Right;
-                picker.dismiss_completion();
+                picker.set_focus(PickerFocus::Right);
                 let _ = picker
                     .right_input
                     .handle_mouse(transfer.right_filter, m, ticks);
@@ -4136,8 +4151,7 @@ impl NativeApp {
             let mut transfer_selected = false;
             if let Some(picker) = self.ui.picker.as_mut() {
                 if left_down {
-                    picker.focus = PickerFocus::Left;
-                    picker.dismiss_completion();
+                    picker.set_focus(PickerFocus::Left);
                 }
                 let activated = picker.handle_mouse(transfer.left_list, m);
                 if left_down && m.clicks >= 2 && activated.is_some() {
@@ -4192,11 +4206,10 @@ impl NativeApp {
                         return;
                     };
                     if let Some(picker) = self.ui.picker.as_mut() {
-                        picker.focus = PickerFocus::Right;
+                        picker.set_focus(PickerFocus::Right);
                         picker.right_selected = Some(source.clone());
                         picker.right_press = Some((source.clone(), m.y));
                         picker.right_drag = None;
-                        picker.dismiss_completion();
                     }
                     if let Some(column) = transfer.plot_column
                         && column.contains(m.x, m.y)
@@ -11707,6 +11720,39 @@ mod tests {
         let transfer = layout.transfer.expect("transfer layout");
         let left_list = transfer.left_list;
         let right_list = transfer.right_list;
+        {
+            let picker = native.ui.picker.as_ref().unwrap();
+            assert!(
+                picker.input.is_focused() && !picker.right_input.is_focused(),
+                "left filter starts active, right filter starts inactive"
+            );
+        }
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_filter.x + 1,
+            transfer.right_filter.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        {
+            let picker = native.ui.picker.as_ref().unwrap();
+            assert!(
+                !picker.input.is_focused() && picker.right_input.is_focused(),
+                "clicking the right filter transfers canvat focus state"
+            );
+        }
+        native.handle_picker_mouse(picker_mouse(
+            transfer.left_filter.x + 1,
+            transfer.left_filter.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        {
+            let picker = native.ui.picker.as_ref().unwrap();
+            assert!(
+                picker.input.is_focused() && !picker.right_input.is_focused(),
+                "clicking the left filter reactivates it"
+            );
+        }
 
         // Double-click the first available row to move it right.
         native.handle_picker_mouse(picker_mouse(
@@ -11733,6 +11779,12 @@ mod tests {
         );
         assert!(native.session.graphics[0].signals[0].plot);
         assert!(native.session.graphics[0].signals[0].read);
+        let selected_name = native.session.graphics[0].signals[0].key.name().to_string();
+        let (out, _) = render_picker(&mut native, 120, 32);
+        assert!(
+            out.contains(&selected_name) && out.contains("Selected (1)"),
+            "selected right-list row is actually rendered after moving it right: {out}"
+        );
 
         // Toggle Plot / Read checkboxes in the right list row.
         let plot_column = transfer.plot_column.expect("Plot column");

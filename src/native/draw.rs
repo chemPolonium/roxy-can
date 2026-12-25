@@ -1976,6 +1976,7 @@ fn draw_spec_rules_inline(
             } else {
                 &mut editor.grace
             };
+            input.set_focused(active);
             let options = TextInputOptions::default()
                 .styles(
                     Style::new().fg(p.text),
@@ -1984,8 +1985,7 @@ fn draw_spec_rules_inline(
                     Style::new().fg(p.background).bg(p.accent),
                 )
                 .placeholder(if line == 0 { "0..100" } else { "1..1000" })
-                .background(Style::new().fg(p.text).bg(p.input))
-                .show_cursor(active);
+                .background(Style::new().fg(p.text).bg(p.input));
             input.render(view, input_rect, ticks, &options);
             ui.hits.push((
                 input_rect,
@@ -4769,6 +4769,11 @@ fn draw_transfer_picker(
 
     // Right (selected) list.
     view.fill_bg(right_list, p.table_row);
+    picker.right_scroll.set_len(right_rows.len());
+    let max_right_offset = right_rows.len().saturating_sub(right_list.h as usize);
+    if picker.right_scroll.offset() > max_right_offset {
+        picker.right_scroll.scroll_to(max_right_offset);
+    }
     picker.right_scroll.set_viewport(right_list.h);
     let right_visible = picker.right_scroll.visible_range();
     let right_offset = picker.right_scroll.offset();
@@ -4810,7 +4815,10 @@ fn draw_transfer_picker(
         });
         let unit_w = text_width(&unit).min(text_area_w / 3) as u16;
         let text_w = text_area_w.saturating_sub(unit_w + 2);
-        let text = entry.map_or_else(|| format!(" {source}"), picker_entry_line);
+        let text = entry.map_or_else(
+            || format!(" {source}"),
+            |entry| format!(" {}", entry.signal.name),
+        );
         view.print(
             right_list.x,
             y,
