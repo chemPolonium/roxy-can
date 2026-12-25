@@ -648,14 +648,28 @@ pub(super) struct ChartDrag {
     pub mode: ChartDragMode,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickerFocus {
+    Left,
+    Right,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Picker {
     pub(super) target: PickTarget,
     pub(super) entries: Vec<PickerEntry>,
     pub(super) input: TextInputState,
+    pub(super) right_input: TextInputState,
     pub(super) filtered: Vec<usize>,
     pub(super) selected: usize,
     pub(super) scroll: canvat::ScrollState,
+    pub(super) focus: PickerFocus,
+    /// Canonical source texts currently shown in the right transfer list.
+    pub(super) excluded: std::collections::HashSet<String>,
+    pub(super) right_scroll: canvat::ScrollState,
+    pub(super) right_selected: Option<String>,
+    pub(super) right_press: Option<(String, u16)>,
+    pub(super) right_drag: Option<String>,
     pub(super) completion: Option<PickerField>,
     pub(super) completion_popup: CompletionPopupState,
     pub(super) completion_anchor: Rect,
@@ -702,6 +716,7 @@ pub(super) enum PickTarget {
     Graphic { window: usize },
     State(usize),
     PanelSource(String),
+    PanelValue(String),
     PanelSysvar(String),
 }
 
@@ -709,9 +724,10 @@ impl PickTarget {
     pub(super) fn title(&self) -> String {
         match self {
             PickTarget::Values(_) => "Add signal to Values".to_string(),
-            PickTarget::Graphic { .. } => "Add signal to Graphic".to_string(),
+            PickTarget::Graphic { .. } => "Graphic signals".to_string(),
             PickTarget::State(_) => "Add signal to State".to_string(),
             PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
+            PickTarget::PanelValue(_) => "Panel value sources".to_string(),
             PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
         }
     }
@@ -719,8 +735,12 @@ impl PickTarget {
     pub(super) fn is_panel(&self) -> bool {
         matches!(
             self,
-            PickTarget::PanelSource(_) | PickTarget::PanelSysvar(_)
+            PickTarget::PanelSource(_) | PickTarget::PanelValue(_) | PickTarget::PanelSysvar(_)
         )
+    }
+
+    pub(super) fn is_transfer(&self) -> bool {
+        matches!(self, PickTarget::Graphic { .. } | PickTarget::PanelValue(_))
     }
 }
 
@@ -737,14 +757,40 @@ pub(super) struct PickerEntry {
     pub(super) clear: bool,
 }
 
+/// Canonical source text used to move a picker entry between the two panes.
+pub(super) fn picker_entry_source(entry: &PickerEntry) -> String {
+    if entry.clear {
+        String::new()
+    } else if let Some(sysvar) = entry.sysvar.as_deref() {
+        format!("sysvar:{sysvar}")
+    } else {
+        entry.signal.key.text()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TransferPickerLayout {
+    pub(super) left_filter: Rect,
+    pub(super) right_filter: Rect,
+    pub(super) left_list: Rect,
+    pub(super) right_list: Rect,
+    pub(super) move_right: Rect,
+    pub(super) move_left: Rect,
+    pub(super) all_right: Rect,
+    pub(super) all_left: Rect,
+    pub(super) move_up: Rect,
+    pub(super) move_down: Rect,
+    pub(super) plot_column: Option<Rect>,
+    pub(super) read_column: Option<Rect>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
-    /// Per-row Plot / Read checkbox columns (`Some` only for Graphic targets).
-    pub(super) plot_column: Option<Rect>,
-    pub(super) read_column: Option<Rect>,
+    /// Two-pane transfer layout (`Some` only for Graphic / PanelValue targets).
+    pub(super) transfer: Option<TransferPickerLayout>,
 }
 
 struct PickerTerm {
@@ -851,17 +897,26 @@ fn picker_completion(entries: &[PickerEntry], query: &str) -> Option<(PickerFiel
 }
 
 impl Picker {
-    pub(super) fn refilter(&mut self) {
+    fn rebuild_filtered(&mut self) {
         let query = self.input.text().to_string();
         let terms = parse_picker_query(&query);
         self.filtered.clear();
         for (index, entry) in self.entries.iter().enumerate() {
+            let source = picker_entry_source(entry);
+            if self.excluded.contains(&source) {
+                continue;
+            }
             if terms.iter().all(|term| picker_entry_matches(entry, term)) {
                 self.filtered.push(index);
             }
         }
-        self.selected = 0;
         self.scroll.set_len(self.filtered.len());
+    }
+
+    pub(super) fn refilter(&mut self) {
+        let query = self.input.text().to_string();
+        self.rebuild_filtered();
+        self.selected = 0;
         self.scroll.scroll_to(0);
         self.completion_layout = None;
         match picker_completion(&self.entries, &query) {
@@ -881,6 +936,55 @@ impl Picker {
                 self.completion_popup.close();
             }
         }
+    }
+
+    /// Rebuild the left list after moving items without resetting the user's
+    /// current selection more than necessary.
+    pub(super) fn refilter_keep(&mut self) {
+        self.rebuild_filtered();
+        if self.filtered.is_empty() {
+            self.selected = 0;
+        } else {
+            self.selected = self.selected.min(self.filtered.len() - 1);
+            self.scroll.ensure_visible(self.selected);
+        }
+        if self.selected >= self.filtered.len() {
+            self.selected = self.filtered.len().saturating_sub(1);
+        }
+    }
+
+    pub(super) fn focused_input_mut(&mut self) -> &mut TextInputState {
+        if self.focus == PickerFocus::Right {
+            &mut self.right_input
+        } else {
+            &mut self.input
+        }
+    }
+
+    pub(super) fn right_filtered_sources(&self, sources: &[String]) -> Vec<String> {
+        let query = self.right_input.text();
+        if query.trim().is_empty() {
+            return sources.to_vec();
+        }
+        let terms = parse_picker_query(query);
+        sources
+            .iter()
+            .filter(|source| {
+                if let Some(entry) = self
+                    .entries
+                    .iter()
+                    .find(|entry| picker_entry_source(entry) == **source)
+                {
+                    terms.iter().all(|term| picker_entry_matches(entry, term))
+                } else {
+                    let lower = source.to_lowercase();
+                    terms
+                        .iter()
+                        .all(|term| term.field.is_none() && lower.contains(&term.value))
+                }
+            })
+            .cloned()
+            .collect()
     }
 
     fn move_selected(&mut self, delta: i32) -> bool {
@@ -3294,6 +3398,19 @@ impl NativeApp {
     // Signal picker
     // -----------------------------------------------------------------------
 
+    pub(super) fn panel_value_sources_by_id(&self, widget_id: &str) -> Vec<String> {
+        self.ui
+            .panel_book
+            .active()
+            .and_then(|page| {
+                page.widgets.iter().find(|widget| {
+                    widget.get("id").and_then(|value| value.as_str()) == Some(widget_id)
+                })
+            })
+            .map(super::panel::widget_sources)
+            .unwrap_or_default()
+    }
+
     pub(super) fn open_picker(&mut self, target: PickTarget) {
         let mut entries = if matches!(target, PickTarget::PanelSysvar(_)) {
             build_sysvar_picker_entries(&self.session)
@@ -3301,19 +3418,39 @@ impl NativeApp {
             let catalog = model::build_catalog(&self.session);
             build_picker_entries(&catalog)
         };
-        if matches!(target, PickTarget::PanelSource(_)) {
+        if matches!(
+            target,
+            PickTarget::PanelSource(_) | PickTarget::PanelValue(_)
+        ) {
             entries.extend(build_sysvar_picker_entries(&self.session));
         }
-        if target.is_panel() {
+        if matches!(target, PickTarget::PanelSource(_)) {
             entries.insert(0, clear_picker_entry());
         }
+        let excluded = match &target {
+            PickTarget::Graphic { window } => self
+                .session
+                .graphics
+                .get(*window)
+                .map(|cfg| cfg.signals.iter().map(|signal| signal.key.text()).collect())
+                .unwrap_or_default(),
+            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id).into_iter().collect(),
+            _ => std::collections::HashSet::new(),
+        };
         let mut picker = Picker {
             target,
             entries,
             input: TextInputState::new(),
+            right_input: TextInputState::new(),
             filtered: Vec::new(),
             selected: 0,
             scroll: canvat::ScrollState::new(),
+            focus: PickerFocus::Left,
+            excluded,
+            right_scroll: canvat::ScrollState::new(),
+            right_selected: None,
+            right_press: None,
+            right_drag: None,
             completion: None,
             completion_popup: CompletionPopupState::new(),
             completion_anchor: Rect::new(0, 0, 0, 0),
@@ -3412,7 +3549,9 @@ impl NativeApp {
                     .map_or(0, |w| w.signals.len())
                     > before
             }
-            PickTarget::PanelSource(_) | PickTarget::PanelSysvar(_) => false,
+            PickTarget::PanelSource(_) | PickTarget::PanelValue(_) | PickTarget::PanelSysvar(_) => {
+                false
+            }
         };
         if added {
             self.session.status = format!("added {} to {}", entry.signal.name, target.title());
@@ -3421,39 +3560,720 @@ impl NativeApp {
         }
     }
 
-    /// Toggles one Graphics signal's Plot or Read checkbox from the picker
-    /// table row. Both on keeps curve + readout; both off removes the signal.
-    fn toggle_graphic_picker_mode(&mut self, entry_index: usize, plot_box: bool) -> bool {
-        let Some((window, key, name, plot, read)) = self.ui.picker.as_ref().and_then(|picker| {
-            let PickTarget::Graphic { window } = picker.target else {
-                return None;
-            };
-            let entry = picker.entries.get(entry_index)?;
-            let key = entry.signal.key.clone();
-            let (plot, read) = self
+    fn transfer_right_sources(&self) -> Vec<String> {
+        let Some(picker) = self.ui.picker.as_ref() else {
+            return Vec::new();
+        };
+        match &picker.target {
+            PickTarget::Graphic { window } => self
                 .session
                 .graphics
-                .get(window)
-                .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
-                .map(|signal| (signal.plot, signal.read))
-                .unwrap_or((false, false));
-            Some((window, key, entry.signal.name.clone(), plot, read))
-        }) else {
-            return false;
+                .get(*window)
+                .map(|cfg| cfg.signals.iter().map(|signal| signal.key.text()).collect())
+                .unwrap_or_default(),
+            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id),
+            _ => Vec::new(),
+        }
+    }
+
+    fn transfer_right_filtered(&self) -> Vec<String> {
+        let Some(picker) = self.ui.picker.as_ref() else {
+            return Vec::new();
         };
-        let (new_plot, new_read) = if plot_box {
-            (!plot, read)
-        } else {
-            (plot, !read)
+        picker.right_filtered_sources(&self.transfer_right_sources())
+    }
+
+    fn sync_transfer_picker(&mut self) {
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
         };
-        self.session
-            .set_graphic_signal_mode(window, key, new_plot, new_read);
-        self.session.status = format!(
-            "{name} · Plot {} · Read {}",
-            if new_plot { "on" } else { "off" },
-            if new_read { "on" } else { "off" },
-        );
-        true
+        let sources = match &target {
+            PickTarget::Graphic { window } => self
+                .session
+                .graphics
+                .get(*window)
+                .map(|cfg| {
+                    cfg.signals
+                        .iter()
+                        .map(|signal| signal.key.text())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id),
+            _ => return,
+        };
+        if let Some(picker) = self.ui.picker.as_mut() {
+            picker.excluded = sources.iter().cloned().collect();
+            if picker
+                .right_selected
+                .as_ref()
+                .is_some_and(|selected| !sources.contains(selected))
+            {
+                picker.right_selected = None;
+            }
+            picker.refilter_keep();
+        }
+    }
+
+    fn transfer_add_source_right(&mut self, source: String) {
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
+        };
+        match target {
+            PickTarget::Graphic { window } => {
+                let key = self
+                    .session
+                    .graphics
+                    .get(window)
+                    .and_then(|cfg| {
+                        cfg.signals
+                            .iter()
+                            .find(|signal| signal.key.text() == source)
+                            .map(|signal| signal.key.clone())
+                    })
+                    .or_else(|| {
+                        self.ui.picker.as_ref().and_then(|picker| {
+                            picker
+                                .entries
+                                .iter()
+                                .find(|entry| picker_entry_source(entry) == source)
+                                .map(|entry| entry.signal.key.clone())
+                        })
+                    });
+                if let Some(key) = key {
+                    self.session
+                        .set_graphic_signal_mode(window, key, true, true);
+                }
+            }
+            PickTarget::PanelValue(id) => {
+                let mut sources = self.panel_value_sources_by_id(&id);
+                if !sources.contains(&source) {
+                    sources.push(source);
+                }
+                self.set_panel_widget_sources(&id, &sources);
+            }
+            _ => {}
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_remove_source_left(&mut self, source: &str) {
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
+        };
+        match target {
+            PickTarget::Graphic { window } => {
+                let key = self
+                    .session
+                    .graphics
+                    .get(window)
+                    .and_then(|cfg| {
+                        cfg.signals
+                            .iter()
+                            .find(|signal| signal.key.text() == source)
+                            .map(|signal| signal.key.clone())
+                    })
+                    .or_else(|| {
+                        self.ui.picker.as_ref().and_then(|picker| {
+                            picker
+                                .entries
+                                .iter()
+                                .find(|entry| picker_entry_source(entry) == source)
+                                .map(|entry| entry.signal.key.clone())
+                        })
+                    });
+                if let Some(key) = key {
+                    self.session
+                        .set_graphic_signal_mode(window, key, false, false);
+                }
+            }
+            PickTarget::PanelValue(id) => {
+                let mut sources = self.panel_value_sources_by_id(&id);
+                sources.retain(|candidate| candidate != source);
+                self.set_panel_widget_sources(&id, &sources);
+            }
+            _ => {}
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_move_selected_right(&mut self) {
+        let entry_index = self
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.filtered.get(picker.selected).copied());
+        let Some(entry_index) = entry_index else {
+            return;
+        };
+        let source = self
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.entries.get(entry_index))
+            .map(picker_entry_source);
+        if let Some(source) = source {
+            self.transfer_add_source_right(source);
+        }
+    }
+
+    fn transfer_move_selected_left(&mut self) {
+        let source = self
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.right_selected.clone());
+        if let Some(source) = source {
+            if let Some(picker) = self.ui.picker.as_mut() {
+                picker.right_press = None;
+                picker.right_drag = None;
+            }
+            self.transfer_remove_source_left(&source);
+        }
+    }
+
+    fn transfer_all_right(&mut self) {
+        let sources: Vec<String> = self
+            .ui
+            .picker
+            .as_ref()
+            .map(|picker| {
+                picker
+                    .filtered
+                    .iter()
+                    .filter_map(|&entry_index| picker.entries.get(entry_index))
+                    .map(picker_entry_source)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if sources.is_empty() {
+            return;
+        }
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
+        };
+        match target {
+            PickTarget::Graphic { window } => {
+                for source in sources {
+                    let key = self.ui.picker.as_ref().and_then(|picker| {
+                        picker
+                            .entries
+                            .iter()
+                            .find(|entry| picker_entry_source(entry) == source)
+                            .map(|entry| entry.signal.key.clone())
+                    });
+                    if let Some(key) = key {
+                        self.session
+                            .set_graphic_signal_mode(window, key, true, true);
+                    }
+                }
+            }
+            PickTarget::PanelValue(id) => {
+                let mut current = self.panel_value_sources_by_id(&id);
+                for source in sources {
+                    if !current.contains(&source) {
+                        current.push(source);
+                    }
+                }
+                self.set_panel_widget_sources(&id, &current);
+            }
+            _ => return,
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_all_left(&mut self) {
+        let sources = self.transfer_right_filtered();
+        if sources.is_empty() {
+            return;
+        }
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
+        };
+        match target {
+            PickTarget::Graphic { window } => {
+                for source in sources {
+                    let key = self.session.graphics.get(window).and_then(|cfg| {
+                        cfg.signals
+                            .iter()
+                            .find(|signal| signal.key.text() == source)
+                            .map(|signal| signal.key.clone())
+                    });
+                    if let Some(key) = key {
+                        self.session
+                            .set_graphic_signal_mode(window, key, false, false);
+                    }
+                }
+            }
+            PickTarget::PanelValue(id) => {
+                let filtered = self.transfer_right_filtered();
+                let mut current = self.panel_value_sources_by_id(&id);
+                current.retain(|source| !filtered.contains(source));
+                self.set_panel_widget_sources(&id, &current);
+            }
+            _ => return,
+        }
+        if let Some(picker) = self.ui.picker.as_mut() {
+            picker.right_press = None;
+            picker.right_drag = None;
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_reorder_selected(&mut self, delta: i32) {
+        let right = self.transfer_right_filtered();
+        let Some(selected) = self
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.right_selected.clone())
+        else {
+            return;
+        };
+        let Some(pos) = right.iter().position(|source| source == &selected) else {
+            return;
+        };
+        let Some(target_pos) = pos.checked_add_signed(delta as isize) else {
+            return;
+        };
+        if target_pos >= right.len() || target_pos == pos {
+            return;
+        }
+        let target_source = right[target_pos].clone();
+        self.transfer_reorder_sources(&selected, &target_source);
+    }
+
+    fn transfer_reorder_sources(&mut self, source: &str, target_source: &str) {
+        if source == target_source {
+            return;
+        }
+        let Some(target) = self.ui.picker.as_ref().map(|picker| picker.target.clone()) else {
+            return;
+        };
+        match target {
+            PickTarget::Graphic { window } => {
+                let Some(cfg) = self.session.graphics.get(window) else {
+                    return;
+                };
+                let from = cfg
+                    .signals
+                    .iter()
+                    .position(|signal| signal.key.text() == source);
+                let to = cfg
+                    .signals
+                    .iter()
+                    .position(|signal| signal.key.text() == target_source);
+                if let (Some(from), Some(to)) = (from, to) {
+                    let key = cfg.signals[from].key.clone();
+                    self.session.move_graphic_signal(window, &key, to);
+                }
+            }
+            PickTarget::PanelValue(id) => {
+                let mut sources = self.panel_value_sources_by_id(&id);
+                let from = sources.iter().position(|candidate| candidate == source);
+                let to = sources
+                    .iter()
+                    .position(|candidate| candidate == target_source);
+                if let (Some(from), Some(to)) = (from, to) {
+                    let moved = sources.remove(from);
+                    sources.insert(to.min(sources.len()), moved);
+                    self.set_panel_widget_sources(&id, &sources);
+                }
+            }
+            _ => return,
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_toggle_flag(&mut self, source: &str, plot_box: bool) {
+        let Some(PickTarget::Graphic { window }) =
+            self.ui.picker.as_ref().map(|picker| picker.target.clone())
+        else {
+            return;
+        };
+        let flags = self.session.graphics.get(window).and_then(|cfg| {
+            cfg.signals
+                .iter()
+                .find(|signal| signal.key.text() == source)
+                .map(|signal| (signal.key.clone(), signal.plot, signal.read))
+        });
+        if let Some((key, plot, read)) = flags {
+            let (new_plot, new_read) = if plot_box {
+                (!plot, read)
+            } else {
+                (plot, !read)
+            };
+            self.session
+                .set_graphic_signal_mode(window, key, new_plot, new_read);
+            self.sync_transfer_picker();
+        }
+    }
+
+    fn transfer_toggle_right_column(&mut self, plot_column: bool) {
+        let Some(PickTarget::Graphic { window }) =
+            self.ui.picker.as_ref().map(|picker| picker.target.clone())
+        else {
+            return;
+        };
+        let right = self.transfer_right_filtered();
+        if right.is_empty() {
+            return;
+        }
+        let rows: Vec<_> = self
+            .session
+            .graphics
+            .get(window)
+            .map(|cfg| {
+                right
+                    .iter()
+                    .filter_map(|source| {
+                        cfg.signals
+                            .iter()
+                            .find(|signal| signal.key.text() == *source)
+                            .map(|signal| (signal.key.clone(), signal.plot, signal.read))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if rows.is_empty() {
+            return;
+        }
+        let all_checked = rows
+            .iter()
+            .all(|(_, plot, read)| if plot_column { *plot } else { *read });
+        let next = !all_checked;
+        for (key, plot, read) in rows {
+            let (new_plot, new_read) = if plot_column {
+                (next, read)
+            } else {
+                (plot, next)
+            };
+            self.session
+                .set_graphic_signal_mode(window, key, new_plot, new_read);
+        }
+        self.sync_transfer_picker();
+    }
+
+    fn transfer_navigate(&mut self, delta: i32) {
+        let focus = self.ui.picker.as_ref().map(|picker| picker.focus);
+        match focus {
+            Some(PickerFocus::Left) => {
+                if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.move_selected(delta);
+                }
+            }
+            Some(PickerFocus::Right) => {
+                let filtered = self.transfer_right_filtered();
+                if filtered.is_empty() {
+                    return;
+                }
+                let current = self.ui.picker.as_ref().and_then(|picker| {
+                    picker
+                        .right_selected
+                        .as_ref()
+                        .and_then(|selected| filtered.iter().position(|item| item == selected))
+                });
+                let next = match current {
+                    Some(index) => index
+                        .saturating_add_signed(delta as isize)
+                        .min(filtered.len() - 1),
+                    None if delta >= 0 => 0,
+                    None => filtered.len() - 1,
+                };
+                let source = filtered[next].clone();
+                if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.right_selected = Some(source);
+                    picker.right_scroll.ensure_visible(next);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn transfer_enter(&mut self) {
+        let focus = self
+            .ui
+            .picker
+            .as_ref()
+            .map(|picker| (picker.focus, picker.target.is_transfer()));
+        match focus {
+            Some((PickerFocus::Left, true)) => self.transfer_move_selected_right(),
+            Some((PickerFocus::Right, true)) => self.transfer_move_selected_left(),
+            _ => {}
+        }
+    }
+
+    fn handle_transfer_picker_key(&mut self, ev: KeyEvent) {
+        let ticks = self.ui.ticks;
+        let page = matches!(ev.key, Key::PageUp | Key::PageDown);
+        let direction = match ev.key {
+            Key::Up | Key::PageUp => -1,
+            Key::Down | Key::PageDown => 1,
+            _ => 0,
+        };
+        match ev.key {
+            Key::Esc if !ev.ctrl && !ev.alt => {
+                self.ui.picker = None;
+            }
+            Key::Enter if !ev.ctrl && !ev.alt => {
+                self.transfer_enter();
+            }
+            Key::Up | Key::Down | Key::PageUp | Key::PageDown if !ev.ctrl && !ev.alt => {
+                let amount = if page {
+                    let viewport = self
+                        .ui
+                        .picker
+                        .as_ref()
+                        .map(|picker| {
+                            if picker.focus == PickerFocus::Right {
+                                picker.right_scroll.viewport()
+                            } else {
+                                picker.scroll.viewport()
+                            }
+                        })
+                        .unwrap_or(1)
+                        .max(1) as i32;
+                    direction * viewport
+                } else {
+                    direction
+                };
+                self.transfer_navigate(amount);
+            }
+            Key::Tab if !ev.ctrl && !ev.alt && !ev.shift => {
+                if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.focus = if picker.focus == PickerFocus::Left {
+                        PickerFocus::Right
+                    } else {
+                        PickerFocus::Left
+                    };
+                    picker.dismiss_completion();
+                }
+            }
+            _ => {
+                let Some(picker) = self.ui.picker.as_mut() else {
+                    return;
+                };
+                let focus = picker.focus;
+                let input = picker.focused_input_mut();
+                let before = input.text().to_string();
+                let changed = input.handle_key(ev, ticks) && input.text() != before;
+                if changed {
+                    if focus == PickerFocus::Left {
+                        picker.refilter();
+                    } else {
+                        picker.right_scroll.scroll_to(0);
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_transfer_picker_mouse(
+        &mut self,
+        m: MouseEvent,
+        layout: PickerLayout,
+        transfer: TransferPickerLayout,
+    ) {
+        let left_down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+        if left_down && transfer.left_filter.contains(m.x, m.y) {
+            let ticks = self.ui.ticks;
+            if let Some(picker) = self.ui.picker.as_mut() {
+                picker.focus = PickerFocus::Left;
+                let _ = picker.input.handle_mouse(transfer.left_filter, m, ticks);
+            }
+            return;
+        }
+        if left_down && transfer.right_filter.contains(m.x, m.y) {
+            let ticks = self.ui.ticks;
+            if let Some(picker) = self.ui.picker.as_mut() {
+                picker.focus = PickerFocus::Right;
+                picker.dismiss_completion();
+                let _ = picker
+                    .right_input
+                    .handle_mouse(transfer.right_filter, m, ticks);
+            }
+            return;
+        }
+        if left_down {
+            if transfer.move_right.contains(m.x, m.y) {
+                self.transfer_move_selected_right();
+                return;
+            }
+            if transfer.move_left.contains(m.x, m.y) {
+                self.transfer_move_selected_left();
+                return;
+            }
+            if transfer.all_right.contains(m.x, m.y) {
+                self.transfer_all_right();
+                return;
+            }
+            if transfer.all_left.contains(m.x, m.y) {
+                self.transfer_all_left();
+                return;
+            }
+            if transfer.move_up.contains(m.x, m.y) {
+                self.transfer_reorder_selected(-1);
+                return;
+            }
+            if transfer.move_down.contains(m.x, m.y) {
+                self.transfer_reorder_selected(1);
+                return;
+            }
+            if m.y == transfer.right_list.y.saturating_sub(1) {
+                let plot_hit = transfer
+                    .plot_column
+                    .is_some_and(|column| Rect::new(column.x, m.y, column.w, 1).contains(m.x, m.y));
+                let read_hit = transfer
+                    .read_column
+                    .is_some_and(|column| Rect::new(column.x, m.y, column.w, 1).contains(m.x, m.y));
+                if plot_hit || read_hit {
+                    self.transfer_toggle_right_column(plot_hit);
+                    return;
+                }
+            }
+        }
+        if transfer.left_list.contains(m.x, m.y) {
+            let mut transfer_selected = false;
+            if let Some(picker) = self.ui.picker.as_mut() {
+                if left_down {
+                    picker.focus = PickerFocus::Left;
+                    picker.dismiss_completion();
+                }
+                let activated = picker.handle_mouse(transfer.left_list, m);
+                if left_down && m.clicks >= 2 && activated.is_some() {
+                    transfer_selected = true;
+                }
+            }
+            if transfer_selected {
+                self.transfer_move_selected_right();
+            }
+            return;
+        }
+        if transfer.right_list.contains(m.x, m.y) {
+            match m.kind {
+                MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                    let delta = if matches!(m.kind, MouseKind::ScrollUp) {
+                        -canvat::ScrollState::WHEEL_STEP
+                    } else {
+                        canvat::ScrollState::WHEEL_STEP
+                    };
+                    if let Some(picker) = self.ui.picker.as_mut() {
+                        picker.right_scroll.scroll_by(delta);
+                    }
+                    return;
+                }
+                MouseKind::Move => {
+                    let row = (m.y - transfer.right_list.y) as usize;
+                    let filtered = self.transfer_right_filtered();
+                    let source = self.ui.picker.as_ref().and_then(|picker| {
+                        let pos = picker.right_scroll.offset() + row;
+                        (row < transfer.right_list.h as usize)
+                            .then(|| filtered.get(pos).cloned())
+                            .flatten()
+                    });
+                    if let Some(source) = source
+                        && let Some(picker) = self.ui.picker.as_mut()
+                        && picker.right_press.is_none()
+                    {
+                        picker.right_selected = Some(source);
+                    }
+                    return;
+                }
+                MouseKind::Down(MouseButton::Left) => {
+                    let row = (m.y - transfer.right_list.y) as usize;
+                    let filtered = self.transfer_right_filtered();
+                    let source = self.ui.picker.as_ref().and_then(|picker| {
+                        let pos = picker.right_scroll.offset() + row;
+                        (row < transfer.right_list.h as usize)
+                            .then(|| filtered.get(pos).cloned())
+                            .flatten()
+                    });
+                    let Some(source) = source else {
+                        return;
+                    };
+                    if let Some(picker) = self.ui.picker.as_mut() {
+                        picker.focus = PickerFocus::Right;
+                        picker.right_selected = Some(source.clone());
+                        picker.right_press = Some((source.clone(), m.y));
+                        picker.right_drag = None;
+                        picker.dismiss_completion();
+                    }
+                    if let Some(column) = transfer.plot_column
+                        && column.contains(m.x, m.y)
+                    {
+                        self.transfer_toggle_flag(&source, true);
+                        if let Some(picker) = self.ui.picker.as_mut() {
+                            picker.right_press = None;
+                        }
+                        return;
+                    }
+                    if let Some(column) = transfer.read_column
+                        && column.contains(m.x, m.y)
+                    {
+                        self.transfer_toggle_flag(&source, false);
+                        if let Some(picker) = self.ui.picker.as_mut() {
+                            picker.right_press = None;
+                        }
+                        return;
+                    }
+                    if m.clicks >= 2 {
+                        if let Some(picker) = self.ui.picker.as_mut() {
+                            picker.right_press = None;
+                            picker.right_drag = None;
+                        }
+                        self.transfer_remove_source_left(&source);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if matches!(m.kind, MouseKind::Drag(MouseButton::Left)) {
+            let press = self
+                .ui
+                .picker
+                .as_ref()
+                .and_then(|picker| picker.right_press.clone());
+            if let Some((source, _)) = press {
+                let filtered = self.transfer_right_filtered();
+                if filtered.contains(&source) && !filtered.is_empty() {
+                    let row = m.y.saturating_sub(transfer.right_list.y) as usize;
+                    let row = row.min(transfer.right_list.h.saturating_sub(1) as usize);
+                    let offset = self
+                        .ui
+                        .picker
+                        .as_ref()
+                        .map(|picker| picker.right_scroll.offset())
+                        .unwrap_or(0);
+                    let pos = (offset + row).min(filtered.len() - 1);
+                    let target = filtered[pos].clone();
+                    if let Some(picker) = self.ui.picker.as_mut() {
+                        picker.right_drag = Some(source.clone());
+                        picker.right_selected = Some(source.clone());
+                    }
+                    if target != source {
+                        self.transfer_reorder_sources(&source, &target);
+                    }
+                }
+                return;
+            }
+        }
+        if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+            let had_press =
+                self.ui.picker.as_ref().is_some_and(|picker| {
+                    picker.right_press.is_some() || picker.right_drag.is_some()
+                });
+            if had_press {
+                if let Some(picker) = self.ui.picker.as_mut() {
+                    picker.right_press = None;
+                    picker.right_drag = None;
+                }
+                return;
+            }
+        }
+        if left_down && (layout.close.contains(m.x, m.y) || !layout.rect.contains(m.x, m.y)) {
+            self.ui.picker = None;
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -6581,7 +7401,11 @@ impl NativeApp {
             return None;
         }
         if self.ui.picker.is_some() {
-            return self.ui.picker.as_mut().map(|picker| &mut picker.input);
+            return self
+                .ui
+                .picker
+                .as_mut()
+                .map(|picker| picker.focused_input_mut());
         }
         if self.ui.modal.is_some() {
             let modal = self.ui.modal.as_mut()?;
@@ -6683,7 +7507,11 @@ impl NativeApp {
     fn sync_active_text_edited(&mut self) {
         if self.ui.picker.is_some() {
             if let Some(picker) = self.ui.picker.as_mut() {
-                picker.refilter();
+                if picker.target.is_transfer() && picker.focus == PickerFocus::Right {
+                    picker.right_scroll.scroll_to(0);
+                } else {
+                    picker.refilter();
+                }
             }
             return;
         }
@@ -6907,29 +7735,50 @@ impl NativeApp {
 
     fn handle_picker_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
-        let mut activate = None;
-        let Some(picker) = self.ui.picker.as_mut() else {
-            return;
-        };
-        if picker.completion_visible() {
+        let completion_visible =
+            self.ui.picker.as_ref().is_some_and(|picker| {
+                picker.focus == PickerFocus::Left && picker.completion_visible()
+            });
+        if completion_visible {
             let outcome = if ev.shift && matches!(ev.key, Key::Tab) {
                 CompletionOutcome::Ignored
             } else {
-                picker.completion_popup.handle_key(ev)
+                self.ui
+                    .picker
+                    .as_mut()
+                    .map(|picker| picker.completion_popup.handle_key(ev))
+                    .unwrap_or(CompletionOutcome::Ignored)
             };
             match outcome {
                 CompletionOutcome::Accept(index) => {
-                    picker.accept_completion(index);
+                    if let Some(picker) = self.ui.picker.as_mut() {
+                        picker.accept_completion(index);
+                    }
                     return;
                 }
                 CompletionOutcome::Close => {
-                    picker.dismiss_completion();
+                    if let Some(picker) = self.ui.picker.as_mut() {
+                        picker.dismiss_completion();
+                    }
                     return;
                 }
                 CompletionOutcome::Changed => return,
                 CompletionOutcome::Ignored => {}
             }
         }
+        let transfer = self
+            .ui
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.target.is_transfer());
+        if transfer {
+            self.handle_transfer_picker_key(ev);
+            return;
+        }
+        let mut activate = None;
+        let Some(picker) = self.ui.picker.as_mut() else {
+            return;
+        };
         match ev.key {
             Key::Esc if !ev.ctrl && !ev.alt => {
                 self.ui.picker = None;
@@ -6963,15 +7812,7 @@ impl NativeApp {
             }
         }
         if let Some(index) = activate {
-            let graphic = matches!(
-                self.ui.picker.as_ref().map(|picker| &picker.target),
-                Some(PickTarget::Graphic { .. })
-            );
-            if graphic {
-                let _ = self.toggle_graphic_picker_mode(index, true);
-            } else {
-                self.picker_add(index);
-            }
+            self.picker_add(index);
         }
     }
 
@@ -8869,97 +9710,9 @@ impl NativeApp {
                 return;
             }
         }
-        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
-            && m.y == layout.list.y.saturating_sub(1)
-        {
-            let header_click = self.ui.picker.as_ref().and_then(|picker| {
-                let PickTarget::Graphic { window } = picker.target else {
-                    return None;
-                };
-                let plot_col = layout.plot_column?;
-                let read_col = layout.read_column?;
-                let plot_box = Rect::new(plot_col.x, m.y, plot_col.w, 1);
-                let read_box = Rect::new(read_col.x, m.y, read_col.w, 1);
-                let plot_column = if plot_box.contains(m.x, m.y) {
-                    true
-                } else if read_box.contains(m.x, m.y) {
-                    false
-                } else {
-                    return None;
-                };
-                let mut rows = Vec::with_capacity(picker.filtered.len());
-                for &entry_index in &picker.filtered {
-                    let Some(entry) = picker.entries.get(entry_index) else {
-                        continue;
-                    };
-                    let key = entry.signal.key.clone();
-                    let (plot, read) = self
-                        .session
-                        .graphics
-                        .get(window)
-                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
-                        .map(|signal| (signal.plot, signal.read))
-                        .unwrap_or((false, false));
-                    rows.push((key, plot, read));
-                }
-                if rows.is_empty() {
-                    return Some((window, Vec::new()));
-                }
-                let all_checked = rows
-                    .iter()
-                    .all(|(_, plot, read)| if plot_column { *plot } else { *read });
-                let next = !all_checked;
-                let updates = rows
-                    .into_iter()
-                    .map(|(key, plot, read)| {
-                        if plot_column {
-                            (key, next, read)
-                        } else {
-                            (key, plot, next)
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                Some((window, updates))
-            });
-            if let Some((window, updates)) = header_click {
-                for (key, plot, read) in updates {
-                    self.session
-                        .set_graphic_signal_mode(window, key, plot, read);
-                }
-                return;
-            }
-        }
-        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && layout.list.contains(m.x, m.y) {
-            let graphic_click = self.ui.picker.as_ref().and_then(|picker| {
-                if !matches!(picker.target, PickTarget::Graphic { .. }) {
-                    return None;
-                }
-                let row = (m.y - layout.list.y) as usize;
-                let pos = picker.scroll.offset() + row;
-                let hit_plot = layout
-                    .plot_column
-                    .is_some_and(|rect| rect.contains(m.x, m.y));
-                let hit_read = layout
-                    .read_column
-                    .is_some_and(|rect| rect.contains(m.x, m.y));
-                let check = (hit_plot || hit_read).then(|| {
-                    picker
-                        .filtered
-                        .get(pos)
-                        .copied()
-                        .map(|entry| (pos, entry, hit_plot))
-                });
-                Some((pos, check.flatten()))
-            });
-            if let Some((pos, check)) = graphic_click {
-                if let Some(picker) = self.ui.picker.as_mut() {
-                    picker.selected = pos.min(picker.filtered.len().saturating_sub(1));
-                }
-                if let Some((_, entry_index, plot_box)) = check {
-                    let _ = self.toggle_graphic_picker_mode(entry_index, plot_box);
-                }
-                return;
-            }
+        if let Some(transfer) = layout.transfer {
+            self.handle_transfer_picker_mouse(m, layout, transfer);
+            return;
         }
         let activate = match self.ui.picker.as_mut() {
             Some(picker) => {
@@ -8972,12 +9725,7 @@ impl NativeApp {
             }
             None => return,
         };
-        if let Some(index) = activate
-            && !matches!(
-                self.ui.picker.as_ref().map(|picker| &picker.target),
-                Some(PickTarget::Graphic { .. })
-            )
-        {
+        if let Some(index) = activate {
             self.picker_add(index);
         }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left))
@@ -9547,8 +10295,14 @@ impl CanvatApp for NativeApp {
                         self.ui.trace_cache.remove(key);
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
-                    picker.input.insert(&text);
-                    picker.refilter();
+                    let focus = picker.focus;
+                    let transfer = picker.target.is_transfer();
+                    picker.focused_input_mut().insert(&text);
+                    if transfer && focus == PickerFocus::Right {
+                        picker.right_scroll.scroll_to(0);
+                    } else {
+                        picker.refilter();
+                    }
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
                 {
@@ -9628,8 +10382,8 @@ impl CanvatApp for NativeApp {
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
                     match text {
-                        Some(text) => picker.input.set_composition(text),
-                        None => picker.input.clear_composition(),
+                        Some(text) => picker.focused_input_mut().set_composition(text),
+                        None => picker.focused_input_mut().clear_composition(),
                     }
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
@@ -10886,8 +11640,43 @@ mod tests {
         }
     }
 
+    fn picker_mouse(x: u16, y: u16, kind: MouseKind, clicks: u8) -> MouseEvent {
+        MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        }
+    }
+
+    fn render_picker(native: &mut NativeApp, width: u16, height: u16) -> (String, canvat::Buffer) {
+        let mut buffer = canvat::Buffer::new(width, height);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+        (out, buffer)
+    }
+
     #[test]
-    fn graphic_add_picker_checkboxes_toggle_plot_and_read_per_row() {
+    fn graphic_transfer_picker_double_click_buttons_and_checkboxes() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -10901,28 +11690,13 @@ mod tests {
             native.ui.picker.as_ref().map(|picker| &picker.target),
             Some(PickTarget::Graphic { window: 0 })
         ));
-        let mut buffer = canvat::Buffer::new(100, 30);
-        {
-            let mut view = buffer.view();
-            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
-        }
-        let mut out = String::new();
-        for y in 0..30u16 {
-            for x in 0..100u16 {
-                let ch = buffer.cell(x, y).ch;
-                if ch != '\0' {
-                    out.push(ch);
-                }
-            }
-            out.push('\n');
-        }
+        let (out, _) = render_picker(&mut native, 120, 32);
         assert!(
-            out.contains("Signal") && out.contains("Plot") && out.contains("Read"),
-            "picker renders a table header with Plot/Read columns: {out}"
-        );
-        assert!(
-            out.contains("Header boxes select all filtered rows; Plot / Read are independent"),
-            "picker footer explains the checkbox table and filtered select-all: {out}"
+            out.contains("Available")
+                && out.contains("Selected")
+                && out.contains("Plot")
+                && out.contains("Read"),
+            "two-pane transfer picker renders both lists and checkbox columns: {out}"
         );
         let layout = native
             .ui
@@ -10930,56 +11704,78 @@ mod tests {
             .as_ref()
             .and_then(|picker| picker.layout)
             .expect("picker layout");
-        let plot_column = layout.plot_column.expect("Plot checkbox column");
-        let read_column = layout.read_column.expect("Read checkbox column");
-        let click = |x: u16, y: u16| MouseEvent {
-            x,
-            y,
-            x_frac: 0,
-            y_frac: 0,
-            kind: MouseKind::Down(MouseButton::Left),
-            clicks: 1,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            wheel_x: 0,
-            wheel_y: 0,
-        };
-        let row_y = layout.list.y;
-        let plot_x = plot_column.x + 1;
-        let read_x = read_column.x + 1;
+        let transfer = layout.transfer.expect("transfer layout");
+        let left_list = transfer.left_list;
+        let right_list = transfer.right_list;
 
-        native.handle_picker_mouse(click(plot_x, row_y));
+        // Double-click the first available row to move it right.
+        native.handle_picker_mouse(picker_mouse(
+            left_list.x + 2,
+            left_list.y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
         assert_eq!(native.session.graphics[0].signals.len(), 1);
-        let signal = &native.session.graphics[0].signals[0];
-        assert!(signal.plot && !signal.read, "Plot checked, Read unchecked");
+        let source = native.session.graphics[0].signals[0].key.text();
+        assert!(
+            !native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .filtered
+                .iter()
+                .any(|&index| {
+                    let picker = native.ui.picker.as_ref().unwrap();
+                    picker_entry_source(&picker.entries[index]) == source
+                }),
+            "signal moved right disappears from the available list"
+        );
+        assert!(native.session.graphics[0].signals[0].plot);
+        assert!(native.session.graphics[0].signals[0].read);
 
-        native.handle_picker_mouse(click(read_x, row_y));
+        // Toggle Plot / Read checkboxes in the right list row.
+        let plot_column = transfer.plot_column.expect("Plot column");
+        let read_column = transfer.read_column.expect("Read column");
+        native.handle_picker_mouse(picker_mouse(
+            plot_column.x + 1,
+            right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
         let signal = &native.session.graphics[0].signals[0];
-        assert!(signal.plot && signal.read, "both checkboxes can be on");
-
-        native.handle_picker_mouse(click(plot_x, row_y));
-        let signal = &native.session.graphics[0].signals[0];
-        assert!(!signal.plot && signal.read, "Read-only row");
-
-        native.handle_picker_mouse(click(read_x, row_y));
+        assert!(!signal.plot && signal.read, "Plot unchecked, Read stays on");
+        native.handle_picker_mouse(picker_mouse(
+            read_column.x + 1,
+            right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
         assert!(
             native.session.graphics[0].signals.is_empty(),
             "unchecking both removes the signal"
         );
-        assert!(
-            native.ui.picker.is_some(),
-            "checkbox clicks keep the form open for more signals"
-        );
-        native.handle_picker_mouse(click(layout.list.x + 2, row_y));
-        assert!(
-            native.session.graphics[0].signals.is_empty(),
-            "clicking the name cell selects the row without adding"
-        );
+        assert!(native.ui.picker.is_some(), "picker stays open");
+
+        // Double-click right row moves it back left.
+        native.handle_picker_mouse(picker_mouse(
+            left_list.x + 2,
+            left_list.y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
+        assert_eq!(native.session.graphics[0].signals.len(), 1);
+        native.handle_picker_mouse(picker_mouse(
+            right_list.x + 2,
+            right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
+        assert!(native.session.graphics[0].signals.is_empty());
     }
 
     #[test]
-    fn graphic_picker_header_checkboxes_select_only_filtered_rows() {
+    fn graphic_transfer_picker_filters_all_reorders_and_drags() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -10994,67 +11790,391 @@ mod tests {
             picker.refilter();
             assert!(
                 picker.filtered.len() >= 2 && picker.filtered.len() < picker.entries.len(),
-                "Engine filter narrows the table without selecting everything"
+                "Engine filter narrows the available list"
             );
         }
-        let filtered_keys: Vec<_> = {
+        let filtered_sources: Vec<String> = {
             let picker = native.ui.picker.as_ref().unwrap();
             picker
                 .filtered
                 .iter()
-                .map(|&index| picker.entries[index].signal.key.clone())
+                .map(|&index| picker_entry_source(&picker.entries[index]))
                 .collect()
         };
         let total_entries = native.ui.picker.as_ref().unwrap().entries.len();
-        let mut buffer = canvat::Buffer::new(100, 30);
+        let (_, _) = render_picker(&mut native, 120, 32);
+        let layout = native.ui.picker.as_ref().unwrap().layout.unwrap();
+        let transfer = layout.transfer.unwrap();
+        // All -> right moves only the filtered available rows.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_right.x + 1,
+            transfer.all_right.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let signals = &native.session.graphics[0].signals;
+        assert_eq!(signals.len(), filtered_sources.len());
+        assert!(signals.len() < total_entries);
+        assert!(
+            signals
+                .iter()
+                .all(|signal| filtered_sources.contains(&signal.key.text()))
+        );
+
+        // Clear left filter, add every remaining signal right, then filter the
+        // right list and move only those filtered rows back left.
         {
-            let mut view = buffer.view();
-            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.input.set_text("");
+            picker.refilter();
         }
-        let layout = native
+        render_picker(&mut native, 120, 32);
+        let transfer = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .layout
+            .unwrap()
+            .transfer
+            .unwrap();
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_right.x + 1,
+            transfer.all_right.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let all_count = native.session.graphics[0].signals.len();
+        assert!(all_count > filtered_sources.len());
+        {
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.right_input.set_text("Engine");
+        }
+        render_picker(&mut native, 120, 32);
+        let transfer = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .layout
+            .unwrap()
+            .transfer
+            .unwrap();
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_left.x + 1,
+            transfer.all_left.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        assert_eq!(
+            native.session.graphics[0].signals.len(),
+            all_count - filtered_sources.len(),
+            "All <- moves only right rows matching the right filter"
+        );
+        assert!(
+            native.session.graphics[0]
+                .signals
+                .iter()
+                .all(|signal| !filtered_sources.contains(&signal.key.text()))
+        );
+
+        // Clear the right filter and test up/down buttons plus drag reorder.
+        {
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.right_input.set_text("");
+            picker.right_scroll.scroll_to(0);
+        }
+        render_picker(&mut native, 120, 32);
+        let transfer = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .layout
+            .unwrap()
+            .transfer
+            .unwrap();
+        let before: Vec<String> = native.session.graphics[0]
+            .signals
+            .iter()
+            .map(|signal| signal.key.text())
+            .collect();
+        assert!(before.len() >= 3, "need at least three remaining signals");
+        // Select first right row and move it down one.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        native.handle_picker_mouse(picker_mouse(
+            transfer.move_down.x + 1,
+            transfer.move_down.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let after_down: Vec<String> = native.session.graphics[0]
+            .signals
+            .iter()
+            .map(|signal| signal.key.text())
+            .collect();
+        assert_eq!(after_down[0], before[1]);
+        assert_eq!(after_down[1], before[0]);
+        // Move it back up.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.move_up.x + 1,
+            transfer.move_up.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let after_up: Vec<String> = native.session.graphics[0]
+            .signals
+            .iter()
+            .map(|signal| signal.key.text())
+            .collect();
+        assert_eq!(after_up, before);
+        // Drag first row down onto row 3.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y + 2,
+            MouseKind::Drag(MouseButton::Left),
+            0,
+        ));
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y + 2,
+            MouseKind::Up(MouseButton::Left),
+            0,
+        ));
+        let after_drag: Vec<String> = native.session.graphics[0]
+            .signals
+            .iter()
+            .map(|signal| signal.key.text())
+            .collect();
+        assert_eq!(after_drag[0], before[1]);
+        assert_eq!(after_drag[1], before[2]);
+        assert_eq!(after_drag[2], before[0]);
+    }
+
+    #[test]
+    fn graphic_transfer_header_checkboxes_toggle_filtered_right_rows() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let graphic_key = panel_key(
+            &native.session,
+            first_ref(&native.session, PanelKind::Graphic),
+        );
+        native.panel_action(graphic_key, PanelAction::GraphicAdd);
+        {
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.input.set_text("");
+            picker.refilter();
+        }
+        render_picker(&mut native, 120, 32);
+        let transfer = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .layout
+            .unwrap()
+            .transfer
+            .unwrap();
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_right.x + 1,
+            transfer.all_right.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let total = native.session.graphics[0].signals.len();
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_left.x + 1,
+            transfer.all_left.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        assert_eq!(native.session.graphics[0].signals.len(), 0);
+        // Put everything back, then filter the right pane to Engine rows.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.all_right.x + 1,
+            transfer.all_right.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        assert_eq!(native.session.graphics[0].signals.len(), total);
+        {
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.right_input.set_text("Engine");
+        }
+        render_picker(&mut native, 120, 32);
+        let transfer = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .layout
+            .unwrap()
+            .transfer
+            .unwrap();
+        let plot_col = transfer.plot_column.unwrap();
+        let header_y = transfer.right_list.y - 1;
+        let filtered_sources = native.transfer_right_filtered();
+        assert!(
+            filtered_sources.len() >= 2 && filtered_sources.len() < total,
+            "right filter narrows the selected rows"
+        );
+        native.handle_picker_mouse(picker_mouse(
+            plot_col.x + 1,
+            header_y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let signals = &native.session.graphics[0].signals;
+        let filtered: Vec<_> = signals
+            .iter()
+            .filter(|signal| filtered_sources.contains(&signal.key.text()))
+            .collect();
+        assert_eq!(filtered.len(), filtered_sources.len());
+        assert!(filtered.iter().all(|signal| !signal.plot && signal.read));
+        assert!(
+            signals
+                .iter()
+                .filter(|signal| !filtered_sources.contains(&signal.key.text()))
+                .all(|signal| signal.plot)
+        );
+    }
+
+    #[test]
+    fn panel_value_picker_uses_two_pane_transfer_and_preserves_source_order() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("value".into()));
+        let id = native.ui.panel_selected.clone().expect("value selected");
+        native.execute_panel_action(PanelShellAction::PickSource);
+        assert!(matches!(
+            native.ui.picker.as_ref().map(|picker| &picker.target),
+            Some(PickTarget::PanelValue(widget)) if widget == &id
+        ));
+        assert!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .all(|entry| !entry.clear),
+            "Value picker is a transfer list, not a single clear row"
+        );
+        {
+            let picker = native.ui.picker.as_mut().unwrap();
+            picker.input.set_text("Engine");
+            picker.refilter();
+            assert!(picker.filtered.len() >= 2);
+        }
+        let (out, _) = render_picker(&mut native, 120, 32);
+        assert!(
+            out.contains("Available") && out.contains("Selected"),
+            "Panel value picker uses the two-pane transfer form: {out}"
+        );
+        let transfer = native
             .ui
             .picker
             .as_ref()
             .and_then(|picker| picker.layout)
-            .expect("picker layout");
-        let plot_column = layout.plot_column.expect("Plot column");
-        let read_column = layout.read_column.expect("Read column");
-        let header_y = layout.list.y.saturating_sub(1);
-        let click = |x: u16, y: u16| MouseEvent {
-            x,
-            y,
-            x_frac: 0,
-            y_frac: 0,
-            kind: MouseKind::Down(MouseButton::Left),
-            clicks: 1,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            wheel_x: 0,
-            wheel_y: 0,
-        };
-
-        native.handle_picker_mouse(click(plot_column.x + 1, header_y));
-        let signals = &native.session.graphics[0].signals;
-        assert_eq!(signals.len(), filtered_keys.len());
-        for signal in signals {
-            assert!(
-                filtered_keys.contains(&signal.key),
-                "only filtered rows were selected"
-            );
-            assert!(signal.plot && !signal.read);
-        }
-        assert!(signals.len() < total_entries);
-
-        native.handle_picker_mouse(click(read_column.x + 1, header_y));
-        let signals = &native.session.graphics[0].signals;
-        assert_eq!(signals.len(), filtered_keys.len());
-        assert!(signals.iter().all(|signal| signal.plot && signal.read));
-
-        native.handle_picker_mouse(click(plot_column.x + 1, header_y));
-        let signals = &native.session.graphics[0].signals;
-        assert_eq!(signals.len(), filtered_keys.len());
-        assert!(signals.iter().all(|signal| !signal.plot && signal.read));
+            .and_then(|layout| layout.transfer)
+            .expect("transfer layout");
+        assert!(
+            transfer.plot_column.is_none() && transfer.read_column.is_none(),
+            "Panel value picker has no Plot/Read columns"
+        );
+        let row_y = transfer.left_list.y;
+        native.handle_picker_mouse(picker_mouse(
+            transfer.left_list.x + 2,
+            row_y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
+        native.handle_picker_mouse(picker_mouse(
+            transfer.left_list.x + 2,
+            row_y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
+        let sources = native.panel_value_sources_by_id(&id);
+        assert_eq!(sources.len(), 2, "two signals can be selected");
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget.get("id").and_then(|value| value.as_str()) == Some(id.as_str()))
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            widget.get("source").and_then(|value| value.as_str()),
+            sources.first().map(String::as_str),
+            "first source mirrors into legacy source field"
+        );
+        assert_eq!(
+            widget
+                .get("sources")
+                .and_then(|value| value.as_array())
+                .map(Vec::len),
+            Some(2),
+            "ordered sources array is stored"
+        );
+        // Reorder with the right-side down button.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        native.handle_picker_mouse(picker_mouse(
+            transfer.move_down.x + 1,
+            transfer.move_down.y,
+            MouseKind::Down(MouseButton::Left),
+            1,
+        ));
+        let reordered = native.panel_value_sources_by_id(&id);
+        assert_eq!(reordered[0], sources[1]);
+        assert_eq!(reordered[1], sources[0]);
+        // Double-click right row moves it back left and updates the source field.
+        native.handle_picker_mouse(picker_mouse(
+            transfer.right_list.x + 2,
+            transfer.right_list.y,
+            MouseKind::Down(MouseButton::Left),
+            2,
+        ));
+        let remaining = native.panel_value_sources_by_id(&id);
+        assert_eq!(remaining.len(), 1);
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget.get("id").and_then(|value| value.as_str()) == Some(id.as_str()))
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            widget.get("source").and_then(|value| value.as_str()),
+            remaining.first().map(String::as_str)
+        );
     }
 
     #[test]

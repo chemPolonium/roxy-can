@@ -72,10 +72,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
-  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 直接打开同一信号选择器；表单是逐行表格，每个信号一行，后面固定两列 **Plot** / **Read** 勾选框（可独立勾选：Plot 画曲线，Read 在图例与底部读数表显示数值；两者可同时开启，全部取消即从 Graphic 移除），点击勾选框立即生效并保持表格打开；表头 Plot / Read 勾选框可全选或取消全选**当前筛选后的行**（输入 filter 后只作用于筛选结果，不影响被过滤掉的行）。图例右键的 **Mode** 可独立切换已有信号的 Plot / Read；仅 Read 的信号用 `◇` 标记且不画曲线，模式随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
+  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 打开两栏传输式信号选择器：左栏 **Available** 列出尚未加入的信号，右栏 **Selected** 按显示顺序列出已加入信号；两栏上方各有独立筛选框，中间 `->` / `<-` / `>>` / `<<` 四个按钮（单行按钮移动当前选中行，`>>` / `<<` 移动对应栏当前筛选结果的全部行），双击列表行可直接移到另一栏；右栏右侧 `↑` / `↓` 调整选中行顺序，也可直接拖动右栏行重排。右栏每行保留 **Plot** / **Read** 两列独立勾选框（Plot 画曲线，Read 在图例与底部读数表显示数值；可同时开启，均取消即移除），右栏表头同列勾选框只对当前右栏筛选结果全选/取消。图例右键的 **Mode** 也可独立切换 Plot / Read；仅 Read 的信号用 `◇` 标记且不画曲线，模式与顺序随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
-  叠加与 offset 编辑、搜索过滤、每信号独立 Plot/Read 勾选框（Read 在图例与底部读数表显示数值，Plot 画曲线，可同时开启）、
+  叠加与 offset 编辑、搜索过滤、右栏每信号独立 Plot/Read 勾选框（Read 在图例与底部读数表显示数值，Plot 画曲线，可同时开启）、
   最大化 A/B 读数统计（底部表格在宽画幅自动分两列）与区间 CSV 导出、游标/视图/Y Lock 持久化与 PNG 导出；时间轴始终保持当前时间窗档位的完整跨度，数据
   总时长不足或 Live 回放刚开始时左边界停在 0、曲线从左向右延伸且右侧保留空白，满窗后才随
   播放头向左平移（回放精确查询只解码到当前播放头，不提前显示未播放帧）；Graphic 曲线只走
@@ -174,10 +174,13 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据；已知 CAN/FlexRay 帧可切 Encoding=Physical
   并按 `Signal=value; ...` 写物理值由统一模型编码）、Value（只读信号/派生/SysVar、小数位与
-  Band set 绑定）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
+  Band set 绑定；支持多信号有序 `sources` 接口，当前面板内只绘制第一个信号，为后续逐值显示尺寸
+  设置留好接口）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
   可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar
-  或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value/Bar/Lamp/Setpoint 的 Source 与
-  Toggle/Setpoint 的 Sysvar 都通过可搜索选择器从信号 / 派生通道 / SysVar 列表选取（含 clear，
+  或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value 的 Source 使用与 Graphic 相同的两栏
+  传输式多选选择器（左栏 Available / 右栏 Selected，双筛选、四个移动按钮、双击移动、右栏上下
+  按钮与拖动排序，按右栏顺序保存 `sources` 数组并把第一个同步到旧 `source` 字段，选中全部订阅）；
+  Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 沿用可搜索单选选择器（含 clear，
   支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选与弹出式候选补全，可用上下键或鼠标
   选择并按 Enter/Tab 采用），选中自动订阅，不再手输引用文本。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、

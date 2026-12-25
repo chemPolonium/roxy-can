@@ -15,9 +15,10 @@ use crate::observe::ValueBar;
 
 use super::app::{
     BusHit, BusHwChoice, BusModal, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction,
-    MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickerLayout,
-    SourceField, ToolbarMenu, TraceCache, Ui, ValueRowAction, center_dialog_rect, compute_dock,
-    fmt_num, instance_index, message_display_rows, ms_text, panel_queries, panel_title,
+    MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickTarget,
+    Picker, PickerLayout, SourceField, ToolbarMenu, TraceCache, TransferPickerLayout, Ui,
+    ValueRowAction, center_dialog_rect, compute_dock, fmt_num, instance_index,
+    message_display_rows, ms_text, panel_queries, panel_title, picker_entry_source,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -4269,14 +4270,39 @@ fn draw_scrollable_lines(
 // ---------------------------------------------------------------------------
 
 fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
+    let panel_sources = match ui.picker.as_ref().map(|picker| &picker.target) {
+        Some(PickTarget::PanelValue(id)) => ui
+            .panel_book
+            .active()
+            .and_then(|page| {
+                page.widgets.iter().find(|widget| {
+                    widget.get("id").and_then(|value| value.as_str()) == Some(id.as_str())
+                })
+            })
+            .map(super::panel::widget_sources)
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let Some(picker) = ui.picker.as_mut() else {
         return;
     };
     picker.completion_layout = None;
     let full = view.rect();
     view.darken(full, 0.45);
-    let width = picker_width(view.width()).min(view.width().saturating_sub(2));
-    let height = (view.height().saturating_sub(2)).min(24);
+    let transfer = picker.target.is_transfer();
+    let width = if transfer {
+        view.width()
+            .saturating_sub(4)
+            .clamp(72, 132)
+            .min(view.width().saturating_sub(2))
+    } else {
+        picker_width(view.width()).min(view.width().saturating_sub(2))
+    };
+    let height = if transfer {
+        view.height().saturating_sub(2).min(28)
+    } else {
+        view.height().saturating_sub(2).min(24)
+    };
     let rect = Rect::new(
         view.width().saturating_sub(width) / 2,
         view.height().saturating_sub(height) / 2,
@@ -4296,6 +4322,28 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         true,
     );
     if rect.h < 6 {
+        return;
+    }
+    if transfer {
+        let graphic_sources = match picker.target {
+            PickTarget::Graphic { window } => app
+                .graphics
+                .get(window)
+                .map(|cfg| {
+                    cfg.signals
+                        .iter()
+                        .map(|signal| signal.key.text())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let sources = match picker.target {
+            PickTarget::Graphic { .. } => graphic_sources,
+            PickTarget::PanelValue(_) => panel_sources,
+            _ => Vec::new(),
+        };
+        draw_transfer_picker(app, ui.ticks, view, p, picker, rect, close_rect, &sources);
         return;
     }
     let search = Rect::new(rect.x + 2, rect.y + 1, rect.w.saturating_sub(4), 1);
@@ -4326,7 +4374,6 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     picker.completion_anchor = popup_anchor;
     picker.completion_bounds = popup_bounds;
-    let graphic_mode = matches!(picker.target, super::app::PickTarget::Graphic { .. });
     let hint_y = rect.y + 2;
     let hint_rect = Rect::new(rect.x + 2, hint_y, rect.w.saturating_sub(4), 1);
     view.fill_bg(hint_rect, p.panel_alt);
@@ -4382,66 +4429,10 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
     let list = Rect::new(
         rect.x + 1,
-        if graphic_mode { rect.y + 4 } else { rect.y + 3 },
+        rect.y + 3,
         rect.w.saturating_sub(2),
-        rect.h.saturating_sub(if graphic_mode { 6 } else { 5 }),
+        rect.h.saturating_sub(5),
     );
-    let columns = graphic_mode.then(|| {
-        let plot_w = super::theme::checkbox_width("Plot");
-        let read_w = super::theme::checkbox_width("Read");
-        let read_x = list.right().saturating_sub(read_w);
-        let plot_x = read_x.saturating_sub(1 + plot_w);
-        (plot_x, read_x, plot_w, read_w)
-    });
-    let graphic_cfg = match picker.target {
-        super::app::PickTarget::Graphic { window } => app.graphics.get(window),
-        _ => None,
-    };
-    if let Some((plot_x, read_x, plot_w, read_w)) = columns {
-        let header = Rect::new(list.x, list.y.saturating_sub(1), list.w, 1);
-        view.fill_bg(header, p.header);
-        let header_style = Style::new().fg(p.strong).bg(p.header).bold();
-        view.print(list.x + 1, header.y, "Signal", header_style);
-        let all_filtered = |plot_column: bool| {
-            !picker.filtered.is_empty()
-                && picker.filtered.iter().all(|&entry_index| {
-                    picker
-                        .entries
-                        .get(entry_index)
-                        .and_then(|entry| {
-                            graphic_cfg.and_then(|cfg| {
-                                cfg.signals
-                                    .iter()
-                                    .find(|signal| signal.key == entry.signal.key)
-                            })
-                        })
-                        .is_some_and(|signal| {
-                            if plot_column {
-                                signal.plot
-                            } else {
-                                signal.read
-                            }
-                        })
-                })
-        };
-        let check_style = Style::new().fg(p.text).bg(p.header);
-        super::theme::render_checkbox(
-            view,
-            Rect::new(plot_x, header.y, plot_w, 1),
-            "Plot",
-            all_filtered(true),
-            check_style,
-            true,
-        );
-        super::theme::render_checkbox(
-            view,
-            Rect::new(read_x, header.y, read_w, 1),
-            "Read",
-            all_filtered(false),
-            check_style,
-            true,
-        );
-    }
     view.fill_bg(list, p.table_row);
     let rows = list.h;
     picker.scroll.set_viewport(rows);
@@ -4457,77 +4448,39 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             break;
         };
         let y = list.y + row as u16;
-        let row_bg = if pos == selected {
+        if pos == selected {
             view.fill_bg(Rect::new(list.x, y, list.w, 1), p.selection_row);
-            p.selection_row
-        } else {
-            p.table_row
-        };
+        }
         let unit = if entry.clear || entry.signal.unit.is_empty() {
             String::new()
         } else {
             format!(" [{}]", entry.signal.unit)
         };
-        let text_area_w = columns.map_or(list.w, |(plot_x, ..)| {
-            plot_x.saturating_sub(list.x).saturating_sub(1)
-        });
-        let unit_w = text_width(&unit).min(text_area_w / 3) as u16;
-        let left_w = text_area_w.saturating_sub(unit_w + 2);
-        let text = if entry.clear {
-            " — clear source".to_string()
-        } else if entry.bus.is_empty() {
-            format!(" {}", entry.signal.name)
-        } else if entry.ecu.is_empty() {
-            format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name)
-        } else {
-            format!(
-                " {} · {} · {} · {}",
-                entry.bus, entry.message, entry.signal.name, entry.ecu
-            )
-        };
+        let unit_w = text_width(&unit).min(list.w / 3) as u16;
+        let left_w = list.w.saturating_sub(unit_w + 2);
+        let text = picker_entry_line(entry);
         view.print(
             list.x,
             y,
             &TableState::clip_text(&text, left_w),
             if pos == selected {
-                Style::new().fg(p.strong).bg(row_bg).bold()
+                Style::new().fg(p.strong).bold()
             } else {
-                Style::new().fg(p.text).bg(row_bg)
+                st(p.text)
             },
         );
         if unit_w > 0 {
             view.print(
-                list.x + text_area_w.saturating_sub(unit_w),
+                list.x + list.w.saturating_sub(unit_w),
                 y,
                 &unit,
-                Style::new().fg(p.muted).bg(row_bg),
+                st(p.muted),
             );
-        }
-        if let Some((plot_x, read_x, ..)) = columns {
-            let (plot_checked, read_checked) = graphic_cfg
-                .and_then(|cfg| {
-                    cfg.signals
-                        .iter()
-                        .find(|signal| signal.key == entry.signal.key)
-                })
-                .map(|signal| (signal.plot, signal.read))
-                .unwrap_or((false, false));
-            let box_style = Style::new().fg(p.text).bg(row_bg);
-            for (x, checked) in [(plot_x, plot_checked), (read_x, read_checked)] {
-                super::theme::render_checkbox(
-                    view,
-                    Rect::new(x, y, 2, 1),
-                    "",
-                    checked,
-                    box_style,
-                    true,
-                );
-            }
         }
     }
     if picker.filtered.is_empty() {
         let has_query = !picker.input.text().trim().is_empty();
-        let hint = if matches!(picker.target, super::app::PickTarget::PanelSysvar(_)) {
+        let hint = if matches!(picker.target, PickTarget::PanelSysvar(_)) {
             if has_query {
                 "Define a SysVar in Setup → Variables or change the filter."
             } else {
@@ -4538,7 +4491,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         } else {
             "Add a bus database or define a SysVar first."
         };
-        let empty_title = if matches!(picker.target, super::app::PickTarget::PanelSysvar(_)) {
+        let empty_title = if matches!(picker.target, PickTarget::PanelSysvar(_)) {
             "No matching SysVars"
         } else {
             "No matching signals"
@@ -4548,8 +4501,6 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     if rect.h >= 2 {
         let footer = if picker.target.is_panel() {
             " Click row to select"
-        } else if matches!(picker.target, super::app::PickTarget::Graphic { .. }) {
-            " Header boxes select all filtered rows; Plot / Read are independent"
         } else {
             " Click row to add"
         };
@@ -4578,10 +4529,424 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect,
         close: close_rect,
         list,
-        plot_column: columns
-            .map(|(plot_x, _, plot_w, _)| Rect::new(plot_x, list.y, plot_w, list.h)),
-        read_column: columns
-            .map(|(_, read_x, _, read_w)| Rect::new(read_x, list.y, read_w, list.h)),
+        transfer: None,
+    });
+}
+
+fn picker_entry_line(entry: &super::app::PickerEntry) -> String {
+    if entry.clear {
+        " — clear source".to_string()
+    } else if entry.bus.is_empty() {
+        format!(" {}", entry.signal.name)
+    } else if entry.ecu.is_empty() {
+        format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name)
+    } else {
+        format!(
+            " {} · {} · {} · {}",
+            entry.bus, entry.message, entry.signal.name, entry.ecu
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_transfer_picker(
+    app: &Session,
+    ticks: u64,
+    view: &mut View<'_>,
+    p: &Palette,
+    picker: &mut Picker,
+    rect: Rect,
+    close_rect: Rect,
+    all_right_sources: &[String],
+) {
+    let inner_x = rect.x + 1;
+    let inner_w = rect.w.saturating_sub(2);
+    let middle_w = 8u16;
+    let updown_w = 3u16;
+    let fixed = 2 + middle_w + 2 + 1 + updown_w;
+    let panes_w = inner_w.saturating_sub(fixed);
+    let left_w = panes_w / 2;
+    let right_w = panes_w - left_w;
+    let left_x = inner_x;
+    let middle_x = left_x + left_w + 2;
+    let right_x = middle_x + middle_w + 2;
+    let updown_x = right_x + right_w + 1;
+    let filter_y = rect.y + 1;
+    let header_y = rect.y + 2;
+    let list_y = rect.y + 3;
+    let list_h = rect.h.saturating_sub(5);
+    let left_list = Rect::new(left_x, list_y, left_w, list_h);
+    let right_list = Rect::new(right_x, list_y, right_w, list_h);
+    let label = " Filter ";
+    let label_w = text_width(label) as u16;
+    let left_filter = Rect::new(
+        left_x + label_w,
+        filter_y,
+        left_w.saturating_sub(label_w),
+        1,
+    );
+    let right_filter = Rect::new(
+        right_x + label_w,
+        filter_y,
+        right_w.saturating_sub(label_w),
+        1,
+    );
+    for (x, width, focused) in [
+        (
+            left_x,
+            left_w,
+            picker.focus == super::app::PickerFocus::Left,
+        ),
+        (
+            right_x,
+            right_w,
+            picker.focus == super::app::PickerFocus::Right,
+        ),
+    ] {
+        let row = Rect::new(x, filter_y, width, 1);
+        view.fill_bg(row, p.panel_alt);
+        view.print(x, filter_y, label, st(p.muted));
+        if focused {
+            view.hline(x, filter_y, width, Line::thin(p.accent));
+        }
+    }
+    let options = TextInputOptions::default()
+        .styles(
+            Style::new().fg(p.text),
+            Style::new().fg(p.strong).bg(p.accent_bg),
+            Style::new().fg(p.dim),
+            Style::new().fg(p.background).bg(p.accent),
+        )
+        .placeholder("filter")
+        .background(Style::new().fg(p.text).bg(p.input));
+    picker.input.render(view, left_filter, ticks, &options);
+    picker
+        .right_input
+        .render(view, right_filter, ticks, &options);
+    let popup_anchor = Rect::new(left_filter.x, filter_y, 1, 1);
+    let popup_bounds = Rect::new(left_x, list_y, left_w, list_h);
+    picker.completion_anchor = popup_anchor;
+    picker.completion_bounds = popup_bounds;
+
+    let graphic = matches!(picker.target, PickTarget::Graphic { .. });
+    let graphic_cfg = match picker.target {
+        PickTarget::Graphic { window } => app.graphics.get(window),
+        _ => None,
+    };
+    let left_rows = picker.filtered.clone();
+    let right_rows = picker.right_filtered_sources(all_right_sources);
+    let columns = graphic.then(|| {
+        let plot_w = super::theme::checkbox_width("Plot");
+        let read_w = super::theme::checkbox_width("Read");
+        let usable = right_list.w.saturating_sub(1);
+        let read_x = right_list.x + usable.saturating_sub(read_w);
+        let plot_x = read_x.saturating_sub(1 + plot_w);
+        (plot_x, read_x, plot_w, read_w)
+    });
+
+    // Pane headers.
+    let left_header = Rect::new(left_x, header_y, left_w, 1);
+    let right_header = Rect::new(right_x, header_y, right_w, 1);
+    view.fill_bg(left_header, p.header);
+    view.fill_bg(right_header, p.header);
+    let header_style = Style::new().fg(p.strong).bg(p.header).bold();
+    view.print(
+        left_x + 1,
+        header_y,
+        &TableState::clip_text(
+            &format!("Available ({})", left_rows.len()),
+            left_w.saturating_sub(1),
+        ),
+        header_style,
+    );
+    let selected_title = format!("Selected ({})", right_rows.len());
+    let right_title_w = columns.map_or(right_w, |(plot_x, ..)| {
+        plot_x.saturating_sub(right_x).saturating_sub(1)
+    });
+    view.print(
+        right_x + 1,
+        header_y,
+        &TableState::clip_text(&selected_title, right_title_w.saturating_sub(1)),
+        header_style,
+    );
+    if let Some((plot_x, read_x, plot_w, read_w)) = columns {
+        let all_checked = |plot_column: bool| {
+            !right_rows.is_empty()
+                && right_rows.iter().all(|source| {
+                    graphic_cfg
+                        .and_then(|cfg| {
+                            cfg.signals
+                                .iter()
+                                .find(|signal| signal.key.text() == *source)
+                        })
+                        .is_some_and(|signal| {
+                            if plot_column {
+                                signal.plot
+                            } else {
+                                signal.read
+                            }
+                        })
+                })
+        };
+        let check_style = Style::new().fg(p.text).bg(p.header);
+        super::theme::render_checkbox(
+            view,
+            Rect::new(plot_x, header_y, plot_w, 1),
+            "Plot",
+            all_checked(true),
+            check_style,
+            true,
+        );
+        super::theme::render_checkbox(
+            view,
+            Rect::new(read_x, header_y, read_w, 1),
+            "Read",
+            all_checked(false),
+            check_style,
+            true,
+        );
+    }
+
+    // Left (available) list.
+    view.fill_bg(left_list, p.table_row);
+    picker.scroll.set_viewport(left_list.h);
+    let left_offset = picker.scroll.offset();
+    let left_selected = picker.selected;
+    for row in 0..left_list.h as usize {
+        let pos = left_offset + row;
+        let Some(entry_index) = left_rows.get(pos).copied() else {
+            break;
+        };
+        let Some(entry) = picker.entries.get(entry_index) else {
+            break;
+        };
+        let y = left_list.y + row as u16;
+        let selected = pos == left_selected;
+        if selected {
+            view.fill_bg(Rect::new(left_list.x, y, left_list.w, 1), p.selection_row);
+        }
+        let unit = if entry.signal.unit.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", entry.signal.unit)
+        };
+        let unit_w = text_width(&unit).min(left_list.w / 3) as u16;
+        let text_w = left_list.w.saturating_sub(unit_w + 2);
+        view.print(
+            left_list.x,
+            y,
+            &TableState::clip_text(&picker_entry_line(entry), text_w),
+            if selected {
+                Style::new().fg(p.strong).bold()
+            } else {
+                st(p.text)
+            },
+        );
+        if unit_w > 0 {
+            view.print(
+                left_list.x + left_list.w.saturating_sub(unit_w),
+                y,
+                &unit,
+                st(p.muted),
+            );
+        }
+    }
+    if left_rows.is_empty() {
+        view.print(
+            left_list.x + 1,
+            left_list.y,
+            &TableState::clip_text("No available signals", left_list.w.saturating_sub(2)),
+            st(p.dim),
+        );
+    }
+    if picker.scroll.can_scroll() {
+        picker.scroll.draw_scrollbar(
+            view,
+            Rect::new(left_list.right() - 1, left_list.y, 1, left_list.h),
+            &p.scrollbar_style(),
+        );
+    }
+
+    // Right (selected) list.
+    view.fill_bg(right_list, p.table_row);
+    picker.right_scroll.set_viewport(right_list.h);
+    let right_visible = picker.right_scroll.visible_range();
+    let right_offset = picker.right_scroll.offset();
+    let selected_source = picker.right_selected.clone();
+    let dragging_source = picker.right_drag.clone();
+    for row in 0..right_list.h as usize {
+        let pos = right_offset + row;
+        if pos >= right_visible.end {
+            break;
+        }
+        let Some(source) = right_rows.get(pos) else {
+            break;
+        };
+        let y = right_list.y + row as u16;
+        let selected = selected_source.as_deref() == Some(source.as_str());
+        let dragging = dragging_source.as_deref() == Some(source.as_str());
+        let row_bg = if dragging {
+            view.fill_bg(Rect::new(right_list.x, y, right_list.w, 1), p.accent_bg);
+            p.accent_bg
+        } else if selected {
+            view.fill_bg(Rect::new(right_list.x, y, right_list.w, 1), p.selection_row);
+            p.selection_row
+        } else {
+            p.table_row
+        };
+        let entry = picker
+            .entries
+            .iter()
+            .find(|entry| picker_entry_source(entry) == *source);
+        let unit = entry.map_or(String::new(), |entry| {
+            if entry.signal.unit.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", entry.signal.unit)
+            }
+        });
+        let text_area_w = columns.map_or(right_list.w, |(plot_x, ..)| {
+            plot_x.saturating_sub(right_list.x).saturating_sub(1)
+        });
+        let unit_w = text_width(&unit).min(text_area_w / 3) as u16;
+        let text_w = text_area_w.saturating_sub(unit_w + 2);
+        let text = entry.map_or_else(|| format!(" {source}"), picker_entry_line);
+        view.print(
+            right_list.x,
+            y,
+            &TableState::clip_text(&text, text_w),
+            if selected {
+                Style::new().fg(p.strong).bg(row_bg).bold()
+            } else {
+                Style::new().fg(p.text).bg(row_bg)
+            },
+        );
+        if unit_w > 0 {
+            view.print(
+                right_list.x + text_area_w.saturating_sub(unit_w),
+                y,
+                &unit,
+                Style::new().fg(p.muted).bg(row_bg),
+            );
+        }
+        if let Some((plot_x, read_x, ..)) = columns {
+            let flags = graphic_cfg
+                .and_then(|cfg| {
+                    cfg.signals
+                        .iter()
+                        .find(|signal| signal.key.text() == *source)
+                })
+                .map(|signal| (signal.plot, signal.read))
+                .unwrap_or((false, false));
+            let box_style = Style::new().fg(p.text).bg(row_bg);
+            for (x, checked) in [(plot_x, flags.0), (read_x, flags.1)] {
+                super::theme::render_checkbox(
+                    view,
+                    Rect::new(x, y, 2, 1),
+                    "",
+                    checked,
+                    box_style,
+                    true,
+                );
+            }
+        }
+    }
+    if right_rows.is_empty() {
+        view.print(
+            right_list.x + 1,
+            right_list.y,
+            &TableState::clip_text(
+                if picker.right_input.text().trim().is_empty() {
+                    "Move or double-click signals from the left"
+                } else {
+                    "No selected rows match the filter"
+                },
+                right_list.w.saturating_sub(2),
+            ),
+            st(p.dim),
+        );
+    }
+    if picker.right_scroll.can_scroll() {
+        picker.right_scroll.draw_scrollbar(
+            view,
+            Rect::new(right_list.right() - 1, right_list.y, 1, right_list.h),
+            &p.scrollbar_style(),
+        );
+    }
+
+    // Middle transfer buttons.
+    let button_style = Style::new().fg(p.text).bg(p.button);
+    let total_buttons_h = 7u16;
+    let start_y = list_y + list_h.saturating_sub(total_buttons_h) / 2;
+    let move_right = Rect::new(middle_x, start_y, middle_w, 1);
+    let move_left = Rect::new(middle_x, start_y + 2, middle_w, 1);
+    let all_right = Rect::new(middle_x, start_y + 4, middle_w, 1);
+    let all_left = Rect::new(middle_x, start_y + 6, middle_w, 1);
+    let left_has_selected = !left_rows.is_empty() && left_rows.get(left_selected).is_some();
+    let selected_right_pos = selected_source
+        .as_ref()
+        .and_then(|selected| right_rows.iter().position(|source| source == selected));
+    for (button, label, enabled) in [
+        (move_right, "->", left_has_selected),
+        (move_left, "<-", selected_right_pos.is_some()),
+        (all_right, ">>", !left_rows.is_empty()),
+        (all_left, "<<", !right_rows.is_empty()),
+    ] {
+        super::theme::render_button(view, button, label, button_style, enabled);
+    }
+    let move_up = Rect::new(updown_x, list_y, updown_w, 1);
+    let move_down = Rect::new(updown_x, list_y + 2, updown_w, 1);
+    let up_enabled = selected_right_pos.is_some_and(|pos| pos > 0);
+    let down_enabled = selected_right_pos.is_some_and(|pos| pos + 1 < right_rows.len());
+    super::theme::render_button(view, move_up, "↑", button_style, up_enabled);
+    super::theme::render_button(view, move_down, "↓", button_style, down_enabled);
+
+    // Footer.
+    let footer = if graphic {
+        " Double-click moves rows · drag right rows to reorder · header ticks select filtered"
+    } else {
+        " Double-click or arrows move rows · drag right rows to reorder"
+    };
+    view.print(
+        rect.x + 1,
+        rect.y + rect.h.saturating_sub(1),
+        &TableState::clip_text(footer, rect.w.saturating_sub(2)),
+        st(p.muted),
+    );
+
+    if picker.completion_popup.is_open() {
+        let style = CompletionPopupStyle {
+            background: Style::new().fg(p.text).bg(p.popup),
+            border: Line::thin(p.border),
+            selected: Style::new().fg(p.strong).bold().bg(p.selection_row),
+            selected_detail: st(p.muted),
+            detail: st(p.muted),
+        };
+        let layout = picker
+            .completion_popup
+            .render(view, popup_anchor, popup_bounds, &style);
+        picker.completion_layout = layout;
+    }
+    picker.layout = Some(PickerLayout {
+        rect,
+        close: close_rect,
+        list: left_list,
+        transfer: Some(TransferPickerLayout {
+            left_filter,
+            right_filter,
+            left_list,
+            right_list,
+            move_right,
+            move_left,
+            all_right,
+            all_left,
+            move_up,
+            move_down,
+            plot_column: columns
+                .map(|(plot_x, _, plot_w, _)| Rect::new(plot_x, list_y, plot_w, list_h)),
+            read_column: columns
+                .map(|(_, read_x, _, read_w)| Rect::new(read_x, list_y, read_w, list_h)),
+        }),
     });
 }
 
@@ -4653,7 +5018,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
         "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
         "  Rate        frame rate and per-bus rate/load, last 12 s",
-        "  Graphic     Plot/Read checkbox table (+ Add), A/B cursors, legend menu",
+        "  Graphic     two-pane signal picker (+ Add), A/B cursors, legend menu",
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",

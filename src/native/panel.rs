@@ -190,15 +190,19 @@ fn subscribe_panel_sources(session: &mut Session, ui: &Ui) {
     let mut keys = Vec::new();
     for page in &ui.panel_book.pages {
         for widget in &page.widgets {
-            let source = widget_str(widget, "source").trim();
-            if source.is_empty() || source.starts_with("sysvar:") || source.starts_with("derived:")
-            {
-                continue;
-            }
-            if let Some(key) = session.resolve_key_text(source)
-                && !keys.contains(&key)
-            {
-                keys.push(key);
+            for source in widget_sources(widget) {
+                let source = source.trim();
+                if source.is_empty()
+                    || source.starts_with("sysvar:")
+                    || source.starts_with("derived:")
+                {
+                    continue;
+                }
+                if let Some(key) = session.resolve_key_text(source)
+                    && !keys.contains(&key)
+                {
+                    keys.push(key);
+                }
             }
         }
     }
@@ -240,6 +244,36 @@ pub(super) fn widget_id(widget: &serde_json::Map<String, serde_json::Value>) -> 
 
 fn widget_str<'a>(widget: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> &'a str {
     widget.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// Ordered signal/SysVar sources for a display widget. Newer Value widgets
+/// store `"sources": [...]` (a future place for per-value display settings);
+/// older widgets fall back to the single `"source"` string.
+pub(super) fn widget_sources(widget: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    if let Some(list) = widget.get("sources").and_then(|value| value.as_array()) {
+        let sources: Vec<String> = list
+            .iter()
+            .filter_map(|value| value.as_str())
+            .map(str::trim)
+            .filter(|source| !source.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !sources.is_empty() || widget.get("sources").is_some() {
+            return sources;
+        }
+    }
+    let single = widget_str(widget, "source").trim();
+    if single.is_empty() {
+        Vec::new()
+    } else {
+        vec![single.to_string()]
+    }
+}
+
+fn set_widget_sources(widget: &mut serde_json::Map<String, serde_json::Value>, sources: &[String]) {
+    let first = sources.first().cloned().unwrap_or_default();
+    set_widget_str(widget, "source", &first);
+    widget.insert("sources".into(), serde_json::json!(sources));
 }
 
 fn widget_f64(widget: &serde_json::Map<String, serde_json::Value>, key: &str, default: f64) -> f64 {
@@ -1564,6 +1598,7 @@ impl NativeApp {
                     }
                     "value" => {
                         widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("sources".into(), serde_json::json!([]));
                         widget.insert("digits".into(), serde_json::json!(1));
                     }
                     "lamp" => {
@@ -1858,7 +1893,12 @@ impl NativeApp {
             PanelShellAction::PickSource => {
                 if let Some(widget) = self.panel_selected_widget() {
                     let id = widget_str(&widget, "id").to_string();
-                    self.open_picker(super::app::PickTarget::PanelSource(id));
+                    let target = if widget_str(&widget, "kind") == "value" {
+                        super::app::PickTarget::PanelValue(id)
+                    } else {
+                        super::app::PickTarget::PanelSource(id)
+                    };
+                    self.open_picker(target);
                 }
             }
             PanelShellAction::PickSysvar => {
@@ -2127,6 +2167,69 @@ impl NativeApp {
                 self.session.subscribe(key);
             }
             self.ui.panel_notice = "Source updated".into();
+        }
+        changed
+    }
+
+    /// Stores the ordered multi-source list for a Panel Value display widget.
+    /// Rendering currently shows only the first source; later per-value sizing
+    /// can build on this ordered `"sources"` interface.
+    pub(super) fn set_panel_widget_sources(&mut self, widget_id: &str, sources: &[String]) -> bool {
+        let before = self.panel_snapshot();
+        let previous = self
+            .ui
+            .panel_book
+            .active()
+            .and_then(|page| {
+                page.widgets
+                    .iter()
+                    .find(|widget| widget_str(widget, "id") == widget_id)
+            })
+            .map(widget_sources)
+            .unwrap_or_default();
+        let mut changed = false;
+        if let Some(page) = self.ui.panel_book.active_mut()
+            && let Some(widget) = page
+                .widgets
+                .iter_mut()
+                .find(|widget| widget_str(widget, "id") == widget_id)
+        {
+            set_widget_sources(widget, sources);
+            changed = true;
+        }
+        if changed {
+            self.ui.panel_selected = Some(widget_id.to_string());
+            save_panel_book(&mut self.session, &self.ui);
+            self.record_panel_change(before);
+            for old in &previous {
+                if sources.contains(old) {
+                    continue;
+                }
+                let old = old.trim();
+                if old.is_empty() || old.starts_with("sysvar:") || old.starts_with("derived:") {
+                    continue;
+                }
+                if let Some(key) = self.session.resolve_key_text(old) {
+                    self.session.prune_signal(&key);
+                }
+            }
+            for source in sources {
+                let source = source.trim();
+                if source.is_empty()
+                    || source.starts_with("sysvar:")
+                    || source.starts_with("derived:")
+                {
+                    continue;
+                }
+                if let Some(key) = self.session.resolve_key_text(source) {
+                    self.session.subscribe(key);
+                }
+            }
+            self.ui.panel_notice = if sources.len() > 1 {
+                "Sources updated".into()
+            } else {
+                "Source updated".into()
+            };
         }
         changed
     }
@@ -2514,33 +2617,39 @@ fn panel_source_display(
     app: &Session,
     widget: &serde_json::Map<String, serde_json::Value>,
 ) -> String {
-    let raw = widget_str(widget, "source").trim();
+    let sources = widget_sources(widget);
+    let raw = sources.first().map(String::as_str).unwrap_or("").trim();
     if raw.is_empty() {
         return "none".to_string();
     }
-    if let Some(rest) = raw.strip_prefix("sysvar:") {
-        return format!("SysVar {rest}");
-    }
-    if let Some(rest) = raw.strip_prefix("derived:") {
+    let mut display = if let Some(rest) = raw.strip_prefix("sysvar:") {
+        format!("SysVar {rest}")
+    } else if let Some(rest) = raw.strip_prefix("derived:") {
         let name = app
             .derived_defs
             .iter()
             .find(|def| def.id == rest || def.name == rest)
             .map(|def| def.name.clone())
             .unwrap_or_else(|| rest.to_string());
-        return format!("Derived {name}");
-    }
-    if let Some(key) = crate::observe::SigKey::from_text(raw) {
+        format!("Derived {name}")
+    } else if let Some(key) = crate::observe::SigKey::from_text(raw) {
         let (name, bus, path, _) = model::signal_display_meta(app, &key);
         if !bus.is_empty() && !name.is_empty() {
-            return if path.is_empty() {
+            if path.is_empty() {
                 format!("{bus} {name}")
             } else {
                 format!("{bus} {path} {name}")
-            };
+            }
+        } else {
+            raw.to_string()
         }
+    } else {
+        raw.to_string()
+    };
+    if sources.len() > 1 {
+        display.push_str(&format!(" (+{})", sources.len() - 1));
     }
-    raw.to_string()
+    display
 }
 
 fn panel_sysvar_display(widget: &serde_json::Map<String, serde_json::Value>) -> String {
@@ -3113,7 +3222,11 @@ pub(super) fn draw_panel_shell(
                     );
                 }
                 "value" => {
-                    let source = resolve_source(app, widget_str(widget, "source"));
+                    // Multi-source interface is ready; layout for several values
+                    // is still to be designed, so draw only the first source now.
+                    let sources = widget_sources(widget);
+                    let source =
+                        resolve_source(app, sources.first().map(String::as_str).unwrap_or(""));
                     let digits = widget_u16(widget, "digits", 1);
                     let label_line = if label.is_empty() {
                         String::new()
@@ -4083,7 +4196,7 @@ mod tests {
     }
 
     #[test]
-    fn panel_source_picker_selects_signal_sysvar_and_clears() {
+    fn panel_value_supports_ordered_multi_source_interface() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -4091,18 +4204,19 @@ mod tests {
         native.execute_panel_action(PanelShellAction::EditToggle);
         native.execute_panel_action(PanelShellAction::AddWidgetKind("value".into()));
         let id = native.ui.panel_selected.clone().expect("value selected");
-        native.execute_panel_action(PanelShellAction::PickSource);
-        let picker = native.ui.picker.as_ref().expect("source picker opens");
-        assert!(
-            picker.entries.first().is_some_and(|entry| entry.clear),
-            "single-select panel picker starts with a clear row"
-        );
-        let index = picker
-            .entries
+        let catalog = super::super::model::build_catalog(&native.session);
+        let keys: Vec<_> = catalog
+            .channels
             .iter()
-            .position(|entry| entry.bus.starts_with("CAN") && entry.signal.name == "EngineSpeed")
-            .expect("catalog signal is offered");
-        native.picker_add(index);
+            .flat_map(|channel| &channel.messages)
+            .flat_map(|message| &message.signals)
+            .map(|signal| signal.key.clone())
+            .take(2)
+            .collect();
+        assert_eq!(keys.len(), 2, "sample catalog needs two signals");
+        let first = keys[0].text();
+        let second = keys[1].text();
+        assert!(native.set_panel_widget_sources(&id, &[first.clone(), second.clone()]));
         let widget = native
             .ui
             .panel_book
@@ -4113,71 +4227,43 @@ mod tests {
             .find(|widget| widget_id(widget) == id)
             .cloned()
             .unwrap();
-        let source = widget_str(&widget, "source").to_string();
-        assert!(
-            source.starts_with("sig:can:"),
-            "canonical source stored: {source}"
-        );
-        let key = crate::observe::SigKey::from_text(&source).expect("canonical key");
-        assert!(
-            native.session.snap.subs.iter().any(|sub| sub.key == key),
-            "picking a signal subscribes it for the Panel value"
-        );
-        assert!(
-            native.ui.picker.is_none(),
-            "single-select closes the picker"
-        );
-        assert_ne!(panel_source_display(&native.session, &widget), "none");
-
-        native.execute_panel_action(PanelShellAction::PickSource);
-        native.picker_add(0);
-        let widget = native
-            .ui
-            .panel_book
-            .active()
-            .unwrap()
-            .widgets
-            .iter()
-            .find(|widget| widget_id(widget) == id)
-            .cloned()
-            .unwrap();
+        assert_eq!(widget_sources(&widget), vec![first.clone(), second.clone()]);
         assert_eq!(
             widget_str(&widget, "source"),
-            "",
-            "clear removes the source"
+            first,
+            "first source stays legacy source"
         );
         assert!(
-            !native.session.snap.subs.iter().any(|sub| sub.key == key),
-            "clearing the only Panel reference prunes the subscription"
+            panel_source_display(&native.session, &widget).ends_with("(+1)"),
+            "inspector summary shows extra source count"
         );
-
-        // SysVar entries are offered by the same source picker.
-        let sysvar = crate::bus::SysVarDef {
-            namespace: "SysVar".into(),
-            name: "Flag".into(),
-            init: 0.0,
-            min: None,
-            max: None,
-            unit: String::new(),
-            comment: String::new(),
-            label_sets: Vec::new(),
-            band_set_id: None,
-            labels: Vec::new(),
-        };
-        native
-            .session
-            .send(crate::bus::BusCommand::DefineSysVar(sysvar));
-        native.execute_panel_action(PanelShellAction::PickSource);
-        let index = native
-            .ui
-            .picker
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .position(|entry| entry.sysvar.as_deref() == Some("SysVar::Flag"))
-            .expect("SysVar offered as a panel source");
-        native.picker_add(index);
+        for key in &keys {
+            assert!(
+                native.session.snap.subs.iter().any(|sub| &sub.key == key),
+                "every selected source is subscribed"
+            );
+        }
+        // Replacing sources prunes subscriptions no longer referenced by the widget.
+        assert!(native.set_panel_widget_sources(&id, std::slice::from_ref(&second)));
+        assert!(
+            !native
+                .session
+                .snap
+                .subs
+                .iter()
+                .any(|sub| sub.key == keys[0]),
+            "dropped source subscription is pruned"
+        );
+        assert!(
+            native
+                .session
+                .snap
+                .subs
+                .iter()
+                .any(|sub| sub.key == keys[1])
+        );
+        // Clearing the ordered list clears both the legacy source and the array.
+        assert!(native.set_panel_widget_sources(&id, &[]));
         let widget = native
             .ui
             .panel_book
@@ -4188,7 +4274,16 @@ mod tests {
             .find(|widget| widget_id(widget) == id)
             .cloned()
             .unwrap();
-        assert_eq!(widget_str(&widget, "source"), "sysvar:SysVar::Flag");
+        assert!(widget_sources(&widget).is_empty());
+        assert_eq!(widget_str(&widget, "source"), "");
+        assert!(
+            !native
+                .session
+                .snap
+                .subs
+                .iter()
+                .any(|sub| sub.key == keys[1])
+        );
     }
 
     #[test]

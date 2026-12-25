@@ -58,7 +58,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
-- **信号选择器搜索**：Values / State / Graphic 的 `+ Add` 与 Panel 的 Source / Sysvar 选择器支持（Graphic 选择器为逐行表格，右侧两列 Plot / Read 勾选框）
+- **信号选择器搜索**：Values / State 的 `+ Add`、Graphic 与 Panel Value 的两栏传输式选择器、以及 Bar/Lamp/Setpoint Source / Sysvar 的单选选择器都支持筛选；两栏选择器左右栏各有独立筛选框；
   自由文本和 AND 组合的字段过滤：`bus:<总线>`、`msg:<报文>`、`ecu:<发送节点>`、`sig:<信号名>`、
   `unit:<单位>`（`message:`/`signal:`/`sender:`/`name:`/`channel:` 为其别名）；字段冒号后（如输入
   `bus:`、`msg:`、`ecu:`）会在搜索框下方弹出 IDE 风格候选框：用 `↑`/`↓` 或鼠标悬停选择候选，
@@ -352,8 +352,13 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   按区段颜色给数值着色）；Lamp 加 Source / Threshold / Color / Level set（绑定 BandSet 时按区段颜色
   多级点亮，未绑定时沿用 Threshold + Color）；Bar 加 Source / Min / Max / Digits / Level set（按当前
   区段颜色填充）；Toggle 加 Sysvar；
-  Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action；
-  Value/Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 都通过下拉按钮打开可搜索选择器
+  Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action。
+  Value 的 Source 打开两栏传输式多选器（与 Graphic 选择器同样的 Available / Selected 双筛选、四个
+  移动按钮、双击移动、右栏上下按钮与拖动排序，但没有 Plot/Read 列）：右栏顺序保存为该控件的
+  `"sources": [ ... ]` 数组，并把第一个同步到旧 `"source"` 字段（旧工程只读 `"source"`）；全部
+  source 都会自动订阅并清理未再引用的订阅，inspector 显示第一个来源并附 `(+N)` 数量。接口已为
+  多值显示留好，但具体逐值尺寸/布局尚未定稿，当前面板内只绘制第一个信号。
+  Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 仍通过下拉按钮打开可搜索单选选择器
   （信号 / 派生通道 / SysVar 统一列出，首行 `— clear —` 清空，选中即订阅信号以便 Panel 读取实时值；
   输入 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 可按字段筛选，弹出的候选框支持上下键或鼠标
   选择、Enter/Tab 采用），不再手输 `sig:` 或 `ns::name` 文本。
@@ -406,7 +411,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 ### Graphic / Values / State
 
-- **Graphic**：页眉 `+ Add` 直接打开可搜索信号选择器；表单是逐行表格，每个信号一行，右侧固定两列 **Plot** / **Read** 勾选框。两列可独立勾选：Plot 画曲线，Read 在图例与底部分析表显示数值读数；两者可同时开启，均不勾选时从 Graphic 移除该信号；点击勾选框立即生效并保持表单打开，点击信号名称行只选中该行（不添加）。表头 Plot / Read 勾选框用于全选/取消全选**当前筛选后的行**（输入 filter 后只作用于筛选结果；某列已全部勾选时再点表头即取消该列，不影响其他列和被过滤掉的行）。图例右键的 **Mode** 同样用两个独立勾选项切换 Plot / Read；仅 Read（Plot 未勾选）的信号用 `◇` 标记且不画曲线。页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
+- **Graphic**：页眉 `+ Add` 打开两栏传输式信号选择器：左栏 **Available** 列出当前未加入的信号，右栏 **Selected** 按显示顺序列出已加入信号；左右栏上方各有独立筛选框（支持与单选选择器相同的字段过滤），中间四个按钮 `->` / `<-` / `>>` / `<<`：`->` / `<-` 移动当前选中行到另一栏，`>>` / `<<` 只移动对应栏**当前筛选结果**的全部行；在任一行上**双击**可直接移到另一栏。右栏右侧 `↑` / `↓` 调整右栏选中行的顺序，右栏行也可按住拖动重排。右栏每行保留 **Plot** / **Read** 两列独立勾选框：Plot 画曲线，Read 在图例与底部分析表显示数值读数；两者可同时开启，均取消时从 Graphic 移除并回到左栏；右栏表头同列勾选框只对当前右栏筛选结果全选/取消，不影响被过滤掉的行。图例右键的 **Mode** 同样用两个独立勾选项切换 Plot / Read；仅 Read（Plot 未勾选）的信号用 `◇` 标记且不画曲线。页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。搜索行 Filter 右侧显示当前
   `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（后台精确窗口未返回时显示 `loading`，
   正常精确完成不额外加标记；缺数据/失败才显示 `exact/partial` / `exact unavailable` / `exact failed`；

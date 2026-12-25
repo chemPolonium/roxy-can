@@ -346,6 +346,31 @@ impl App {
         }
     }
 
+    /// Moves a Graphic signal to another index (drag reorder / up-down).
+    pub fn move_graphic_signal(
+        &mut self,
+        window: usize,
+        key: &crate::observe::SigKey,
+        to: usize,
+    ) -> bool {
+        let Some(win) = self.graphics.get_mut(window) else {
+            return false;
+        };
+        let Some(from) = win.signals.iter().position(|signal| &signal.key == key) else {
+            return false;
+        };
+        if win.signals.len() <= 1 {
+            return false;
+        }
+        let to = to.min(win.signals.len() - 1);
+        if from == to {
+            return false;
+        }
+        let signal = win.signals.remove(from);
+        win.signals.insert(to, signal);
+        true
+    }
+
     /// One or two tile columns per Values window; clamped here so project
     /// loads stay safe too.
     pub fn set_values_columns(&mut self, window: usize, columns: u8) {
