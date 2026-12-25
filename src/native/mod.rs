@@ -316,10 +316,25 @@ mod tests {
     #[test]
     fn picker_overlay_and_help_render() {
         let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
         native.open_picker(super::app::PickTarget::Values(0));
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
         assert!(out.contains("Add signal to Values"), "{out}");
+        assert!(out.contains("Filter: bus: msg: ecu: sig: unit:"), "{out}");
+        let picker = native.ui.picker.as_mut().expect("picker opens");
+        picker.input.set_text("bus:");
+        picker.refilter();
+        let first_bus = picker
+            .completion
+            .as_ref()
+            .expect("bus completion")
+            .candidates[0]
+            .clone();
+        let buffer = render(&mut native, 120, 34);
+        let out = text(&buffer, 120, 34);
+        assert!(out.contains(&format!("bus: {first_bus}")), "{out}");
         native.ui.picker = None;
         native.ui.modal = Some(super::app::Modal::Help);
         let buffer = render(&mut native, 120, 34);

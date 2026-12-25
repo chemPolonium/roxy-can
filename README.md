@@ -63,7 +63,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
-  State 支持多实例；`+ Add` 打开可搜索信号选择器，行 / 图例 / 曲线右键菜单随面板变化。
+  State 支持多实例；`+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时在搜索行下方显示候选并可 Tab 补全），行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
   叠加与 offset 编辑、搜索过滤、图例隐藏 lane 的只读读数、最大化 A/B 读数统计与区间 CSV
@@ -166,8 +166,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Band set 绑定）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
   可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar
   或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value/Bar/Lamp/Setpoint 的 Source 与
-  Toggle/Setpoint 的 Sysvar 都通过可搜索选择器从信号 / 派生通道 / SysVar 列表选取（含 clear），
-  选中自动订阅，不再手输引用文本。页面以
+  Toggle/Setpoint 的 Sysvar 都通过可搜索选择器从信号 / 派生通道 / SysVar 列表选取（含 clear，
+  支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选与 Tab 候选补全），选中自动订阅，
+  不再手输引用文本。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、
   控件类型与最小尺寸、越界、未知动作、物理值字段以及重叠，导入失败不改动现有页面。
 - **动态总线**：数量不固定，在 Buses 窗口增删、改名，每条总线单独加载 DBC 或 ARXML/FIBEX

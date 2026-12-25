@@ -645,8 +645,50 @@ pub(super) struct ChartDrag {
 pub(super) struct Picker {
     pub(super) target: PickTarget,
     pub(super) entries: Vec<PickerEntry>,
-    pub(super) palette: CommandPaletteState,
+    pub(super) input: TextInputState,
+    pub(super) filtered: Vec<usize>,
+    pub(super) selected: usize,
+    pub(super) scroll: canvat::ScrollState,
+    pub(super) completion: Option<PickerCompletion>,
     pub(super) layout: Option<PickerLayout>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickerField {
+    Bus,
+    Msg,
+    Ecu,
+    Sig,
+    Unit,
+}
+
+impl PickerField {
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            PickerField::Bus => "bus",
+            PickerField::Msg => "msg",
+            PickerField::Ecu => "ecu",
+            PickerField::Sig => "sig",
+            PickerField::Unit => "unit",
+        }
+    }
+
+    pub(super) fn from_key(key: &str) -> Option<Self> {
+        match key.to_ascii_lowercase().as_str() {
+            "bus" | "channel" => Some(PickerField::Bus),
+            "msg" | "message" => Some(PickerField::Msg),
+            "ecu" | "sender" | "node" => Some(PickerField::Ecu),
+            "sig" | "signal" | "name" => Some(PickerField::Sig),
+            "unit" => Some(PickerField::Unit),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PickerCompletion {
+    pub(super) field: PickerField,
+    pub(super) candidates: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -682,6 +724,7 @@ pub(super) struct PickerEntry {
     pub(super) signal: CatalogSignal,
     pub(super) bus: String,
     pub(super) message: String,
+    pub(super) ecu: String,
     /// SysVar source (`namespace::name`) when this entry selects a system
     /// variable rather than a bus/derived signal.
     pub(super) sysvar: Option<String>,
@@ -694,6 +737,220 @@ pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
+}
+
+struct PickerTerm {
+    field: Option<PickerField>,
+    value: String,
+}
+
+fn parse_picker_query(query: &str) -> Vec<PickerTerm> {
+    query
+        .split_whitespace()
+        .map(|token| {
+            if let Some((key, value)) = token.split_once(':')
+                && let Some(field) = PickerField::from_key(key)
+            {
+                return PickerTerm {
+                    field: Some(field),
+                    value: value.to_lowercase(),
+                };
+            }
+            PickerTerm {
+                field: None,
+                value: token.to_lowercase(),
+            }
+        })
+        .collect()
+}
+
+fn picker_field_value(entry: &PickerEntry, field: PickerField) -> &str {
+    match field {
+        PickerField::Bus => &entry.bus,
+        PickerField::Msg => &entry.message,
+        PickerField::Ecu => &entry.ecu,
+        PickerField::Sig => &entry.signal.name,
+        PickerField::Unit => &entry.signal.unit,
+    }
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        let hay = haystack.as_bytes();
+        let needle = needle.as_bytes();
+        hay.len() >= needle.len()
+            && hay
+                .windows(needle.len())
+                .any(|window| window.eq_ignore_ascii_case(needle))
+    } else {
+        haystack.to_lowercase().contains(needle)
+    }
+}
+
+fn picker_entry_matches(entry: &PickerEntry, term: &PickerTerm) -> bool {
+    if let Some(field) = term.field {
+        return contains_ignore_ascii_case(picker_field_value(entry, field), &term.value);
+    }
+    let value = &term.value;
+    contains_ignore_ascii_case(&entry.bus, value)
+        || contains_ignore_ascii_case(&entry.message, value)
+        || contains_ignore_ascii_case(&entry.ecu, value)
+        || contains_ignore_ascii_case(&entry.signal.name, value)
+        || contains_ignore_ascii_case(&entry.signal.unit, value)
+        || contains_ignore_ascii_case(&entry.signal.comment, value)
+        || entry
+            .sysvar
+            .as_deref()
+            .is_some_and(|sysvar| contains_ignore_ascii_case(sysvar, value))
+}
+
+fn picker_completion(entries: &[PickerEntry], query: &str) -> Option<PickerCompletion> {
+    if query.is_empty() || query.chars().last().is_some_and(|ch| ch.is_whitespace()) {
+        return None;
+    }
+    let token = query.split_whitespace().last()?;
+    let (key, prefix) = token.split_once(':')?;
+    let field = PickerField::from_key(key)?;
+    let mut terms = parse_picker_query(query);
+    terms.pop();
+    let needle = prefix.to_lowercase();
+    let mut unique: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for entry in entries {
+        if !terms.iter().all(|term| picker_entry_matches(entry, term)) {
+            continue;
+        }
+        let value = picker_field_value(entry, field).trim();
+        if value.is_empty() {
+            continue;
+        }
+        let lower = value.to_lowercase();
+        if !needle.is_empty() && !lower.contains(&needle) {
+            continue;
+        }
+        unique.entry(lower).or_insert_with(|| value.to_string());
+    }
+    let mut ranked: Vec<(bool, String, String)> = unique
+        .into_iter()
+        .map(|(lower, display)| (lower.starts_with(&needle), lower, display))
+        .collect();
+    ranked.sort_by(|(ap, al, _), (bp, bl, _)| bp.cmp(ap).then_with(|| al.cmp(bl)));
+    let mut candidates: Vec<String> = ranked.into_iter().map(|(_, _, display)| display).collect();
+    candidates.truncate(64);
+    Some(PickerCompletion { field, candidates })
+}
+
+impl Picker {
+    pub(super) fn refilter(&mut self) {
+        let query = self.input.text().to_string();
+        let terms = parse_picker_query(&query);
+        self.filtered.clear();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if terms.iter().all(|term| picker_entry_matches(entry, term)) {
+                self.filtered.push(index);
+            }
+        }
+        self.selected = 0;
+        self.scroll.set_len(self.filtered.len());
+        self.scroll.scroll_to(0);
+        self.completion = picker_completion(&self.entries, &query);
+    }
+
+    fn move_selected(&mut self, delta: i32) -> bool {
+        let count = self.filtered.len();
+        if count == 0 {
+            return false;
+        }
+        let target = self
+            .selected
+            .saturating_add_signed(delta as isize)
+            .min(count - 1);
+        if target == self.selected {
+            return false;
+        }
+        self.selected = target;
+        self.scroll.ensure_visible(target);
+        true
+    }
+
+    fn complete(&mut self) -> bool {
+        let Some(completion) = self.completion.as_ref() else {
+            return false;
+        };
+        let Some(candidate) = completion.candidates.first().cloned() else {
+            return false;
+        };
+        let field = completion.field;
+        let query = self.input.text().to_string();
+        let trimmed = query.trim_end();
+        let start = trimmed
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| ch.is_whitespace())
+            .map_or(0, |(index, ch)| index + ch.len_utf8());
+        let mut next = String::with_capacity(trimmed.len() + candidate.len() + 2);
+        next.push_str(&trimmed[..start]);
+        next.push_str(field.key());
+        next.push(':');
+        next.push_str(&candidate);
+        next.push(' ');
+        self.input.set_text(next);
+        self.refilter();
+        true
+    }
+
+    fn scroll_rows(&mut self, delta: i32) {
+        if !self.scroll.scroll_by(delta) {
+            return;
+        }
+        let visible = self.scroll.visible_range();
+        if visible.is_empty() || visible.contains(&self.selected) {
+            return;
+        }
+        let next = if delta >= 0 {
+            visible.start
+        } else {
+            visible.end.saturating_sub(1)
+        };
+        self.selected = next.min(self.filtered.len().saturating_sub(1));
+    }
+
+    fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> Option<usize> {
+        if !rect.contains(event.x, event.y) {
+            return None;
+        }
+        match event.kind {
+            MouseKind::ScrollUp => {
+                self.scroll_rows(-canvat::ScrollState::WHEEL_STEP);
+                return None;
+            }
+            MouseKind::ScrollDown => {
+                self.scroll_rows(canvat::ScrollState::WHEEL_STEP);
+                return None;
+            }
+            _ => {}
+        }
+        let row = (event.y - rect.y) as usize;
+        let pos = self.scroll.offset() + row;
+        if pos >= self.filtered.len() || row >= self.scroll.viewport() as usize {
+            return None;
+        }
+        match event.kind {
+            MouseKind::Move => {
+                if self.selected != pos {
+                    self.selected = pos;
+                }
+                None
+            }
+            MouseKind::Down(MouseButton::Left) => {
+                self.selected = pos;
+                self.filtered.get(pos).copied()
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -2992,29 +3249,17 @@ impl NativeApp {
         if target.is_panel() {
             entries.insert(0, clear_picker_entry());
         }
-        let items = entries
-            .iter()
-            .map(|entry| {
-                let mut label = if entry.clear {
-                    "(clear)".to_string()
-                } else if entry.bus.is_empty() {
-                    entry.signal.name.clone()
-                } else {
-                    format!("{} {} {}", entry.bus, entry.message, entry.signal.name)
-                };
-                if !entry.signal.unit.is_empty() {
-                    label.push(' ');
-                    label.push_str(&entry.signal.unit);
-                }
-                CommandItem::new(label)
-            })
-            .collect();
-        let picker = Picker {
+        let mut picker = Picker {
             target,
             entries,
-            palette: CommandPaletteState::new(items),
+            input: TextInputState::new(),
+            filtered: Vec::new(),
+            selected: 0,
+            scroll: canvat::ScrollState::new(),
+            completion: None,
             layout: None,
         };
+        picker.refilter();
         self.ui.picker = Some(picker);
         self.ui.active_input = None;
         self.ui.close_menu();
@@ -6198,11 +6443,7 @@ impl NativeApp {
             return None;
         }
         if self.ui.picker.is_some() {
-            return self
-                .ui
-                .picker
-                .as_mut()
-                .map(|picker| picker.palette.input_mut());
+            return self.ui.picker.as_mut().map(|picker| &mut picker.input);
         }
         if self.ui.modal.is_some() {
             let modal = self.ui.modal.as_mut()?;
@@ -6301,7 +6542,7 @@ impl NativeApp {
     fn sync_active_text_edited(&mut self) {
         if self.ui.picker.is_some() {
             if let Some(picker) = self.ui.picker.as_mut() {
-                picker.palette.refilter();
+                picker.refilter();
             }
             return;
         }
@@ -6517,14 +6758,44 @@ impl NativeApp {
 
     fn handle_picker_key(&mut self, ev: KeyEvent) {
         let ticks = self.ui.ticks;
-        let outcome = match self.ui.picker.as_mut() {
-            Some(picker) => picker.palette.handle_key(ev, ticks),
-            None => return,
+        let mut activate = None;
+        let Some(picker) = self.ui.picker.as_mut() else {
+            return;
         };
-        match outcome {
-            PaletteOutcome::Close => self.ui.picker = None,
-            PaletteOutcome::Activate(index) => self.picker_add(index),
-            PaletteOutcome::Ignored | PaletteOutcome::Changed => {}
+        match ev.key {
+            Key::Esc if !ev.ctrl && !ev.alt => {
+                self.ui.picker = None;
+                return;
+            }
+            Key::Enter if !ev.ctrl && !ev.alt => {
+                activate = picker.filtered.get(picker.selected).copied();
+            }
+            Key::Up if !ev.ctrl && !ev.alt => {
+                picker.move_selected(-1);
+            }
+            Key::Down if !ev.ctrl && !ev.alt => {
+                picker.move_selected(1);
+            }
+            Key::PageUp if !ev.ctrl && !ev.alt => {
+                let step = i32::from(picker.scroll.viewport().max(1));
+                picker.move_selected(-step);
+            }
+            Key::PageDown if !ev.ctrl && !ev.alt => {
+                let step = i32::from(picker.scroll.viewport().max(1));
+                picker.move_selected(step);
+            }
+            Key::Tab if !ev.ctrl && !ev.alt && !ev.shift => {
+                picker.complete();
+            }
+            _ => {
+                let before = picker.input.text().to_string();
+                if picker.input.handle_key(ev, ticks) && picker.input.text() != before {
+                    picker.refilter();
+                }
+            }
+        }
+        if let Some(index) = activate {
+            self.picker_add(index);
         }
     }
 
@@ -8376,11 +8647,11 @@ impl NativeApp {
         let Some(layout) = self.ui.picker.as_ref().and_then(|picker| picker.layout) else {
             return;
         };
-        let outcome = match self.ui.picker.as_mut() {
-            Some(picker) => picker.palette.handle_mouse(layout.list, m),
+        let activate = match self.ui.picker.as_mut() {
+            Some(picker) => picker.handle_mouse(layout.list, m),
             None => return,
         };
-        if let PaletteOutcome::Activate(index) = outcome {
+        if let Some(index) = activate {
             self.picker_add(index);
         }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left))
@@ -8936,8 +9207,8 @@ impl CanvatApp for NativeApp {
                         self.ui.trace_cache.remove(key);
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
-                    picker.palette.input_mut().insert(&text);
-                    picker.palette.refilter();
+                    picker.input.insert(&text);
+                    picker.refilter();
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
                 {
@@ -9012,8 +9283,8 @@ impl CanvatApp for NativeApp {
                     }
                 } else if let Some(picker) = self.ui.picker.as_mut() {
                     match text {
-                        Some(text) => picker.palette.input_mut().set_composition(text),
-                        None => picker.palette.input_mut().clear_composition(),
+                        Some(text) => picker.input.set_composition(text),
+                        None => picker.input.clear_composition(),
                     }
                 } else if let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
                     && let Some(input) = state.edit_name.as_mut()
@@ -9874,6 +10145,7 @@ fn clear_picker_entry() -> PickerEntry {
         },
         bus: String::new(),
         message: String::new(),
+        ecu: String::new(),
         sysvar: None,
         clear: true,
     }
@@ -9898,6 +10170,7 @@ fn build_sysvar_picker_entries(app: &crate::app::App) -> Vec<PickerEntry> {
                 },
                 bus: "SysVar".to_string(),
                 message: view.def.namespace.clone(),
+                ecu: String::new(),
                 sysvar: Some(full),
                 clear: false,
             }
@@ -9907,11 +10180,12 @@ fn build_sysvar_picker_entries(app: &crate::app::App) -> Vec<PickerEntry> {
 
 fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
     let mut entries = Vec::new();
-    let mut push_signal = |bus: &str, message: &str, signal: &CatalogSignal| {
+    let mut push_signal = |bus: &str, message: &str, ecu: &str, signal: &CatalogSignal| {
         entries.push(PickerEntry {
             signal: signal.clone(),
             bus: bus.to_string(),
             message: message.to_string(),
+            ecu: ecu.to_string(),
             sysvar: None,
             clear: false,
         });
@@ -9919,12 +10193,12 @@ fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
     for channel in &catalog.channels {
         for message in &channel.messages {
             for signal in &message.signals {
-                push_signal(&channel.name, &message.name, signal);
+                push_signal(&channel.name, &message.name, &message.ecu, signal);
             }
         }
     }
     for signal in &catalog.derived {
-        push_signal("Derived", "Derived channel", signal);
+        push_signal("Derived", "Derived channel", "", signal);
     }
     entries.sort_by(|a, b| {
         a.bus
@@ -10272,6 +10546,206 @@ mod tests {
             assert_eq!(count, 1, "{kind:?} received the signal");
             native.ui.picker = None;
         }
+    }
+
+    #[test]
+    fn picker_query_tokens_filter_by_bus_message_ecu_signal_and_unit() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_picker(PickTarget::Values(0));
+        let picker = native.ui.picker.as_mut().expect("picker opens");
+        let total = picker.filtered.len();
+        assert!(total > 4, "sample catalog has several signals");
+        let target = picker
+            .entries
+            .iter()
+            .find(|entry| {
+                !entry.ecu.is_empty()
+                    && !entry.signal.unit.is_empty()
+                    && entry.signal.name.contains("Speed")
+            })
+            .cloned()
+            .expect("sample signal with sender and unit");
+        let query = format!(
+            "bus:{} msg:{} ecu:{} sig:{} unit:{}",
+            target.bus.to_lowercase(),
+            target.message.to_lowercase(),
+            target.ecu.to_lowercase(),
+            target.signal.name.to_lowercase(),
+            target.signal.unit.to_lowercase()
+        );
+        picker.input.set_text(&query);
+        picker.refilter();
+        assert!(
+            picker.filtered.iter().any(|&index| {
+                let entry = &picker.entries[index];
+                entry.signal.name == target.signal.name && entry.message == target.message
+            }),
+            "structured tokens find the signal"
+        );
+        assert!(
+            picker.filtered.len() < total,
+            "structured tokens narrow the catalog"
+        );
+        assert!(
+            picker.filtered.iter().all(|&index| {
+                let entry = &picker.entries[index];
+                entry.bus.eq_ignore_ascii_case(&target.bus)
+                    && entry.message.eq_ignore_ascii_case(&target.message)
+                    && entry.ecu.eq_ignore_ascii_case(&target.ecu)
+                    && entry.signal.unit.eq_ignore_ascii_case(&target.signal.unit)
+            }),
+            "every row satisfies all ANDed field tokens"
+        );
+
+        picker.input.set_text("bus:NoSuchBus");
+        picker.refilter();
+        assert!(picker.filtered.is_empty(), "unknown bus matches nothing");
+        picker.input.set_text("ecu:NoSuchSender");
+        picker.refilter();
+        assert!(picker.filtered.is_empty(), "unknown ECU matches nothing");
+        picker.input.set_text("Speed");
+        picker.refilter();
+        assert!(
+            picker.filtered.iter().all(|&index| {
+                let entry = &picker.entries[index];
+                entry.signal.name.to_lowercase().contains("speed")
+                    || entry.message.to_lowercase().contains("speed")
+                    || entry.bus.to_lowercase().contains("speed")
+                    || entry.ecu.to_lowercase().contains("speed")
+                    || entry.signal.unit.to_lowercase().contains("speed")
+                    || entry.signal.comment.to_lowercase().contains("speed")
+            }),
+            "bare terms match any displayed field"
+        );
+    }
+
+    #[test]
+    fn picker_keyboard_tab_completes_and_enter_selects() {
+        let key = |key: Key| KeyEvent {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_picker(PickTarget::Values(0));
+        for ch in "bus:".chars() {
+            native.handle_picker_key(key(Key::Char(ch)));
+        }
+        let picker = native.ui.picker.as_ref().expect("picker stays open");
+        assert_eq!(picker.input.text(), "bus:");
+        let first_bus = picker
+            .completion
+            .as_ref()
+            .expect("bus completion")
+            .candidates[0]
+            .clone();
+        native.handle_picker_key(key(Key::Tab));
+        assert_eq!(
+            native.ui.picker.as_ref().unwrap().input.text(),
+            format!("bus:{first_bus} ")
+        );
+        let picker = native.ui.picker.as_ref().unwrap();
+        let entry_index = picker.filtered[picker.selected];
+        let expected = picker.entries[entry_index].signal.key.clone();
+        native.handle_picker_key(key(Key::Enter));
+        assert!(
+            native.session.values_windows[0]
+                .rows
+                .iter()
+                .any(|row| row.key == expected),
+            "Enter activates the selected signal row"
+        );
+        assert!(
+            native.ui.picker.is_some(),
+            "multi-add pickers stay open after one row"
+        );
+        native.handle_picker_key(key(Key::Esc));
+        assert!(native.ui.picker.is_none(), "Esc closes the picker");
+    }
+
+    #[test]
+    fn picker_completion_cycles_bus_message_and_ecu_hints() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_picker(PickTarget::Values(0));
+        let picker = native.ui.picker.as_mut().expect("picker opens");
+
+        picker.input.set_text("bus:");
+        picker.refilter();
+        let completion = picker.completion.as_ref().expect("bus completion opens");
+        assert_eq!(completion.field, PickerField::Bus);
+        assert!(!completion.candidates.is_empty());
+        let first_bus = completion.candidates[0].clone();
+        assert!(picker.complete(), "Tab completion accepts the first value");
+        assert_eq!(picker.input.text(), format!("bus:{first_bus} "));
+        assert!(
+            picker.completion.is_none(),
+            "a trailing space ends completion"
+        );
+        assert!(
+            picker
+                .filtered
+                .iter()
+                .all(|&index| { picker.entries[index].bus.eq_ignore_ascii_case(&first_bus) })
+        );
+
+        let target = picker
+            .entries
+            .iter()
+            .find(|entry| !entry.ecu.is_empty() && !entry.message.is_empty())
+            .cloned()
+            .expect("sample signal with message and sender");
+        let ecu_prefix: String = target.ecu.chars().take(2).collect();
+        picker.input.set_text(format!(
+            "bus:{} msg:{} ecu:{}",
+            target.bus, target.message, ecu_prefix
+        ));
+        picker.refilter();
+        let completion = picker.completion.as_ref().expect("ecu completion opens");
+        assert_eq!(completion.field, PickerField::Ecu);
+        assert!(
+            completion
+                .candidates
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(&target.ecu)),
+            "matching ECU is offered: {:?}",
+            completion.candidates
+        );
+        let first_ecu = completion.candidates[0].clone();
+        assert!(picker.complete());
+        assert_eq!(
+            picker.input.text(),
+            format!("bus:{} msg:{} ecu:{first_ecu} ", target.bus, target.message)
+        );
+        assert!(!picker.filtered.is_empty());
+        assert!(
+            picker
+                .filtered
+                .iter()
+                .all(|&index| { picker.entries[index].ecu.eq_ignore_ascii_case(&first_ecu) })
+        );
+
+        picker
+            .input
+            .set_text(format!("bus:{} msg:Engine", target.bus));
+        picker.refilter();
+        let completion = picker
+            .completion
+            .as_ref()
+            .expect("message completion opens");
+        assert_eq!(completion.field, PickerField::Msg);
+        assert!(
+            completion
+                .candidates
+                .iter()
+                .all(|candidate| candidate.to_lowercase().contains("engine"))
+        );
     }
 
     #[test]

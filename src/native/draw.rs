@@ -4110,12 +4110,6 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         Style::new().fg(p.text).bg(p.button),
         true,
     );
-    let count = format!(
-        " {} / {} ",
-        picker.palette.filtered().len(),
-        picker.palette.items().len()
-    );
-    let _ = count;
     if rect.h < 6 {
         return;
     }
@@ -4135,27 +4129,84 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             Style::new().fg(p.dim),
             Style::new().fg(p.background).bg(p.accent),
         )
-        .placeholder("signal, message, bus or unit")
+        .placeholder("signal, message, bus, ecu or unit")
         .background(Style::new().fg(p.text).bg(p.input));
-    picker
-        .palette
-        .input_mut()
-        .render(view, input_rect, ui.ticks, &options);
+    picker.input.render(view, input_rect, ui.ticks, &options);
+    let hint_rect = Rect::new(rect.x + 2, rect.y + 2, rect.w.saturating_sub(4), 1);
+    view.fill_bg(hint_rect, p.panel_alt);
+    let count = format!("{} / {} ", picker.filtered.len(), picker.entries.len());
+    let count_w = text_width(&count) as u16;
+    let hint_w = hint_rect.w.saturating_sub(count_w);
+    match &picker.completion {
+        Some(completion) => {
+            let key = format!(" {}: ", completion.field.key());
+            let key_w = text_width(&key).min(hint_w) as u16;
+            view.print(
+                hint_rect.x,
+                hint_rect.y,
+                &TableState::clip_text(&key, key_w),
+                Style::new().fg(p.accent),
+            );
+            let values = if completion.candidates.is_empty() {
+                "no matching values".to_string()
+            } else {
+                let text = completion
+                    .candidates
+                    .iter()
+                    .take(4)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("  ");
+                if completion.candidates.len() > 4 {
+                    format!("{text}  +{}", completion.candidates.len() - 4)
+                } else {
+                    text
+                }
+            };
+            let value_w = hint_w.saturating_sub(key_w);
+            view.print(
+                hint_rect.x + key_w,
+                hint_rect.y,
+                &TableState::clip_text(&values, value_w),
+                if completion.candidates.is_empty() {
+                    st(p.muted)
+                } else {
+                    st(p.text)
+                },
+            );
+        }
+        None => {
+            view.print(
+                hint_rect.x,
+                hint_rect.y,
+                &TableState::clip_text(" Filter: bus: msg: ecu: sig: unit:", hint_w),
+                st(p.muted),
+            );
+        }
+    }
+    if hint_rect.w >= count_w {
+        view.print(
+            hint_rect.x + hint_rect.w.saturating_sub(count_w),
+            hint_rect.y,
+            &count,
+            st(p.muted),
+        );
+    }
     let list = Rect::new(
         rect.x + 1,
-        rect.y + 2,
+        rect.y + 3,
         rect.w.saturating_sub(2),
-        rect.h.saturating_sub(4),
+        rect.h.saturating_sub(5),
     );
     view.fill_bg(list, p.table_row);
     let rows = list.h;
-    picker.palette.set_viewport(rows);
+    picker.scroll.set_viewport(rows);
     let rows_n = rows.max(1) as usize;
-    let offset = picker.palette.scroll_offset();
-    let selected = picker.palette.selected();
+    let offset = picker.scroll.offset();
+    let selected = picker.selected;
     for row in 0..rows_n {
         let pos = offset + row;
-        let Some(&entry_index) = picker.palette.filtered().get(pos) else {
+        let Some(&entry_index) = picker.filtered.get(pos) else {
             break;
         };
         let Some(entry) = picker.entries.get(entry_index) else {
@@ -4176,8 +4227,13 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             " — clear source".to_string()
         } else if entry.bus.is_empty() {
             format!(" {}", entry.signal.name)
-        } else {
+        } else if entry.ecu.is_empty() {
             format!(" {} · {} · {}", entry.bus, entry.message, entry.signal.name)
+        } else {
+            format!(
+                " {} · {} · {} · {}",
+                entry.bus, entry.message, entry.signal.name, entry.ecu
+            )
         };
         view.print(
             list.x,
@@ -4198,13 +4254,25 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             );
         }
     }
-    if picker.palette.filtered().is_empty() {
+    if picker.filtered.is_empty() {
+        let has_query = !picker.input.text().trim().is_empty();
         let hint = if matches!(picker.target, super::app::PickTarget::PanelSysvar(_)) {
-            "Define a SysVar in Setup → Variables first."
+            if has_query {
+                "Define a SysVar in Setup → Variables or change the filter."
+            } else {
+                "Define a SysVar in Setup → Variables first."
+            }
+        } else if has_query {
+            "Try bus:, msg:, ecu:, sig: or unit: filters."
         } else {
-            "Try a different signal, SysVar, message, bus or unit."
+            "Add a bus database or define a SysVar first."
         };
-        draw_empty(view, list, "No matching signals", hint, p);
+        let empty_title = if matches!(picker.target, super::app::PickTarget::PanelSysvar(_)) {
+            "No matching SysVars"
+        } else {
+            "No matching signals"
+        };
+        draw_empty(view, list, empty_title, hint, p);
     }
     if rect.h >= 2 {
         let footer = if picker.target.is_panel() {

@@ -208,6 +208,7 @@ pub struct CatalogMessage {
     pub fd: bool,
     pub name: String,
     pub addr: String,
+    pub ecu: String,
     pub comment: String,
     pub signals: Vec<CatalogSignal>,
 }
@@ -266,6 +267,7 @@ pub fn build_catalog(app: &App) -> Catalog {
                 fd,
                 name: frame.name.clone(),
                 addr: hex_id(id, extended),
+                ecu: comm.frame_sender(frame).unwrap_or("").to_string(),
                 comment: frame.comment.clone(),
                 signals,
             });
@@ -308,6 +310,7 @@ pub fn build_catalog(app: &App) -> Catalog {
                     fd: false,
                     name: frame.name.clone(),
                     addr: format!("slot {slot}"),
+                    ecu: comm.frame_sender(frame).unwrap_or("").to_string(),
                     comment: String::new(),
                     signals,
                 });
@@ -348,6 +351,7 @@ pub fn build_catalog(app: &App) -> Catalog {
                     fd: false,
                     name: frame.name.clone(),
                     addr: format!("{:02X}", frame.id.0 % 256),
+                    ecu: comm.frame_sender(frame).unwrap_or("").to_string(),
                     comment: String::new(),
                     signals,
                 });
