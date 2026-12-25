@@ -969,7 +969,10 @@ pub(crate) fn query_recent_window(
         let Some(input) = inputs.iter().find(|input| &input.key == key) else {
             continue;
         };
-        for &(t_us, value) in input.recent.range(0, stream_to) {
+        // Only the visible/stats/cursor span is needed for the requested raw
+        // series; chunk binary search avoids rescanning the whole run on every
+        // live frame.
+        for &(t_us, value) in input.recent.range(needed_from, stream_to) {
             series[index].push(t_us, value, request.from_us, request.to_us, &cursors);
         }
     }

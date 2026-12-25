@@ -2787,7 +2787,16 @@ fn draw_graphic_panel(
         .then(|| crate::exact::capture_context(app))
         .flatten();
     let mut exact_status = super::exact::ExactPanelStatus::Loading;
-    if !log_exact_mode {
+    // While a recording is replaying in LIVE follow mode, the playhead moves
+    // every frame, so an async log query keyed on the exact window would be
+    // superseded continuously and flash loading/EXACT forever on a large log.
+    // The replay pipeline already feeds every played frame into the full-rate
+    // recent rings; when those cover the visible window, query them
+    // synchronously instead and keep log-backed async queries for HOLD/pan/
+    // zoom or when a stream is not covered by the rings.
+    let recent_live_replay = log_exact_mode && view_state.end_s.is_none();
+    let mut exact_done = false;
+    if !log_exact_mode || recent_live_replay {
         let inputs: Vec<crate::exact::RecentWindowInput<'_>> = requested_keys
             .iter()
             .filter_map(|key| {
@@ -2808,9 +2817,17 @@ fn draw_graphic_panel(
             stats_range: query_stats_range,
         };
         let window = crate::exact::query_recent_window(&request, &inputs, exact_context.as_ref());
-        let covered = merge_exact_window_into(&mut series, &window);
-        exact_status = exact_status_for(covered, requested_keys.len());
-    } else if !requested_keys.is_empty() {
+        let covered = requested_keys
+            .iter()
+            .filter(|key| window.series.contains_key(*key))
+            .count();
+        if !log_exact_mode || covered >= requested_keys.len() {
+            let merged = merge_exact_window_into(&mut series, &window);
+            exact_status = exact_status_for(merged, requested_keys.len());
+            exact_done = true;
+        }
+    }
+    if !exact_done && log_exact_mode && !requested_keys.is_empty() {
         let (file_len, file_modified_ns) = super::exact::file_stamp(&app.log_path);
         let context_signature = exact_context.as_ref().map_or(0, |ctx| ctx.signature());
         let view_key = super::exact::ExactViewKey {

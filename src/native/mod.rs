@@ -1529,11 +1529,16 @@ mod tests {
         native.session.graphics[0].time_window_s = 10.0;
         let window_id = native.session.graphics[0].id;
         native.open_recording_path(&path, false);
-        // Simulate a live replay paused at 2 s with the 10 s window open.
+        // Simulate a live replay paused at 2 s with the 10 s window open and
+        // an uncovered recent ring, forcing the log-backed fallback.
         let snap = std::sync::Arc::make_mut(&mut native.session.snap);
         snap.mode = crate::app::Mode::Replay;
         snap.run_mode = crate::app::Mode::Replay;
+        snap.measuring = true;
         snap.replay = Some((2_000_000, 5_000_000));
+        for sub in &mut snap.subs {
+            sub.recent_complete = false;
+        }
         let graphic_key = super::app::PanelKey {
             kind: PanelKind::Graphic,
             id: window_id,
@@ -1578,6 +1583,93 @@ mod tests {
             }
         }
         assert!(points > 0, "played samples still render");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn replay_live_graphic_uses_recent_rings_without_loading_flicker() {
+        use crate::bus::SubView;
+        use crate::observe::SampleCache;
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_native_replay_live_recent_{}.asc",
+            std::process::id()
+        ));
+        std::fs::write(&path, "Date Thu Jan 01 00:00:00.000 2026\n").expect("write log");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = crate::observe::SigKey::Can {
+            cluster: native.session.can_cluster_ids[0],
+            id: 0x200,
+            ext: false,
+            name: "VehicleSpeed".to_string(),
+        };
+        native.session.set_win_signal(
+            crate::workspace::PopupTarget::Graphics(0),
+            key.clone(),
+            true,
+        );
+        native.ui.layout = super::app::LayoutId::Focus;
+        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
+            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.maximized_slot = Some(0);
+        native.session.graphics[0].time_window_s = 10.0;
+        let window_id = native.session.graphics[0].id;
+        native.open_recording_path(&path, false);
+
+        let make_recent = |end_us: u64| {
+            let mut cache = SampleCache::default();
+            let points: Vec<(u64, f64)> = (0..=end_us / 10_000)
+                .map(|step| {
+                    let t = step * 10_000;
+                    (t, 28.0 + (t as f64 / 1_000_000.0) * 0.1)
+                })
+                .collect();
+            cache.merge(&points, 1);
+            cache
+        };
+        let install_recent = |native: &mut NativeApp, end_us: u64| {
+            let cache = make_recent(end_us);
+            let snap = std::sync::Arc::make_mut(&mut native.session.snap);
+            snap.mode = crate::app::Mode::Replay;
+            snap.run_mode = crate::app::Mode::Replay;
+            snap.measuring = true;
+            snap.replay = Some((end_us, 5_000_000));
+            snap.subs = vec![SubView {
+                key: key.clone(),
+                latest: 28.2,
+                last_raw: 0,
+                unit: "km/h".to_string(),
+                label: None,
+                type_tag: "u16".to_string(),
+                min: 28.0,
+                max: 28.3,
+                history: std::sync::Arc::new(cache.clone()),
+                recent: std::sync::Arc::new(cache),
+                recent_complete: true,
+            }];
+        };
+
+        // Two consecutive live frames at different playheads must both show
+        // EXACT synchronously from the full-rate rings, never queueing a
+        // moving-viewport log query that cancels itself every frame.
+        for end_us in [2_000_000u64, 2_100_000] {
+            install_recent(&mut native, end_us);
+            let _ = render(&mut native, 140, 40);
+            let buffer = render(&mut native, 140, 40);
+            let out = text(&buffer, 140, 40);
+            assert_eq!(
+                native.ui.exact.panel_status(window_id),
+                super::exact::ExactPanelStatus::Exact,
+                "live replay exact stays exact at {end_us} us: {out}"
+            );
+            assert!(out.contains("LIVE") && out.contains("EXACT"), "{out}");
+            assert!(!out.contains("loading exact"), "{out}");
+            assert!(
+                native.ui.exact.last_ready_window(window_id).is_none(),
+                "live tail is served from recent rings, not an async log job"
+            );
+        }
         let _ = std::fs::remove_file(&path);
     }
 
