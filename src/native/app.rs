@@ -526,8 +526,6 @@ pub(super) enum PanelAction {
     StateSetWindow(f64),
     StateClear,
     GraphicAdd,
-    GraphicAddPlot,
-    GraphicAddRead,
     GraphicStackMenu,
     GraphicSetStack(bool),
     GraphicAddCursor,
@@ -709,10 +707,7 @@ impl PickTarget {
     pub(super) fn title(&self) -> String {
         match self {
             PickTarget::Values(_) => "Add signal to Values".to_string(),
-            PickTarget::Graphic { plot, .. } => format!(
-                "Add signal to Graphic · {}",
-                if *plot { "Plot" } else { "Read" }
-            ),
+            PickTarget::Graphic { .. } => "Add signal to Graphic".to_string(),
             PickTarget::State(_) => "Add signal to State".to_string(),
             PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
             PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
@@ -745,6 +740,9 @@ pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
+    /// Graphic picker in-form mode buttons (`Some` only for Graphic targets).
+    pub(super) mode_plot: Option<Rect>,
+    pub(super) mode_read: Option<Rect>,
 }
 
 struct PickerTerm {
@@ -3530,40 +3528,10 @@ impl NativeApp {
                 }
             }
             PanelAction::GraphicAdd => {
-                if window_idx.is_some() {
-                    self.open_dropdown(vec![
-                        (
-                            "Plot signal…".to_string(),
-                            false,
-                            MenuAction::Panel {
-                                key,
-                                action: PanelAction::GraphicAddPlot,
-                            },
-                        ),
-                        (
-                            "Read signal…".to_string(),
-                            false,
-                            MenuAction::Panel {
-                                key,
-                                action: PanelAction::GraphicAddRead,
-                            },
-                        ),
-                    ]);
-                }
-            }
-            PanelAction::GraphicAddPlot => {
                 if let Some(idx) = window_idx {
                     self.open_picker(PickTarget::Graphic {
                         window: idx,
                         plot: true,
-                    });
-                }
-            }
-            PanelAction::GraphicAddRead => {
-                if let Some(idx) = window_idx {
-                    self.open_picker(PickTarget::Graphic {
-                        window: idx,
-                        plot: false,
                     });
                 }
             }
@@ -8845,6 +8813,23 @@ impl NativeApp {
                 return;
             }
         }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+            let mut switched = false;
+            if let Some(picker) = self.ui.picker.as_mut()
+                && let PickTarget::Graphic { plot, .. } = &mut picker.target
+            {
+                if layout.mode_plot.is_some_and(|rect| rect.contains(m.x, m.y)) {
+                    *plot = true;
+                    switched = true;
+                } else if layout.mode_read.is_some_and(|rect| rect.contains(m.x, m.y)) {
+                    *plot = false;
+                    switched = true;
+                }
+            }
+            if switched {
+                return;
+            }
+        }
         let activate = match self.ui.picker.as_mut() {
             Some(picker) => {
                 if matches!(m.kind, MouseKind::Down(MouseButton::Left))
@@ -10772,7 +10757,7 @@ mod tests {
     }
 
     #[test]
-    fn graphic_add_menu_picker_sets_plot_and_read_modes() {
+    fn graphic_add_picker_selects_plot_and_read_inside_the_form() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -10781,50 +10766,63 @@ mod tests {
             first_ref(&native.session, PanelKind::Graphic),
         );
         native.panel_action(graphic_key, PanelAction::GraphicAdd);
-        let menu = native.ui.menu.as_ref().expect("Graphic + Add opens a menu");
-        assert_eq!(menu.actions.len(), 2, "menu offers Plot and Read");
-        assert!(matches!(
-            menu.actions[0],
-            Some(MenuAction::Panel {
-                action: PanelAction::GraphicAddPlot,
-                ..
-            })
-        ));
-        assert!(matches!(
-            menu.actions[1],
-            Some(MenuAction::Panel {
-                action: PanelAction::GraphicAddRead,
-                ..
-            })
-        ));
-        native.ui.close_menu();
-
-        native.panel_action(graphic_key, PanelAction::GraphicAddRead);
-        let picker = native.ui.picker.as_ref().expect("Read picker opens");
         assert!(
-            picker.target.title().contains("Read"),
-            "picker title names Read mode: {}",
-            picker.target.title()
+            native.ui.menu.is_none(),
+            "Graphic + Add opens the picker directly, not a nested mode menu"
+        );
+        assert!(
+            matches!(
+                native.ui.picker.as_ref().map(|picker| &picker.target),
+                Some(PickTarget::Graphic { plot: true, .. })
+            ),
+            "Graphic picker starts in Plot mode"
+        );
+        let mut buffer = canvat::Buffer::new(100, 30);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let layout = native
+            .ui
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.layout)
+            .expect("picker layout");
+        let read_rect = layout.mode_read.expect("in-form Read mode button");
+        let mouse = MouseEvent {
+            x: read_rect.x,
+            y: read_rect.y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_picker_mouse(mouse);
+        assert!(
+            matches!(
+                native.ui.picker.as_ref().map(|picker| &picker.target),
+                Some(PickTarget::Graphic { plot: false, .. })
+            ),
+            "clicking Read in the picker form switches the add mode"
         );
         native.picker_add(0);
         assert_eq!(native.session.graphics[0].signals.len(), 1);
         assert!(
             !native.session.graphics[0].signals[0].visible,
-            "Read-mode signal is not plotted"
+            "signal added from Read mode is not plotted"
         );
         native.ui.picker = None;
 
-        native.panel_action(graphic_key, PanelAction::GraphicAddPlot);
-        let picker = native.ui.picker.as_ref().expect("Plot picker opens");
-        assert!(
-            picker.target.title().contains("Plot"),
-            "picker title names Plot mode: {}",
-            picker.target.title()
-        );
+        native.panel_action(graphic_key, PanelAction::GraphicAdd);
         native.picker_add(0);
         assert!(
             native.session.graphics[0].signals[0].visible,
-            "switching an existing signal to Plot updates its mode"
+            "default Plot mode or re-adding switches the signal back to Plot"
         );
     }
 

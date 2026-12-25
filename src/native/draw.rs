@@ -839,7 +839,7 @@ fn header_button_defs(
                     PanelAction::GraphicToggleLive,
                     &["Live", "Hold"],
                 ),
-                fixed("+ Add ▾", PanelAction::GraphicAdd, &["+ Add ▾"]),
+                fixed("+ Add", PanelAction::GraphicAdd, &["+ Add"]),
                 fixed(
                     if maximized { "Restore" } else { "Max" },
                     PanelAction::GraphicToggleMax,
@@ -4320,7 +4320,54 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     picker.completion_anchor = popup_anchor;
     picker.completion_bounds = popup_bounds;
-    let hint_rect = Rect::new(rect.x + 2, rect.y + 2, rect.w.saturating_sub(4), 1);
+    let graphic_mode = matches!(picker.target, super::app::PickTarget::Graphic { .. });
+    let (mut mode_plot, mut mode_read) = (None, None);
+    let hint_y = if graphic_mode {
+        let mode_y = rect.y + 2;
+        let mode_row = Rect::new(rect.x + 2, mode_y, rect.w.saturating_sub(4), 1);
+        view.fill_bg(mode_row, p.panel);
+        view.print(mode_row.x, mode_y, " Mode ", st(p.muted));
+        let plot_selected = matches!(
+            picker.target,
+            super::app::PickTarget::Graphic { plot: true, .. }
+        );
+        let plot_rect = Rect::new(mode_row.x + 6, mode_y, 8, 1);
+        let read_rect = Rect::new(plot_rect.x + 9, mode_y, 8, 1);
+        let selected = super::theme::primary_style(p);
+        let normal = Style::new().fg(p.text).bg(p.button);
+        super::theme::render_button(
+            view,
+            plot_rect,
+            if plot_selected { "● Plot" } else { "Plot" },
+            if plot_selected { selected } else { normal },
+            true,
+        );
+        super::theme::render_button(
+            view,
+            read_rect,
+            if plot_selected { "Read" } else { "● Read" },
+            if plot_selected { normal } else { selected },
+            true,
+        );
+        let info_x = read_rect.right().saturating_add(2);
+        if info_x < mode_row.right() {
+            view.print(
+                info_x,
+                mode_y,
+                &TableState::clip_text(
+                    "Plot draws curves · Read shows numeric values only",
+                    mode_row.right().saturating_sub(info_x),
+                ),
+                st(p.muted),
+            );
+        }
+        mode_plot = Some(plot_rect);
+        mode_read = Some(read_rect);
+        rect.y + 3
+    } else {
+        rect.y + 2
+    };
+    let hint_rect = Rect::new(rect.x + 2, hint_y, rect.w.saturating_sub(4), 1);
     view.fill_bg(hint_rect, p.panel_alt);
     let count = format!("{} / {} ", picker.filtered.len(), picker.entries.len());
     let count_w = text_width(&count) as u16;
@@ -4374,9 +4421,9 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
     let list = Rect::new(
         rect.x + 1,
-        rect.y + 3,
+        if graphic_mode { rect.y + 4 } else { rect.y + 3 },
         rect.w.saturating_sub(2),
-        rect.h.saturating_sub(5),
+        rect.h.saturating_sub(if graphic_mode { 6 } else { 5 }),
     );
     view.fill_bg(list, p.table_row);
     let rows = list.h;
@@ -4457,6 +4504,12 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     if rect.h >= 2 {
         let footer = if picker.target.is_panel() {
             " Click row to select"
+        } else if let super::app::PickTarget::Graphic { plot, .. } = picker.target {
+            if plot {
+                " Click row to add as Plot"
+            } else {
+                " Click row to add as Read"
+            }
         } else {
             " Click row to add"
         };
@@ -4485,6 +4538,8 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         rect,
         close: close_rect,
         list,
+        mode_plot,
+        mode_read,
     });
     let _ = app;
 }
@@ -4557,7 +4612,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
         "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
         "  Rate        frame rate and per-bus rate/load, last 12 s",
-        "  Graphic     Plot curves / Read values (+ Add ▾), A/B cursors, legend menu",
+        "  Graphic     Plot/Read picker (+ Add), A/B cursors, legend menu",
         "  Values      live value cards with big numbers, raw/min/max and optional bar",
         "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
         "  Messages stats / Bus load / Spec / SOME/IP / Write",

@@ -32,7 +32,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   每种布局各自记录槽位分配。
 - **面板页眉**：槽位标题栏统一使用克制的主题 `header` 表面底色与 `strong` 粗体标题，优先保证文字对比度和可读性，不再按观测器类型整条填充高饱和色；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
-  时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add ▾ / + Cur / Fit / Hold|Live /
+  时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
@@ -58,7 +58,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - **搜索行**：Trace / Messages / Graphic / Values / State / Messages stats / SOME/IP 在正文
   上方带 Search 输入框（点击或聚焦输入）；Trace 查询支持 `id:` / `name:` / `data:` / `dir:` /
   `bus:` / `addr:` / `kind:`，前缀 `-` 排除；其余做子串过滤。搜索文本是会话状态。
-- **信号选择器搜索**：Values / State 的 `+ Add`、Graphic 的 `+ Add ▾`（Plot / Read）与 Panel 的 Source / Sysvar 选择器支持
+- **信号选择器搜索**：Values / State / Graphic 的 `+ Add` 与 Panel 的 Source / Sysvar 选择器支持（Graphic 选择器表单内含 Plot / Read 模式切换）
   自由文本和 AND 组合的字段过滤：`bus:<总线>`、`msg:<报文>`、`ecu:<发送节点>`、`sig:<信号名>`、
   `unit:<单位>`（`message:`/`signal:`/`sender:`/`name:`/`channel:` 为其别名）；字段冒号后（如输入
   `bus:`、`msg:`、`ecu:`）会在搜索框下方弹出 IDE 风格候选框：用 `↑`/`↓` 或鼠标悬停选择候选，
@@ -406,7 +406,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 ### Graphic / Values / State
 
-- **Graphic**：页眉 `+ Add ▾` 先选 **Plot signal…**（画曲线）或 **Read signal…**（只显示数值读数、不画曲线），再在可搜索信号选择器里选择信号；图例右键的 **Mode** 可随时把每个信号在 **Plot (draw curve)** 与 **Read (value only)** 间切换（Plot 用 `●`，Read 用 `◇`，Read 保留订阅、游标/实时读数与底部分析行，但不画曲线）。页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
+- **Graphic**：页眉 `+ Add` 直接打开可搜索信号选择器，表单顶部内嵌 **Mode** 切换：`● Plot`（画曲线，默认）或 `Read`（只显示数值读数、不画曲线），旁边就近说明“Plot draws curves · Read shows numeric values only”，底部提示当前添加模式；选好模式后搜索并点击信号即可添加（Read 保留订阅、游标/实时读数与底部分析行）。图例右键的 **Mode** 可随时把已有信号在 **Plot (draw curve)** 与 **Read (value only)** 间切换（Plot 用 `●`，Read 用 `◇`）。页眉切换 Overlay/Stacked、`+ Cur`（中间加游标）、
   `Fit`（缩放到覆盖全部数据跨度的最小预设档）与 `Live/Hold`。搜索行 Filter 右侧显示当前
   `LIVE / HOLD / PAUSED / STOPPED`、时间间隔与精确数据状态（后台精确窗口未返回时显示 `loading`，
   正常精确完成不额外加标记；缺数据/失败才显示 `exact/partial` / `exact unavailable` / `exact failed`；
