@@ -97,7 +97,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   `#121826` 墨蓝正文、`#4E586C` 可读次级/禁用文字、`#B9C3D6` / `#D8DEEA` 边框；深去饱和海军蓝 `#1E2840`
   主按钮配浅色文字，长春花蓝 `#5D6BA8`（hover `#4E5C93` / focus `#56649E` / tint `#DCE2F3`）仅做小面积强调，
   语义色用 muted `#557D6E` / `#9A6A45` / `#A84E55` / `#5878A8`，保留克制、可读性优先的层次与窄边距/直角风格，
-  而不是高饱和“科技蓝”。所有矢量滚动条的轨道改用当前主题页面背景、滑块改用原轨道基色并按旧轨道约 0.65 半透明呈现，外圈加主题边框（`ThemePalette::scrollbar_style()`）。Orange 是原浅色主题（实测 Claude/Anthropic 暖纸配色：Ivory `#FAF9F5` 页面底、White `#FFFFFF`
+  而不是高饱和“科技蓝”。所有矢量滚动条的轨道改用当前主题页面背景、滑块改用原轨道基色并按 0.40 半透明呈现，外圈加主题边框（`ThemePalette::scrollbar_style()`）。Orange 是原浅色主题（实测 Claude/Anthropic 暖纸配色：Ivory `#FAF9F5` 页面底、White `#FFFFFF`
   卡片/输入/弹窗、Cream `#F5F4ED` / Parchment `#F0EEE6` / Oat `#E8E6DC` 中性表面、Ink `#141413`
   正文与主按钮 + Ivory 文字、`#5E5D59` 次级文字、`#D1CFC5` / `#DEDCD1` 边框；Clay `#D97757` 仅小面积强调，语义色用 muted
   Olive `#788C5D` / Sky `#6A9BCC` / Error `#BF4D43`，禁用控件文字仍保持可读）；Dark 保持深蓝高对比。

@@ -583,7 +583,7 @@ mod tests {
             let p = theme.palette;
             let style = p.scrollbar_style();
             assert_eq!(style.track, Fill::new(p.background));
-            assert_eq!(style.thumb, Fill::new(Color::hex(thumb)).alpha(0.65));
+            assert_eq!(style.thumb, Fill::new(Color::hex(thumb)).alpha(0.40));
             assert_eq!(style.border, Some(Fill::new(p.border)));
             assert_eq!(theme.table.scrollbar_style, style);
             assert_eq!(theme.tree.scrollbar_style, style);
