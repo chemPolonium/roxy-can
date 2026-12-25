@@ -33,7 +33,7 @@ Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic�
 把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
 Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
 （符号键保留颜色区分、不显示文字），右侧紧接 Frames / 帧率（不显示 Frame rate 标签）/ Trace ring / Sim time /
-Bus mode 实时统计（数值固定宽度右对齐：Frames 9 格、帧率 8 格、Trace ring 9 格、Sim time 8 格，后接 `f/s` / `s` 单位）；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record（工具条旁显示 `Replay mode: recording off`）、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
+Bus mode 实时统计（数值固定宽度右对齐：Frames 9 格、帧率 8 格、Trace ring 9 格、Sim time 8 格，后接 `f/s` / `s` 单位）；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`▶ to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
 进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，
@@ -160,7 +160,9 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   即可直接按该类型创建控件，并提供 Undo / Redo / Copy / Paste（`Ctrl+Z` / `Ctrl+Y` 或
   `Ctrl+Shift+Z` / `Ctrl+C` / `Ctrl+V`，覆盖页面操作、增删、属性编辑、拖拽移动缩放与粘贴，
   最多 64 步）。画布上拖动移动、拖右下角 `█` 手柄缩放（按字符格吸附），
-  右侧 inspector 编辑属性并 Duplicate / Delete。控件有
+  Edit 模式右侧 inspector 常驻：选中控件时编辑属性并 Duplicate / Delete；未选中控件时显示
+  Page inspector，可直接编辑 Name / Width / Height（画幅 20–400 × 5–300 字符格，缩小不能把现有
+  控件裁到画幅外），点击画布空白取消选中。控件有
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据；已知 CAN/FlexRay 帧可切 Encoding=Physical
   并按 `Signal=value; ...` 写物理值由统一模型编码）、Value（只读信号/派生/SysVar、小数位与

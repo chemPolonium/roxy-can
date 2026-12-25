@@ -36,7 +36,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
   会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
-- **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record（工具条显示 `Replay mode: recording off`）、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶` / `▶ to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
+- **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶` / `▶ to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
 - **弹窗表单**：Buses、Generator、Measurement Setup、Replay setup、Variables、Triggers、Scripts 统一标签列宽、正文与底部提示/错误行之间的细分隔线，以及底部提示/错误的裁剪方式；主操作与危险操作在底部或行尾靠右对齐，字段与按钮在 1024×768 下不互相挤压。
 - **顶栏菜单与状态行**：悬停标题高亮，移出菜单栏后清除；打开下拉菜单后悬停其他标题会直接切换（切换时不会
   先闪亮第一项），`Left`/`Right` 切换，`Esc` 或再次点击当前标题关闭；鼠标移出下拉菜单后菜单项悬停高亮清除。
@@ -329,10 +329,12 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 画布：固定字符网格画布，默认 80×24 字符格；所有 X/Y/W/H 直接以字符格计并在画布上 1:1
   绘制（W=5、H=1 就是 5 字符宽、1 字符高），不再按 8px 网格换算；画幅超出可用区域时按字符
   裁剪，不缩放控件。每页有自己的画幅与控件；`+ Page` 新建空页，`Duplicate` 复制当前页，
-  `Rename` 在底栏编辑页名，`Delete` 至少保留一页。
-- **Edit 模式**：点击控件选中，右侧（或画布截图区域的 inspector 栏）显示属性，点击画布空白
-  取消选中；点击并拖动控件移动，拖右下角实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
-  画幅与最小尺寸内；Duplicate / Delete 在 inspector 底部。页面操作、增删、属性编辑、拖拽移动/
+  `Rename` 在底栏编辑页名（Edit 下也可直接在右侧 Page inspector 的 Name 编辑），`Delete` 至少保留一页。
+- **Edit 模式**：右侧 inspector 常驻；点击控件选中并显示控件属性，点击画布空白取消选中后显示
+  **Page inspector**（Name / Width / Height，可直接设置页面画幅；宽 20–400、高 5–300 字符格，
+  缩小画幅时不能把已有控件裁到画幅外，非法值在底栏提示且不生效）；点击并拖动控件移动，拖右下角
+  实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
+  画幅与最小尺寸内；控件 Duplicate / Delete 在 inspector 底部。页面操作、增删、属性编辑、拖拽移动/
   缩放、粘贴与导入都会进入最多 64 步的撤销栈，Undo / Redo 与快捷键可逐步恢复（并恢复当时的
   选中控件）。类型有 Button / Value / Bar / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，
   默认尺寸为 Button 12×1 / Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。

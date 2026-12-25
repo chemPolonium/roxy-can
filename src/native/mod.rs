@@ -2181,7 +2181,7 @@ mod tests {
         snap.trace_paused = false;
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Replay mode: recording off"), "{out}");
+        assert!(!out.contains("Replay mode: recording off"), "{out}");
         assert!(out.contains("queue empty"), "{out}");
         assert!(
             !native

@@ -350,14 +350,6 @@ fn draw_toolbar(
     put(ui, view, &mut x, &mode_label, mode_w, normal, &|rect| {
         Hit::ToolbarMenu(ToolbarMenu::RunMode, rect)
     });
-    if replay_mode {
-        let hint = "Replay mode: recording off";
-        let hw = text_width(hint);
-        if x + hw <= w.saturating_sub(1) {
-            view.print(x, y, hint, st(p.dim));
-            x += hw + 1;
-        }
-    }
     x
 }
 

@@ -138,6 +138,8 @@ pub(super) enum PanelInput {
     SizeW,
     SizeH,
     PageName,
+    PageWidth,
+    PageHeight,
     SetpointValue(String),
 }
 
@@ -795,6 +797,8 @@ impl NativeApp {
         let page = self.ui.panel_book.active().cloned();
         match key {
             PanelInput::PageName => page.map(|page| page.name).unwrap_or_default(),
+            PanelInput::PageWidth => page.map(|page| page.width.to_string()).unwrap_or_default(),
+            PanelInput::PageHeight => page.map(|page| page.height.to_string()).unwrap_or_default(),
             PanelInput::SetpointValue(_) => widget_str(&current, "value").to_string(),
             PanelInput::Label => widget_str(&current, "label").to_string(),
             PanelInput::Digits => super::app::fmt_num(widget_f64(&current, "digits", 1.0)),
@@ -835,6 +839,49 @@ impl NativeApp {
             let before = self.panel_snapshot();
             if let Some(page) = self.ui.panel_book.active_mut() {
                 page.name = name;
+            }
+            self.ui.panel_input = None;
+            self.ui.panel_notice.clear();
+            save_panel_book(&mut self.session, &self.ui);
+            self.record_panel_change(before);
+            return true;
+        }
+        if matches!(key, PanelInput::PageWidth | PanelInput::PageHeight) {
+            let Some(page) = self.ui.panel_book.active().cloned() else {
+                return true;
+            };
+            let width_field = matches!(key, PanelInput::PageWidth);
+            let (label, min, max) = if width_field {
+                ("width", PAGE_MIN_W, PAGE_MAX_W)
+            } else {
+                ("height", PAGE_MIN_H, PAGE_MAX_H)
+            };
+            let Some(value) = text
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|v| (min..=max).contains(v))
+            else {
+                self.ui.panel_notice = format!("{label} must be {min}–{max} character cells");
+                return false;
+            };
+            let new_width = if width_field { value } else { page.width };
+            let new_height = if width_field { page.height } else { value };
+            if page.widgets.iter().any(|widget| {
+                let x = widget_u16(widget, "x", 0);
+                let y = widget_u16(widget, "y", 0);
+                let w = widget_u16(widget, "w", 1).max(1);
+                let h = widget_u16(widget, "h", 1).max(1);
+                x.saturating_add(w) > new_width || y.saturating_add(h) > new_height
+            }) {
+                self.ui.panel_notice =
+                    "controls would fall outside the new canvas; move or delete them first".into();
+                return false;
+            }
+            let before = self.panel_snapshot();
+            if let Some(page) = self.ui.panel_book.active_mut() {
+                page.width = new_width;
+                page.height = new_height;
             }
             self.ui.panel_input = None;
             self.ui.panel_notice.clear();
@@ -1012,7 +1059,10 @@ impl NativeApp {
                     Ok(())
                 }
             }),
-            PanelInput::PageName | PanelInput::SetpointValue(_) => Ok(()),
+            PanelInput::PageName
+            | PanelInput::PageWidth
+            | PanelInput::PageHeight
+            | PanelInput::SetpointValue(_) => Ok(()),
         };
         match result {
             Ok(()) => {
@@ -1189,6 +1239,12 @@ impl NativeApp {
                         before,
                         recorded: false,
                     });
+                    self.ui.panel_input = None;
+                    self.ui.panel_notice.clear();
+                    return;
+                }
+                if self.ui.modal.is_none() && self.ui.menu.is_none() {
+                    self.ui.panel_selected = None;
                     self.ui.panel_input = None;
                     self.ui.panel_notice.clear();
                     return;
@@ -2910,7 +2966,7 @@ pub(super) fn draw_panel_shell(
         }
         let _ = bx;
 
-        let has_inspector = ui.panel_edit && ui.panel_selected.is_some();
+        let has_inspector = ui.panel_edit;
         let notice_y = area.bottom().saturating_sub(1);
         let canvas_rect = Rect::new(
             area.x,
@@ -3322,13 +3378,57 @@ pub(super) fn draw_panel_shell(
                     PanelShellAction::DeleteWidget,
                     true,
                 );
+            } else {
+                view.print(
+                    side.x + 1,
+                    side.y,
+                    &TableState::clip_text(" Page inspector", side.w.saturating_sub(1)),
+                    bold,
+                );
+                let rows = [
+                    ("Name", PanelInput::PageName, page.name.clone()),
+                    ("Width", PanelInput::PageWidth, page.width.to_string()),
+                    ("Height", PanelInput::PageHeight, page.height.to_string()),
+                ];
+                for (row, (label, key, value)) in rows.into_iter().enumerate() {
+                    let ry = side.y + 1 + row as u16;
+                    if ry >= side.bottom().saturating_sub(1) {
+                        break;
+                    }
+                    view.print(
+                        side.x + 1,
+                        ry,
+                        &TableState::clip_text(label, 9),
+                        st(p.muted),
+                    );
+                    let control_rect = Rect::new(side.x + 10, ry, side.w.saturating_sub(10), 1);
+                    draw_p_field(
+                        view,
+                        control_rect,
+                        ui,
+                        key,
+                        &value,
+                        false,
+                        p,
+                        ticks,
+                        &mut hits,
+                    );
+                }
+                view.print(
+                    side.x + 1,
+                    side.bottom().saturating_sub(3),
+                    &TableState::clip_text("20–400 × 5–300 chars", side.w.saturating_sub(2)),
+                    st(p.dim),
+                );
             }
         }
 
         // Footer notice. An active page-name or setpoint edit takes the row.
         let footer_edit = match ui.panel_input.as_ref() {
             Some((key @ PanelInput::SetpointValue(_), _)) => Some(("Setpoint", key.clone())),
-            Some((key @ PanelInput::PageName, _)) => Some(("Page name", key.clone())),
+            Some((key @ PanelInput::PageName, _)) if !ui.panel_edit => {
+                Some(("Page name", key.clone()))
+            }
             _ => None,
         };
         if let Some((label, key)) = footer_edit {
@@ -3346,8 +3446,13 @@ pub(super) fn draw_panel_shell(
             let notice = if !ui.panel_notice.is_empty() {
                 format!(" {}", ui.panel_notice)
             } else if ui.panel_edit {
-                " Drag a control to move; drag its █ corner to resize; arrow keys scroll the inspector."
-                    .to_string()
+                if ui.panel_selected.is_some() {
+                    " Drag a control to move; drag its █ corner to resize; arrow keys scroll the inspector."
+                        .to_string()
+                } else {
+                    " Page inspector: edit Name / Width / Height; click a control to edit it."
+                        .to_string()
+                }
             } else {
                 format!(
                     " Canvas {}×{} chars · click buttons, toggles and setpoints to operate.",
@@ -3408,7 +3513,7 @@ fn panel_input_display(
         PanelInput::PosY => widget_u16(widget, "y", 0).to_string(),
         PanelInput::SizeW => widget_u16(widget, "w", 1).to_string(),
         PanelInput::SizeH => widget_u16(widget, "h", 1).to_string(),
-        PanelInput::PageName => String::new(),
+        PanelInput::PageName | PanelInput::PageWidth | PanelInput::PageHeight => String::new(),
         PanelInput::SetpointValue(_) => String::new(),
     }
 }
@@ -3571,6 +3676,110 @@ mod tests {
             .expect("widget");
         assert_eq!(widget_u16(widget, "w", 0), w0 + 2);
         assert_eq!(widget_u16(widget, "h", 0), h0 + 1);
+    }
+
+    #[test]
+    fn edit_inspector_sets_page_size_and_rejects_clipping_controls() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        let render_text = |native: &mut NativeApp| -> String {
+            let mut buffer = canvat::Buffer::new(112, 40);
+            {
+                let mut view = buffer.view();
+                crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let mut out = String::new();
+            for y in 0..40u16 {
+                for x in 0..112u16 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        out.push(ch);
+                    }
+                }
+                out.push('\n');
+            }
+            out
+        };
+        let set = |native: &mut NativeApp, key: PanelInput, value: &str| -> bool {
+            native.execute_panel_action(PanelShellAction::StartInput(key));
+            if let Some((_, input)) = native.ui.panel_input.as_mut() {
+                input.set_text(value);
+            }
+            native.commit_panel_input()
+        };
+
+        // Edit mode always has the inspector; with no selection it exposes
+        // page properties, including canvas size.
+        let out = render_text(&mut native);
+        assert!(native.ui.panel_inspector.is_some(), "{out}");
+        assert!(out.contains("Page inspector"), "{out}");
+        assert!(out.contains("Width") && out.contains("Height"), "{out}");
+        assert!(set(&mut native, PanelInput::PageWidth, "100"));
+        assert!(set(&mut native, PanelInput::PageHeight, "12"));
+        let page = native.ui.panel_book.active().cloned().unwrap();
+        assert_eq!((page.width, page.height), (100, 12));
+
+        for (key, value) in [
+            (PanelInput::PageWidth, "0"),
+            (PanelInput::PageWidth, "401"),
+            (PanelInput::PageHeight, "4"),
+            (PanelInput::PageHeight, "301"),
+            (PanelInput::PageHeight, "abc"),
+        ] {
+            native.execute_panel_action(PanelShellAction::StartInput(key));
+            if let Some((_, input)) = native.ui.panel_input.as_mut() {
+                input.set_text(value);
+            }
+            assert!(!native.commit_panel_input(), "{value} must be rejected");
+            assert!(!native.ui.panel_notice.is_empty());
+            native.ui.panel_input = None;
+            native.ui.panel_notice.clear();
+        }
+
+        // A control in the bottom-right corner can be edited; clicking empty
+        // canvas deselects it and brings the Page inspector back.
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
+        assert!(set(&mut native, PanelInput::PosX, "68"));
+        let _ = render_text(&mut native);
+        let canvas = native.ui.panel_canvas.expect("canvas rect");
+        let mouse = MouseEvent {
+            x: canvas.x + canvas.w.saturating_sub(1),
+            y: canvas.bottom().saturating_sub(1),
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::Down(MouseButton::Left),
+            clicks: 1,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_panel_mouse(mouse);
+        assert!(native.ui.panel_selected.is_none());
+        let out = render_text(&mut native);
+        assert!(out.contains("Page inspector"), "{out}");
+
+        // Shrinking below a control's extent is rejected with an inline notice.
+        native.execute_panel_action(PanelShellAction::StartInput(PanelInput::PageWidth));
+        if let Some((_, input)) = native.ui.panel_input.as_mut() {
+            input.set_text("79");
+        }
+        assert!(!native.commit_panel_input());
+        assert!(
+            native.ui.panel_notice.contains("outside"),
+            "{:?}",
+            native.ui.panel_notice
+        );
+        assert_eq!(native.ui.panel_book.active().unwrap().width, 100);
+        native.ui.panel_input = None;
+        native.ui.panel_notice.clear();
+        assert!(set(&mut native, PanelInput::PageWidth, "80"));
+        native.execute_panel_action(PanelShellAction::Undo);
+        assert_eq!(native.ui.panel_book.active().unwrap().width, 100);
     }
 
     #[test]
