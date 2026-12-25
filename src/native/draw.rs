@@ -4451,6 +4451,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             background: Style::new().fg(p.text).bg(p.popup),
             border: Line::thin(p.border),
             selected: Style::new().fg(p.strong).bold().bg(p.selection_row),
+            selected_detail: st(p.muted),
             detail: st(p.muted),
         };
         let layout = picker
