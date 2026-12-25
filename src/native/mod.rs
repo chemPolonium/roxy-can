@@ -659,6 +659,28 @@ mod tests {
         let out = text(&buffer, 112, 40);
         assert!(out.contains("Remove"), "{out}");
         assert!(out.contains("Cancel"), "{out}");
+
+        // Expanded mode starts below the title/menu row so its Collapse
+        // button does not overlap the window controls.
+        native.execute_scripts_action(super::scripts::ScriptsAction::RemoveAsk(id));
+        native.ui.modal = Some(super::app::Modal::Scripts(Box::new(
+            super::scripts::ScriptsModal::new(),
+        )));
+        native.execute_scripts_action(super::scripts::ScriptsAction::ToggleFullscreen);
+        let buffer = render(&mut native, 112, 32);
+        let out = text(&buffer, 112, 32);
+        let mut lines = out.lines();
+        let first = lines.next().unwrap_or("");
+        let second = lines.next().unwrap_or("");
+        assert!(!first.contains("Collapse"), "{out}");
+        assert!(second.contains("Collapse"), "{out}");
+        assert!(
+            native.ui.hits.iter().any(|(rect, hit)| matches!(
+                hit,
+                super::app::Hit::Scripts(super::scripts::ScriptsAction::ToggleFullscreen)
+            ) && rect.y == 1),
+            "Collapse sits on row 1 below the title bar"
+        );
     }
 
     #[test]

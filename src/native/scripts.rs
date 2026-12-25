@@ -1234,7 +1234,9 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
     let ticks = ui.ticks;
     let fullscreen = matches!(&ui.modal, Some(Modal::Scripts(state)) if state.fullscreen);
     let rect = if fullscreen {
-        view.rect()
+        // Keep the application title/menu row visible so the Collapse and
+        // Esc buttons never sit under the integrated window controls.
+        Rect::new(0, 1, view.width(), view.height().saturating_sub(1))
     } else {
         let width = view.width().saturating_sub(4).clamp(72, 132);
         let height = view.height().saturating_sub(2).clamp(20, 40);
