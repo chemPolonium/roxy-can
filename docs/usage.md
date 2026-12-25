@@ -91,8 +91,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   过滤；Recorder 的 CAN / FR / Ethernet 三套白名单互相独立，只写 CAN/FR token 时 Ethernet
   sidecar 仍记录全部流量，写 ETH token 后被拒帧计入 Filtered 且不会创建空 sidecar。这些分配、
   嵌套关系和 Filter 文本随工程保存，旧的扁平工程按顶层 Filter 兼容加载。
-- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题（浅色主题为 Plan 9 Acme 风格：`#FFFFEA`
-  暖奶油底、黑色正文、暖灰边框与柔和鼠尾草蓝选区），并记住选择（下次启动首帧即恢复）；
+- **主题与窗口**：`Ctrl+T` 或 **View → Theme** 切换深/浅主题（浅色主题为 Claude 配色：Paper `#FFFDFB`
+  页面底、Surface `#F3F1EF` 容器、Blush `#F6E7DF` 辅助高亮、Charcoal `#2B2118` 正文、Taupe `#7A6A5B`
+  次级文字、Orange `#D97757` 主操作/激活态、Brown `#6B4F3B` 强调、Border `#E0DAD6` 分隔线与 Blue/Green/Gold/Red
+  语义色；深色主题保持深蓝高对比），并记住选择（下次启动首帧即恢复）；
   颜色按语义角色分配：各观测器按语义使用不同色相/语义 token（原始流、解码消息、速率、波形、实时值、状态、统计、总线、规格告警、服务、输出日志与录制），槽位标题栏用对应角色色填充、标题文字自动取黑/白，
   总线按 CAN / FlexRay / Ethernet 着色，状态栏、工具条、收发方向、弹窗标题与 Buses 详情使用
   对应角色；底层只保留少量固定色槽，由 light/dark 主题映射到具体 RGB，控件不直接写颜色。
@@ -303,7 +305,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或
   保存工程，错误显示在编辑器附近。
-- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器：行号、语法高亮、补全（`on message` 后补全当前脚本节点所在 CAN 通道数据库的报文名，含空格的名称自动插入字符串字面量）、签名提示、
+- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随深浅主题）：行号、语法高亮、补全（`on message` 后补全当前脚本节点所在 CAN 通道数据库的报文名，含空格的名称自动插入字符串字面量）、签名提示、
   outline、诊断/断点；F9 在编辑器中切换断点，`Ctrl+S` 保存当前 `.rxcan` 文件（未链接时走
   Save As），保存工程用全局保存快捷键。支持多光标（`Ctrl+D` 选择下一个相同词/选区，
   `Ctrl+Alt+Up/Down` 上下加光标，`Alt+Click` 切换额外光标，`Esc` 清除额外光标；多光标编辑合并为一个

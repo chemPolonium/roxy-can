@@ -11,7 +11,7 @@ use canvat::{
 
 use super::app::{Hit, MenuAction, NativeApp, Ui};
 use super::model;
-use super::theme::{Palette, st};
+use super::theme::{Palette, primary_style, secondary_style, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 
@@ -2845,7 +2845,7 @@ fn draw_p_field(
                 Style::new().fg(p.text),
                 Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
+                primary_style(p),
             )
             .background(Style::new().fg(p.text).bg(p.input));
         state.render(view, rect, ticks, &options);
@@ -2873,8 +2873,8 @@ pub(super) fn draw_panel_shell(
 ) {
     let ticks = ui.ticks;
     let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let accent = Style::new().fg(p.accent).bg(p.button);
+    let primary = primary_style(p);
+    let accent = secondary_style(p);
     let danger = Style::new().fg(p.error).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();

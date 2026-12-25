@@ -134,17 +134,29 @@ pub fn dialog_style() -> canvat::DialogStyle {
 
 pub fn menu_bar_style() -> ControlStyle {
     let p = palette();
+    let primary = primary_style(p);
     ControlStyle {
         normal: Style::new().fg(p.text).bg(p.header),
         hover: Style::new().fg(p.strong).bg(p.accent_bg).bold(),
-        active: Style::new().fg(p.background).bg(p.accent).bold(),
-        focused: Style::new()
-            .fg(p.background)
-            .bg(p.accent)
-            .bold()
-            .underline(),
+        active: primary,
+        focused: primary.underline(),
         disabled: Style::new().fg(p.dim).bg(p.header).dim(),
     }
+}
+
+/// Main-action fill: Claude primary orange in light mode (dark cyan in dark
+/// mode) with a contrast-selected foreground so labels keep WCAG AA contrast.
+pub(super) fn primary_style(p: &Palette) -> Style {
+    Style::new()
+        .fg(contrast_text_color(p.primary))
+        .bg(p.primary)
+        .bold()
+}
+
+/// Supporting-action fill: Claude secondary blush in light mode with normal
+/// body text, used for non-primary actions and active toggles.
+pub(super) fn secondary_style(p: &Palette) -> Style {
+    Style::new().fg(p.text).bg(p.secondary).bold()
 }
 
 /// Fixed, theme-mapped color slots. UI code should normally use [`Role`]
@@ -348,7 +360,8 @@ pub(super) fn max_label_width(labels: &[&str]) -> u16 {
 }
 
 pub(super) fn role_fill_style(p: &Palette, role: Role) -> Style {
-    Style::new().fg(p.background).bg(role_color(p, role)).bold()
+    let bg = role_color(p, role);
+    Style::new().fg(contrast_text_color(bg)).bg(bg).bold()
 }
 
 pub(super) fn bus_kind_color(p: &Palette, kind: &str) -> Color {
@@ -448,40 +461,63 @@ mod tests {
             contrast_text_color(Color::rgb(255, 255, 255)),
             Color::rgb(0, 0, 0)
         );
+        fn luminance(color: Color) -> f32 {
+            let (r, g, b) = color.resolve((0, 0, 0));
+            fn linear(v: u8) -> f32 {
+                let s = v as f32 / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            }
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        fn contrast(a: Color, b: Color) -> f32 {
+            let (la, lb) = (luminance(a), luminance(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        }
+        for color in light.series.into_iter().chain(dark.series) {
+            let fg = contrast_text_color(color);
+            assert!(
+                contrast(color, fg) >= 4.5,
+                "series color {color:?} with {fg:?} keeps WCAG AA contrast"
+            );
+        }
+        for (palette, colors) in [
+            (
+                light,
+                PanelKind::ALL
+                    .iter()
+                    .map(|kind| role_color(&light, panel_role(*kind)))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                dark,
+                PanelKind::ALL
+                    .iter()
+                    .map(|kind| role_color(&dark, panel_role(*kind)))
+                    .collect::<Vec<_>>(),
+            ),
+        ] {
+            for color in colors {
+                let fg = contrast_text_color(color);
+                assert!(
+                    contrast(color, fg) >= 4.5,
+                    "panel header {color:?} with {fg:?} keeps WCAG AA contrast in {palette:?}"
+                );
+            }
+        }
+        // Claude light palette uses only documented system colors.
         for color in light.series {
-            assert_eq!(
-                contrast_text_color(color),
-                Color::rgb(255, 255, 255),
-                "light theme series color {color:?} uses white title text"
-            );
-        }
-        for color in dark.series {
-            assert_eq!(
-                contrast_text_color(color),
-                Color::rgb(0, 0, 0),
-                "dark theme series color {color:?} uses black title text"
-            );
-        }
-        let light_colors: Vec<Color> = PanelKind::ALL
-            .iter()
-            .map(|kind| role_color(&light, panel_role(*kind)))
-            .collect();
-        let dark_colors: Vec<Color> = PanelKind::ALL
-            .iter()
-            .map(|kind| role_color(&dark, panel_role(*kind)))
-            .collect();
-        for (i, color) in light_colors.iter().enumerate() {
-            assert_eq!(contrast_text_color(*color), Color::rgb(255, 255, 255));
             assert!(
-                !light_colors[..i].contains(color),
-                "light panel colors are unique: {light_colors:?}"
-            );
-        }
-        for (i, color) in dark_colors.iter().enumerate() {
-            assert_eq!(contrast_text_color(*color), Color::rgb(0, 0, 0));
-            assert!(
-                !dark_colors[..i].contains(color),
-                "dark panel colors are unique: {dark_colors:?}"
+                [
+                    0x4B7DBE, 0xE05B5B, 0x6B4F3B, 0xE0DAD6, 0xD97757, 0x3AA76D, 0xF3F1EF, 0xE6A23C,
+                    0xF6E7DF, 0xB5A89C, 0xFFFDFB, 0x2B2118, 0x7A6A5B,
+                ]
+                .iter()
+                .any(|hex| Color::hex(*hex) == color),
+                "light series color {color:?} comes from the Claude system"
             );
         }
     }

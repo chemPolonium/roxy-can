@@ -11,7 +11,7 @@ use canvat::{
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
 use super::form;
 use super::scripts_language::RxcanLanguage;
-use super::theme::{self, Palette, Role, UiTheme, role_style, st};
+use super::theme::{self, Palette, Role, role_style, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 use crate::script::debug::DebugView;
@@ -1246,7 +1246,7 @@ fn draw_script_field(
                 Style::new().fg(p.text),
                 Style::new().fg(p.strong).bg(p.accent_bg),
                 Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
+                theme::primary_style(p),
             )
             .placeholder("Name")
             .background(Style::new().fg(p.text).bg(p.input));
@@ -1287,9 +1287,9 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let primary = theme::primary_style(p);
     let danger = Style::new().fg(p.error).bg(p.button);
-    let accent = Style::new().fg(p.accent).bg(p.button);
+    let accent = theme::secondary_style(p);
     let bold = Style::new().fg(p.strong).bold();
     let error_style = Style::new().fg(p.error).bold();
 
@@ -1825,10 +1825,8 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             editor_bottom.saturating_sub(editor_top),
         );
         modal_editor_rect = Some(editor_rect);
-        let editor_style = match theme::active_theme() {
-            UiTheme::Dark => CodeEditorStyle::dark(),
-            UiTheme::Light => CodeEditorStyle::light(),
-        };
+        // 从当前 ThemePalette 派生编辑器样式，使编辑器背景/语法/弹层随主题切换。
+        let editor_style = CodeEditorStyle::from_theme(theme::theme());
         state
             .editor
             .render(view, editor_rect, &language, &editor_style, ticks);
@@ -2264,6 +2262,41 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
 mod tests {
     use super::*;
     use canvat::CodeLanguage;
+
+    #[test]
+    fn scripts_editor_follows_active_theme_palette() {
+        let dir =
+            std::env::temp_dir().join(format!("roxy_can_script_theme_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_project_path(&project);
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        let previous = theme::active_theme();
+        for mode in [theme::UiTheme::Light, theme::UiTheme::Dark] {
+            theme::set_theme(mode);
+            let mut buffer = canvat::Buffer::new(112, 40);
+            {
+                let mut view = buffer.view();
+                crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            let editor_rect = native.ui.modal_editor.expect("script editor rect");
+            let cell = buffer.cell(
+                editor_rect.x + editor_rect.w.saturating_sub(1),
+                editor_rect.y + editor_rect.h.saturating_sub(1),
+            );
+            assert_eq!(
+                cell.style.bg,
+                theme::palette().background,
+                "{mode:?} editor background follows the active ThemePalette"
+            );
+        }
+        theme::set_theme(previous);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn on_message_completion_uses_selected_nodes_channel_database() {
