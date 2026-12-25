@@ -32,7 +32,53 @@ const KEYWORDS: &[&str] = &[
     "fn",
 ];
 
-pub(super) struct RxcanLanguage;
+#[derive(Clone, Debug, Default)]
+pub(super) struct RxcanLanguage {
+    /// Available CAN message names on the current script node's channel,
+    /// paired with a short detail (`message 0x123`).
+    messages: Vec<(String, String)>,
+}
+
+impl RxcanLanguage {
+    pub(super) fn new(messages: Vec<(String, String)>) -> Self {
+        Self { messages }
+    }
+}
+
+/// Whether the caret is positioned where `on message <name>` expects a
+/// message name (allowing for a partially typed identifier prefix).
+fn in_on_message_name(text: &str, name_start: usize) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let end = name_start.min(chars.len());
+    let mut before: String = chars[..end].iter().collect();
+    if let Some(index) = before.rfind(['\n', ';', '{', '}']) {
+        before = before[index + 1..].to_string();
+    }
+    if let Some(index) = before.find("//") {
+        before.truncate(index);
+    }
+    let tokens: Vec<&str> = before
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '='))
+        .filter(|token| !token.is_empty())
+        .collect();
+    tokens.len() >= 2 && tokens[tokens.len() - 2] == "on" && tokens[tokens.len() - 1] == "message"
+}
+
+fn is_identifier_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_alphabetic() || first == '_') && chars.all(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn message_insert_text(name: &str) -> String {
+    if is_identifier_name(name) {
+        name.to_string()
+    } else {
+        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
 
 fn simple() -> SimpleLanguage {
     SimpleLanguage::new(KEYWORDS.iter().copied()).with_name("rxcan")
@@ -223,10 +269,30 @@ impl CodeLanguage for RxcanLanguage {
     fn completions(&self, ctx: &CompletionContext<'_>) -> Option<CompletionResult> {
         let (start, prefix) = match identifier_before(ctx.text, ctx.caret) {
             Some((start, prefix)) => (start, prefix),
-            None if ctx.explicit => (ctx.caret, String::new()),
-            None => return None,
+            None => (ctx.caret, String::new()),
         };
         let needle = prefix.to_lowercase();
+        if in_on_message_name(ctx.text, start) {
+            let mut items = Vec::new();
+            for (name, detail) in &self.messages {
+                if !needle.is_empty() && !name.to_lowercase().starts_with(&needle) {
+                    continue;
+                }
+                items.push(
+                    CompletionItem::new(name.clone(), message_insert_text(name))
+                        .detail(detail.clone())
+                        .rank(0),
+                );
+            }
+            if items.is_empty() {
+                return None;
+            }
+            items.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.label.cmp(&b.label)));
+            return Some(CompletionResult::new(start, ctx.caret, items));
+        }
+        if prefix.is_empty() && !ctx.explicit {
+            return None;
+        }
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (name, usage) in crate::script::SCRIPT_HELP {
@@ -356,5 +422,57 @@ impl CodeLanguage for RxcanLanguage {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn complete(language: &RxcanLanguage, text: &str, explicit: bool) -> Option<CompletionResult> {
+        language.completions(&CompletionContext {
+            text,
+            caret: text.chars().count(),
+            explicit,
+        })
+    }
+
+    #[test]
+    fn on_message_context_completes_available_message_names() {
+        let language = RxcanLanguage::new(vec![
+            ("EngineStatus".into(), "message 0x100".into()),
+            ("Engine Cmd".into(), "message 0x200".into()),
+            ("BrakeInfo".into(), "message 0x300".into()),
+        ]);
+        let all = complete(&language, "on message ", false).expect("message list after space");
+        let labels: Vec<&str> = all.items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["BrakeInfo", "Engine Cmd", "EngineStatus"]);
+
+        let filtered = complete(&language, "on message En", false).expect("filtered messages");
+        let labels: Vec<&str> = filtered
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Engine Cmd", "EngineStatus"]);
+        assert_eq!(
+            filtered.items[0].insert, "\"Engine Cmd\"",
+            "names with spaces insert a quoted string literal"
+        );
+        assert_eq!(filtered.items[1].insert, "EngineStatus");
+        assert_eq!(filtered.start, "on message ".chars().count());
+
+        assert!(complete(&language, "on message Br", false).is_some());
+        assert!(
+            complete(&language, "on message Br", false)
+                .unwrap()
+                .items
+                .iter()
+                .all(|item| item.label == "BrakeInfo")
+        );
+        assert!(
+            complete(&language, "let x = ", false).is_none(),
+            "ordinary empty positions still wait for typing or explicit completion"
+        );
     }
 }

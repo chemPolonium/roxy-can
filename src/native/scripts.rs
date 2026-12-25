@@ -18,8 +18,6 @@ use crate::script::debug::DebugView;
 
 const TEMPLATE: &str = "on start {\n    print(\"node online\");\n}\n\non timer 1000 {\n    // let cmd = frame(EngineStatus);\n    // cmd.EngineSpeed = 1000;\n    // send_frame(cmd);\n}\n";
 
-const RX_LANG: RxcanLanguage = RxcanLanguage;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ScriptsInput {
     Rename(u64),
@@ -124,6 +122,33 @@ impl ScriptsModal {
             list_scroll: canvat::ScrollState::new(),
         }
     }
+}
+
+fn scripts_language(app: &Session, selected: Option<u64>) -> RxcanLanguage {
+    let channel = selected
+        .and_then(|id| app.snap.nodes.iter().find(|node| node.id == id))
+        .map(|node| node.channel);
+    let mut messages = Vec::new();
+    if let Some(channel) = channel
+        && let Some(db) = app
+            .snap
+            .channels
+            .get(channel as usize)
+            .and_then(|channel| channel.dbc.as_ref())
+    {
+        for key in &db.order {
+            let (id, extended) = *key;
+            if let Some(message) = db.messages.get(key)
+                && !message.name.is_empty()
+            {
+                messages.push((
+                    message.name.clone(),
+                    format!("message 0x{id:X}{}", if extended { " ext" } else { "" }),
+                ));
+            }
+        }
+    }
+    RxcanLanguage::new(messages)
 }
 
 pub(super) fn sync_scripts_modal(app: &Session, state: &mut ScriptsModal) {
@@ -264,8 +289,12 @@ impl NativeApp {
             self.execute_scripts_action(ScriptsAction::Close);
             return;
         }
+        let language = match &self.ui.modal {
+            Some(Modal::Scripts(state)) => scripts_language(&self.session, state.selected),
+            _ => RxcanLanguage::default(),
+        };
         if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
-            state.editor.handle_key(ev, ticks, &RX_LANG);
+            state.editor.handle_key(ev, ticks, &language);
         }
         self.process_scripts_events();
     }
@@ -1138,11 +1167,15 @@ impl NativeApp {
                 || matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.editor.is_dragging())
         });
         if in_editor && !editing {
+            let language = match &self.ui.modal {
+                Some(Modal::Scripts(state)) => scripts_language(&self.session, state.selected),
+                _ => RxcanLanguage::default(),
+            };
             let mut changed = false;
             if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
                 && let Some(rect) = editor_area
             {
-                let outcome = state.editor.handle_mouse(rect, m, &RX_LANG);
+                let outcome = state.editor.handle_mouse(rect, m, &language);
                 changed = outcome.handled;
             }
             if changed {
@@ -1232,6 +1265,10 @@ fn draw_script_field(
 
 pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let ticks = ui.ticks;
+    let language = match &ui.modal {
+        Some(Modal::Scripts(state)) => scripts_language(app, state.selected),
+        _ => RxcanLanguage::default(),
+    };
     let fullscreen = matches!(&ui.modal, Some(Modal::Scripts(state)) if state.fullscreen);
     let rect = if fullscreen {
         // Keep the application title/menu row visible so the Collapse and
@@ -1794,7 +1831,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         };
         state
             .editor
-            .render(view, editor_rect, &RX_LANG, &editor_style, ticks);
+            .render(view, editor_rect, &language, &editor_style, ticks);
 
         // Bottom action / status area.
         form::footer_rule(view, rect, footer_rule_y, p);
@@ -2221,4 +2258,49 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
     ui.hits.extend(hits);
     ui.modal_list = modal_list_rect;
     ui.modal_editor = modal_editor_rect;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use canvat::CodeLanguage;
+
+    #[test]
+    fn on_message_completion_uses_selected_nodes_channel_database() {
+        let dir =
+            std::env::temp_dir().join(format!("roxy_can_script_completion_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_project_path(&project);
+        let node = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.channel == 0)
+            .expect("sample script node on CAN1");
+        let language = scripts_language(&native.session, Some(node.id));
+        let text = "on message Eng";
+        let result = language
+            .completions(&canvat::CompletionContext {
+                text,
+                caret: text.chars().count(),
+                explicit: false,
+            })
+            .expect("message completions");
+        assert!(
+            result.items.iter().any(|item| item.label == "EngineStatus"),
+            "channel DBC messages are offered: {:?}",
+            result
+                .items
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
