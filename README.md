@@ -72,10 +72,10 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
-  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 打开两栏传输式信号选择器：左栏 **Available** 列出尚未加入的信号，右栏 **Selected** 按显示顺序列出已加入信号；两栏上方各有独立筛选框（当前激活框显示主题高亮闪烁光标，未激活框由 canvat `TextInputState` 自动显示灰色静态光标），中间 `->` / `<-` / `>>` / `<<` 四个按钮（单行按钮移动当前选中行，`>>` / `<<` 移动对应栏当前筛选结果的全部行），双击列表行可直接移到另一栏；右栏右侧 `↑` / `↓` 调整选中行顺序，也可直接拖动右栏行重排。右栏每行保留 **Plot** / **Read** 两列独立勾选框（Plot 画曲线，Read 在图例与底部读数表显示数值；可同时开启，均取消即移除），右栏表头同列勾选框只对当前右栏筛选结果全选/取消。图例右键的 **Mode** 也可独立切换 Plot / Read；仅 Read 的信号用 `◇` 标记且不画曲线，模式与顺序随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
+  State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 打开两栏传输式信号选择器：左栏 **Available** 列出尚未加入的信号，右栏 **Selected** 按显示顺序列出已加入信号；两栏上方各有独立筛选框（当前激活框显示主题高亮闪烁光标，未激活框由 canvat `TextInputState` 自动显示灰色静态光标），中间 `->` / `<-` / `>>` / `<<` 四个按钮（单行按钮移动当前选中行，`>>` / `<<` 移动对应栏当前筛选结果的全部行），双击列表行可直接移到另一栏；右栏右侧 `↑` / `↓` 调整选中行顺序，也可直接拖动右栏行重排。右栏成员恒为已选中的读数信号（一定显示在图例与底部读数表），每行只保留 **Plot** 勾选框控制是否画曲线（取消 Plot 后仍留在右栏只读数、用 `◇` 标记；移回左栏才移除）；右栏表头 Plot 勾选框只对当前右栏筛选结果全选/取消 Plot。图例右键的 **Mode** 也只切换 Plot；Plot 状态与顺序随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
   Graphic 支持多游标（`+ Cur` / 右键 `Add cursor here` 新增、拖动游标移动）、加粗曲线与高区分度 8 色 series 调色板、平移/滚轮缩放/Fit/Live/Hold（拖动平移保持 HOLD，不自动回 Live）、约 1.5 倍率加密的时间窗档位（100 ms–30 days，滚轮/Fit/恢复都吸附到档位；Graphic 页眉不再提供时间窗下拉菜单，当前时间窗与 LIVE/HOLD 状态显示在搜索行 Filter 右侧）、Overlay/Stacked 独立 Y 轴与
   智能整刻度自动量程、Y 模式（Auto/Lock/Fit all/DBC）、触发 marker、Reference 日志/CSV
-  叠加与 offset 编辑、搜索过滤、右栏每信号独立 Plot/Read 勾选框（Read 在图例与底部读数表显示数值，Plot 画曲线，可同时开启）、
+  叠加与 offset 编辑、搜索过滤、右栏每信号只保留 Plot 勾选框（右栏成员恒为 Read，在图例与底部读数表显示数值；Plot 可取消）、
   最大化 A/B 读数统计（底部表格在宽画幅自动分两列）与区间 CSV 导出、游标/视图/Y Lock 持久化与 PNG 导出；时间轴始终保持当前时间窗档位的完整跨度，数据
   总时长不足或 Live 回放刚开始时左边界停在 0、曲线从左向右延伸且右侧保留空白，满窗后才随
   播放头向左平移（回放精确查询只解码到当前播放头，不提前显示未播放帧）；Graphic 曲线只走

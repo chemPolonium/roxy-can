@@ -2724,7 +2724,6 @@ fn draw_graphic_panel(
     if let Some(filter) = ui.panel_filters.get(&key) {
         series.retain(|entry| filter::matches_chart_series(filter, entry));
     }
-    series.retain(|entry| entry.plot || entry.read);
     let visible: Vec<usize> = series
         .iter()
         .enumerate()
@@ -2734,7 +2733,7 @@ fn draw_graphic_panel(
     let reads: Vec<usize> = series
         .iter()
         .enumerate()
-        .filter(|(_, entry)| !entry.plot && entry.read)
+        .filter(|(_, entry)| !entry.plot)
         .map(|(index, _)| index)
         .collect();
     if visible.is_empty() && reads.is_empty() {
@@ -3490,7 +3489,7 @@ fn draw_graphic_panel(
                 &TableState::clip_text(&display_name(entry), text_w),
                 if plotted { st(p.text) } else { st(p.muted) },
             );
-            if rows >= 2 && entry.read {
+            if rows >= 2 {
                 let value_text = legend_value_text(entry);
                 view.print_aligned(
                     text_x,
@@ -3529,29 +3528,23 @@ fn draw_graphic_panel(
                 if entry.plot { "●" } else { "◇" },
                 Style::new().fg(if entry.plot { color } else { p.muted }),
             );
-            let value_text = if entry.read {
-                legend_value_text(entry)
-            } else {
-                String::new()
-            };
+            let value_text = legend_value_text(entry);
             let value_w = text_width(&value_text).min(gutter_w.saturating_sub(4)) as u16;
-            let name_w = gutter_w.saturating_sub(value_w + if entry.read { 4 } else { 3 });
+            let name_w = gutter_w.saturating_sub(value_w + 4);
             view.print(
                 body.x + 2,
                 y,
                 &TableState::clip_text(&display_name(entry), name_w),
                 if entry.plot { st(p.text) } else { st(p.muted) },
             );
-            if entry.read {
-                view.print_aligned(
-                    body.x + gutter_w.saturating_sub(value_w + 1),
-                    y,
-                    value_w,
-                    &value_text,
-                    Align::Right,
-                    st(p.muted),
-                );
-            }
+            view.print_aligned(
+                body.x + gutter_w.saturating_sub(value_w + 1),
+                y,
+                value_w,
+                &value_text,
+                Align::Right,
+                st(p.muted),
+            );
             ui.hits.push((
                 Rect::new(body.x, y, gutter_w, 1),
                 Hit::ChartLegend {
@@ -3661,9 +3654,8 @@ fn draw_cursor_analysis(
                 None
             }
         };
-    // Read-checked signals populate the numeric table; Plot-only signals stay
-    // on the chart without a numeric row here.
-    let read_series: Vec<&model::ChartSeries> = series.iter().filter(|entry| entry.read).collect();
+    // Every selected Graphic signal is Read (shown in the readout table).
+    let read_series: Vec<&model::ChartSeries> = series.iter().collect();
     let single = if paired { None } else { cursor_a };
     let from_us = match (cursor_a, cursor_b) {
         (Some(a), Some(b)) if paired => a.t_us.min(b.t_us),
@@ -4637,11 +4629,9 @@ fn draw_transfer_picker(
     let right_rows = picker.right_filtered_sources(all_right_sources);
     let columns = graphic.then(|| {
         let plot_w = super::theme::checkbox_width("Plot");
-        let read_w = super::theme::checkbox_width("Read");
         let usable = right_list.w.saturating_sub(1);
-        let read_x = right_list.x + usable.saturating_sub(read_w);
-        let plot_x = read_x.saturating_sub(1 + plot_w);
-        (plot_x, read_x, plot_w, read_w)
+        let plot_x = right_list.x + usable.saturating_sub(plot_w);
+        (plot_x, plot_w)
     });
 
     // Pane headers.
@@ -4660,7 +4650,7 @@ fn draw_transfer_picker(
         header_style,
     );
     let selected_title = format!("Selected ({})", right_rows.len());
-    let right_title_w = columns.map_or(right_w, |(plot_x, ..)| {
+    let right_title_w = columns.map_or(right_w, |(plot_x, _)| {
         plot_x.saturating_sub(right_x).saturating_sub(1)
     });
     view.print(
@@ -4669,39 +4659,23 @@ fn draw_transfer_picker(
         &TableState::clip_text(&selected_title, right_title_w.saturating_sub(1)),
         header_style,
     );
-    if let Some((plot_x, read_x, plot_w, read_w)) = columns {
-        let all_checked = |plot_column: bool| {
-            !right_rows.is_empty()
-                && right_rows.iter().all(|source| {
-                    graphic_cfg
-                        .and_then(|cfg| {
-                            cfg.signals
-                                .iter()
-                                .find(|signal| signal.key.text() == *source)
-                        })
-                        .is_some_and(|signal| {
-                            if plot_column {
-                                signal.plot
-                            } else {
-                                signal.read
-                            }
-                        })
-                })
-        };
+    if let Some((plot_x, plot_w)) = columns {
+        let all_checked = !right_rows.is_empty()
+            && right_rows.iter().all(|source| {
+                graphic_cfg
+                    .and_then(|cfg| {
+                        cfg.signals
+                            .iter()
+                            .find(|signal| signal.key.text() == *source)
+                    })
+                    .is_some_and(|signal| signal.plot)
+            });
         let check_style = Style::new().fg(p.text).bg(p.header);
         super::theme::render_checkbox(
             view,
             Rect::new(plot_x, header_y, plot_w, 1),
             "Plot",
-            all_checked(true),
-            check_style,
-            true,
-        );
-        super::theme::render_checkbox(
-            view,
-            Rect::new(read_x, header_y, read_w, 1),
-            "Read",
-            all_checked(false),
+            all_checked,
             check_style,
             true,
         );
@@ -4810,7 +4784,7 @@ fn draw_transfer_picker(
                 format!(" [{}]", entry.signal.unit)
             }
         });
-        let text_area_w = columns.map_or(right_list.w, |(plot_x, ..)| {
+        let text_area_w = columns.map_or(right_list.w, |(plot_x, _)| {
             plot_x.saturating_sub(right_list.x).saturating_sub(1)
         });
         let unit_w = text_width(&unit).min(text_area_w / 3) as u16;
@@ -4837,26 +4811,23 @@ fn draw_transfer_picker(
                 Style::new().fg(p.muted).bg(row_bg),
             );
         }
-        if let Some((plot_x, read_x, ..)) = columns {
-            let flags = graphic_cfg
+        if let Some((plot_x, _)) = columns {
+            let plotted = graphic_cfg
                 .and_then(|cfg| {
                     cfg.signals
                         .iter()
                         .find(|signal| signal.key.text() == *source)
                 })
-                .map(|signal| (signal.plot, signal.read))
-                .unwrap_or((false, false));
+                .is_some_and(|signal| signal.plot);
             let box_style = Style::new().fg(p.text).bg(row_bg);
-            for (x, checked) in [(plot_x, flags.0), (read_x, flags.1)] {
-                super::theme::render_checkbox(
-                    view,
-                    Rect::new(x, y, 2, 1),
-                    "",
-                    checked,
-                    box_style,
-                    true,
-                );
-            }
+            super::theme::render_checkbox(
+                view,
+                Rect::new(plot_x, y, 2, 1),
+                "",
+                plotted,
+                box_style,
+                true,
+            );
         }
     }
     if right_rows.is_empty() {
@@ -4950,10 +4921,7 @@ fn draw_transfer_picker(
             all_left,
             move_up,
             move_down,
-            plot_column: columns
-                .map(|(plot_x, _, plot_w, _)| Rect::new(plot_x, list_y, plot_w, list_h)),
-            read_column: columns
-                .map(|(_, read_x, _, read_w)| Rect::new(read_x, list_y, read_w, list_h)),
+            plot_column: columns.map(|(plot_x, plot_w)| Rect::new(plot_x, list_y, plot_w, list_h)),
         }),
     });
 }

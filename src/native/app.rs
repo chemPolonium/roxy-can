@@ -497,10 +497,8 @@ pub(super) enum ChartSignalAction {
     AddState,
     MoveUp,
     MoveDown,
-    /// `true` = Plot (draw curve).
+    /// `true` = Plot (draw curve); membership is always Read.
     SetPlot(bool),
-    /// `true` = Read (show numeric readouts).
-    SetRead(bool),
     SetYMode(crate::observe::YMode),
 }
 
@@ -781,7 +779,6 @@ pub(super) struct TransferPickerLayout {
     pub(super) move_up: Rect,
     pub(super) move_down: Rect,
     pub(super) plot_column: Option<Rect>,
-    pub(super) read_column: Option<Rect>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -3106,26 +3103,8 @@ impl NativeApp {
                     }
                 }
                 ChartSignalAction::SetPlot(plot) => {
-                    let read = self
-                        .session
-                        .graphics
-                        .get(window)
-                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
-                        .map(|signal| signal.read)
-                        .unwrap_or(true);
                     self.session
-                        .set_graphic_signal_mode(window, key.clone(), plot, read);
-                }
-                ChartSignalAction::SetRead(read) => {
-                    let plot = self
-                        .session
-                        .graphics
-                        .get(window)
-                        .and_then(|cfg| cfg.signals.iter().find(|signal| signal.key == key))
-                        .map(|signal| signal.plot)
-                        .unwrap_or(true);
-                    self.session
-                        .set_graphic_signal_mode(window, key.clone(), plot, read);
+                        .set_graphic_signal_plot(window, key.clone(), plot);
                 }
                 ChartSignalAction::SetYMode(mode) => {
                     if let Some(cfg) = self.session.graphics.get_mut(window)
@@ -3657,8 +3636,7 @@ impl NativeApp {
                         })
                     });
                 if let Some(key) = key {
-                    self.session
-                        .set_graphic_signal_mode(window, key, true, true);
+                    self.session.set_graphic_signal_plot(window, key, true);
                 }
             }
             PickTarget::PanelValue(id) => {
@@ -3699,8 +3677,7 @@ impl NativeApp {
                         })
                     });
                 if let Some(key) = key {
-                    self.session
-                        .set_graphic_signal_mode(window, key, false, false);
+                    self.session.remove_graphic_signal(window, &key);
                 }
             }
             PickTarget::PanelValue(id) => {
@@ -3779,8 +3756,7 @@ impl NativeApp {
                             .map(|entry| entry.signal.key.clone())
                     });
                     if let Some(key) = key {
-                        self.session
-                            .set_graphic_signal_mode(window, key, true, true);
+                        self.session.set_graphic_signal_plot(window, key, true);
                     }
                 }
             }
@@ -3816,8 +3792,7 @@ impl NativeApp {
                             .map(|signal| signal.key.clone())
                     });
                     if let Some(key) = key {
-                        self.session
-                            .set_graphic_signal_mode(window, key, false, false);
+                        self.session.remove_graphic_signal(window, &key);
                     }
                 }
             }
@@ -3901,7 +3876,7 @@ impl NativeApp {
         self.sync_transfer_picker();
     }
 
-    fn transfer_toggle_flag(&mut self, source: &str, plot_box: bool) {
+    fn transfer_toggle_plot(&mut self, source: &str) {
         let Some(PickTarget::Graphic { window }) =
             self.ui.picker.as_ref().map(|picker| picker.target.clone())
         else {
@@ -3911,21 +3886,14 @@ impl NativeApp {
             cfg.signals
                 .iter()
                 .find(|signal| signal.key.text() == source)
-                .map(|signal| (signal.key.clone(), signal.plot, signal.read))
+                .map(|signal| (signal.key.clone(), signal.plot))
         });
-        if let Some((key, plot, read)) = flags {
-            let (new_plot, new_read) = if plot_box {
-                (!plot, read)
-            } else {
-                (plot, !read)
-            };
-            self.session
-                .set_graphic_signal_mode(window, key, new_plot, new_read);
-            self.sync_transfer_picker();
+        if let Some((key, plot)) = flags {
+            self.session.set_graphic_signal_plot(window, key, !plot);
         }
     }
 
-    fn transfer_toggle_right_column(&mut self, plot_column: bool) {
+    fn transfer_toggle_right_plot_column(&mut self) {
         let Some(PickTarget::Graphic { window }) =
             self.ui.picker.as_ref().map(|picker| picker.target.clone())
         else {
@@ -3946,7 +3914,7 @@ impl NativeApp {
                         cfg.signals
                             .iter()
                             .find(|signal| signal.key.text() == *source)
-                            .map(|signal| (signal.key.clone(), signal.plot, signal.read))
+                            .map(|signal| (signal.key.clone(), signal.plot))
                     })
                     .collect()
             })
@@ -3954,20 +3922,10 @@ impl NativeApp {
         if rows.is_empty() {
             return;
         }
-        let all_checked = rows
-            .iter()
-            .all(|(_, plot, read)| if plot_column { *plot } else { *read });
-        let next = !all_checked;
-        for (key, plot, read) in rows {
-            let (new_plot, new_read) = if plot_column {
-                (next, read)
-            } else {
-                (plot, next)
-            };
-            self.session
-                .set_graphic_signal_mode(window, key, new_plot, new_read);
+        let next = !rows.iter().all(|(_, plot)| *plot);
+        for (key, _) in rows {
+            self.session.set_graphic_signal_plot(window, key, next);
         }
-        self.sync_transfer_picker();
     }
 
     fn transfer_navigate(&mut self, delta: i32) {
@@ -4138,11 +4096,8 @@ impl NativeApp {
                 let plot_hit = transfer
                     .plot_column
                     .is_some_and(|column| Rect::new(column.x, m.y, column.w, 1).contains(m.x, m.y));
-                let read_hit = transfer
-                    .read_column
-                    .is_some_and(|column| Rect::new(column.x, m.y, column.w, 1).contains(m.x, m.y));
-                if plot_hit || read_hit {
-                    self.transfer_toggle_right_column(plot_hit);
+                if plot_hit {
+                    self.transfer_toggle_right_plot_column();
                     return;
                 }
             }
@@ -4214,16 +4169,7 @@ impl NativeApp {
                     if let Some(column) = transfer.plot_column
                         && column.contains(m.x, m.y)
                     {
-                        self.transfer_toggle_flag(&source, true);
-                        if let Some(picker) = self.ui.picker.as_mut() {
-                            picker.right_press = None;
-                        }
-                        return;
-                    }
-                    if let Some(column) = transfer.read_column
-                        && column.contains(m.x, m.y)
-                    {
-                        self.transfer_toggle_flag(&source, false);
+                        self.transfer_toggle_plot(&source);
                         if let Some(picker) = self.ui.picker.as_mut() {
                             picker.right_press = None;
                         }
@@ -9332,7 +9278,6 @@ impl NativeApp {
         let signal_key = signal.key.clone();
         let mode = signal.y_mode;
         let plot = signal.plot;
-        let read = signal.read;
         let mut items = vec![
             MenuItem::action("Add to Values"),
             MenuItem::action("Add to State"),
@@ -9353,20 +9298,15 @@ impl NativeApp {
             None,
             None,
         ];
-        for (checked, label, action) in [
-            (plot, "Plot (draw curve)", ChartSignalAction::SetPlot(!plot)),
-            (read, "Read (value only)", ChartSignalAction::SetRead(!read)),
-        ] {
-            items.push(MenuItem::action(format!(
-                "{}{label}",
-                if checked { "● " } else { "  " }
-            )));
-            actions.push(Some(MenuAction::ChartSignal {
-                window,
-                key: signal_key.clone(),
-                action,
-            }));
-        }
+        items.push(MenuItem::action(format!(
+            "{}Plot (draw curve)",
+            if plot { "● " } else { "  " }
+        )));
+        actions.push(Some(MenuAction::ChartSignal {
+            window,
+            key: signal_key.clone(),
+            action: ChartSignalAction::SetPlot(!plot),
+        }));
         items.push(MenuItem::separator());
         actions.push(None);
         items.push(MenuItem::action("Move up"));
@@ -11708,8 +11648,8 @@ mod tests {
             out.contains("Available")
                 && out.contains("Selected")
                 && out.contains("Plot")
-                && out.contains("Read"),
-            "two-pane transfer picker renders both lists and checkbox columns: {out}"
+                && !out.contains("Read"),
+            "two-pane transfer picker renders both lists with only Plot checkbox column: {out}"
         );
         let layout = native
             .ui
@@ -11778,7 +11718,6 @@ mod tests {
             "signal moved right disappears from the available list"
         );
         assert!(native.session.graphics[0].signals[0].plot);
-        assert!(native.session.graphics[0].signals[0].read);
         let selected_name = native.session.graphics[0].signals[0].key.name().to_string();
         let (out, _) = render_picker(&mut native, 120, 32);
         assert!(
@@ -11786,9 +11725,8 @@ mod tests {
             "selected right-list row is actually rendered after moving it right: {out}"
         );
 
-        // Toggle Plot / Read checkboxes in the right list row.
+        // Only Plot is optional; the right row stays selected/Read when unchecked.
         let plot_column = transfer.plot_column.expect("Plot column");
-        let read_column = transfer.read_column.expect("Read column");
         native.handle_picker_mouse(picker_mouse(
             plot_column.x + 1,
             right_list.y,
@@ -11796,27 +11734,14 @@ mod tests {
             1,
         ));
         let signal = &native.session.graphics[0].signals[0];
-        assert!(!signal.plot && signal.read, "Plot unchecked, Read stays on");
-        native.handle_picker_mouse(picker_mouse(
-            read_column.x + 1,
-            right_list.y,
-            MouseKind::Down(MouseButton::Left),
-            1,
-        ));
         assert!(
-            native.session.graphics[0].signals.is_empty(),
-            "unchecking both removes the signal"
+            !signal.plot,
+            "Plot unchecked but signal stays on the right (implicit Read)"
         );
+        assert_eq!(native.session.graphics[0].signals.len(), 1);
         assert!(native.ui.picker.is_some(), "picker stays open");
 
         // Double-click right row moves it back left.
-        native.handle_picker_mouse(picker_mouse(
-            left_list.x + 2,
-            left_list.y,
-            MouseKind::Down(MouseButton::Left),
-            2,
-        ));
-        assert_eq!(native.session.graphics[0].signals.len(), 1);
         native.handle_picker_mouse(picker_mouse(
             right_list.x + 2,
             right_list.y,
@@ -12094,7 +12019,7 @@ mod tests {
             .filter(|signal| filtered_sources.contains(&signal.key.text()))
             .collect();
         assert_eq!(filtered.len(), filtered_sources.len());
-        assert!(filtered.iter().all(|signal| !signal.plot && signal.read));
+        assert!(filtered.iter().all(|signal| !signal.plot));
         assert!(
             signals
                 .iter()
@@ -12147,8 +12072,8 @@ mod tests {
             .and_then(|layout| layout.transfer)
             .expect("transfer layout");
         assert!(
-            transfer.plot_column.is_none() && transfer.read_column.is_none(),
-            "Panel value picker has no Plot/Read columns"
+            transfer.plot_column.is_none(),
+            "Panel value picker has no Plot column"
         );
         let row_y = transfer.left_list.y;
         native.handle_picker_mouse(picker_mouse(

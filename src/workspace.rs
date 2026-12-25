@@ -287,7 +287,6 @@ impl App {
             signals.push(GfxSignal {
                 key: key.clone(),
                 plot: true,
-                read: true,
                 y_mode: crate::observe::YMode::Auto,
             });
         } else {
@@ -310,39 +309,38 @@ impl App {
         }
     }
 
-    /// Sets one Graphic signal's Plot/Read checkboxes. A signal with both
-    /// boxes off is removed; a new signal is added when either box is on.
-    pub fn set_graphic_signal_mode(
+    /// Sets one Graphic signal's Plot checkbox. Membership in the window is
+    /// implicit Read; a new signal is added when toggled on from elsewhere.
+    pub fn set_graphic_signal_plot(
         &mut self,
         window: usize,
         key: crate::observe::SigKey,
         plot: bool,
-        read: bool,
     ) {
         let Some(win) = self.graphics.get_mut(window) else {
             return;
         };
-        if let Some(index) = win.signals.iter().position(|signal| signal.key == key) {
-            if !plot && !read {
-                win.signals.remove(index);
-            } else {
-                win.signals[index].plot = plot;
-                win.signals[index].read = read;
-            }
-        } else if plot || read {
+        if let Some(signal) = win.signals.iter_mut().find(|signal| signal.key == key) {
+            signal.plot = plot;
+        } else {
             win.signals.push(GfxSignal {
                 key: key.clone(),
                 plot,
-                read,
                 y_mode: crate::observe::YMode::Auto,
             });
-        } else {
-            return;
-        }
-        if plot || read {
             self.subscribe(key);
-        } else {
-            self.prune_signal(&key);
+        }
+    }
+
+    /// Removes a signal from the Graphics window (moving it back left) and
+    /// prunes its subscription if no other observer still references it.
+    pub fn remove_graphic_signal(&mut self, window: usize, key: &crate::observe::SigKey) {
+        let Some(win) = self.graphics.get_mut(window) else {
+            return;
+        };
+        if win.signals.iter().any(|signal| &signal.key == key) {
+            win.signals.retain(|signal| &signal.key != key);
+            self.prune_signal(key);
         }
     }
 

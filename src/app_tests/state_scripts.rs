@@ -2113,7 +2113,6 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
         app.graphics[0].signals.push(GfxSignal {
             key,
             plot: true,
-            read: true,
             y_mode: YMode::Auto,
         });
         app.trace_windows[0].manual.insert(Pick::Fr { bus, slot });
