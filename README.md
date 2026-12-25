@@ -149,7 +149,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   编辑器使用 canvat 0.12.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（模糊匹配：前缀/子串/按序子序列并按词边界与间隔排序；`on message` 后列出当前通道 DBC 报文名）、
-  签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随深浅主题切换），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
+  签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随深浅主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
   `$1` 展开并就地显示非法正则原因）；调试支持 Step Into / Step Over / Step Out。

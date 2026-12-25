@@ -1,8 +1,8 @@
 //! `.rxcan` language adapter for canvat's code editor.
 
 use canvat::{
-    CodeLanguage, CommentTokens, CompletionContext, CompletionItem, CompletionResult, OutlineItem,
-    OutlineKind, SignatureContext, SignatureHelp, SimpleLanguage, SyntaxSpan,
+    CodeLanguage, CommentTokens, CompletionContext, CompletionItem, CompletionResult, NewlineEdit,
+    OutlineItem, OutlineKind, SignatureContext, SignatureHelp, SimpleLanguage, SyntaxSpan,
 };
 
 const KEYWORDS: &[&str] = &[
@@ -348,6 +348,36 @@ impl CodeLanguage for RxcanLanguage {
         }
     }
 
+    fn newline_edit(&self, text: &str, caret: usize, tab_width: u16) -> Option<NewlineEdit> {
+        let chars: Vec<char> = text.chars().collect();
+        let caret = caret.min(chars.len());
+        let prev = caret
+            .checked_sub(1)
+            .and_then(|index| chars.get(index))
+            .copied()?;
+        let next = chars.get(caret).copied()?;
+        if prev != '{' || next != '}' {
+            return None;
+        }
+        let line_start = chars[..caret]
+            .iter()
+            .rposition(|&ch| ch == '\n')
+            .map_or(0, |index| index + 1);
+        let tab = tab_width.max(1) as usize;
+        let mut base = 0usize;
+        for &ch in &chars[line_start..] {
+            match ch {
+                ' ' => base += 1,
+                '\t' => base = (base / tab + 1) * tab,
+                _ => break,
+            }
+        }
+        let child = base + tab;
+        let insert = format!("\n{}\n{}", " ".repeat(child), " ".repeat(base));
+        let caret_offset = 1 + child;
+        Some(NewlineEdit::insert(caret, insert, caret_offset))
+    }
+
     fn completions(&self, ctx: &CompletionContext<'_>) -> Option<CompletionResult> {
         let (start, prefix) = match identifier_before(ctx.text, ctx.caret) {
             Some((start, prefix)) => (start, prefix),
@@ -567,6 +597,50 @@ mod tests {
         assert!(
             complete(&language, "let x = ", false).is_none(),
             "ordinary empty positions still wait for typing or explicit completion"
+        );
+    }
+
+    #[test]
+    fn enter_between_braces_expands_rxcan_block_and_indents_cursor() {
+        let language = RxcanLanguage::default();
+        let source = "on message BrakeInfo {}";
+        let closing = source
+            .chars()
+            .position(|ch| ch == '}')
+            .expect("closing brace");
+        let edit = language
+            .newline_edit(source, closing, 4)
+            .expect("brace-pair newline edit");
+        assert_eq!(edit.start, closing);
+        assert_eq!(edit.end, closing);
+        assert_eq!(edit.insert, "\n    \n");
+        assert_eq!(edit.caret, 5);
+
+        let mut editor = canvat::CodeEditorState::with_text(source);
+        editor.set_cursor_index(closing);
+        editor.handle_key(
+            canvat::KeyEvent {
+                key: canvat::Key::Enter,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            },
+            0,
+            &language,
+        );
+        assert_eq!(editor.text(), "on message BrakeInfo {\n    \n}");
+        assert_eq!(editor.cursor(), canvat::LineCol::new(2, 5));
+
+        let nested = "    on message BrakeInfo {}";
+        let close = nested.chars().position(|ch| ch == '}').unwrap();
+        let edit = language.newline_edit(nested, close, 4).unwrap();
+        assert_eq!(edit.insert, "\n        \n    ");
+
+        assert!(
+            language
+                .newline_edit("on message BrakeInfo {}", 3, 4)
+                .is_none(),
+            "Enter away from a brace pair keeps default behavior"
         );
     }
 
