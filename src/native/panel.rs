@@ -2856,7 +2856,7 @@ fn draw_p_field(
     view.print(
         rect.x,
         rect.y,
-        &TableState::clip_text(&format!(" {display}"), rect.w),
+        &TableState::clip_text(display, rect.w),
         Style::new()
             .fg(if placeholder { p.dim } else { p.text })
             .bg(p.input),
@@ -3383,7 +3383,7 @@ pub(super) fn draw_panel_shell(
                         &TableState::clip_text(label, 9),
                         st(p.muted),
                     );
-                    let control_rect = Rect::new(side.x + 10, ry, side.w.saturating_sub(10), 1);
+                    let control_rect = Rect::new(side.x + 11, ry, side.w.saturating_sub(11), 1);
                     match control {
                         InspectorControl::Text(key) => {
                             let value = panel_input_display(ui, widget, key);
@@ -3731,6 +3731,63 @@ mod tests {
             .expect("widget");
         assert_eq!(widget_u16(widget, "w", 0), w0 + 2);
         assert_eq!(widget_u16(widget, "h", 0), h0 + 1);
+    }
+
+    #[test]
+    fn inspector_numeric_field_text_stays_in_place_while_editing() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("button".into()));
+        let render = |native: &mut NativeApp| {
+            let mut buffer = canvat::Buffer::new(112, 40);
+            {
+                let mut view = buffer.view();
+                crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            buffer
+        };
+        let _ = render(&mut native);
+        let field_rect = |native: &NativeApp, key: &PanelInput| {
+            native
+                .ui
+                .hits
+                .iter()
+                .rev()
+                .find_map(|(rect, hit)| {
+                    matches!(
+                        hit,
+                        Hit::Panel(PanelShellAction::StartInput(input)) if input == key
+                    )
+                    .then_some(*rect)
+                })
+                .expect("inspector numeric field hit")
+        };
+        let key = PanelInput::SizeW;
+        let rect = field_rect(&native, &key);
+        let buffer = render(&mut native);
+        let before: String = (rect.x..rect.x + 2)
+            .map(|x| buffer.cell(x, rect.y).ch)
+            .collect();
+        assert_eq!(
+            before, "12",
+            "inactive width starts at the field's left cell"
+        );
+
+        native.execute_panel_action(PanelShellAction::StartInput(key.clone()));
+        let buffer = render(&mut native);
+        let active_rect = field_rect(&native, &key);
+        assert_eq!(active_rect.x, rect.x, "editing keeps the field anchored");
+        let after: String = (rect.x..rect.x + 2)
+            .map(|x| buffer.cell(x, rect.y).ch)
+            .collect();
+        assert_eq!(
+            after, before,
+            "numbers do not shift left by one cell while editing"
+        );
+        native.ui.panel_input = None;
     }
 
     #[test]
