@@ -148,7 +148,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **Scripts**（`Setup → Scripts`）：管理节点脚本（新建/重命名/Enabled/绑定节点），
   Check / Apply / Revert / Template / Load / Save / Save As / Remove 与确认，断点（F9）与
   Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
-  编辑器使用 canvat 0.12.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字，并做前缀/子串/按序子序列模糊排序）、
+  编辑器使用 canvat 0.12.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字；单字符只按前缀匹配，多字符做前缀/子串/按序子序列模糊排序）、
   签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随深浅主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组

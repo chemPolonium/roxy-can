@@ -429,6 +429,9 @@ fn fuzzy_score(candidate: &str, needle: &str) -> Option<i32> {
     if cand_lower.len() < needle_lower.len() {
         return None;
     }
+    if needle_lower.len() == 1 {
+        return (cand_lower[0] == needle_lower[0]).then_some((cand_lower.len() - 1) as i32);
+    }
     if cand_lower[..needle_lower.len()] == needle_lower[..] {
         return Some((cand_lower.len() - needle_lower.len()) as i32);
     }
@@ -790,6 +793,17 @@ mod tests {
     #[test]
     fn completion_scope_matches_the_caret_position() {
         let language = RxcanLanguage::default();
+        let single = complete(&language, "o", false).expect("single-char completion");
+        let labels: Vec<&str> = single
+            .items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            ["on"],
+            "one typed character only matches candidates starting with it"
+        );
         let events = complete(&language, "on m", false).expect("event completions");
         let labels: Vec<&str> = events
             .items
@@ -878,6 +892,10 @@ mod tests {
         assert!(fuzzy_score("_Field_range_", "fre").is_some());
         assert!(fuzzy_score("EngineStatus", "engs").is_some());
         assert!(fuzzy_score("EngineStatus", "xyz").is_none());
+        assert!(fuzzy_score("cos", "o").is_none());
+        assert!(fuzzy_score("now", "o").is_none());
+        assert!(fuzzy_score("on", "o").is_some());
+        assert!(fuzzy_score("cos", "co").is_some());
 
         let language = RxcanLanguage::new(vec![
             ("fread_s".into(), "0".into()),
