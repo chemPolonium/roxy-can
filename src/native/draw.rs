@@ -565,13 +565,10 @@ fn draw_replay_bar(
         );
         x += speed_w + 1;
     }
-    let play_label = format!(
-        "▶ Play {}",
-        super::replay::fmt_play_for(ui.replay_play_for_us)
-    );
+    let play_label = format!("▶ {}", super::replay::fmt_play_for(ui.replay_play_for_us));
     let play_main_w = super::replay::PLAY_FOR_CHOICES
         .iter()
-        .map(|us| text_width(&format!("▶ Play {}", super::replay::fmt_play_for(*us))))
+        .map(|us| text_width(&format!("▶ {}", super::replay::fmt_play_for(*us))))
         .max()
         .unwrap_or(0)
         .max(text_width(&play_label))

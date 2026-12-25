@@ -1348,7 +1348,8 @@ mod tests {
             let out = text(&buffer, w, h);
             assert!(out.contains("Replay"), "{out}");
             assert!(out.contains("1x"), "{out}");
-            assert!(out.contains("Play 1 s"), "{out}");
+            assert!(out.contains("▶ 1 s"), "{out}");
+            assert!(!out.contains("Play 1 s"), "{out}");
             assert!(out.contains("Play to…"), "{out}");
             assert!(
                 !out.contains("Replay setup"),
