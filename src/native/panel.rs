@@ -27,8 +27,8 @@ const PANEL_FILE_VERSION: u64 = 1;
 /// Widget size units are character cells: min width/height and default size.
 const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 6] = [
     ("button", "Button", 5, 1, 12, 1),
-    ("value", "Value", 5, 1, 18, 2),
-    ("bar", "Bar", 5, 1, 20, 2),
+    ("value", "Value", 5, 2, 18, 2),
+    ("bar", "Bar", 5, 2, 20, 2),
     ("lamp", "Lamp", 5, 1, 12, 1),
     ("toggle", "Toggle", 5, 1, 14, 1),
     ("setpoint", "Setpoint", 5, 1, 16, 1),
@@ -246,9 +246,9 @@ fn widget_str<'a>(widget: &'a serde_json::Map<String, serde_json::Value>, key: &
     widget.get(key).and_then(|v| v.as_str()).unwrap_or("")
 }
 
-/// Ordered signal/SysVar sources for a display widget. Newer Value widgets
-/// store `"sources": [...]` (a future place for per-value display settings);
-/// older widgets fall back to the single `"source"` string.
+/// Ordered signal/SysVar sources for a display widget. Value and Bar widgets
+/// store `"sources": [...]`; older/single-source widgets fall back to the
+/// legacy `"source"` string.
 pub(super) fn widget_sources(widget: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
     if let Some(list) = widget.get("sources").and_then(|value| value.as_array()) {
         let sources: Vec<String> = list
@@ -1608,6 +1608,7 @@ impl NativeApp {
                     }
                     "bar" => {
                         widget.insert("source".into(), serde_json::json!(""));
+                        widget.insert("sources".into(), serde_json::json!([]));
                         widget.insert("min".into(), serde_json::json!(0));
                         widget.insert("max".into(), serde_json::json!(100));
                         widget.insert("digits".into(), serde_json::json!(1));
@@ -1893,8 +1894,8 @@ impl NativeApp {
             PanelShellAction::PickSource => {
                 if let Some(widget) = self.panel_selected_widget() {
                     let id = widget_str(&widget, "id").to_string();
-                    let target = if widget_str(&widget, "kind") == "value" {
-                        super::app::PickTarget::PanelValue(id)
+                    let target = if matches!(widget_str(&widget, "kind"), "value" | "bar") {
+                        super::app::PickTarget::PanelSources(id)
                     } else {
                         super::app::PickTarget::PanelSource(id)
                     };
@@ -2171,9 +2172,8 @@ impl NativeApp {
         changed
     }
 
-    /// Stores the ordered multi-source list for a Panel Value display widget.
-    /// Rendering currently shows only the first source; later per-value sizing
-    /// can build on this ordered `"sources"` interface.
+    /// Stores the ordered multi-source list for a Panel Value/Bar display
+    /// widget. Each source is drawn as a two-row block, stacked by widget height.
     pub(super) fn set_panel_widget_sources(&mut self, widget_id: &str, sources: &[String]) -> bool {
         let before = self.panel_snapshot();
         let previous = self
@@ -2652,6 +2652,31 @@ fn panel_source_display(
     display
 }
 
+fn source_short_label(app: &Session, source: &str) -> String {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some(rest) = trimmed.strip_prefix("sysvar:") {
+        return rest.to_string();
+    }
+    if let Some(rest) = trimmed.strip_prefix("derived:") {
+        return app
+            .derived_defs
+            .iter()
+            .find(|def| def.id == rest || def.name == rest)
+            .map(|def| def.name.clone())
+            .unwrap_or_else(|| rest.to_string());
+    }
+    if let Some(key) = crate::observe::SigKey::from_text(trimmed) {
+        let name = key.name();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 fn panel_sysvar_display(widget: &serde_json::Map<String, serde_json::Value>) -> String {
     let raw = widget_str(widget, "sysvar").trim();
     if raw.is_empty() {
@@ -2731,7 +2756,7 @@ fn inspector_fields(
     match kind {
         "value" => {
             rows.push((
-                "Source".into(),
+                "Sources".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
@@ -2769,7 +2794,7 @@ fn inspector_fields(
         }
         "bar" => {
             rows.push((
-                "Source".into(),
+                "Sources".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
@@ -3222,52 +3247,70 @@ pub(super) fn draw_panel_shell(
                     );
                 }
                 "value" => {
-                    // Multi-source interface is ready; layout for several values
-                    // is still to be designed, so draw only the first source now.
                     let sources = widget_sources(widget);
-                    let source =
-                        resolve_source(app, sources.first().map(String::as_str).unwrap_or(""));
                     let digits = widget_u16(widget, "digits", 1);
-                    let label_line = if label.is_empty() {
-                        String::new()
-                    } else {
-                        label.to_string()
-                    };
-                    let value_text = format!(
-                        "{} {}",
-                        format_display_value(source.value, digits, source.range),
-                        source.unit
-                    );
-                    let value_color = source
-                        .value
-                        .and_then(|value| band_slot_for_value(app, widget, value))
-                        .map(|slot| palette_color(p, slot as u16))
-                        .unwrap_or(p.accent);
                     let value_bg = if selected {
                         p.selection_row
                     } else {
                         p.panel_alt
                     };
-                    if rect.h >= 2 {
+                    let multi = sources.len() > 1;
+                    let display_sources: Vec<String> = if sources.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        sources
+                    };
+                    if rect.h < 2 {
+                        let source = resolve_source(app, display_sources[0].as_str());
+                        let value_text = format!(
+                            "{} {}",
+                            format_display_value(source.value, digits, source.range),
+                            source.unit
+                        );
+                        let value_color = source
+                            .value
+                            .and_then(|value| band_slot_for_value(app, widget, value))
+                            .map(|slot| palette_color(p, slot as u16))
+                            .unwrap_or(p.accent);
                         view.print(
                             rect.x + 1,
                             rect.y,
-                            &TableState::clip_text(&label_line, rect.w.saturating_sub(2)),
-                            text_style,
-                        );
-                        view.print(
-                            rect.x + 1,
-                            rect.y + rect.h - 1,
                             &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
                             Style::new().fg(value_color).bg(value_bg).bold(),
                         );
                     } else {
-                        view.print(
-                            rect.x + 1,
-                            rect.y,
-                            &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                            Style::new().fg(value_color).bg(value_bg).bold(),
-                        );
+                        let slots = (rect.h / 2) as usize;
+                        for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
+                            let source = resolve_source(app, source_text);
+                            let y = rect.y + (slot as u16) * 2;
+                            let label_line = if multi {
+                                source_short_label(app, source_text)
+                            } else {
+                                label.to_string()
+                            };
+                            let value_text = format!(
+                                "{} {}",
+                                format_display_value(source.value, digits, source.range),
+                                source.unit
+                            );
+                            let value_color = source
+                                .value
+                                .and_then(|value| band_slot_for_value(app, widget, value))
+                                .map(|slot| palette_color(p, slot as u16))
+                                .unwrap_or(p.accent);
+                            view.print(
+                                rect.x + 1,
+                                y,
+                                &TableState::clip_text(&label_line, rect.w.saturating_sub(2)),
+                                text_style,
+                            );
+                            view.print(
+                                rect.x + 1,
+                                y + 1,
+                                &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                                Style::new().fg(value_color).bg(value_bg).bold(),
+                            );
+                        }
                     }
                 }
                 "lamp" => {
@@ -3312,53 +3355,67 @@ pub(super) fn draw_panel_shell(
                     );
                 }
                 "bar" => {
-                    let source = resolve_source(app, widget_str(widget, "source"));
+                    let sources = widget_sources(widget);
                     let min = widget_f64(widget, "min", 0.0);
                     let max = widget_f64(widget, "max", 100.0);
                     let digits = widget_u16(widget, "digits", 1);
-                    let ratio = source
-                        .value
-                        .filter(|_| max > min)
-                        .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
-                        .unwrap_or(0.0);
-                    let head = format!(
-                        "{}  {} {}",
-                        if label.is_empty() { "Bar" } else { label },
-                        format_display_value(
-                            source.value,
-                            digits,
-                            (max > min).then_some((min, max))
-                        ),
-                        source.unit
-                    );
                     let track_w = rect.w.saturating_sub(2);
-                    if rect.h >= 2 {
-                        view.print(
-                            rect.x + 1,
-                            rect.y,
-                            &TableState::clip_text(&head, rect.w.saturating_sub(2)),
-                            text_style,
-                        );
-                    }
-                    if track_w > 0 {
-                        let track_y = if rect.h >= 2 {
-                            rect.y + rect.h - 1
-                        } else {
-                            rect.y
-                        };
-                        let bar_color = source
+                    let multi = sources.len() > 1;
+                    let display_sources: Vec<String> = if sources.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        sources
+                    };
+                    let slots = if rect.h < 2 { 1 } else { (rect.h / 2) as usize };
+                    for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
+                        let source = resolve_source(app, source_text);
+                        let y = rect.y + (slot as u16) * 2;
+                        let ratio = source
                             .value
-                            .and_then(|value| band_slot_for_value(app, widget, value))
-                            .map(|slot| palette_color(p, slot as u16))
-                            .unwrap_or(p.accent);
-                        BarStyle::new(Fill::new(p.border_soft), Fill::new(bar_color))
-                            .inset(0.28)
-                            .draw_progress(
-                                view,
-                                Rect::new(rect.x + 1, track_y, track_w, 1),
-                                BarOrientation::Horizontal,
-                                ratio as f32,
+                            .filter(|_| max > min)
+                            .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
+                            .unwrap_or(0.0);
+                        if rect.h >= 2 {
+                            let label_text = if multi {
+                                source_short_label(app, source_text)
+                            } else if label.is_empty() {
+                                "Bar".to_string()
+                            } else {
+                                label.to_string()
+                            };
+                            let head = format!(
+                                "{}  {} {}",
+                                label_text,
+                                format_display_value(
+                                    source.value,
+                                    digits,
+                                    (max > min).then_some((min, max))
+                                ),
+                                source.unit
                             );
+                            view.print(
+                                rect.x + 1,
+                                y,
+                                &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                                text_style,
+                            );
+                        }
+                        if track_w > 0 {
+                            let bar_color = source
+                                .value
+                                .and_then(|value| band_slot_for_value(app, widget, value))
+                                .map(|slot| palette_color(p, slot as u16))
+                                .unwrap_or(p.accent);
+                            let track_y = if rect.h >= 2 { y + 1 } else { y };
+                            BarStyle::new(Fill::new(p.border_soft), Fill::new(bar_color))
+                                .inset(0.28)
+                                .draw_progress(
+                                    view,
+                                    Rect::new(rect.x + 1, track_y, track_w, 1),
+                                    BarOrientation::Horizontal,
+                                    ratio as f32,
+                                );
+                        }
                     }
                 }
                 "toggle" => {
@@ -4283,6 +4340,150 @@ mod tests {
                 .subs
                 .iter()
                 .any(|sub| sub.key == keys[1])
+        );
+    }
+
+    #[test]
+    fn panel_value_and_bar_min_height_is_two_rows_and_bar_starts_with_sources() {
+        assert_eq!(widget_min_size("value"), (5, 2));
+        assert_eq!(widget_min_size("bar"), (5, 2));
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.execute_panel_action(PanelShellAction::AddWidgetKind("bar".into()));
+        let id = native.ui.panel_selected.clone().expect("bar selected");
+        let widget = native
+            .ui
+            .panel_book
+            .active()
+            .unwrap()
+            .widgets
+            .iter()
+            .find(|widget| widget_id(widget) == id)
+            .cloned()
+            .unwrap();
+        assert!(widget_sources(&widget).is_empty());
+        assert!(
+            widget
+                .get("sources")
+                .and_then(|value| value.as_array())
+                .is_some(),
+            "new Bar widgets expose the ordered sources array"
+        );
+        assert_eq!(widget_u16(&widget, "h", 0), 2);
+    }
+
+    #[test]
+    fn panel_value_and_bar_support_multi_source_layout() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Panel;
+        for (name, init, unit) in [("A", 11.0, "rpm"), ("B", 22.0, "km/h")] {
+            native.session.send(crate::bus::BusCommand::DefineSysVar(
+                crate::bus::SysVarDef {
+                    namespace: "Demo".into(),
+                    name: name.into(),
+                    init,
+                    min: Some(0.0),
+                    max: Some(100.0),
+                    unit: unit.into(),
+                    comment: String::new(),
+                    label_sets: Vec::new(),
+                    band_set_id: None,
+                    labels: Vec::new(),
+                },
+            ));
+        }
+        native.session.send(crate::bus::BusCommand::SetSysVar {
+            namespace: "Demo".into(),
+            name: "B".into(),
+            value: 22.0,
+        });
+        native.session.refresh_snapshot();
+        let page = native.ui.panel_book.active_mut().unwrap();
+        page.widgets = vec![
+            serde_json::json!({
+                "id":"value1","kind":"value","label":"Speed",
+                "sources":["sysvar:Demo::A","sysvar:Demo::B"],
+                "digits":0,"x":0,"y":0,"w":26,"h":4
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            serde_json::json!({
+                "id":"bar1","kind":"bar","label":"Level",
+                "sources":["sysvar:Demo::A","sysvar:Demo::B"],
+                "min":0,"max":100,"digits":0,"x":0,"y":5,"w":26,"h":4
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        ];
+        let mut buffer = canvat::Buffer::new(112, 40);
+        {
+            let mut view = buffer.view();
+            crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let mut out = String::new();
+        for y in 0..40u16 {
+            for x in 0..112u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+        assert!(out.contains("Demo::A"), "{out}");
+        assert!(out.contains("Demo::B"), "{out}");
+        assert!(out.contains("rpm"), "{out}");
+        assert!(out.contains("km/h"), "{out}");
+        assert!(out.contains("11"), "{out}");
+        assert!(out.contains("22"), "{out}");
+        let canvas = native.ui.panel_canvas.expect("canvas rect");
+        let first_value_row = (canvas.y..canvas.y + 2)
+            .map(|y| {
+                (canvas.x..canvas.x + 28)
+                    .map(|x| buffer.cell(x, y).ch)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            first_value_row.contains("Demo::A") && first_value_row.contains("11"),
+            "first source occupies its own two rows: {first_value_row}"
+        );
+        let second_value_row = (canvas.y + 2..canvas.y + 4)
+            .map(|y| {
+                (canvas.x..canvas.x + 28)
+                    .map(|x| buffer.cell(x, y).ch)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            second_value_row.contains("Demo::B") && second_value_row.contains("22"),
+            "second source starts two rows below the first: {second_value_row}"
+        );
+        assert!(
+            buffer.vectors().len() >= 2,
+            "each visible Bar source draws its own vector progress track"
+        );
+
+        native.ui.shell_mode = ShellMode::Panel;
+        native.ui.panel_edit = true;
+        let bar_id = "bar1".to_string();
+        native.ui.panel_selected = Some(bar_id.clone());
+        native.execute_panel_action(PanelShellAction::PickSource);
+        assert!(
+            matches!(
+                native.ui.picker.as_ref().map(|picker| &picker.target),
+                Some(super::super::app::PickTarget::PanelSources(id)) if id == &bar_id
+            ),
+            "Bar uses the two-pane multi-source picker"
         );
     }
 

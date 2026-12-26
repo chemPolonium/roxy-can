@@ -348,19 +348,22 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   实心方块（`█`）缩放，位置/尺寸按字符格取整并夹在
   画幅与最小尺寸内。页面操作、增删、属性编辑、拖拽移动/
   缩放、粘贴与导入都会进入最多 64 步的撤销栈，Undo / Redo 与快捷键可逐步恢复（并恢复当时的
-  选中控件）。类型有 Button / Value / Bar / Lamp / Toggle / Setpoint；最小尺寸统一为 5×1 字符，
-  默认尺寸为 Button 12×1 / Value 18×2 / Bar 20×2 / Lamp 12×1 / Toggle 14×1 / Setpoint 16×1。
-- 属性：所有控件有 Label / X / Y / W / H。Value 加 Source / Digits / Band set（工程 BandSet 下拉，
+  选中控件）。类型有 Button / Value / Bar / Lamp / Toggle / Setpoint；Value / Bar 最小尺寸为
+  5×2 字符，其余为 5×1；默认尺寸为 Button 12×1 / Value 18×2 / Bar 20×2 / Lamp 12×1 /
+  Toggle 14×1 / Setpoint 16×1。
+- 属性：所有控件有 Label / X / Y / W / H。Value 加 Sources / Digits / Band set（工程 BandSet 下拉，
   按区段颜色给数值着色）；Lamp 加 Source / Threshold / Color / Level set（绑定 BandSet 时按区段颜色
-  多级点亮，未绑定时沿用 Threshold + Color）；Bar 加 Source / Min / Max / Digits / Level set（按当前
+  多级点亮，未绑定时沿用 Threshold + Color）；Bar 加 Sources / Min / Max / Digits / Level set（按当前
   区段颜色填充）；Toggle 加 Sysvar；
   Setpoint 加 Target（SysVar / Signal 下拉）、Sysvar、Source、Digits、Step、Action。
-  Value 的 Source 打开两栏传输式多选器（与 Graphic 选择器同样的 Available / Selected 双筛选、四个
-  移动按钮、双击移动、右栏上下按钮与拖动排序，但没有 Plot 列）：右栏顺序保存为该控件的
+  Value / Bar 的 Sources 打开两栏传输式多选器（与 Graphic 选择器同样的 Available / Selected 双筛选、
+  四个移动按钮、双击移动、右栏上下按钮与拖动排序，但没有 Plot 列）：右栏顺序保存为该控件的
   `"sources": [ ... ]` 数组，并把第一个同步到旧 `"source"` 字段（旧工程只读 `"source"`）；全部
-  source 都会自动订阅并清理未再引用的订阅，inspector 显示第一个来源并附 `(+N)` 数量。接口已为
-  多值显示留好，但具体逐值尺寸/布局尚未定稿，当前面板内只绘制第一个信号。
-  Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 仍通过下拉按钮打开可搜索单选选择器
+  source 都会自动订阅并清理未再引用的订阅，inspector 显示第一个来源并附 `(+N)` 数量。
+  控件内按高度纵向堆叠每个信号 **2 行**：Value 为信号标签/值+单位，Bar 为标签+值+单位/进度条；
+  高度增加时显示更多信号，超出当前高度可容纳的行数会被裁剪；只有一个来源时沿用控件 Label 作为
+  标题行，多个来源时每块标签显示对应信号/SysVar 的短名。后续会再加大字显示选项（每个信号占 3 行）。
+  Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 仍通过下拉按钮打开可搜索单选选择器
   （信号 / 派生通道 / SysVar 统一列出，首行 `— clear —` 清空，选中即订阅信号以便 Panel 读取实时值；
   输入 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 可按字段筛选，弹出的候选框支持上下键或鼠标
   选择、滚轮只滚动候选窗口而不改变选中项、Enter/Tab 采用），不再手输 `sig:` 或 `ns::name` 文本。

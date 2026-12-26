@@ -4263,7 +4263,7 @@ fn draw_scrollable_lines(
 
 fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let panel_sources = match ui.picker.as_ref().map(|picker| &picker.target) {
-        Some(PickTarget::PanelValue(id)) => ui
+        Some(PickTarget::PanelSources(id)) => ui
             .panel_book
             .active()
             .and_then(|page| {
@@ -4332,7 +4332,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         };
         let sources = match picker.target {
             PickTarget::Graphic { .. } => graphic_sources,
-            PickTarget::PanelValue(_) => panel_sources,
+            PickTarget::PanelSources(_) => panel_sources,
             _ => Vec::new(),
         };
         draw_transfer_picker(app, ui.ticks, view, p, picker, rect, close_rect, &sources);

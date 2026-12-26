@@ -177,13 +177,13 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Button（On click 下拉二选一：Send message / Script action；Send message 支持 CAN / FlexRay /
   Ethernet / SOME/IP 的 bus、目标地址、hex 数据；已知 CAN/FlexRay 帧可切 Encoding=Physical
   并按 `Signal=value; ...` 写物理值由统一模型编码）、Value（只读信号/派生/SysVar、小数位与
-  Band set 绑定；支持多信号有序 `sources` 接口，当前面板内只绘制第一个信号，为后续逐值显示尺寸
-  设置留好接口）、Bar（min/max 填充与 Level set 多级颜色）、Lamp（源值达到阈值点亮，颜色槽位
-  可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写 SysVar 0/1）与 Setpoint（写 SysVar
-  或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value 的 Source 使用与 Graphic 相同的两栏
-  传输式多选选择器（左栏 Available / 右栏 Selected，双筛选、四个移动按钮、双击移动、右栏上下
-  按钮与拖动排序，按右栏顺序保存 `sources` 数组并把第一个同步到旧 `source` 字段，选中全部订阅）；
-  Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 沿用可搜索单选选择器（含 clear，
+  Band set 绑定；多信号有序 `sources` 按高度纵向排布，每个信号占 2 行：标签 + 值/单位）、
+  Bar（多信号有序 `sources`，每个信号占 2 行：标签+值+单位 / min-max 填充条，Level set 多级颜色）、
+  Lamp（源值达到阈值点亮，颜色槽位可编辑；绑定 Level set 时按区段颜色多级点亮）、Toggle（写
+  SysVar 0/1）与 Setpoint（写 SysVar 或 Signal 下拉选择，并携带参数触发同名脚本动作）；Value / Bar
+  的 Sources 使用与 Graphic 相同的两栏传输式多选选择器（左栏 Available / 右栏 Selected，双筛选、
+  四个移动按钮、双击移动、右栏上下按钮与拖动排序，按右栏顺序保存 `sources` 数组并把第一个同步到
+  旧 `source` 字段，选中全部订阅）；Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 沿用可搜索单选选择器（含 clear，
   支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选与弹出式候选补全，可用上下键或鼠标
   选择并按 Enter/Tab 采用，滚轮只滚动候选窗口而不改变选中项），选中自动订阅，不再手输引用文本。页面以
   `roxy-can.panel-page` v1 存进工程；Export… / Import… `.rxpanel` 严格校验格式、版本、画幅、

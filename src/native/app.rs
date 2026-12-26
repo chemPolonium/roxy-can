@@ -716,7 +716,7 @@ pub(super) enum PickTarget {
     Graphic { window: usize },
     State(usize),
     PanelSource(String),
-    PanelValue(String),
+    PanelSources(String),
     PanelSysvar(String),
 }
 
@@ -727,7 +727,7 @@ impl PickTarget {
             PickTarget::Graphic { .. } => "Graphic signals".to_string(),
             PickTarget::State(_) => "Add signal to State".to_string(),
             PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
-            PickTarget::PanelValue(_) => "Panel value sources".to_string(),
+            PickTarget::PanelSources(_) => "Panel sources".to_string(),
             PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
         }
     }
@@ -735,12 +735,15 @@ impl PickTarget {
     pub(super) fn is_panel(&self) -> bool {
         matches!(
             self,
-            PickTarget::PanelSource(_) | PickTarget::PanelValue(_) | PickTarget::PanelSysvar(_)
+            PickTarget::PanelSource(_) | PickTarget::PanelSources(_) | PickTarget::PanelSysvar(_)
         )
     }
 
     pub(super) fn is_transfer(&self) -> bool {
-        matches!(self, PickTarget::Graphic { .. } | PickTarget::PanelValue(_))
+        matches!(
+            self,
+            PickTarget::Graphic { .. } | PickTarget::PanelSources(_)
+        )
     }
 }
 
@@ -788,7 +791,7 @@ pub(super) struct PickerLayout {
     pub(super) rect: Rect,
     pub(super) close: Rect,
     pub(super) list: Rect,
-    /// Two-pane transfer layout (`Some` only for Graphic / PanelValue targets).
+    /// Two-pane transfer layout (`Some` only for Graphic / PanelSources targets).
     pub(super) transfer: Option<TransferPickerLayout>,
 }
 
@@ -3446,7 +3449,7 @@ impl NativeApp {
     // Signal picker
     // -----------------------------------------------------------------------
 
-    pub(super) fn panel_value_sources_by_id(&self, widget_id: &str) -> Vec<String> {
+    pub(super) fn panel_widget_sources_by_id(&self, widget_id: &str) -> Vec<String> {
         self.ui
             .panel_book
             .active()
@@ -3468,7 +3471,7 @@ impl NativeApp {
         };
         if matches!(
             target,
-            PickTarget::PanelSource(_) | PickTarget::PanelValue(_)
+            PickTarget::PanelSource(_) | PickTarget::PanelSources(_)
         ) {
             entries.extend(build_sysvar_picker_entries(&self.session));
         }
@@ -3482,7 +3485,9 @@ impl NativeApp {
                 .get(*window)
                 .map(|cfg| cfg.signals.iter().map(|signal| signal.key.text()).collect())
                 .unwrap_or_default(),
-            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id).into_iter().collect(),
+            PickTarget::PanelSources(id) => {
+                self.panel_widget_sources_by_id(id).into_iter().collect()
+            }
             _ => std::collections::HashSet::new(),
         };
         let mut picker = Picker {
@@ -3598,9 +3603,9 @@ impl NativeApp {
                     .map_or(0, |w| w.signals.len())
                     > before
             }
-            PickTarget::PanelSource(_) | PickTarget::PanelValue(_) | PickTarget::PanelSysvar(_) => {
-                false
-            }
+            PickTarget::PanelSource(_)
+            | PickTarget::PanelSources(_)
+            | PickTarget::PanelSysvar(_) => false,
         };
         if added {
             self.session.status = format!("added {} to {}", entry.signal.name, target.title());
@@ -3620,7 +3625,7 @@ impl NativeApp {
                 .get(*window)
                 .map(|cfg| cfg.signals.iter().map(|signal| signal.key.text()).collect())
                 .unwrap_or_default(),
-            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id),
+            PickTarget::PanelSources(id) => self.panel_widget_sources_by_id(id),
             _ => Vec::new(),
         }
     }
@@ -3648,7 +3653,7 @@ impl NativeApp {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default(),
-            PickTarget::PanelValue(id) => self.panel_value_sources_by_id(id),
+            PickTarget::PanelSources(id) => self.panel_widget_sources_by_id(id),
             _ => return,
         };
         if let Some(picker) = self.ui.picker.as_mut() {
@@ -3693,8 +3698,8 @@ impl NativeApp {
                     self.session.set_graphic_signal_plot(window, key, true);
                 }
             }
-            PickTarget::PanelValue(id) => {
-                let mut sources = self.panel_value_sources_by_id(&id);
+            PickTarget::PanelSources(id) => {
+                let mut sources = self.panel_widget_sources_by_id(&id);
                 if !sources.contains(&source) {
                     sources.push(source);
                 }
@@ -3734,8 +3739,8 @@ impl NativeApp {
                     self.session.remove_graphic_signal(window, &key);
                 }
             }
-            PickTarget::PanelValue(id) => {
-                let mut sources = self.panel_value_sources_by_id(&id);
+            PickTarget::PanelSources(id) => {
+                let mut sources = self.panel_widget_sources_by_id(&id);
                 sources.retain(|candidate| candidate != source);
                 self.set_panel_widget_sources(&id, &sources);
             }
@@ -3814,8 +3819,8 @@ impl NativeApp {
                     }
                 }
             }
-            PickTarget::PanelValue(id) => {
-                let mut current = self.panel_value_sources_by_id(&id);
+            PickTarget::PanelSources(id) => {
+                let mut current = self.panel_widget_sources_by_id(&id);
                 for source in sources {
                     if !current.contains(&source) {
                         current.push(source);
@@ -3850,9 +3855,9 @@ impl NativeApp {
                     }
                 }
             }
-            PickTarget::PanelValue(id) => {
+            PickTarget::PanelSources(id) => {
                 let filtered = self.transfer_right_filtered();
-                let mut current = self.panel_value_sources_by_id(&id);
+                let mut current = self.panel_widget_sources_by_id(&id);
                 current.retain(|source| !filtered.contains(source));
                 self.set_panel_widget_sources(&id, &current);
             }
@@ -3913,8 +3918,8 @@ impl NativeApp {
                     self.session.move_graphic_signal(window, &key, to);
                 }
             }
-            PickTarget::PanelValue(id) => {
-                let mut sources = self.panel_value_sources_by_id(&id);
+            PickTarget::PanelSources(id) => {
+                let mut sources = self.panel_widget_sources_by_id(&id);
                 let from = sources.iter().position(|candidate| candidate == source);
                 let to = sources
                     .iter()
@@ -12109,7 +12114,7 @@ mod tests {
         native.execute_panel_action(PanelShellAction::PickSource);
         assert!(matches!(
             native.ui.picker.as_ref().map(|picker| &picker.target),
-            Some(PickTarget::PanelValue(widget)) if widget == &id
+            Some(PickTarget::PanelSources(widget)) if widget == &id
         ));
         assert!(
             native
@@ -12157,7 +12162,7 @@ mod tests {
             MouseKind::Down(MouseButton::Left),
             2,
         ));
-        let sources = native.panel_value_sources_by_id(&id);
+        let sources = native.panel_widget_sources_by_id(&id);
         assert_eq!(sources.len(), 2, "two signals can be selected");
         let widget = native
             .ui
@@ -12195,7 +12200,7 @@ mod tests {
             MouseKind::Down(MouseButton::Left),
             1,
         ));
-        let reordered = native.panel_value_sources_by_id(&id);
+        let reordered = native.panel_widget_sources_by_id(&id);
         assert_eq!(reordered[0], sources[1]);
         assert_eq!(reordered[1], sources[0]);
         // Double-click right row moves it back left and updates the source field.
@@ -12205,7 +12210,7 @@ mod tests {
             MouseKind::Down(MouseButton::Left),
             2,
         ));
-        let remaining = native.panel_value_sources_by_id(&id);
+        let remaining = native.panel_widget_sources_by_id(&id);
         assert_eq!(remaining.len(), 1);
         let widget = native
             .ui
