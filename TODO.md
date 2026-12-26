@@ -4,9 +4,9 @@
 
 ## 标定 / 调参后续
 
-CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读回校验与轻量 baseline 保存/还原已完成（见 `README.md` 与 `docs/usage.md`）。后续：
+CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读回校验、轻量 baseline 保存/还原与 A2L 标量 VALUE 导入已完成（见 `README.md` 与 `docs/usage.md`）。后续：
 
-- **A2L 接入**：解析 A2L 的 VALUE CHARACTERISTIC，自动填充现有标定参数模型（address、compu method、limits、unit、read-only）；CURVE/MAP 与 A2L MEASUREMENT 之后再排期。
+- **A2L 扩展**：CURVE/MAP、A2L MEASUREMENT、非线性/查表转换与 TP_BLOB 自动预填连接参数以后再评估。
 - **CCP 安全访问**：如需锁定 ECU，再补 GET_SEED / UNLOCK 与项目级 key 算法；当前只覆盖无保护的基础读写链路。
 - **后续协议**：XCP、UDS 基础诊断在 CCP 链路稳定后按实际车辆需求评估。
 

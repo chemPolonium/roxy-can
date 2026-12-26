@@ -1191,14 +1191,14 @@ fn fill_classic_single_space(raw: &[u8], base: u32, frame: &mut CanFrame) -> boo
         if p + 23 > blen {
             return false;
         }
-        for i in 0..8 {
+        for (i, slot) in frame.data.iter_mut().take(8).enumerate() {
             let q = p + i * 3;
             let d0 = HEX_DIGITS[bytes[q] as usize];
             let d1 = HEX_DIGITS[bytes[q + 1] as usize];
             if d0 == 0xFF || d1 == 0xFF || (i < 7 && bytes[q + 2] != b' ') {
                 return false;
             }
-            frame.data[i] = (d0 << 4) | d1;
+            *slot = (d0 << 4) | d1;
         }
         return true;
     }
@@ -2955,12 +2955,12 @@ mod tests {
         let (frames, fr_rows) = parse_asc_full(text);
         assert_eq!(fr_rows.len(), 0);
         assert_eq!(index.frames, frames.len() as u64);
-        for channel in 0..256usize {
+        for (channel, actual) in index.can.iter().enumerate() {
             let expected = frames
                 .iter()
                 .filter(|f| f.channel as usize == channel)
                 .count() as u64;
-            assert_eq!(index.can[channel], expected, "channel {channel}");
+            assert_eq!(*actual, expected, "channel {channel}");
         }
         assert!(index.can_ids.contains(&(2, 0x284)));
         assert!(index.can_ids.contains(&(0, 0xCF00400)));

@@ -954,6 +954,7 @@ pub(super) enum CalibrationAction {
     WriteRaw(u32),
     WritePhysical(u32),
     Restore(u32),
+    LoadA2l,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -11231,8 +11232,8 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
         && let Ok(mut dock) = serde_json::from_value::<DockLayout>(saved.clone())
         && dock_is_valid(&dock)
     {
-        for column in 0..2 {
-            for slot in &mut dock.columns[column].slots {
+        for column in &mut dock.columns {
+            for slot in &mut column.slots {
                 if let Some(panel) = slot.panel {
                     slot.panel = Some(resolve_workspace_panel(session, panel));
                 }

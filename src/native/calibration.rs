@@ -1,7 +1,9 @@
 //! Calibration panel and its persisted state: manual VALUE definitions,
-//! connection bar, read/write/restore actions and CCP error surfaces.
+//! A2L VALUE import, connection bar, read/write/restore actions and CCP error
+//! surfaces.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use canvat::{
     Key, KeyEvent, Line, Rect, Style, TableState, TextInputOptions, TextInputState, View,
@@ -881,7 +883,112 @@ impl NativeApp {
                     self.ui.calibration.notice = "restoring baseline…".to_string();
                 }
             }
+            CalibrationAction::LoadA2l => {
+                if !self.commit_calibration_input() {
+                    return;
+                }
+                if let Some(error) = self.a2l_import_block_reason() {
+                    self.ui.calibration.error = error;
+                    return;
+                }
+                let Some(path) = NativeApp::pick_open_path_owner(
+                    self.ui.window_handle,
+                    "Load A2L",
+                    vec![("A2L (*.a2l)", "*.a2l")],
+                ) else {
+                    return;
+                };
+                self.import_a2l_path(&path);
+            }
         }
+    }
+
+    fn a2l_import_block_reason(&self) -> Option<String> {
+        if self.ui.calibration.form.is_some() {
+            return Some("Save or cancel the VALUE form before loading A2L".to_string());
+        }
+        let view = &self.session.snap.calibration;
+        if view.connected || view.connecting {
+            return Some("Disconnect before loading an A2L file".to_string());
+        }
+        None
+    }
+
+    /// Imports scalar VALUE definitions from an A2L file. The existing
+    /// configuration is replaced atomically only after the whole file parses
+    /// and validates; unsupported characteristics are summarized in the
+    /// notice line instead of failing the supported ones.
+    pub(super) fn import_a2l_path(&mut self, path: &Path) -> bool {
+        if !self.commit_calibration_input() {
+            return false;
+        }
+        if let Some(error) = self.a2l_import_block_reason() {
+            self.ui.calibration.error = error;
+            return false;
+        }
+        let imported = match crate::a2l::parse_a2l_file(path) {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.ui.calibration.error = error;
+                return false;
+            }
+        };
+        if imported.values.is_empty() {
+            let detail = imported
+                .skipped_summary()
+                .map(|summary| format!(" ({summary})"))
+                .unwrap_or_default();
+            self.ui.calibration.error =
+                format!("A2L contains no supported VALUE definitions{detail}");
+            return false;
+        }
+        let skipped_count = imported.skipped.len();
+        let skipped_summary = imported.skipped_summary();
+        let mut config = self.calibration_config();
+        config.values = imported.values;
+        for (index, def) in config.values.iter_mut().enumerate() {
+            def.id = index as u32 + 1;
+        }
+        if let Err(error) = config.validate() {
+            self.ui.calibration.error = format!("A2L import rejected: {error}");
+            return false;
+        }
+        let value_count = config.values.len();
+        self.session.send(BusCommand::CalibrationSetConfig {
+            config,
+            baselines: BTreeMap::new(),
+            current: BTreeMap::new(),
+        });
+        self.session.settle();
+        let view = &self.session.snap.calibration;
+        if !view.error.is_empty() || !view.config_error.is_empty() {
+            self.ui.calibration.error = if view.config_error.is_empty() {
+                view.error.clone()
+            } else {
+                view.config_error.clone()
+            };
+            return false;
+        }
+        self.ui.calibration.selected = view.config.values.first().map(|def| def.id);
+        self.ui.calibration.form = None;
+        self.ui.calibration.input = None;
+        self.ui.calibration.synced = None;
+        self.ui.calibration.raw_text.clear();
+        self.ui.calibration.phys_text.clear();
+        self.ui.calibration.error.clear();
+        let file_label = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("A2L");
+        let mut notice = format!(
+            "Imported {value_count} VALUE definition{} from {file_label}",
+            if value_count == 1 { "" } else { "s" }
+        );
+        if let Some(summary) = skipped_summary {
+            notice.push_str(&format!(" · skipped {skipped_count}: {summary}"));
+        }
+        self.ui.calibration.notice = notice;
+        true
     }
 
     fn open_calibration_dropdown(&mut self, options: Vec<(String, bool, CalibrationAction)>) {
@@ -1640,6 +1747,18 @@ pub(super) fn draw_calibration_panel(
             has_selected && ui.calibration.form.is_none(),
             p,
         );
+        auto_button(
+            ui,
+            view,
+            &mut bx,
+            right,
+            y,
+            "Load A2L…",
+            btn,
+            CalibrationAction::LoadA2l,
+            true,
+            p,
+        );
     }
     y += 1;
 
@@ -1764,6 +1883,7 @@ mod tests {
             assert!(out.contains("+ Add"), "{out}");
             assert!(out.contains("Edit"), "{out}");
             assert!(out.contains("Delete"), "{out}");
+            assert!(out.contains("Load A2L"), "{out}");
         }
         let out = render(&mut native, 140, 40);
         assert!(out.contains("No VALUE definitions"), "{out}");
@@ -1918,5 +2038,251 @@ mod tests {
         native.ui.calibration.phys_text = "notanumber".to_string();
         native.execute_calibration_action(CalibrationAction::WritePhysical(id));
         assert!(native.ui.calibration.error.contains("physical value"));
+    }
+
+    const A2L_FIXTURE: &str = r#"
+        ASAP2_VERSION 1 31
+        /begin PROJECT Demo "synthetic test"
+          /begin MODULE Ecu "synthetic"
+            /begin MOD_COMMON ""
+              BYTE_ORDER MSB_FIRST
+            /end MOD_COMMON
+            /begin COMPU_METHOD CM_Speed "speed" RAT_FUNC "%6.2" "rpm"
+              COEFFS 0 2 10 0 0 4
+            /end COMPU_METHOD
+            /begin COMPU_METHOD CM_Direct "direct" IDENTICAL "%6.0" "count"
+            /end COMPU_METHOD
+            /begin RECORD_LAYOUT Scalar_F32
+              FNC_VALUES 1 FLOAT32_IEEE COLUMN_DIR DIRECT
+            /end RECORD_LAYOUT
+            /begin RECORD_LAYOUT Scalar_U16
+              FNC_VALUES 1 UWORD COLUMN_DIR DIRECT
+            /end RECORD_LAYOUT
+            /begin CHARACTERISTIC EngineSpeed "engine speed" VALUE 0x1000 Scalar_F32 0 CM_Speed -100 500
+              READ_ONLY
+            /end CHARACTERISTIC
+            /begin CHARACTERISTIC Counter "counter" VALUE 0x2000 Scalar_U16 0 CM_Direct 0 65535
+            /end CHARACTERISTIC
+            /begin CHARACTERISTIC Curve "curve" CURVE 0x3000 Scalar_U16 0 CM_Direct 0 10
+            /end CHARACTERISTIC
+          /end MODULE
+        /end PROJECT
+    "#;
+
+    fn temp_a2l(label: &str, text: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "roxy_can_test_{}_{}.a2l",
+            std::process::id(),
+            label
+        ));
+        std::fs::write(&path, text).expect("write temp A2L");
+        path
+    }
+
+    #[test]
+    fn a2l_import_replaces_definitions_clears_runtime_state_and_persists() {
+        let mut native = calibration_app();
+        let old_def = CalibrationValueDef {
+            id: 1,
+            name: "Old".to_string(),
+            address: 0x10,
+            value_type: CalibrationValueType::U16,
+            endian: ByteOrder::Big,
+            factor: 1.0,
+            offset: 0.0,
+            unit: String::new(),
+            min: None,
+            max: None,
+            read_only: false,
+        };
+        native.session.send(BusCommand::CalibrationSetConfig {
+            config: CalibrationConfig {
+                values: vec![old_def],
+                ..Default::default()
+            },
+            baselines: BTreeMap::from([(1, vec![0xAA])]),
+            current: BTreeMap::from([(1, vec![0xBB])]),
+        });
+        native.session.settle();
+        assert_eq!(
+            native.session.snap.calibration.values[0].raw,
+            Some(vec![0xBB])
+        );
+
+        let path = temp_a2l("import_success", A2L_FIXTURE);
+        assert!(native.import_a2l_path(&path));
+        let _ = std::fs::remove_file(&path);
+
+        let view = &native.session.snap.calibration;
+        assert_eq!(view.config.values.len(), 2);
+        let speed = &view.config.values[0];
+        assert_eq!(speed.id, 1);
+        assert_eq!(speed.name, "EngineSpeed");
+        assert_eq!(speed.address, 0x1000);
+        assert_eq!(speed.value_type, CalibrationValueType::F32);
+        assert_eq!(speed.endian, ByteOrder::Big);
+        assert_eq!(speed.factor, 0.5);
+        assert_eq!(speed.offset, 2.5);
+        assert_eq!(speed.unit, "rpm");
+        assert_eq!(speed.min, Some(-100.0));
+        assert_eq!(speed.max, Some(500.0));
+        assert!(speed.read_only);
+
+        let counter = &view.config.values[1];
+        assert_eq!(counter.id, 2);
+        assert_eq!(counter.name, "Counter");
+        assert_eq!(counter.address, 0x2000);
+        assert_eq!(counter.value_type, CalibrationValueType::U16);
+        assert_eq!(counter.factor, 1.0);
+        assert_eq!(counter.offset, 0.0);
+        assert_eq!(counter.unit, "count");
+        assert_eq!(counter.min, Some(0.0));
+        assert_eq!(counter.max, Some(65535.0));
+        assert!(!counter.read_only);
+
+        assert!(
+            view.values
+                .iter()
+                .all(|value| value.raw.is_none() && value.baseline.is_none()),
+            "old runtime bytes must not attach to imported definitions"
+        );
+        assert_eq!(native.ui.calibration.selected, Some(1));
+        assert!(
+            native
+                .ui
+                .calibration
+                .notice
+                .contains("Imported 2 VALUE definitions from")
+        );
+        assert!(
+            native
+                .ui
+                .calibration
+                .notice
+                .contains("skipped 1: Curve (CURVE characteristic not supported)")
+        );
+        let out = render(&mut native, 140, 40);
+        assert!(out.contains("EngineSpeed"), "{out}");
+        assert!(out.contains("Load A2L"), "{out}");
+        assert!(out.contains("Imported 2 VALUE"), "{out}");
+
+        save_calibration_state(&mut native.session, &native.ui);
+        let workspace = native
+            .session
+            .project_workspace
+            .clone()
+            .expect("workspace saved");
+        let mut loaded = NativeApp::new();
+        loaded.session = Session::headless();
+        loaded.session.project_workspace = Some(workspace);
+        load_calibration_state(&mut loaded.session, &mut loaded.ui);
+        let loaded_view = &loaded.session.snap.calibration;
+        assert_eq!(loaded_view.config.values.len(), 2);
+        assert_eq!(loaded_view.config.values[0].name, "EngineSpeed");
+        assert_eq!(loaded_view.config.values[1].name, "Counter");
+    }
+
+    #[test]
+    fn a2l_import_errors_leave_existing_definitions_unchanged() {
+        let mut native = calibration_app();
+        native.execute_calibration_action(CalibrationAction::StartAdd);
+        if let Some(form) = native.ui.calibration.form.as_mut() {
+            form.name = "Existing".to_string();
+            form.address = "0x10".to_string();
+        }
+        native.execute_calibration_action(CalibrationAction::SaveDef);
+        let before = native.session.snap.calibration.config.clone();
+        assert_eq!(before.values.len(), 1);
+
+        let path = temp_a2l("import_unterminated", "/begin MODULE Ecu /* never closed");
+        assert!(!native.import_a2l_path(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(native.ui.calibration.error.contains("unterminated"));
+        assert_eq!(native.session.snap.calibration.config, before);
+        assert!(render(&mut native, 140, 40).contains("unterminated"));
+
+        let path = temp_a2l(
+            "import_no_values",
+            r#"
+            /begin MODULE Ecu ""
+              /begin COMPU_METHOD CM "id" IDENTICAL "%6.0" ""
+              /end COMPU_METHOD
+              /begin RECORD_LAYOUT Scalar_U16
+                FNC_VALUES 1 UWORD COLUMN_DIR DIRECT
+              /end RECORD_LAYOUT
+              /begin CHARACTERISTIC Curve "curve" CURVE 0x10 Scalar_U16 0 CM 0 10
+              /end CHARACTERISTIC
+            /end MODULE
+            "#,
+        );
+        assert!(!native.import_a2l_path(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            native
+                .ui
+                .calibration
+                .error
+                .contains("no supported VALUE definitions")
+        );
+        assert!(native.ui.calibration.error.contains("CURVE"));
+        assert_eq!(native.session.snap.calibration.config, before);
+
+        let path = temp_a2l(
+            "import_duplicate",
+            r#"
+            /begin MODULE Ecu ""
+              /begin COMPU_METHOD CM "id" IDENTICAL "%6.0" ""
+              /end COMPU_METHOD
+              /begin RECORD_LAYOUT Scalar_U16
+                FNC_VALUES 1 UWORD COLUMN_DIR DIRECT
+              /end RECORD_LAYOUT
+              /begin CHARACTERISTIC Dup "one" VALUE 0x10 Scalar_U16 0 CM 0 10
+              /end CHARACTERISTIC
+              /begin CHARACTERISTIC dup "two" VALUE 0x20 Scalar_U16 0 CM 0 10
+              /end CHARACTERISTIC
+            /end MODULE
+            "#,
+        );
+        assert!(!native.import_a2l_path(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(native.ui.calibration.error.contains("duplicate"));
+        assert_eq!(native.session.snap.calibration.config, before);
+    }
+
+    #[test]
+    fn a2l_import_requires_closed_form_and_disconnected_session() {
+        let mut native = calibration_app();
+        native.execute_calibration_action(CalibrationAction::StartAdd);
+        native.execute_calibration_action(CalibrationAction::LoadA2l);
+        assert!(
+            native
+                .ui
+                .calibration
+                .error
+                .contains("Save or cancel the VALUE form")
+        );
+        let path = temp_a2l("import_blocked", A2L_FIXTURE);
+        assert!(!native.import_a2l_path(&path));
+        assert!(native.ui.calibration.error.contains("Save or cancel"));
+        assert!(native.session.snap.calibration.config.values.is_empty());
+        native.execute_calibration_action(CalibrationAction::CancelDef);
+
+        native.session.start_virtual();
+        native.session.settle();
+        assert!(native.session.snap.measuring);
+        native.execute_calibration_action(CalibrationAction::Connect);
+        assert!(
+            native.session.snap.calibration.connecting || native.session.snap.calibration.connected
+        );
+        assert!(!native.import_a2l_path(&path));
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            native
+                .ui
+                .calibration
+                .error
+                .contains("Disconnect before loading an A2L file")
+        );
+        assert!(native.session.snap.calibration.config.values.is_empty());
     }
 }

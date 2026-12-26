@@ -1,3 +1,4 @@
+mod a2l;
 mod aggregate;
 mod app;
 mod band;
