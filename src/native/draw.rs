@@ -4969,27 +4969,26 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
 }
 
+fn wrapped_info_line(line: &str, width: u16) -> Vec<String> {
+    if line.is_empty() {
+        return vec![String::new()];
+    }
+    let leading = line.chars().take_while(|ch| *ch == ' ').count();
+    let indent = " ".repeat(leading);
+    wrap_text(line, width.max(8))
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            if index == 0 {
+                part
+            } else {
+                format!("{indent}{}", part.trim_start())
+            }
+        })
+        .collect()
+}
+
 fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
-    let width = view.width().saturating_sub(8).clamp(40, 84);
-    let height = view.height().saturating_sub(2).min(31);
-    let rect = Rect::new(
-        view.width().saturating_sub(width) / 2,
-        view.height().saturating_sub(height) / 2,
-        width,
-        height,
-    );
-    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
-    view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " Help ", title_style(p));
-    let close_w = 5u16;
-    draw_button(
-        ui,
-        view,
-        Rect::new(rect.right().saturating_sub(close_w + 1), rect.y, close_w, 1),
-        "Esc",
-        Style::new().fg(p.text).bg(p.button),
-        Some(Hit::CloseModal),
-    );
     let lines = [
         "",
         "Standard workspace panels",
@@ -5017,13 +5016,42 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Click a panel header ▾ to choose/move a panel; drag split corner squares to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
     ];
+    let width = view.width().saturating_sub(8).clamp(40, 84);
+    let content_w = width.saturating_sub(4);
+    let display: Vec<(String, bool)> = lines
+        .iter()
+        .flat_map(|line| {
+            let heading = !line.is_empty() && !line.starts_with(' ');
+            wrapped_info_line(line, content_w)
+                .into_iter()
+                .enumerate()
+                .map(move |(index, part)| (part, heading && index == 0))
+        })
+        .collect();
+    let height = (display.len() as u16 + 2)
+        .min(view.height().saturating_sub(2))
+        .min(35);
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(rect.x + 1, rect.y, " Help ", title_style(p));
+    let close_w = 5u16;
+    draw_button(
+        ui,
+        view,
+        Rect::new(rect.right().saturating_sub(close_w + 1), rect.y, close_w, 1),
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::CloseModal),
+    );
     let max_lines = rect.h.saturating_sub(2) as usize;
-    for (index, line) in lines.iter().take(max_lines).enumerate() {
-        let style = if index == 0
-            || line.starts_with("Standard")
-            || line.starts_with("Shortcuts")
-            || line.starts_with("Scripts editor")
-        {
+    for (index, (line, heading)) in display.iter().take(max_lines).enumerate() {
+        let style = if *heading {
             Style::new().fg(p.accent).bold()
         } else {
             st(p.text)
@@ -5031,7 +5059,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         view.print(
             rect.x + 2,
             rect.y + 1 + index as u16,
-            &TableState::clip_text(line, rect.w.saturating_sub(4)),
+            &TableState::clip_text(line, content_w),
             style,
         );
     }
@@ -5039,8 +5067,30 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
 }
 
 fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
+    let lines: [String; 7] = [
+        String::new(),
+        format!("roxy-can {}", env!("CARGO_PKG_VERSION")),
+        "Lightweight CAN / FlexRay / Ethernet analysis and simple automation.".to_string(),
+        String::new(),
+        "Native window and widgets: canvat (Direct2D / DirectWrite).".to_string(),
+        "License: GPL-3.0.".to_string(),
+        "Project files: .rxproj / .rxcan / .rxpanel".to_string(),
+    ];
     let width = view.width().saturating_sub(8).clamp(40, 68);
-    let height = 12u16.min(view.height().saturating_sub(2));
+    let content_w = width.saturating_sub(4);
+    let display: Vec<(String, bool)> = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(index, line)| {
+            wrapped_info_line(line, content_w)
+                .into_iter()
+                .enumerate()
+                .map(move |(part_index, part)| (part, index == 1 && part_index == 0))
+        })
+        .collect();
+    let height = (display.len() as u16 + 2)
+        .min(view.height().saturating_sub(2))
+        .min(14);
     let rect = Rect::new(
         view.width().saturating_sub(width) / 2,
         view.height().saturating_sub(height) / 2,
@@ -5059,18 +5109,9 @@ fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         Style::new().fg(p.text).bg(p.button),
         Some(Hit::CloseModal),
     );
-    let lines: [String; 7] = [
-        String::new(),
-        format!("roxy-can {}", env!("CARGO_PKG_VERSION")),
-        "Lightweight CAN / FlexRay / Ethernet analysis and simple automation.".to_string(),
-        String::new(),
-        "Native window and widgets: canvat (Direct2D / DirectWrite).".to_string(),
-        "License: GPL-3.0.".to_string(),
-        "Project files: .rxproj / .rxcan / .rxpanel".to_string(),
-    ];
     let max_lines = rect.h.saturating_sub(2) as usize;
-    for (index, line) in lines.iter().take(max_lines).enumerate() {
-        let style = if index == 1 {
+    for (index, (line, accent)) in display.iter().take(max_lines).enumerate() {
+        let style = if *accent {
             Style::new().fg(p.accent).bold()
         } else {
             st(p.text)
@@ -5078,7 +5119,7 @@ fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         view.print(
             rect.x + 2,
             rect.y + 1 + index as u16,
-            &TableState::clip_text(line, rect.w.saturating_sub(4)),
+            &TableState::clip_text(line, content_w),
             style,
         );
     }

@@ -350,6 +350,33 @@ mod tests {
         assert!(out.contains("Ctrl+O Open"), "{out}");
         assert!(out.contains("F9 Pause/Resume"), "{out}");
         assert!(out.contains("Alt+/ Completions"), "{out}");
+        let region = |buffer: &canvat::Buffer, x0: u16, x1: u16| -> String {
+            let mut text = String::new();
+            for y in 0..34u16 {
+                for x in x0..x1 {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        text.push(ch);
+                    }
+                }
+                text.push('\n');
+            }
+            text
+        };
+        let modal_out = region(&buffer, 20, 100);
+        let normalized = modal_out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized.contains(
+                "Click a panel header ▾ to choose/move a panel; drag split corner squares to resize"
+            ),
+            "long help lines wrap instead of clipping: {modal_out}"
+        );
+        assert!(
+            normalized.contains(
+                "State state bands over a trailing window; window dropdown picks 5 s .. 30 min"
+            ),
+            "wrapped panel help keeps its full text: {modal_out}"
+        );
 
         native.ui.modal = Some(super::app::Modal::About);
         let buffer = render(&mut native, 120, 34);
@@ -360,6 +387,13 @@ mod tests {
             "{out}"
         );
         assert!(out.contains("GPL-3.0"), "{out}");
+        let about_out = region(&buffer, 28, 92);
+        let normalized = about_out.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized
+                .contains("Lightweight CAN / FlexRay / Ethernet analysis and simple automation."),
+            "about text wraps instead of clipping: {about_out}"
+        );
     }
 
     #[test]
