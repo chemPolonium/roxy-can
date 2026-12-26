@@ -198,7 +198,7 @@ fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) 
     let style = if dragging {
         Style::new().fg(p.background).bg(p.accent).bold()
     } else {
-        Style::new().fg(p.strong).bg(p.header)
+        Style::new().fg(p.primary).bg(p.header)
     };
     view.fill_char(grip, '█', style);
 }
