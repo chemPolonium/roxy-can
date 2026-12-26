@@ -4934,6 +4934,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     ui.overlay_hit_start = ui.hits.len();
     let kind = match ui.modal.as_ref() {
         Some(Modal::Help) => 0,
+        Some(Modal::About) => 13,
         Some(Modal::Buses(_)) => 1,
         Some(Modal::Generator(_)) => 2,
         Some(Modal::Scripts(_)) => 3,
@@ -4963,6 +4964,7 @@ fn draw_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         10 => super::replay::draw_replay_modal(app, ui, view, p),
         11 => draw_replay_play_to_modal(ui, view, p),
         12 => draw_value_row_modal(app, ui, view, p),
+        13 => draw_about_modal(view, ui, p),
         _ => {}
     }
 }
@@ -5014,8 +5016,6 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "",
         "  Click a panel header ▾ to choose/move a panel; drag split corner squares to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
-        "",
-        "Press Esc or click to close.",
     ];
     let max_lines = rect.h.saturating_sub(2) as usize;
     for (index, line) in lines.iter().take(max_lines).enumerate() {
@@ -5024,6 +5024,53 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
             || line.starts_with("Shortcuts")
             || line.starts_with("Scripts editor")
         {
+            Style::new().fg(p.accent).bold()
+        } else {
+            st(p.text)
+        };
+        view.print(
+            rect.x + 2,
+            rect.y + 1 + index as u16,
+            &TableState::clip_text(line, rect.w.saturating_sub(4)),
+            style,
+        );
+    }
+    ui.hits.push((rect, Hit::CloseModal));
+}
+
+fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
+    let width = view.width().saturating_sub(8).clamp(40, 68);
+    let height = 12u16.min(view.height().saturating_sub(2));
+    let rect = Rect::new(
+        view.width().saturating_sub(width) / 2,
+        view.height().saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    view.cover(rect, Style::new().fg(p.text).bg(p.panel));
+    view.outline(rect, Line::thin(p.border));
+    view.print(rect.x + 1, rect.y, " About ", title_style(p));
+    let close_w = 5u16;
+    draw_button(
+        ui,
+        view,
+        Rect::new(rect.right().saturating_sub(close_w + 1), rect.y, close_w, 1),
+        "Esc",
+        Style::new().fg(p.text).bg(p.button),
+        Some(Hit::CloseModal),
+    );
+    let lines: [String; 7] = [
+        String::new(),
+        format!("roxy-can {}", env!("CARGO_PKG_VERSION")),
+        "Lightweight CAN / FlexRay / Ethernet analysis and simple automation.".to_string(),
+        String::new(),
+        "Native window and widgets: canvat (Direct2D / DirectWrite).".to_string(),
+        "License: GPL-3.0.".to_string(),
+        "Project files: .rxproj / .rxcan / .rxpanel".to_string(),
+    ];
+    let max_lines = rect.h.saturating_sub(2) as usize;
+    for (index, line) in lines.iter().take(max_lines).enumerate() {
+        let style = if index == 1 {
             Style::new().fg(p.accent).bold()
         } else {
             st(p.text)

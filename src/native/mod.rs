@@ -350,6 +350,16 @@ mod tests {
         assert!(out.contains("Ctrl+O Open"), "{out}");
         assert!(out.contains("F9 Pause/Resume"), "{out}");
         assert!(out.contains("Alt+/ Completions"), "{out}");
+
+        native.ui.modal = Some(super::app::Modal::About);
+        let buffer = render(&mut native, 120, 34);
+        let out = text(&buffer, 120, 34);
+        assert!(out.contains("About"), "{out}");
+        assert!(
+            out.contains(&format!("roxy-can {}", env!("CARGO_PKG_VERSION"))),
+            "{out}"
+        );
+        assert!(out.contains("GPL-3.0"), "{out}");
     }
 
     #[test]

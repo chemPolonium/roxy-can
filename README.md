@@ -1,6 +1,6 @@
 # roxy-can
 
-基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。窗口使用 canvat 集成无边框模式（保留 Windows 原生边框、圆角与阴影，最大化时方角）：不额外占用行，第 0 行同时是菜单栏与窗口标题栏——左侧是 Project / Layout / Setup / View 菜单，右侧在窗口三键前只显示项目名与未保存 `*` 标记，最右 9 格由 canvat 覆盖最小化 / 最大化-还原 / 关闭矢量按钮（正常态保留顶栏底色并融入菜单栏，悬停/按下有反馈，关闭悬停为红色）；菜单标题仍可悬停点击，其后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或左右边缘贴靠、双击切换最大化/还原，四边/四角按整格缩放。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
+基于 Rust 的 CAN / FlexRay / Ethernet 总线分析工具，使用 `canvat` 原生窗口（Direct2D/DirectWrite），不依赖浏览器。窗口使用 canvat 集成无边框模式（保留 Windows 原生边框、圆角与阴影，最大化时方角）：不额外占用行，第 0 行同时是菜单栏与窗口标题栏——左侧是 Project / Layout / Setup / View / Help 菜单，右侧在窗口三键前只显示项目名与未保存 `*` 标记，最右 9 格由 canvat 覆盖最小化 / 最大化-还原 / 关闭矢量按钮（正常态保留顶栏底色并融入菜单栏，悬停/按下有反馈，关闭悬停为红色）；菜单标题仍可悬停点击，其后的空白顶栏区域可拖动移动窗口、拖到屏幕顶部最大化或左右边缘贴靠、双击切换最大化/还原，四边/四角按整格缩放。多总线、每条总线加载 DBC 或 ARXML/FIBEX 描述，覆盖经典 CAN、CAN FD、错误帧与远程帧，支持 Kvaser / Vector 硬件连接、与 Vector 工具链兼容的 ASC / BLF 录制与回放、经典 PCAP / PCAPNG 以太网抓包回放与 PCAP 录制，以及类 CAPL 的仿真节点脚本。Windows x64 可执行文件见 [Releases](https://github.com/chemPolonium/roxy-can/releases)。
 
 ![赞美洛琪希](Roxy.jpg)
 
@@ -38,8 +38,8 @@ Sky `#6A9BCC`、Error `#BF4D43`；Dark 保持深蓝高对比。三套主题的�
 
 ## 功能
 
-默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Layout / Setup / View 菜单（Project
-把新建 / 打开 / 保存放在最前，View 内含工作区、主题与 Keyboard shortcuts）；下一行左侧是高频的
+默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Layout / Setup / View / Help 菜单（Project
+把新建 / 打开 / 保存放在最前，View 含工作区与主题，Help 含帮助页与 About 版本信息）；下一行左侧是高频的
 Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
 （符号键保留颜色区分、不显示文字），右侧紧接 Frames / 帧率（不显示 Frame rate 标签）/ Trace ring / Sim time /
 Bus mode 实时统计（数值固定宽度右对齐：Frames 9 格、帧率 8 格、Trace ring 9 格、Sim time 8 格，后接 `f/s` / `s` 单位）；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放

@@ -36,7 +36,7 @@ use crate::observation::ObservationPlan;
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
-pub(super) const MENU_TITLES: [&str; 4] = ["Project", "Layout", "Setup", "View"];
+pub(super) const MENU_TITLES: [&str; 5] = ["Project", "Layout", "Setup", "View", "Help"];
 /// Manual-drive/test Fast replay slice budget (16 ms, ~60 FPS target). The
 /// threaded production core drains on its own thread and separately presents
 /// snapshots/wakes the GUI at the same ~16 ms cadence.
@@ -366,6 +366,7 @@ pub(super) enum MenuAction {
     Variables,
     Triggers,
     Help,
+    About,
     SlotSet {
         layout: LayoutId,
         slot: usize,
@@ -1495,6 +1496,7 @@ impl GenModal {
 
 pub(super) enum Modal {
     Help,
+    About,
     Buses(Box<BusModal>),
     Generator(Box<GenModal>),
     Scripts(Box<ScriptsModal>),
@@ -2620,7 +2622,7 @@ impl NativeApp {
                 push(MenuItem::action("Variables"), Some(MenuAction::Variables));
                 push(MenuItem::action("Triggers"), Some(MenuAction::Triggers));
             }
-            _ => {
+            3 => {
                 push(MenuItem::section("Workspace"), None);
                 let standard = self.ui.shell_mode == ShellMode::Standard;
                 push(
@@ -2641,11 +2643,10 @@ impl NativeApp {
                     UiTheme::Dark => "Theme: Dark",
                 };
                 push(MenuItem::action(theme_label), Some(MenuAction::ToggleTheme));
-                push(MenuItem::separator(), None);
-                push(
-                    MenuItem::action("Keyboard shortcuts"),
-                    Some(MenuAction::Help),
-                );
+            }
+            _ => {
+                push(MenuItem::action("Help"), Some(MenuAction::Help));
+                push(MenuItem::action("About roxy-can"), Some(MenuAction::About));
             }
         }
         (items, actions)
@@ -2974,6 +2975,7 @@ impl NativeApp {
                 self.ui.modal = Some(Modal::Triggers(Box::new(TriggersModal::new(&self.session))));
             }
             MenuAction::Help => self.ui.modal = Some(Modal::Help),
+            MenuAction::About => self.ui.modal = Some(Modal::About),
             MenuAction::Panel { key, action } => self.panel_action(key, action),
             MenuAction::BusCmd(action) => self.execute_bus_action(action),
             MenuAction::BusBitrate { ch, kbps } => {
@@ -7840,7 +7842,7 @@ impl NativeApp {
 
     fn handle_modal_key(&mut self, ctx: &mut Context, ev: KeyEvent) {
         match self.ui.modal {
-            Some(Modal::Help) => {
+            Some(Modal::Help) | Some(Modal::About) => {
                 if matches!(ev.key, Key::Esc | Key::Enter | Key::Char(' ')) {
                     self.ui.modal = None;
                 }
@@ -9806,8 +9808,8 @@ impl NativeApp {
             self.handle_gen_fr_kind_mouse(m);
             return;
         }
-        let modal_is_help = matches!(self.ui.modal, Some(Modal::Help));
-        if modal_is_help {
+        let modal_is_info = matches!(self.ui.modal, Some(Modal::Help) | Some(Modal::About));
+        if modal_is_info {
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
                 self.ui.modal = None;
             }
@@ -12770,10 +12772,10 @@ mod tests {
         assert!(native.session.snap.trace_paused);
         native.set_simulation_paused(false);
         assert!(!native.session.snap.trace_paused);
-        assert_eq!(MENU_TITLES, ["Project", "Layout", "Setup", "View"]);
+        assert_eq!(MENU_TITLES, ["Project", "Layout", "Setup", "View", "Help"]);
         assert!(
-            !MENU_TITLES.contains(&"Run") && !MENU_TITLES.contains(&"Help"),
-            "high-frequency run controls stay in the toolbar and Help opens from View/F1"
+            !MENU_TITLES.contains(&"Run"),
+            "high-frequency run controls stay in the toolbar"
         );
     }
 
@@ -15317,11 +15319,21 @@ mod tests {
         assert!(
             view_actions
                 .iter()
-                .any(|action| matches!(action, Some(MenuAction::Help)))
+                .all(|action| !matches!(action, Some(MenuAction::Help | MenuAction::About))),
+            "Help and About live in the Help menu, not View"
+        );
+        let (help, help_actions) = native.build_top_menu(4);
+        let help_labels: Vec<&str> = help.iter().filter_map(|item| item.label()).collect();
+        assert_eq!(help_labels, ["Help", "About roxy-can"]);
+        assert!(
+            help_actions
+                .iter()
+                .any(|a| matches!(a, Some(MenuAction::Help)))
         );
         assert!(
-            view.iter()
-                .any(|item| item.label() == Some("Keyboard shortcuts"))
+            help_actions
+                .iter()
+                .any(|a| matches!(a, Some(MenuAction::About)))
         );
         native.ui.shell_mode = ShellMode::Panel;
         let (view, _) = native.build_top_menu(3);
