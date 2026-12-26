@@ -174,6 +174,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
             if grip.x < w {
                 let active = matches!(ui.dock_drag, Some(DockDrag::Width { .. }));
                 draw_dock_grip(view, grip, active, &p);
+                redraw_width_grip_text(app, view, status_y, w, grip.x, &p);
                 ui.dock_width_grip = Some(grip);
             }
         }
@@ -192,6 +193,71 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         menu.dropdown.render(view, &popup_style());
         let _ = &menu.actions;
     }
+}
+
+/// Status bar content and style shared by the normal draw and the width-grip
+/// cell redraw so text underneath the 1x1 square stays readable.
+fn status_bar_content(app: &Session, w: u16, p: &Palette) -> (String, Style) {
+    let text = if app.status.is_empty() {
+        "Ready".to_string()
+    } else {
+        app.status.clone()
+    };
+    let lower = text.to_lowercase();
+    let color = if lower.contains("fail") || lower.contains("error") || lower.contains("refused") {
+        p.error
+    } else if lower.contains("needs") || lower.contains("choose") || lower.contains("stopped") {
+        p.muted
+    } else {
+        p.text
+    };
+    (TableState::clip_text(&text, w.saturating_sub(2)), st(color))
+}
+
+/// Keep the character behind the column-width grip visible: the grip cell
+/// becomes an accent-colored highlight with the underlying glyph re-drawn in
+/// contrasting text.
+fn redraw_width_grip_text(
+    app: &Session,
+    view: &mut View<'_>,
+    y: u16,
+    w: u16,
+    grip_x: u16,
+    p: &Palette,
+) {
+    if grip_x < 1 {
+        return;
+    }
+    let (text, _) = status_bar_content(app, w, p);
+    let target = grip_x - 1;
+    let mut column = 0u16;
+    let mut glyph = None;
+    for ch in text.chars() {
+        let width = canvat::char_width(ch);
+        if width == 0 {
+            continue;
+        }
+        if column == target {
+            glyph = Some(ch);
+            break;
+        }
+        if column > target {
+            break;
+        }
+        column = column.saturating_add(width);
+    }
+    let Some(ch) = glyph else {
+        return;
+    };
+    if ch == ' ' {
+        return;
+    }
+    view.print(
+        grip_x,
+        y,
+        &ch.to_string(),
+        Style::new().fg(p.background).bg(p.accent).bold(),
+    );
 }
 
 fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) {
@@ -729,21 +795,8 @@ fn draw_replay_bar(
 fn draw_status_bar(app: &Session, ui: &mut Ui, view: &mut View<'_>, y: u16, w: u16, p: &Palette) {
     let rect = Rect::new(0, y, w, 1);
     view.fill_bg(rect, p.status_bar);
-    let text = if app.status.is_empty() {
-        "Ready".to_string()
-    } else {
-        app.status.clone()
-    };
-    let lower = text.to_lowercase();
-    let color = if lower.contains("fail") || lower.contains("error") || lower.contains("refused") {
-        p.error
-    } else if lower.contains("needs") || lower.contains("choose") || lower.contains("stopped") {
-        p.muted
-    } else {
-        p.text
-    };
-    let clip = TableState::clip_text(&text, w.saturating_sub(2));
-    view.print(1, y, &clip, st(color));
+    let (clip, style) = status_bar_content(app, w, p);
+    view.print(1, y, &clip, style);
     if let Some(menu) = &ui.menu {
         let _ = menu;
     }

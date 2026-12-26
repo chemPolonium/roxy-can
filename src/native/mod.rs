@@ -297,6 +297,21 @@ mod tests {
         let width_grip = native.ui.dock_width_grip.expect("double column width grip");
         assert_eq!(buffer.cell(width_grip.x, width_grip.y).ch, '█');
 
+        // Status text under the column-width grip stays visible as an
+        // accent-highlighted character instead of being covered by the block.
+        native.session.status = "roxy-can-sample.rxproj ".repeat(8);
+        let buffer = render(&mut native, 140, 40);
+        let cell = buffer.cell(width_grip.x, width_grip.y);
+        let expected = native
+            .session
+            .status
+            .chars()
+            .nth(usize::from(width_grip.x - 1))
+            .unwrap();
+        assert_eq!(cell.ch, expected, "text behind the width grip is redrawn");
+        assert_eq!(cell.style.bg, super::theme::palette().accent);
+        assert_eq!(cell.style.fg, super::theme::palette().background);
+
         native.ui.dock.mode = super::app::ColumnMode::Single;
         let _ = render(&mut native, 140, 40);
         assert!(native.ui.dock_width_grip.is_none());
