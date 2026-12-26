@@ -1151,7 +1151,28 @@ impl NativeApp {
             }
             return;
         }
+        let editing =
+            matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.input.is_some());
+        let editor_area = self.ui.modal_editor;
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            let in_editor = editor_area.is_some_and(|rect| rect.contains(m.x, m.y));
+            if in_editor && !editing {
+                let language = match &self.ui.modal {
+                    Some(Modal::Scripts(state)) => scripts_language(&self.session, state.selected),
+                    _ => RxcanLanguage::default(),
+                };
+                let mut handled = false;
+                if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
+                    && let Some(rect) = editor_area
+                {
+                    // 编辑器内滚轮交给 canvat：补全弹层打开时只滚动候选窗口并保持选中项。
+                    handled = state.editor.handle_mouse(rect, m, &language).handled;
+                }
+                if handled {
+                    self.process_scripts_events();
+                    return;
+                }
+            }
             if let Some(list) = self.ui.modal_list
                 && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
             {
@@ -1159,9 +1180,6 @@ impl NativeApp {
             }
             return;
         }
-        let editing =
-            matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.input.is_some());
-        let editor_area = self.ui.modal_editor;
         let in_editor = editor_area.is_some_and(|rect| {
             rect.contains(m.x, m.y)
                 || matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.editor.is_dragging())
@@ -2293,6 +2311,117 @@ mod tests {
             );
         }
         theme::set_theme(previous);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scripts_completion_popup_wheel_scrolls_candidates_without_moving_selection() {
+        let dir = std::env::temp_dir().join(format!(
+            "roxy_can_script_completion_wheel_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_project_path(&project);
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        let render = |native: &mut NativeApp, editor_rect: Rect| -> Vec<String> {
+            let mut buffer = canvat::Buffer::new(120, 40);
+            {
+                let mut view = buffer.view();
+                crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            (editor_rect.y..editor_rect.bottom())
+                .map(|y| {
+                    (editor_rect.x..editor_rect.right())
+                        .map(|x| buffer.cell(x, y).ch)
+                        .collect::<String>()
+                })
+                .collect()
+        };
+        let mut initial = canvat::Buffer::new(120, 40);
+        {
+            let mut view = initial.view();
+            crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let editor_rect = native.ui.modal_editor.expect("script editor rect");
+        {
+            let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() else {
+                panic!("scripts modal open");
+            };
+            state.editor.set_text("let x = \n", true);
+            state.editor.set_cursor_index("let x = ".len());
+            state.list_scroll.set_len(20);
+            state.list_scroll.set_viewport(5);
+        }
+        native.handle_scripts_key(KeyEvent {
+            key: Key::Char('/'),
+            ctrl: false,
+            alt: true,
+            shift: false,
+        });
+        let (item_count, selected) = {
+            let Some(Modal::Scripts(state)) = native.ui.modal.as_ref() else {
+                panic!("scripts modal open");
+            };
+            let items = state
+                .editor
+                .completion_items()
+                .expect("explicit completion popup");
+            (
+                items.len(),
+                state.editor.completion_selected().expect("selection"),
+            )
+        };
+        assert!(
+            item_count > canvat::COMPLETION_MAX_ROWS as usize,
+            "need more candidates than one popup page: {item_count}"
+        );
+        let before = render(&mut native, editor_rect);
+        let anchor = {
+            let Some(Modal::Scripts(state)) = native.ui.modal.as_ref() else {
+                panic!("scripts modal open");
+            };
+            state.editor.cursor_rect(editor_rect)
+        };
+        let wheel = MouseEvent {
+            x: anchor.x + 1,
+            y: anchor.bottom(),
+            x_frac: 0,
+            y_frac: 0,
+            kind: MouseKind::ScrollDown,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.handle_scripts_mouse(wheel);
+        {
+            let Some(Modal::Scripts(state)) = native.ui.modal.as_ref() else {
+                panic!("scripts modal open");
+            };
+            assert_eq!(
+                state.editor.completion_selected(),
+                Some(selected),
+                "wheel over the completion popup keeps the selected item"
+            );
+            assert!(state.editor.completion_items().is_some());
+            assert_eq!(
+                state.list_scroll.offset(),
+                0,
+                "wheel over the editor does not scroll the script list"
+            );
+        }
+        let after = render(&mut native, editor_rect);
+        assert_ne!(
+            before, after,
+            "wheel scrolls the visible completion candidate window"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

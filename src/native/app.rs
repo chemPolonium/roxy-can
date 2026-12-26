@@ -12290,6 +12290,126 @@ mod tests {
     }
 
     #[test]
+    fn picker_completion_popup_wheel_scrolls_candidates_without_moving_selection() {
+        let mouse = |x: u16, y: u16, kind: MouseKind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.open_picker(PickTarget::Values(0));
+        let picker = native.ui.picker.as_mut().expect("picker opens");
+        for index in 0..12 {
+            let name = format!("WheelCandidate{index:02}");
+            picker.entries.push(PickerEntry {
+                signal: CatalogSignal {
+                    key: crate::observe::SigKey::derived("wheel-test", &name),
+                    name: name.clone(),
+                    unit: "rpm".to_string(),
+                    min: 0.0,
+                    max: 100.0,
+                    initial: None,
+                    comment: String::new(),
+                    group: None,
+                },
+                bus: "CAN Wheel".to_string(),
+                message: "WheelFrame".to_string(),
+                ecu: "WheelEcu".to_string(),
+                sysvar: None,
+                clear: false,
+            });
+        }
+        picker.input.set_text("sig:WheelCandidate");
+        picker.refilter();
+        assert_eq!(picker.completion_popup.items().len(), 12);
+        native.handle_picker_key(KeyEvent {
+            key: Key::Down,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        });
+        assert_eq!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .completion_popup
+                .selected(),
+            1
+        );
+
+        let mut buffer = canvat::Buffer::new(120, 34);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let layout = native
+            .ui
+            .picker
+            .as_ref()
+            .unwrap()
+            .completion_layout
+            .expect("completion popup layout");
+        let over = (layout.rect.x + 1, layout.rect.y + 1);
+        native.handle_picker_mouse(mouse(over.0, over.1, MouseKind::ScrollDown));
+        let picker = native.ui.picker.as_ref().unwrap();
+        assert_eq!(
+            picker.completion_popup.selected(),
+            1,
+            "wheel over the completion popup keeps the selected item"
+        );
+        assert_eq!(
+            picker.completion_popup.scroll_offset(),
+            3,
+            "wheel scrolls the candidate window instead"
+        );
+        native.handle_picker_mouse(mouse(over.0, over.1, MouseKind::ScrollDown));
+        assert_eq!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .completion_popup
+                .scroll_offset(),
+            4,
+            "wheel scroll clamps to len - visible_rows"
+        );
+        assert_eq!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .completion_popup
+                .selected(),
+            1
+        );
+        native.handle_picker_mouse(mouse(over.0, over.1, MouseKind::ScrollUp));
+        assert_eq!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .unwrap()
+                .completion_popup
+                .scroll_offset(),
+            1
+        );
+    }
+
+    #[test]
     fn picker_query_tokens_filter_by_bus_message_ecu_signal_and_unit() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

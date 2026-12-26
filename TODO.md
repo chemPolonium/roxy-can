@@ -17,7 +17,7 @@
    帧时间片让出并立即重绘，若其它重负载（DBC 解码、日志解析、脚本/硬件 I/O）仍造成卡顿，再评估
    接入现有 `App::new()` 的 `bus-core` 线程驱动，不先引入协作式运行时。
 
-**canvat 框架需求**：canvat v0.12.0 已提供 `ThemePalette` 与
+**canvat 框架需求**：canvat v0.13.0 已提供 `ThemePalette` 与
 `Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
@@ -26,7 +26,7 @@
 按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互（长菜单与触发区重叠时普通松开不误选，打开后重叠区域可见弹窗命中优先可正常点击，显式拖离触发区后拖走再拖回可见项仍选中）、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
 矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与
 `Context::titlebar_rows()`、`PersistedState` 与 `Context::state_value`/`set_state_value` 共享状态文件）、
-`CommandPaletteState`、`CompletionPopupState` / `CompletionPopupStyle` / `CompletionPopupLayout` / `CompletionOutcome`（可复用单行 IDE 风格补全弹层，调用方过滤候选，状态管理选中/滚动/锚定布局/绘制/键盘与鼠标导航）、`SelectState`、`TextInputState`（鼠标点击定位、拖动选区、双击选词、宽字符/滚动/多行软换行映射与 `last_rect`/`handle_mouse` API）、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`CheckboxState`（2×1 格矢量直角框/对勾，无字符回退；`RadioGroupState`/`MultiSelectState` 共用同一字形槽位）、`SelectFolderDialog`、`ConfirmDialog` 与
+`CommandPaletteState`、`CompletionPopupState` / `CompletionPopupStyle` / `CompletionPopupLayout` / `CompletionOutcome`（可复用单行 IDE 风格补全弹层，调用方过滤候选，状态管理选中/滚动/锚定布局/绘制/键盘与鼠标导航；鼠标滚轮只滚动候选窗口并保持选中项不变）、`SelectState`、`TextInputState`（鼠标点击定位、拖动选区、双击选词、宽字符/滚动/多行软换行映射与 `last_rect`/`handle_mouse` API）、`TreeState` / `TreeStyle` / `TreeNode`（树线、展开收起、整行/最近行命中、边缘自动滚动、拖拽落点外框）、`CheckboxState`（2×1 格矢量直角框/对勾，无字符回退；`RadioGroupState`/`MultiSelectState` 共用同一字形槽位）、`SelectFolderDialog`、`ConfirmDialog` 与
 `SplitState`；默认主字体链为 `Sarasa Fixed SC` → `SimHei` 并交由 DirectWrite 处理缺符号 fallback。roxy-can 不再维护自定义 hex 调色板，表格、弹窗、按钮、列表滚动、分隔条与
 文件选择全部走框架原语。后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`。
 

@@ -62,6 +62,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   自由文本和 AND 组合的字段过滤：`bus:<总线>`、`msg:<报文>`、`ecu:<发送节点>`、`sig:<信号名>`、
   `unit:<单位>`（`message:`/`signal:`/`sender:`/`name:`/`channel:` 为其别名）；字段冒号后（如输入
   `bus:`、`msg:`、`ecu:`）会在搜索框下方弹出 IDE 风格候选框：用 `↑`/`↓` 或鼠标悬停选择候选，
+  滚轮只滚动候选窗口（3 行）并保持当前选中项不变，
   `Enter`/`Tab` 或鼠标点击采用并自动补空格继续输入下一个字段；`Esc` 先关闭候选框，再按一次关闭
   选择器。搜索行下方右侧显示过滤后的数量，未命中时提示可用字段语法。
 - **高级 Filter 树**：Trace / Messages / Graphic / Values / State / Messages stats 的搜索行
@@ -311,7 +312,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - 工具栏：Check、Apply、Revert、Template、Load…、Save、Save As…、Remove；Check 只编译并列出
   静态收发事实与装配诊断，Apply 才应用检查通过的源码；未链接 `.rxcan` 文件时不能 Apply 或
   保存工程，错误显示在编辑器附近。
-- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随 Roxy / Orange / Dark 主题）：行号、语法高亮、补全（按光标位置确定上下文：`on` 后只列出事件关键字并按前缀过滤，`on message` 后只补当前脚本节点所在 CAN 通道数据库的报文名且含空格名称自动插入字符串字面量，`on can N`/`on extended` 后补 `message`，`on fr` 后补 `slot`，普通表达式内才补函数/局部变量/语句关键字；单字符只按前缀匹配，较长前缀使用前缀优先、子串其次、按序子序列再其次并考虑词边界与间隔的模糊排序）、签名提示、
+- 编辑器使用 canvat `CodeEditorState` 与 `.rxcan` 适配器（编辑器背景、语法、选区、搜索高亮与补全弹层由 `CodeEditorStyle::from_theme` 从当前主题色板派生，跟随 Roxy / Orange / Dark 主题）：行号、语法高亮、补全（按光标位置确定上下文：`on` 后只列出事件关键字并按前缀过滤，`on message` 后只补当前脚本节点所在 CAN 通道数据库的报文名且含空格名称自动插入字符串字面量，`on can N`/`on extended` 后补 `message`，`on fr` 后补 `slot`，普通表达式内才补函数/局部变量/语句关键字；单字符只按前缀匹配，较长前缀使用前缀优先、子串其次、按序子序列再其次并考虑词边界与间隔的模糊排序；鼠标滚轮只滚动补全候选窗口并保持当前选中项不变）、签名提示、
   outline、诊断/断点（`on message X {}` 光标位于 `{}` 中间时按 Enter 由 `.rxcan` 语言规则展开为多行缩进块，闭括号回到原缩进）；F9 在编辑器中切换断点，`Ctrl+S` 保存当前 `.rxcan` 文件（未链接时走
   Save As），保存工程用全局保存快捷键。支持多光标（`Ctrl+D` 选择下一个相同词/选区，
   `Ctrl+Alt+Up/Down` 上下加光标，`Alt+Click` 切换额外光标，`Esc` 清除额外光标；多光标编辑合并为一个
@@ -361,7 +362,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Bar/Lamp/Setpoint 的 Source 与 Toggle/Setpoint 的 Sysvar 仍通过下拉按钮打开可搜索单选选择器
   （信号 / 派生通道 / SysVar 统一列出，首行 `— clear —` 清空，选中即订阅信号以便 Panel 读取实时值；
   输入 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 可按字段筛选，弹出的候选框支持上下键或鼠标
-  选择、Enter/Tab 采用），不再手输 `sig:` 或 `ns::name` 文本。
+  选择、滚轮只滚动候选窗口而不改变选中项、Enter/Tab 采用），不再手输 `sig:` 或 `ns::name` 文本。
   Button 加 Action（None / Script action / Send message 下拉），script 显示 Script / Argument，send 显示
   Protocol（CAN / FlexRay / Ethernet / SOME/IP 下拉）、Bus、目标地址（CAN hex ID / FR slot / ETH frame /
   SOME/IP service hex）；CAN/FlexRay 还可选 Encoding（Hex / Physical），Physical 时以
