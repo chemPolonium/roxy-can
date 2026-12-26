@@ -4,6 +4,7 @@ mod band;
 mod block;
 mod bus;
 mod can;
+mod ccp;
 mod channel;
 mod cli;
 mod config;

@@ -58,7 +58,7 @@ fn panel_consumer_label(session: &Session, key: PanelKey) -> String {
 fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
     let mut consumers = Vec::new();
     for kind in PanelKind::ALL {
-        if kind == PanelKind::Recorder {
+        if matches!(kind, PanelKind::Recorder | PanelKind::Calibration) {
             continue;
         }
         for (id, _) in super::app::panel_instances(session, kind) {
@@ -585,6 +585,9 @@ fn slot_replacement(
         .filter_map(|entry| entry.panel)
         .collect();
     for kind in std::iter::once(removed.kind).chain(PanelKind::ALL) {
+        if kind == PanelKind::Calibration {
+            continue;
+        }
         for (id, _) in super::app::panel_instances(app, kind) {
             if kind == removed.kind && id == removed.id {
                 continue;
@@ -2377,6 +2380,9 @@ fn draw_pages_tab(
     }
     let mut module_count = 0usize;
     for kind in PanelKind::ALL {
+        if kind == PanelKind::Calibration {
+            continue;
+        }
         for (id, title) in super::app::panel_instances(app, kind) {
             let key = PanelKey { kind, id };
             module_count += 1;
@@ -3030,7 +3036,7 @@ fn draw_pages_inspector(
             let filter_count = state.filters.len();
             let panel_count = PanelKind::ALL
                 .iter()
-                .filter(|kind| **kind != PanelKind::Recorder)
+                .filter(|kind| !matches!(kind, PanelKind::Recorder | PanelKind::Calibration))
                 .map(|kind| super::app::panel_instances(app, *kind).len())
                 .sum::<usize>();
             let recorder_count = app.snap.recorders.len();

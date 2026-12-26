@@ -2,15 +2,12 @@
 
 只记**还没做**的事。已完成的能力见 `README.md` 与 `docs/usage.md`；定位与取舍见 `docs/product.md`；实现理由见 `docs/architecture.md`。
 
-## 标定 / 调参（CCP，规划中）
+## 标定 / 调参后续
 
-目标：在 roxy-can 的 Standard 工作区提供轻量的 CCP 标定/参数修改能力，单 ECU、单连接；标定作为用户自行选择的槽位面板，不自动替换现有布局。
+CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读回校验与轻量 baseline 保存/还原已完成（见 `README.md` 与 `docs/usage.md`）。后续：
 
-- **CCP 核心 MVP**：在总线核心/协议层实现 CCP master（CONNECT、GET_CCP_VERSION、EXCHANGE_ID、SET_MTA、UPLOAD、DNLOAD / SHORT_UP、超时/重试、CRO/DTO），复用现有 CAN 硬件与虚拟总线，经 `BusCommand`/`Snapshot` 与 UI 交互，不复制硬件驱动。
-- **Calibration 单例面板**：用户通过槽位菜单选择放入；连接栏选择总线并填写 CRO/DTO/站地址，左侧 VALUE 参数列表 + 右侧详情/读写/读回校验；失败原因留在控件附近。
-- **手工 VALUE 参数**：A2L 接入前先支持在工程中手工定义 VALUE（名称、地址、类型/字节序、factor/offset、单位、min/max、只读/可写），原始值与物理值读写。
-- **轻量保存/还原**：保存当前修改与读取到的原始值（随工程保存或轻量快照），支持把选中/全部参数还原为原始值并读回确认。
-- **后续 A2L**：解析 A2L 的 VALUE CHARACTERISTIC，自动填充现有标定参数模型（address、compu method、limits、unit、read-only）；CURVE/MAP 与 A2L MEASUREMENT 之后再排期。
+- **A2L 接入**：解析 A2L 的 VALUE CHARACTERISTIC，自动填充现有标定参数模型（address、compu method、limits、unit、read-only）；CURVE/MAP 与 A2L MEASUREMENT 之后再排期。
+- **CCP 安全访问**：如需锁定 ECU，再补 GET_SEED / UNLOCK 与项目级 key 算法；当前只覆盖无保护的基础读写链路。
 - **后续协议**：XCP、UDS 基础诊断在 CCP 链路稳定后按实际车辆需求评估。
 
 ## 观测架构后续

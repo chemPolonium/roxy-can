@@ -126,6 +126,7 @@ impl BusCore {
         self.injected.clear();
         self.panel_fr_frames.clear();
         self.panel_frames.clear();
+        self.calibration.abort_run();
         self.pending.clear();
         self.in_step = false;
         self.step_node_reactions = 0;
@@ -206,6 +207,7 @@ impl BusCore {
     pub(super) fn stop_bus(&mut self, status: &mut String) {
         self.measuring = false;
         self.in_step = false;
+        self.calibration.abort_run();
         self.replay_stop_at = None;
         self.source.set_poll_limit(None);
         for recorder in self.recorders_mut() {
@@ -934,6 +936,8 @@ impl BusCore {
             recorder.flush();
         }
 
+        self.poll_calibration(sim);
+
         // The step that delivered frames is not the one that finalizes the
         // replay: a pending Play-to target must get the stop check first,
         // and the next deadline returns immediately while the source is
@@ -951,6 +955,7 @@ impl BusCore {
             }
             self.finish_nodes();
             self.nodes_dirty = true;
+            self.calibration.abort_run();
             let dur = self.source.duration().unwrap_or(0) as f64 / 1e6;
             *status = format!("replay finished at {dur:.2}s");
         } else if self.measuring

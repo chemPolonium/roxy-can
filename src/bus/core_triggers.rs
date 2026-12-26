@@ -40,6 +40,7 @@ impl BusCore {
             self.trace.push(f);
             return;
         }
+        self.feed_calibration(&f);
         self.track_e2e(&f);
         let agg = self
             .aggs

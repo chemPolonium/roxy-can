@@ -102,6 +102,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界（左右各半格命中）显示水平调整光标）。Values 的 Range/Bands 进度条、
   Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.13.0 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走 canvat 矢量 `ScrollbarStyle`（`ThemePalette::scrollbar_style()`）：轨道为当前主题页面背景、滑块为原轨道基色按 0.40 半透明呈现、外圈加主题边框；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
+- **Calibration（CCP 标定）**：单例面板，由用户在槽位页眉菜单手动选择，不自动占用槽位、不出现在 Measurement Setup 的新面板列表。连接栏选择 CAN 总线并填写 CRO / DTO CAN id 与 station address，Connect/Disconnect 需在测量运行且未暂停时使用；左侧为手工 VALUE 参数列表（`+ Add` / `Edit` / `Delete`，定义 Name、Address、类型 U8/I8/U16/I16/U32/I32/F32/F64、字节序、factor/offset、单位、min/max、只读/可写），右侧显示地址/访问属性/基线/错误与 Raw、Physical 输入框，提供 Read、Write raw、Write phys、Restore：首次读取保存 baseline，写操作后自动读回校验，还原把选中或全部可写参数写回 baseline 并再次读回确认，任何失败原因留在字段或面板控件附近。核心经 `BusCommand` / `Snapshot` 运行 CCP 2.1 master（CONNECT、GET_CCP_VERSION、EXCHANGE_ID、SET_MTA、UPLOAD、SHORT_UP 及被拒时回退 SET_MTA+UPLOAD、DNLOAD、DISCONNECT，超时/重试随总线时钟推进），复用现有 CAN 硬件与虚拟总线并走同一条接收/绘制路径；VALUE 定义、连接配置、baseline 与当前值随工程保存。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
   选择总线后通过下拉菜单编辑 CAN Bitrate / FD data phase（值显示为带 `▾` 的按钮，菜单紧贴按钮下方）、
   CAN/FR 改名、添加/移除 DBC/ARXML/FIBEX 描述（`+ Add description…` 为按钮，文件选择器支持多选，可一次绑定多个文件；ARXML 多 cluster 依次选择并继续处理余下文件）、

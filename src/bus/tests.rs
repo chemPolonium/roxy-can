@@ -1997,3 +1997,225 @@ fn a_cached_analysis_is_reused_when_replay_starts() {
     drop(core);
     std::fs::remove_file(&path).ok();
 }
+
+#[derive(Default)]
+struct CcpTestEcu {
+    memory: std::collections::BTreeMap<u32, u8>,
+    mta: u32,
+}
+
+impl CcpTestEcu {
+    fn handle(&mut self, frame: &CanFrame) -> Option<[u8; 8]> {
+        use crate::ccp::*;
+        let d = &frame.data;
+        let cmd = d[0];
+        let ctr = d[1];
+        let mut out = [0u8; 8];
+        let mut reply = |return_code: u8, payload: &[u8]| {
+            out = [0u8; 8];
+            out[0] = PID_CRM;
+            out[1] = 0;
+            out[2] = ctr;
+            if return_code == 0 {
+                // Counter-first variant to prove both CRM layouts are accepted.
+                out[1] = ctr;
+                out[2] = 0;
+            } else {
+                out[0] = PID_EVENT;
+                out[1] = ctr;
+                out[2] = return_code;
+            }
+            for (index, byte) in payload.iter().take(5).enumerate() {
+                out[3 + index] = *byte;
+            }
+            Some(out)
+        };
+        match cmd {
+            CMD_CONNECT => reply(0, &[]),
+            CMD_GET_CCP_VERSION => reply(0, &[2, 1]),
+            CMD_EXCHANGE_ID => reply(0, b"ECU-T"),
+            CMD_DISCONNECT => reply(0, &[]),
+            CMD_SET_MTA => {
+                self.mta = u32::from_be_bytes([d[4], d[5], d[6], d[7]]);
+                reply(0, &[])
+            }
+            CMD_SHORT_UP => {
+                let len = usize::from(d[2]);
+                let addr = u32::from_be_bytes([d[4], d[5], d[6], d[7]]);
+                let data: Vec<u8> = (0..len)
+                    .map(|offset| *self.memory.get(&(addr + offset as u32)).unwrap_or(&0))
+                    .collect();
+                reply(0, &data)
+            }
+            CMD_UPLOAD => {
+                let len = usize::from(d[2]);
+                let data: Vec<u8> = (0..len)
+                    .map(|offset| *self.memory.get(&(self.mta + offset as u32)).unwrap_or(&0))
+                    .collect();
+                self.mta += len as u32;
+                reply(0, &data)
+            }
+            CMD_DNLOAD => {
+                let len = usize::from(d[2]);
+                for offset in 0..len {
+                    self.memory.insert(self.mta + offset as u32, d[3 + offset]);
+                }
+                self.mta += len as u32;
+                reply(0, &[])
+            }
+            _ => reply(0x01, &[]),
+        }
+    }
+}
+
+fn run_ccp_wire(
+    core: &mut BusCore,
+    now: &mut u64,
+    written: &std::sync::Arc<std::sync::Mutex<Vec<CanFrame>>>,
+    incoming: &std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<CanFrame>>>,
+    mut ecu: Option<&mut CcpTestEcu>,
+    done: impl Fn(&BusCore) -> bool,
+) {
+    let mut status = String::new();
+    for _ in 0..120 {
+        *now += 5_000;
+        core.step_to(*now, 10_000, 0, 0, &mut status);
+        let sent: Vec<CanFrame> = std::mem::take(&mut *written.lock().unwrap());
+        if let Some(ecu) = ecu.as_deref_mut() {
+            for frame in sent {
+                if frame.id != 0x600 {
+                    continue;
+                }
+                if let Some(data) = ecu.handle(&frame) {
+                    let mut payload = [0u8; crate::can::frame::MAX_CAN_FD_LEN];
+                    payload[..8].copy_from_slice(&data);
+                    incoming.lock().unwrap().push_back(CanFrame {
+                        t_us: *now,
+                        channel: 0,
+                        id: 0x700,
+                        extended: false,
+                        len: 8,
+                        data: payload,
+                        dir: Direction::Rx,
+                        flags: crate::can::frame::FrameFlags::NONE,
+                    });
+                }
+            }
+        }
+        if done(core) {
+            return;
+        }
+    }
+    panic!(
+        "CCP flow did not finish: calibration={:?}",
+        core.snapshot().calibration
+    );
+}
+
+#[test]
+fn ccp_calibration_runs_over_bus_steps_hardware_and_snapshot() {
+    use crate::ccp::*;
+    let mut core = BusCore::new(Vec::new());
+    let mut status = String::new();
+    core.add_empty_channel(&mut status);
+    let (written, incoming) = core.hw.attach_mock(0);
+    let def = CalibrationValueDef {
+        id: 1,
+        name: "EngineSpeed".to_string(),
+        address: 0x1000,
+        value_type: CalibrationValueType::U16,
+        endian: ByteOrder::Big,
+        factor: 0.25,
+        offset: -40.0,
+        unit: "rpm".to_string(),
+        min: Some(-40.0),
+        max: Some(1000.0),
+        read_only: false,
+    };
+    let config = CalibrationConfig {
+        values: vec![def],
+        timeout_ms: 60,
+        retries: 1,
+        ..Default::default()
+    };
+    core.handle(
+        BusCommand::CalibrationSetConfig {
+            config,
+            baselines: Default::default(),
+            current: Default::default(),
+        },
+        &mut status,
+    );
+    core.handle(BusCommand::StartVirtual, &mut status);
+    core.handle(BusCommand::CalibrationConnect, &mut status);
+    let mut ecu = CcpTestEcu::default();
+    ecu.memory.insert(0x1000, 0x0F);
+    ecu.memory.insert(0x1001, 0xA0);
+    let mut now = 1_000u64;
+    run_ccp_wire(
+        &mut core,
+        &mut now,
+        &written,
+        &incoming,
+        Some(&mut ecu),
+        |core| {
+            let c = &core.snapshot().calibration;
+            c.connected && c.version == Some((2, 1)) && c.ecu_id == "ECU-T" && c.pending == 0
+        },
+    );
+    core.handle(BusCommand::CalibrationReadAll, &mut status);
+    run_ccp_wire(
+        &mut core,
+        &mut now,
+        &written,
+        &incoming,
+        Some(&mut ecu),
+        |core| {
+            let c = &core.snapshot().calibration;
+            c.pending == 0 && c.values[0].physical == Some(960.0)
+        },
+    );
+    let snap = core.snapshot();
+    assert_eq!(
+        snap.calibration.values[0].baseline_text.as_deref(),
+        Some("4000")
+    );
+
+    core.handle(
+        BusCommand::CalibrationWrite {
+            id: 1,
+            raw: None,
+            physical: Some(100.0),
+        },
+        &mut status,
+    );
+    run_ccp_wire(
+        &mut core,
+        &mut now,
+        &written,
+        &incoming,
+        Some(&mut ecu),
+        |core| {
+            let c = &core.snapshot().calibration;
+            c.pending == 0 && c.values[0].physical == Some(100.0)
+        },
+    );
+    assert_eq!(ecu.memory.get(&0x1000).copied(), Some(0x02));
+    assert_eq!(ecu.memory.get(&0x1001).copied(), Some(0x30));
+
+    core.handle(BusCommand::CalibrationRestore { ids: vec![1] }, &mut status);
+    run_ccp_wire(
+        &mut core,
+        &mut now,
+        &written,
+        &incoming,
+        Some(&mut ecu),
+        |core| {
+            let c = &core.snapshot().calibration;
+            c.pending == 0 && c.values[0].physical == Some(960.0)
+        },
+    );
+    assert_eq!(ecu.memory.get(&0x1000).copied(), Some(0x0F));
+    assert_eq!(ecu.memory.get(&0x1001).copied(), Some(0xA0));
+    assert!(!core.snapshot().calibration.values[0].modified);
+}

@@ -309,6 +309,7 @@ impl BusCore {
                 })
                 .collect(),
             write: Arc::clone(&self.published_write),
+            calibration: self.calibration.view(),
             hw: self
                 .hw
                 .buses

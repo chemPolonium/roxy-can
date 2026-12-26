@@ -920,6 +920,7 @@ fn header_button_defs(
                 (clear.0, clear.1, clear.2, !model::spec_rows(app).is_empty()),
             ]
         }
+        PanelKind::Calibration => Vec::new(),
         PanelKind::Recorder => {
             let recorder = app
                 .snap
@@ -1081,7 +1082,9 @@ fn draw_panel(
     if body.is_empty() || body.w == 0 || body.h == 0 {
         return;
     }
-    if pref.kind != PanelKind::Recorder && super::measurement::window_is_disconnected(ui, key) {
+    if !matches!(pref.kind, PanelKind::Recorder | PanelKind::Calibration)
+        && super::measurement::window_is_disconnected(ui, key)
+    {
         let message = " Disconnected — reconnect in Setup → Measurement setup ";
         let y = body.y + body.h / 2;
         view.print(
@@ -1132,6 +1135,9 @@ fn draw_panel(
         PanelKind::SomeIp => draw_someip_panel(app, ui, view, key, content, p),
         PanelKind::Write => draw_write_panel(app, ui, view, key, content, p),
         PanelKind::Recorder => draw_recorder_panel(app, ui, view, key, content, p),
+        PanelKind::Calibration => {
+            super::calibration::draw_calibration_panel(app, ui, view, key, content, p)
+        }
     }
 }
 

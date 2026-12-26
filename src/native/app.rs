@@ -57,10 +57,11 @@ pub(super) enum PanelKind {
     SomeIp,
     Write,
     Recorder,
+    Calibration,
 }
 
 impl PanelKind {
-    pub(super) const ALL: [PanelKind; 12] = [
+    pub(super) const ALL: [PanelKind; 13] = [
         PanelKind::Trace,
         PanelKind::Messages,
         PanelKind::Rate,
@@ -73,6 +74,7 @@ impl PanelKind {
         PanelKind::SomeIp,
         PanelKind::Write,
         PanelKind::Recorder,
+        PanelKind::Calibration,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -89,6 +91,7 @@ impl PanelKind {
             PanelKind::SomeIp => "SOME/IP",
             PanelKind::Write => "Write",
             PanelKind::Recorder => "Recorder",
+            PanelKind::Calibration => "Calibration",
         }
     }
 
@@ -756,6 +759,7 @@ pub(super) enum MenuAction {
     ToggleRecord,
     SetLayout(ColumnMode),
     Dock(DockAction),
+    Calibration(CalibrationAction),
     ToggleTheme,
     SetShellMode(ShellMode),
     Buses,
@@ -907,6 +911,42 @@ pub(super) enum ChartCursorAction {
     Fit,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CalibrationInput {
+    Cro,
+    Dto,
+    Station,
+    Raw,
+    Phys,
+    Def(super::calibration::DefField),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum CalibrationAction {
+    StartInput(CalibrationInput),
+    BusMenu,
+    SetBus(u8),
+    Connect,
+    Disconnect,
+    ReadAll,
+    RestoreAll,
+    Select(u32),
+    StartAdd,
+    StartEdit,
+    Delete,
+    SaveDef,
+    CancelDef,
+    ToggleReadOnly,
+    DefTypeMenu,
+    SetDefType(crate::ccp::CalibrationValueType),
+    EndianMenu,
+    SetEndian(crate::ccp::ByteOrder),
+    Read(u32),
+    WriteRaw(u32),
+    WritePhysical(u32),
+    Restore(u32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum PanelAction {
     ClearTrace,
@@ -963,6 +1003,7 @@ pub(super) enum Hit {
     ReplayBar(ReplayBarAction),
     Panel(PanelShellAction),
     Filter(FilterAction),
+    Calibration(CalibrationAction),
     CloseModal,
 }
 
@@ -1946,6 +1987,7 @@ pub(super) struct Ui {
     pub(super) dock: DockLayout,
     pub(super) dock_drag: Option<DockDrag>,
     pub(super) dock_width_grip: Option<Rect>,
+    pub(super) calibration: super::calibration::CalibrationUi,
     pub(super) tables: HashMap<PanelKey, TableState>,
     pub(super) table_areas: HashMap<PanelKey, Rect>,
     pub(super) scrolls: HashMap<PanelKey, canvat::ScrollState>,
@@ -2032,6 +2074,7 @@ impl Ui {
             dock: DockLayout::blank(),
             dock_drag: None,
             dock_width_grip: None,
+            calibration: super::calibration::CalibrationUi::default(),
             tables: HashMap::new(),
             table_areas: HashMap::new(),
             scrolls: HashMap::new(),
@@ -2121,6 +2164,7 @@ impl Ui {
         self.chart_drag = None;
         self.exact.clear();
         self.maximized_slot = None;
+        self.calibration.reset_for_project();
         self.panel_filters.clear();
         self.filter_library.clear();
         self.observation_plan = ObservationPlan::default();
@@ -2434,6 +2478,7 @@ impl NativeApp {
         load_workspace_state(&self.session, &mut self.ui);
         load_graphic_state(&self.session, &mut self.ui);
         load_filter_state(&self.session, &mut self.ui);
+        super::calibration::load_calibration_state(&mut self.session, &mut self.ui);
         self.refresh_observation_plan();
         self.session.mark_clean();
     }
@@ -2521,6 +2566,7 @@ impl NativeApp {
         save_workspace_state(&mut self.session, &self.ui);
         save_graphic_state(&mut self.session, &self.ui);
         save_filter_state(&mut self.session, &self.ui);
+        super::calibration::save_calibration_state(&mut self.session, &self.ui);
         let saved = self.session.save_project(Some(path));
         if saved {
             self.sync_recent_projects();
@@ -3286,6 +3332,7 @@ impl NativeApp {
             MenuAction::ToggleRecord => self.toggle_record(),
             MenuAction::SetLayout(mode) => self.set_dock_mode(mode),
             MenuAction::Dock(action) => self.execute_dock_action(action),
+            MenuAction::Calibration(action) => self.execute_calibration_action(action),
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
                 theme::persist_theme(ctx);
@@ -7795,6 +7842,11 @@ impl NativeApp {
         if self.ui.shell_mode == ShellMode::Panel {
             return self.ui.panel_input.as_mut().map(|(_, input)| input);
         }
+        if self.ui.shell_mode == ShellMode::Standard
+            && let Some((_, input)) = self.ui.calibration.input.as_mut()
+        {
+            return Some(input);
+        }
         if let Some(editor) = self.ui.spec_rules.as_mut()
             && editor.editing
         {
@@ -7899,6 +7951,10 @@ impl NativeApp {
             }
             return;
         }
+        if self.ui.calibration.input.is_some() {
+            self.ui.calibration.error.clear();
+            return;
+        }
         if let Some(editor) = self.ui.spec_rules.as_mut()
             && editor.editing
         {
@@ -8000,6 +8056,9 @@ impl NativeApp {
             return;
         }
         if self.handle_spec_rules_key(ev) {
+            return;
+        }
+        if self.handle_calibration_key(ev) {
             return;
         }
         if let Some((key, input)) = self.ui.active_input.as_mut() {
@@ -8482,6 +8541,19 @@ impl NativeApp {
             return;
         }
         if matches!(m.kind, MouseKind::Down(_)) {
+            if self
+                .ui
+                .calibration
+                .input
+                .as_ref()
+                .is_some_and(|(_, input)| {
+                    input
+                        .last_rect()
+                        .is_none_or(|rect| !rect.contains(m.x, m.y))
+                })
+            {
+                self.commit_calibration_input();
+            }
             self.blur_active_input();
         }
         if matches!(m.kind, MouseKind::Move)
@@ -8856,6 +8928,11 @@ impl NativeApp {
             Hit::Toolbar(action) => {
                 if button == MouseButton::Left {
                     self.execute_menu_action(ctx, action);
+                }
+            }
+            Hit::Calibration(action) => {
+                if button == MouseButton::Left {
+                    self.execute_calibration_action(action);
                 }
             }
             Hit::SlotHeader(slot) => {
@@ -10811,6 +10888,9 @@ impl CanvatApp for NativeApp {
                     };
                     input.insert(&text);
                     editor.error.clear();
+                } else if let Some((_, input)) = self.ui.calibration.input.as_mut() {
+                    input.insert(&text);
+                    self.ui.calibration.error.clear();
                 } else if let Some((key, input)) = self.ui.active_input.as_mut() {
                     input.insert(&text);
                     let text = input.text().to_string();
@@ -10895,6 +10975,11 @@ impl CanvatApp for NativeApp {
                     } else {
                         &mut editor.grace
                     };
+                    match text {
+                        Some(text) => input.set_composition(text),
+                        None => input.clear_composition(),
+                    }
+                } else if let Some((_, input)) = self.ui.calibration.input.as_mut() {
                     match text {
                         Some(text) => input.set_composition(text),
                         None => input.clear_composition(),
@@ -11559,7 +11644,8 @@ pub(super) fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u3
         | PanelKind::Bus
         | PanelKind::Spec
         | PanelKind::SomeIp
-        | PanelKind::Write => vec![(0, kind.label().to_string())],
+        | PanelKind::Write
+        | PanelKind::Calibration => vec![(0, kind.label().to_string())],
     }
 }
 
@@ -11653,7 +11739,8 @@ pub(super) fn instance_index(app: &crate::app::App, kind: PanelKind, id: u32) ->
         | PanelKind::Bus
         | PanelKind::Spec
         | PanelKind::SomeIp
-        | PanelKind::Write => Some(0),
+        | PanelKind::Write
+        | PanelKind::Calibration => Some(0),
     }
 }
 
@@ -17216,6 +17303,12 @@ mod tests {
                 .items()
                 .iter()
                 .all(|item| item.label().is_some_and(|label| !label.contains("Empty")))
+        );
+        assert!(
+            menu.dropdown.items().iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.contains("Calibration"))),
+            "Calibration is a user-selected singleton panel"
         );
         let action = menu.actions[0].clone().expect("panel choice");
         native.ui.close_menu();

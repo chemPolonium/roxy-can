@@ -241,6 +241,15 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   `nativeMeasurement` 段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save
   保存）；Recorder 槽位与动态布局一起保存在 `nativeWorkspace` 段。
 
+## Calibration（CCP）
+
+- **打开方式**：Calibration 是单例面板，只能由用户在槽位页眉 **▾** 菜单中手动选择；不会自动占用槽位，也不出现在 Measurement Setup 的新面板列表中。需要同时满足：工程里至少有一路 CAN 总线，且测量正在运行（未暂停），才能发送 CCP 请求。
+- **连接栏**：顶部选择 CAN 总线（下拉菜单）、填写 CRO/DTO CAN id（十六进制或十进制，支持标准/扩展 id）与 station address；`Connect` 依次发送 CONNECT、GET_CCP_VERSION、EXCHANGE_ID 并显示 `Connected · CCP x.y · <ECU id>`，`Disconnect` 发送 DISCONNECT（失败或超时原因就地显示在连接栏下方）。超时与重试次数使用工程保存的配置（默认 500 ms、重试 2 次）。
+- **手工 VALUE 参数**：`+ Add` / `Edit` / `Delete` 维护工程内的 VALUE 定义：Name、Address、类型（U8/I8/U16/I16/U32/I32/F32/F64）、字节序（LE/BE）、factor、offset、单位、min/max（物理值范围，留空不限制）和 Read-only。字段在面板右侧表单中编辑，保存前检查名称唯一、factor 非零、min ≤ max；错误留在表单底部或对应输入框旁。
+- **读写与校验**：左侧列表显示每个 VALUE 的实时物理值、单位与修改标记 `*`，右侧显示定义摘要、baseline 和 `Raw` / `Physical` 输入框。`Read` 读取单个值，`Read all` 读取全部；首次成功读取把 raw 保存为 baseline。`Write raw` 按原始数值编码，`Write phys` 先按 factor/offset 与 min/max 校验再编码；两者写入后都会自动读回校验，读回不一致在控件下方显示期望/实际字节。`Restore` / `Restore all` 把已保存 baseline 写回并再次读回确认；没有 baseline 或只读的值会给出就地错误并保持原值。
+- **协议细节**：核心（`src/ccp.rs`）实现 CCP 2.1 master：CRO/DTO 为 8 字节定长帧，CRO 带递增计数器，支持标准与扩展 CAN id；命令覆盖 CONNECT、GET_CCP_VERSION、EXCHANGE_ID、SET_MTA、UPLOAD、SHORT_UP（ECU 拒绝时自动回退 SET_MTA + UPLOAD）、DNLOAD、DISCONNECT，超时/重试跟随总线时钟推进，CRO 请求与硬件发送走测量正在使用的 CAN 总线与 `BusCommand`/`Snapshot` 路径；同时兼容 CRM 中计数器/返回码两种字节顺序。每次写操作最多 5 字节一帧，F64 会拆成多帧并逐帧设置 MTA。
+- **保存**：VALUE 定义、连接配置（总线/CRO/DTO/站地址）、当前 raw 与读取到的 baseline raw 保存在工程 workspace 的 `nativeCalibration` 段，重新打开工程后直接恢复显示，需重新 Connect 才能继续读写。
+
 ## Replay setup
 
 `Setup → Replay setup`：
@@ -602,6 +611,7 @@ roxy-can -h                               完整帮助
 - 恢复不发送：打开工程本身不启动测量，生成器条目的 active 位按文件恢复，回放块默认停用；Start 后
   虚拟仿真按 active 位运行，回放模式默认静音 Generator（工程开启 Run generators during replay 才注入）。
   Replay setup 的来源、Playback queue、Channel map 与 Panel 页面按工程恢复；CLI 显式 `--replay` 时以该日志替换 queue。CAN 硬件挂载随工程保存并自动重连；
-  窗口动态布局（列模式、槽位顺序/面板/高度、栏宽）、当前 Panel 页、Panel book 与 Measurement
-  filters/disconnect 保存在工程 workspace（`nativeWorkspace` / `nativeMeasurement` 等段）。
+  窗口动态布局（列模式、槽位顺序/面板/高度、栏宽）、当前 Panel 页、Panel book、Measurement
+  filters/disconnect 与 Calibration 的 VALUE 定义/连接配置/baseline 保存在工程 workspace
+  （`nativeWorkspace` / `nativeMeasurement` / `nativeCalibration` 等段）。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。

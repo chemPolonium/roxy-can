@@ -140,6 +140,7 @@ impl BusCore {
             pre_frames: PRE_BUFFER_FRAMES,
             post_frames: POST_ROLL_FRAMES,
             marker_cap: MARKER_CAP,
+            calibration: crate::ccp::CcpRuntime::new(),
         }
     }
 
@@ -397,6 +398,74 @@ impl BusCore {
                 }
             }
             BusCommand::SetSomeIpServices(catalog) => self.adopt_someip_services(catalog),
+            BusCommand::CalibrationSetConfig {
+                config,
+                baselines,
+                current,
+            } => self.calibration.set_config(config, baselines, current),
+            BusCommand::CalibrationConnect => {
+                if !self.measuring {
+                    self.calibration
+                        .report_error(None, "start the measurement before connecting".to_string());
+                } else if self.trace_paused {
+                    self.calibration
+                        .report_error(None, "resume the measurement before connecting".to_string());
+                } else {
+                    let count = self.can_count();
+                    if let Err(error) = self.calibration.connect(count) {
+                        self.calibration.report_error(None, error);
+                    }
+                }
+            }
+            BusCommand::CalibrationDisconnect => self.calibration.disconnect(),
+            BusCommand::CalibrationRead { id } => {
+                if !self.measuring || self.trace_paused {
+                    self.calibration.report_error(
+                        Some(id),
+                        "start the measurement before reading values".to_string(),
+                    );
+                } else if let Err(error) = self.calibration.read_value(id) {
+                    self.calibration.report_error(Some(id), error);
+                }
+            }
+            BusCommand::CalibrationReadAll => {
+                if !self.measuring || self.trace_paused {
+                    self.calibration.report_error(
+                        None,
+                        "start the measurement before reading values".to_string(),
+                    );
+                } else if let Err(error) = self.calibration.read_all() {
+                    self.calibration.report_error(None, error);
+                }
+            }
+            BusCommand::CalibrationWrite { id, raw, physical } => {
+                if !self.measuring || self.trace_paused {
+                    self.calibration.report_error(
+                        Some(id),
+                        "start the measurement before writing values".to_string(),
+                    );
+                } else {
+                    let result = match (raw, physical) {
+                        (Some(raw), None) => self.calibration.write_raw(id, raw),
+                        (None, Some(physical)) => self.calibration.write_physical(id, physical),
+                        _ => Err("write needs exactly one raw or physical value".to_string()),
+                    };
+                    if let Err(error) = result {
+                        self.calibration.report_error(Some(id), error);
+                    }
+                }
+            }
+            BusCommand::CalibrationRestore { ids } => {
+                if !self.measuring || self.trace_paused {
+                    self.calibration.report_error(
+                        None,
+                        "start the measurement before restoring values".to_string(),
+                    );
+                } else if let Err(error) = self.calibration.restore(&ids) {
+                    let target = if ids.len() == 1 { Some(ids[0]) } else { None };
+                    self.calibration.report_error(target, error);
+                }
+            }
             BusCommand::ClearAggregates => self.clear_aggregates(status),
             BusCommand::SetRunMode(mode) => self.run_mode = mode,
             BusCommand::AddChannel => self.add_channel(status),

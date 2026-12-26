@@ -433,10 +433,14 @@ impl BusCore {
             return None;
         }
         if matches!(self.mode, Mode::Replay) {
-            return match (self.source.next_event_us(), self.pending.next_t()) {
+            let mut due = match (self.source.next_event_us(), self.pending.next_t()) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            if let Some(t) = self.calibration.next_deadline(self.sim_t_us) {
+                due = Some(due.map_or(t, |cur| cur.min(t)));
+            }
+            return due;
         }
         let mut due: Option<u64> = self.source.next_event_us();
         if let Some(t) = self.pending.next_t() {
@@ -493,6 +497,9 @@ impl BusCore {
             }
         }
         if let Some(t) = self.next_watch_us() {
+            note(t);
+        }
+        if let Some(t) = self.calibration.next_deadline(self.sim_t_us) {
             note(t);
         }
         due

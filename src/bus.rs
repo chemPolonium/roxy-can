@@ -17,6 +17,7 @@ use crate::source::FrameSource;
 use crate::spec::{Kind, cycle_offender, dlc_offender, missing_offender};
 use crate::trigger::{TriggerAction, TriggerCond};
 
+mod core_ccp;
 mod core_channels;
 mod core_command;
 mod core_eth;
@@ -227,6 +228,34 @@ pub enum BusCommand {
     /// read. Load, spec memory and the trace are untouched.
     /// Replace the SOME/IP service catalog used to decode service fields.
     SetSomeIpServices(crate::eth::arxml_service::ServiceCatalog),
+    /// Replace the manual calibration VALUE definitions and connection
+    /// settings. Baselines/current raw bytes restore project snapshots.
+    CalibrationSetConfig {
+        config: crate::ccp::CalibrationConfig,
+        baselines: std::collections::BTreeMap<u32, Vec<u8>>,
+        current: std::collections::BTreeMap<u32, Vec<u8>>,
+    },
+    /// Connect the CCP master (CONNECT + GET_CCP_VERSION + EXCHANGE_ID).
+    CalibrationConnect,
+    /// Disconnect the CCP session.
+    CalibrationDisconnect,
+    /// Read one VALUE over CCP.
+    CalibrationRead {
+        id: u32,
+    },
+    /// Read every VALUE over CCP.
+    CalibrationReadAll,
+    /// Write one VALUE: raw `Some` or physical `Some` (one must be set).
+    CalibrationWrite {
+        id: u32,
+        raw: Option<f64>,
+        physical: Option<f64>,
+    },
+    /// Restore selected VALUE ids from saved baselines; an empty list means
+    /// all writable values with a saved baseline.
+    CalibrationRestore {
+        ids: Vec<u32>,
+    },
     ClearAggregates,
     /// Select the bus kind the next start will run (Simulation / Replay).
     SetRunMode(crate::app::Mode),
@@ -1091,6 +1120,8 @@ pub struct Snapshot {
     pub sysvars: Vec<SysVarView>,
     /// The Write window's ring as of the last publish, oldest first.
     pub write: Arc<Vec<WriteLine>>,
+    /// CCP calibration panel state and live VALUE values.
+    pub calibration: crate::ccp::CalibrationView,
     /// Hardware attachments: one per wired-up bus.
     pub hw: Vec<HwBusView>,
     /// The FlexRay watches, one per watched bus, in bus order.
@@ -2050,6 +2081,8 @@ pub struct BusCore {
     pub(crate) pre_frames: usize,
     pub(crate) post_frames: u32,
     pub(crate) marker_cap: usize,
+    /// CCP calibration master and manual VALUE state.
+    pub(crate) calibration: crate::ccp::CcpRuntime,
 }
 
 impl BusCore {

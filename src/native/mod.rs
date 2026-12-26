@@ -7,6 +7,7 @@
 //! transport/project actions live here. This is the only UI host.
 
 mod app;
+mod calibration;
 pub(crate) mod chart;
 mod draw;
 mod exact;
