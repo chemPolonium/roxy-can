@@ -1,7 +1,7 @@
-//! The headless command line: replay a CAN log with no window, record it
-//! to a fresh file, dump the message statistics, or syntax-check node
-//! scripts -- the same bus core the GUI drives, hand-cranked against the
-//! wall clock on the manual drive.
+//! The headless command line: replay a CAN log, simulate a project, run a
+//! project's script assertions against a fixed log, dump statistics, or
+//! syntax-check node scripts -- the same bus core the GUI drives,
+//! hand-cranked against the wall clock on the manual drive.
 
 use crate::app::App;
 
@@ -12,7 +12,7 @@ pub enum Cli {
     Gui,
     /// Print this text and exit successfully.
     Help(String),
-    /// Run the replay headless.
+    /// Run a headless project simulation and/or log replay.
     Run(CliOpts),
     /// Compile node scripts and report; exit non-zero on any failure.
     CheckScripts(ScriptCheck),
@@ -55,18 +55,41 @@ pub struct ExportOpts {
     pub fibex: Vec<String>,
 }
 
+/// Which source drives the bus during a headless run. The project is
+/// orthogonal: it supplies definitions, scripts and observers to either
+/// source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunSource {
+    /// Project generators and script nodes drive the simulated bus.
+    Virtual,
+    /// One recording drives the bus; project scripts/tests still run.
+    Replay,
+}
+
+impl RunSource {
+    pub fn tag(self) -> &'static str {
+        match self {
+            RunSource::Virtual => "simulation",
+            RunSource::Replay => "replay",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct CliOpts {
-    /// The log to replay, when `--replay` was given.
+    /// The log to replay, when `--replay` was given. May be combined with a
+    /// project to run its scripts and assertions against the fixed log.
     pub replay: Option<String>,
-    /// The project to simulate, when `--project` was given.
+    /// The project to load, when `--project` was given. Alone it simulates the
+    /// virtual bus; with `--replay` it supplies definitions/scripts/observers.
     pub project: Option<String>,
     /// Profile name under the project's `profiles/` directory, when
     /// `--profile` was given: role overrides layered on the project.
     pub profile: Option<String>,
+    /// Replay playback rate; meaningful only with `--replay`.
     pub speed: f64,
-    /// Wall-clock seconds to run before stopping; the whole log when None
-    /// (replay only -- a project simulation must be bounded).
+    /// Wall-clock seconds to run before stopping. Required for a virtual
+    /// simulation; optional with replay (defaults to the whole log).
     pub duration_s: Option<f64>,
     /// Write the message-statistics CSV here when the run ends.
     pub stats_csv: Option<String>,
@@ -74,6 +97,111 @@ pub struct CliOpts {
     pub test_report: bool,
     /// Write the test report as JSON here.
     pub test_json: Option<String>,
+}
+
+impl CliOpts {
+    pub fn source(&self) -> RunSource {
+        if self.replay.is_some() {
+            RunSource::Replay
+        } else {
+            RunSource::Virtual
+        }
+    }
+}
+
+/// Collected `test()` / `expect_*` results of one headless run, shared by the
+/// text report and `--test-json`.
+struct TestReport {
+    rows: Vec<serde_json::Value>,
+    lines: Vec<String>,
+    failed: usize,
+}
+
+impl TestReport {
+    fn collect(app: &App) -> Self {
+        let mut rows = Vec::new();
+        let mut lines = Vec::new();
+        let mut failed = 0usize;
+        for node in app.snap.nodes.iter() {
+            for test in &node.tests {
+                if test.failures > 0 {
+                    failed += 1;
+                }
+                let failure = test.failure.as_ref().map(|failure| {
+                    serde_json::json!({
+                        "kind": failure.kind,
+                        "message": failure.message,
+                        "expected": failure.expected.and_then(serde_json::Number::from_f64),
+                        "actual": failure.actual.and_then(serde_json::Number::from_f64),
+                        "tolerance": failure.tolerance.and_then(serde_json::Number::from_f64),
+                    })
+                });
+                rows.push(serde_json::json!({
+                    "node": node.name,
+                    "file": node.file_path,
+                    "name": test.name,
+                    "passed": test.passed(),
+                    "runs": test.runs,
+                    "failures": test.failures,
+                    "line": test.jump_line(),
+                    "time_s": test.time_s,
+                    "failure_line": test.failure_line,
+                    "first_failure_time_s": test.first_failure_time_s,
+                    "last_failure_time_s": test.last_failure_time_s,
+                    "failure": failure,
+                }));
+                lines.push(format!(
+                    "    {} / {}: {} run, {} failed\n",
+                    node.name, test.name, test.runs, test.failures
+                ));
+                if test.failures > 0 {
+                    lines.push(format!(
+                        "      FAIL {} / {}: {}\n",
+                        node.name,
+                        test.name,
+                        test.failure_summary()
+                    ));
+                }
+            }
+        }
+        Self {
+            rows,
+            lines,
+            failed,
+        }
+    }
+
+    fn write_json(&self, path: &str, opts: &CliOpts, source: RunSource) -> Result<(), String> {
+        if let Some(parent) = std::path::Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|error| format!("{path}: {error}"))?;
+        }
+        let total = self.rows.len();
+        let body = serde_json::json!({
+            "project": opts.project,
+            "replay": opts.replay,
+            "source": source.tag(),
+            "ok": self.failed == 0,
+            "total": total,
+            "passed": total - self.failed,
+            "failed": self.failed,
+            "tests": self.rows,
+        });
+        std::fs::write(path, serde_json::to_string_pretty(&body).unwrap())
+            .map_err(|error| format!("{path}: {error}"))
+    }
+
+    fn append_text(&self, report: &mut String) {
+        report.push_str(&format!(
+            "  tests      : {} run, {} failed\n",
+            self.rows.len(),
+            self.failed
+        ));
+        for line in &self.lines {
+            report.push_str(line);
+        }
+    }
 }
 
 /// Inputs of the `--check-script` headless gate: the scripts to check,
@@ -96,6 +224,9 @@ pub fn usage() -> &'static str {
                                  native window loading a project or recording
   roxy-can --replay <log> ...    replay a CAN log without any window
   roxy-can --project <p> ...     simulate a saved project without any window
+  roxy-can --project <p> --replay <log> --test ...
+                                 replay a log through a project's scripts and
+                                 assertions (headless regression)
   roxy-can --check-script <f>    compile node scripts, no window needed
                                  (repeat the flag for more files; non-zero
                                  exit when any script fails). With
@@ -123,18 +254,21 @@ pub fn usage() -> &'static str {
                                  rows merged in log-time order
 
 run options
-  --replay <path>    log to replay (.asc, .blf, .pcap or .pcapng)
-  --project <path>   project (.rxproj) to simulate: generators and script
-                     nodes run on the virtual bus (needs --duration)
+  --replay <path>    log to replay (.asc, .blf, .pcap or .pcapng); may be
+                     combined with --project so project scripts/tests run
+                     against the fixed log instead of the virtual bus
+  --project <path>   project (.rxproj) to load: definitions, scripts and
+                     observers; alone it simulates the virtual bus
+                     (needs --duration)
   --profile <name>   overlay profiles/<name>.toml from the project
                      directory onto the project's node roles (needs
                      --project); every unknown bus/node/role is an error
-  --speed <n>        playback rate, 1.0 = real time (replay only, default 1.0)
-  --duration <s>     stop after this many wall-clock seconds
-                     (replay default: run to the end of the log;
-                      project: required, a simulation has no end)
+  --speed <n>        playback rate, 1.0 = real time (needs --replay, default 1.0)
+  --duration <s>     stop after this many wall-clock seconds (required without
+                     --replay; with --replay stops before the end of the log)
   --stats <path>     write the message-statistics CSV when the run ends
-  --test              collect test() assertions from the project run
+  --test              collect test() assertions from the project run (needs
+                     --project)
   --test-json <path> write the test report JSON (requires --test)
   --dbc <path>       DBC for --check-script's assembly checks (repeatable,
                      merged in order, first library wins on clashes)
@@ -166,6 +300,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut vector_tx_probe: Option<i32> = None;
     let mut fibex = Vec::new();
     let mut speed = 1.0f64;
+    let mut speed_set = false;
     let mut duration_s = None;
     let mut stats_csv = None;
     let mut test_report = false;
@@ -218,6 +353,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
                 if !speed.is_finite() || speed <= 0.0 {
                     return Err("--speed must be a positive number".to_string());
                 }
+                speed_set = true;
             }
             "--duration" => {
                 let raw = value(args, &mut i, "--duration")?;
@@ -327,15 +463,16 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
             "`--fibex` belongs to `--vector-probe` or `--export-csv`; got `{path}` alone"
         ));
     }
-    if replay.is_some() && project.is_some() {
-        return Err("`--replay` and `--project` are mutually exclusive".to_string());
-    }
     if profile.is_some() && project.is_none() {
         return Err("`--profile` overlays a `--project`; give both".to_string());
     }
-    if project.is_some() && duration_s.is_none() {
+    if speed_set && replay.is_none() {
+        return Err("`--speed` belongs to `--replay`; give both".to_string());
+    }
+    if replay.is_none() && project.is_some() && duration_s.is_none() {
         return Err(
-            "`--project` simulates until told to stop; `--duration` is required".to_string(),
+            "`--project` without `--replay` simulates until told to stop; `--duration` is required"
+                .to_string(),
         );
     }
     if replay.is_none() && project.is_none() {
@@ -359,58 +496,28 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     }))
 }
 
-/// Runs a replay or a project simulation on the manual drive against the
-/// real wall clock: the same `advance_clock` + `tick` lap the GUI's frame
+/// Runs a virtual simulation and/or a log replay on the manual drive against
+/// the real wall clock: the same `advance_clock` + `tick` lap the GUI's frame
 /// loop performs, at a 1 ms cadence. A late lap only batches frames (the
 /// stream drains everything due before the new playhead), so sleep
 /// granularity costs smoothness, never data.
+///
+/// Loading a project is independent of the traffic source: a project alone
+/// simulates the virtual bus, `--replay` alone plays a log, and both together
+/// run the project's definitions/scripts/assertions against the fixed log.
 pub fn run(opts: &CliOpts) -> Result<String, String> {
     let mut app = App::headless();
-    let replaying = opts.project.is_none();
+    let source = opts.source();
+    let replaying = source == RunSource::Replay;
     let mut profile_summary: Option<String> = None;
     if let Some(project) = &opts.project {
-        // A project simulation: generators and script nodes run on the
-        // virtual bus, exactly as the GUI would drive them.
         app.open_project_path(std::path::Path::new(project));
         if app.project_path.as_deref() != Some(std::path::Path::new(project)) {
             return Err(app.status.clone());
         }
-        // A GUI project open deliberately leaves every generator entry
-        // muted (opening a project must not start traffic). A headless
-        // run is the explicit exception: re-arm the entries the project
-        // saved as active, from the file itself.
-        let file =
-            std::fs::read_to_string(project).map_err(|e| format!("project read failed: {e}"))?;
-        let file_project: crate::model::ProjectV2 =
-            serde_json::from_str(&file).map_err(|e| format!("project parse failed: {e}"))?;
-        app.start_virtual();
-        for generator in file_project.generators.clone() {
-            let crate::model::GeneratorCfg::Can {
-                cluster,
-                id,
-                active: true,
-                ..
-            } = generator
-            else {
-                continue;
-            };
-            if let Some(bus) = app
-                .snap
-                .cluster_ids
-                .can
-                .iter()
-                .position(|candidate| *candidate == cluster)
-            {
-                app.send(crate::bus::BusCommand::SetEntryActive {
-                    ch: bus as u8,
-                    id,
-                    on: true,
-                });
-            }
-        }
-        // The profile overlays role declarations (and the hardware
-        // mapping) on the freshly opened project. A refused profile
-        // aborts the run before any traffic.
+        // The profile overlays role declarations (and the hardware mapping)
+        // on the freshly opened project. A refused profile aborts the run
+        // before any traffic.
         if let Some(name) = &opts.profile {
             let dir = std::path::Path::new(project)
                 .parent()
@@ -419,22 +526,29 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
             app.settle();
             profile_summary = Some(summary);
         }
-    } else {
-        let log = opts.replay.as_deref().expect("validated");
-        app.load_log(log);
-        // A failed load leaves `log_path` untouched and explains itself in
-        // the status line.
-        if app.log_path != log {
-            return Err(app.status.clone());
+    }
+    match source {
+        RunSource::Virtual => app.start_virtual(),
+        RunSource::Replay => {
+            let log = opts.replay.as_deref().expect("validated by source");
+            app.load_log(log);
+            // A failed load leaves `log_path` untouched and explains itself in
+            // the status line.
+            if app.log_path != log {
+                return Err(app.status.clone());
+            }
+            // Set before `replay`, whose StartReplay carries the UI's speed.
+            // (No --record by design: the core drops Record state on replay
+            // starts, since recording a replay would only duplicate the log.)
+            app.set_replay_speed(opts.speed);
+            // The explicit CLI log is the whole playback queue; ignore any
+            // queue saved in the project.
+            app.clear_replay_queue()
+                .map_err(|error| format!("replay queue failed: {error}"))?;
+            app.add_to_replay_queue(log.to_string())
+                .map_err(|error| format!("replay queue failed: {error}"))?;
+            app.replay();
         }
-        // Set before `replay`, whose StartReplay carries the UI's
-        // speed. (No --record by design: the core drops Record state on
-        // replay starts, since recording a replay would only duplicate the
-        // log.)
-        app.set_replay_speed(opts.speed);
-        app.add_to_replay_queue(log.to_string())
-            .map_err(|error| format!("replay queue failed: {error}"))?;
-        app.replay();
     }
 
     let t0 = std::time::Instant::now();
@@ -493,70 +607,9 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
     }
     app.stop();
 
-    let mut test_failed = 0usize;
-    let mut test_rows: Vec<serde_json::Value> = Vec::new();
-    let mut test_lines: Vec<String> = Vec::new();
-    if opts.test_report {
-        for node in app.snap.nodes.iter() {
-            for test in &node.tests {
-                if test.failures > 0 {
-                    test_failed += 1;
-                }
-                let failure = test.failure.as_ref().map(|failure| {
-                    serde_json::json!({
-                        "kind": failure.kind,
-                        "message": failure.message,
-                        "expected": failure.expected.and_then(serde_json::Number::from_f64),
-                        "actual": failure.actual.and_then(serde_json::Number::from_f64),
-                        "tolerance": failure.tolerance.and_then(serde_json::Number::from_f64),
-                    })
-                });
-                test_rows.push(serde_json::json!({
-                    "node": node.name,
-                    "file": node.file_path,
-                    "name": test.name,
-                    "passed": test.passed(),
-                    "runs": test.runs,
-                    "failures": test.failures,
-                    "line": test.jump_line(),
-                    "time_s": test.time_s,
-                    "failure_line": test.failure_line,
-                    "first_failure_time_s": test.first_failure_time_s,
-                    "last_failure_time_s": test.last_failure_time_s,
-                    "failure": failure,
-                }));
-                test_lines.push(format!(
-                    "    {} / {}: {} run, {} failed\n",
-                    node.name, test.name, test.runs, test.failures
-                ));
-                if test.failures > 0 {
-                    test_lines.push(format!(
-                        "      FAIL {} / {}: {}\n",
-                        node.name,
-                        test.name,
-                        test.failure_summary()
-                    ));
-                }
-            }
-        }
-        if let Some(path) = &opts.test_json {
-            if let Some(parent) = std::path::Path::new(path).parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent).map_err(|error| format!("{path}: {error}"))?;
-            }
-            let total = test_rows.len();
-            let body = serde_json::json!({
-                "project": opts.project,
-                "ok": test_failed == 0,
-                "total": total,
-                "passed": total - test_failed,
-                "failed": test_failed,
-                "tests": test_rows,
-            });
-            std::fs::write(path, serde_json::to_string_pretty(&body).unwrap())
-                .map_err(|error| format!("{path}: {error}"))?;
-        }
+    let test_report = opts.test_report.then(|| TestReport::collect(&app));
+    if let (Some(tests), Some(path)) = (&test_report, &opts.test_json) {
+        tests.write_json(path, opts, source)?;
     }
 
     if let Some(csv) = &opts.stats_csv {
@@ -568,14 +621,19 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
 
     let mut report = if replaying {
         let (pos, dur) = app.replay_position().unwrap_or((0.0, 0.0));
-        format!(
-            "replay finished ({reason})\n  log        : {}\n  frames     : {}\n  playhead   : {:.3} / {:.3} s at {}x\n",
+        let mut text = format!("replay finished ({reason})\n");
+        if let Some(project) = &opts.project {
+            text.push_str(&format!("  project    : {project}\n"));
+        }
+        text.push_str(&format!(
+            "  log        : {}\n  frames     : {}\n  playhead   : {:.3} / {:.3} s at {}x\n",
             opts.replay.as_deref().unwrap_or_default(),
             app.snap.frame_counter,
             pos.min(dur),
             dur,
             opts.speed,
-        )
+        ));
+        text
     } else {
         format!(
             "simulation finished ({reason})\n  project    : {}\n  frames     : {}\n  sim clock  : {:.3} s\n",
@@ -594,16 +652,9 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
     if let Some(csv) = &opts.stats_csv {
         report.push_str(&format!("  stats csv  : {csv}\n"));
     }
-    if opts.test_report {
-        report.push_str(&format!(
-            "  tests      : {} run, {} failed\n",
-            test_rows.len(),
-            test_failed
-        ));
-        for line in &test_lines {
-            report.push_str(line);
-        }
-        if test_failed > 0 {
+    if let Some(tests) = &test_report {
+        tests.append_text(&mut report);
+        if tests.failed > 0 {
             return Err(report);
         }
     }

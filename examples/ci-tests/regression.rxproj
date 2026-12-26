@@ -1,0 +1,25 @@
+{
+  "format": "roxy-can-project",
+  "version": 2,
+  "next_cluster_id": 2,
+  "clusters": [
+    {
+      "id": 1,
+      "kind": "can",
+      "name": "CAN1",
+      "can": {
+        "bitrateKbps": 500,
+        "fdDataKbps": 2000
+      }
+    }
+  ],
+  "bus_counter": 1,
+  "nodes": [
+    {
+      "name": "Regression Checks",
+      "channel": 0,
+      "path": "regression.rxcan",
+      "enabled": true
+    }
+  ]
+}

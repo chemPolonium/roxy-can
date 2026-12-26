@@ -53,3 +53,12 @@ jobs:
           if (-not $report.ok -or $report.total -ne 3 -or $report.failed -ne 0) {
             throw "unexpected CI test report: $($report | ConvertTo-Json -Compress)"
           }
+
+      - name: Fixed-log regression smoke
+        shell: pwsh
+        run: |
+          cargo run --quiet -- --project examples/ci-tests/regression.rxproj --replay examples/ci-tests/fixed.asc --speed 100 --test --test-json target/ci-regression-report.json
+          $report = Get-Content target/ci-regression-report.json -Raw | ConvertFrom-Json
+          if (-not $report.ok -or $report.source -ne "replay" -or $report.total -ne 1 -or $report.failed -ne 0) {
+            throw "unexpected CI regression report: $($report | ConvertTo-Json -Compress)"
+          }

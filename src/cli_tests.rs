@@ -514,20 +514,10 @@ fn a_project_simulates_headless_until_the_duration_stops_it() {
 }
 
 #[test]
-fn a_project_needs_a_duration_and_refuses_a_log() {
+fn run_flag_combinations_validate() {
     let cases: &[(&[&str], &str)] = &[
         (&["--project", "p.rxproj"], "--duration"),
-        (
-            &[
-                "--project",
-                "p.rxproj",
-                "--replay",
-                "a.asc",
-                "--duration",
-                "1",
-            ],
-            "mutually exclusive",
-        ),
+        (&["--project", "p.rxproj", "--speed", "2"], "--speed"),
         (
             &["--convert", "a.blf", "b.asc", "--replay", "a.asc"],
             "on its own",
@@ -538,6 +528,24 @@ fn a_project_needs_a_duration_and_refuses_a_log() {
         let err = parse_args(&flag_set(args)).unwrap_err();
         assert!(err.contains(needle), "`{err}` should mention `{needle}`");
     }
+
+    // A project + log is the replay-regression combination: the log supplies
+    // the bus source and the project supplies scripts/definitions, so the log
+    // already bounds the run and --duration is optional.
+    let combined = parse_args(&flag_set(&[
+        "--project",
+        "p.rxproj",
+        "--replay",
+        "a.asc",
+        "--test",
+    ]))
+    .unwrap();
+    let opts = opts_of(&combined);
+    assert_eq!(opts.project.as_deref(), Some("p.rxproj"));
+    assert_eq!(opts.replay.as_deref(), Some("a.asc"));
+    assert_eq!(opts.source(), super::RunSource::Replay);
+    assert_eq!(opts.duration_s, None);
+    assert!(opts.test_report);
 }
 
 /// `--convert` is a pure stream transform: every frame crosses with its
@@ -1054,6 +1062,8 @@ fn a_project_test_report_localizes_failures_and_writes_json() {
     let body: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
     assert_eq!(body["ok"], false);
+    assert_eq!(body["source"], "simulation");
+    assert!(body["replay"].is_null());
     assert_eq!(body["total"], 3);
     assert_eq!(body["passed"], 1);
     assert_eq!(body["failed"], 2);
@@ -1118,4 +1128,110 @@ fn shipped_ci_test_project_passes_headless() {
         report.contains("CI Checks / addition: 1 run, 0 failed"),
         "{report}"
     );
+}
+
+/// `--project ... --replay <log> --test --test-json`: the fixed log drives the
+/// bus while the project's script assertions run against it, and the report
+/// names both inputs.
+#[test]
+fn a_project_replays_a_fixed_log_and_runs_its_assertions() {
+    use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+
+    let dir = std::env::temp_dir().join(format!("roxy_can_cli_regression_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let script = dir.join("regression.rxcan");
+    let source = "let count = 0;\n\
+                  on message 0x100 { count = count + 1; }\n\
+                  on stop { test(\"saw all frames\", count == 5); }\n";
+    std::fs::write(&script, source).expect("script file");
+    let mut app = crate::app::App::headless();
+    app.tx_list.retain(|t| t.channel != 0);
+    app.send(crate::bus::BusCommand::SetNodes {
+        nodes: vec![crate::config::NodeCfg {
+            name: "checks".to_string(),
+            channel: 0,
+            path: script.to_string_lossy().to_string(),
+            source: source.to_string(),
+            load_error: None,
+            enabled: true,
+            attached: None,
+        }],
+    });
+    app.settle();
+    app.set_node_role(0, "EngineECU", crate::app::NodeRole::Simulated);
+    app.settle();
+    let project = dir.join("regression.rxproj");
+    assert!(app.save_project(Some(project.clone())), "save writes");
+    app.stop();
+
+    let log = dir.join("fixed.asc");
+    let mut writer = AscWriter::new(&log.to_string_lossy()).expect("asc writer");
+    for i in 0..5u64 {
+        writer
+            .write(&CanFrame {
+                t_us: i * 10_000,
+                channel: 0,
+                id: 0x100,
+                extended: false,
+                len: 2,
+                data: [0; MAX_CAN_FD_LEN],
+                dir: Direction::Rx,
+                flags: FrameFlags::NONE,
+            })
+            .expect("write frame");
+    }
+    writer.finish().expect("finish asc");
+
+    let json_path = dir.join("regression.json");
+    let report = run(&CliOpts {
+        replay: Some(log.to_string_lossy().into_owned()),
+        project: Some(project.to_string_lossy().into_owned()),
+        profile: None,
+        speed: 50.0,
+        duration_s: None,
+        stats_csv: None,
+        test_report: true,
+        test_json: Some(json_path.to_string_lossy().into_owned()),
+    })
+    .expect("fixed-log regression passes");
+    assert!(report.contains("replay finished (end of log)"), "{report}");
+    assert!(
+        report.contains(&format!("project    : {}", project.display())),
+        "{report}"
+    );
+    assert!(report.contains("frames     : 5"), "{report}");
+    assert!(report.contains("tests      : 1 run, 0 failed"), "{report}");
+
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+    assert_eq!(body["source"], "replay");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["project"], project.to_string_lossy().as_ref());
+    assert_eq!(body["replay"], log.to_string_lossy().as_ref());
+    assert_eq!(body["tests"][0]["name"], "saw all frames");
+    assert_eq!(body["tests"][0]["runs"], 1);
+    assert_eq!(body["tests"][0]["failures"], 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The shipped replay-regression fixture mirrors the second CI smoke step:
+/// a fixed log drives the project script and its assertion must pass.
+#[test]
+fn shipped_ci_regression_project_passes_headless() {
+    let report = run(&CliOpts {
+        replay: Some("examples/ci-tests/fixed.asc".to_string()),
+        project: Some("examples/ci-tests/regression.rxproj".to_string()),
+        profile: None,
+        speed: 100.0,
+        duration_s: None,
+        stats_csv: None,
+        test_report: true,
+        test_json: None,
+    })
+    .expect("shipped replay-regression fixture passes its assertions");
+    assert!(report.contains("replay finished (end of log)"), "{report}");
+    assert!(report.contains("frames     : 5"), "{report}");
+    assert!(report.contains("tests      : 1 run, 0 failed"), "{report}");
 }

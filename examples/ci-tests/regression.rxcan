@@ -1,0 +1,10 @@
+// Fixed-log replay regression: the five frames in fixed.asc must all reach the node.
+let count = 0;
+
+on message 0x123 {
+    count = count + 1;
+}
+
+on stop {
+    test("saw all fixed frames", count == 5);
+}

@@ -498,6 +498,8 @@ roxy-can --native --project <p> [--profile <name>]
 roxy-can --native --replay <log>          用原生窗口载入并开始回放
 roxy-can --replay <log>                   无头回放日志，不开窗口
 roxy-can --project <p.rxproj>             无头仿真整个工程
+roxy-can --project <p.rxproj> --replay <log>
+           --test --test-json <report.json> 固定日志回放 + 工程脚本/断言回归
 roxy-can --check-script <f.rxcan>         校验节点脚本（flag 可重复）
 roxy-can --convert <in> <out.asc>         BLF/ASC 转存为 ASC
 roxy-can --kvaser-probe                   列出 canlib 可见的 Kvaser 通道
@@ -510,9 +512,13 @@ roxy-can --export-csv <log> --out <csv>   无窗口导出信号 CSV（--dbc / --
 roxy-can -h                               完整帮助
 ```
 
-- `--replay`：`--speed <n>` 倍速（默认 1.0）、`--duration <s>` 到时即停、`--stats <csv>` 结束
-  后导出消息统计。日志自带的 id 会让同名发生器条目不发送，不会让两个来源混在一起。
-- `--project`：按工程里保存的条目开关与角色启动，仿真必须配 `--duration`（没有天然终点）。
+- `--replay`：用日志作为总线来源，`--speed <n>` 倍速（默认 1.0）、`--duration <s>` 到时即停、
+  `--stats <csv>` 结束后导出消息统计。可单独使用，也可与 `--project` 组合：工程提供 DBC/ARXML、
+  派生信号、节点脚本与观测配置，日志驱动总线并按脚本断言回归；此时显式日志覆盖工程里保存的
+  Playback queue。回放中的工程 Generator 默认静音，工程开启 Run generators during replay 时
+  才按重叠 ID 静音规则注入。日志自带的 id 会让同名发生器条目不发送，不会让两个来源混在一起。
+- `--project`：加载工程配置；单独使用时仿真虚拟总线，按工程里保存的条目开关与角色启动，必须配
+  `--duration`（没有天然终点）；与 `--replay` 同用时日志提供终点，`--duration` 可选作上限。
 - `--profile`：叠加 `profiles/<名>.toml` 的角色覆盖与硬件映射，需配合 `--project`；档案有错
   整份拒绝，中止在任何发送之前。硬件打不开只进状态行，不中止角色覆盖。
 - `--check-script`：通过退出码 0，任一失败非 0 并列出 `line N:M`；通过时打印静态收发集与响应
@@ -520,11 +526,13 @@ roxy-can -h                               完整帮助
 - `--test` / `--test-json <report.json>`：无头运行工程并收集 `test()` / `expect_*` 断言，失败时
   退出码非 0。文本报告列出每条断言的运行/失败次数，失败项附带 `line N at T s: ...` 的首次失败
   定位与 expected/actual/tolerance（或帧/次数）详情；Tests 面板与 Write 使用同一份定位/详情。
-  JSON 顶层为 `project` / `ok` / `total` / `passed` / `failed` / `tests`，每条断言含 `node`、
+  JSON 顶层为 `project` / `replay` / `source`（`simulation` 或 `replay`）/ `ok` / `total` /
+  `passed` / `failed` / `tests`，每条断言含 `node`、
   `file`、`name`、`passed`、`runs`、`failures`、`line`（失败时为首次失败行，通过时为最近行）、
   `failure_line`、`time_s`、`first_failure_time_s`、`last_failure_time_s` 和
   `failure`（`{kind,message,expected,actual,tolerance}`，通过时为 null）。`examples/ci-tests/`
-  是 CI 冒烟用的最小工程。
+  同时包含 CI 冒烟用的最小仿真工程（`ci_tests.rxproj`）和固定日志回放回归工程
+  （`regression.rxproj` + `fixed.asc`）。
 - 回放模式不能录制（录回放只是复刻日志）。
 
 ## 回放与录制口径
@@ -588,8 +596,9 @@ roxy-can -h                               完整帮助
 - `.rxproj` 单文件 JSON；描述文件路径相对工程目录，可整体移动。
 - 只写当前格式，新增字段带默认值；打开旧工程时旧 Data/Monitor 合并到 Values、旧 Bands 引用
   清空后可重选。
-- 恢复不发送：生成器条目与仿真节点恢复后静默，回放块默认停用（CLI 无头仿真是例外）；但
-  Replay setup 的来源、Playback queue、Channel map 与 Panel 页面按工程恢复。CAN 硬件挂载随工程保存并自动重连；
+- 恢复不发送：打开工程本身不启动测量，生成器条目的 active 位按文件恢复，回放块默认停用；Start 后
+  虚拟仿真按 active 位运行，回放模式默认静音 Generator（工程开启 Run generators during replay 才注入）。
+  Replay setup 的来源、Playback queue、Channel map 与 Panel 页面按工程恢复；CLI 显式 `--replay` 时以该日志替换 queue。CAN 硬件挂载随工程保存并自动重连；
   窗口布局、槽位分配、分隔条比例、当前 Panel 页、Panel book 与 Measurement
   filters/disconnect 保存在工程 workspace（`nativeWorkspace` / `nativeMeasurement` 等段）。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。
