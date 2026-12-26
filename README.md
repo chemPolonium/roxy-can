@@ -157,7 +157,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Debug（arm/continue/step/over/out/pause/stop/restart）、测试结果、检查摘要、节点日志与帮助。
   断言失败保留首次失败行号/时间与 expected/actual/容差详情，Tests 面板点击跳转，Write 输出明细；
   无头 `--test --test-json` 输出同口径 JSON 报告（CI 冒烟工程 `examples/ci-tests/`），并可用
-  `--project <p> --replay <log> --test` 对固定日志做回放回归。
+  `--project <p> --replay <log> --fast --test` 对固定日志做全速回放回归。
   编辑器使用 canvat 0.13.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字；单字符只按前缀匹配，多字符做前缀/子串/按序子序列模糊排序；鼠标滚轮只滚动补全候选窗口并保持选中项不变）、
   签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随 Roxy / Orange / Dark 主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
@@ -277,8 +277,8 @@ Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 ```sh
 roxy-can --check-script <node.rxcan>            # 编译脚本，打印静态收发集与响应映射
 roxy-can --project <p.rxproj> --duration 10 --stats out.csv   # 无头仿真整个工程
-roxy-can --project <p.rxproj> --replay <in.asc> --test --test-json report.json
-                                                # 固定日志回放 + 工程脚本断言回归
+roxy-can --project <p.rxproj> --replay <in.asc> --fast --test --test-json report.json
+                                                # 固定日志全速回放 + 工程脚本断言回归
 roxy-can --project <p.rxproj> --profile bench   # 用档案覆盖角色和整套硬件挂载
 roxy-can --convert <in.blf> <out.asc>           # 日志转码，保留 FlexRay 行
 roxy-can --export-csv <in.blf> --dbc <a.dbc> --out signals.csv  # 按信号定义把日志导成 CSV

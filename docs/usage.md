@@ -498,8 +498,8 @@ roxy-can --native --project <p> [--profile <name>]
 roxy-can --native --replay <log>          用原生窗口载入并开始回放
 roxy-can --replay <log>                   无头回放日志，不开窗口
 roxy-can --project <p.rxproj>             无头仿真整个工程
-roxy-can --project <p.rxproj> --replay <log>
-           --test --test-json <report.json> 固定日志回放 + 工程脚本/断言回归
+roxy-can --project <p.rxproj> --replay <log> --fast
+           --test --test-json <report.json> 固定日志全速回放 + 工程脚本/断言回归
 roxy-can --check-script <f.rxcan>         校验节点脚本（flag 可重复）
 roxy-can --convert <in> <out.asc>         BLF/ASC 转存为 ASC
 roxy-can --kvaser-probe                   列出 canlib 可见的 Kvaser 通道
@@ -512,11 +512,13 @@ roxy-can --export-csv <log> --out <csv>   无窗口导出信号 CSV（--dbc / --
 roxy-can -h                               完整帮助
 ```
 
-- `--replay`：用日志作为总线来源，`--speed <n>` 倍速（默认 1.0）、`--duration <s>` 到时即停、
-  `--stats <csv>` 结束后导出消息统计。可单独使用，也可与 `--project` 组合：工程提供 DBC/ARXML、
-  派生信号、节点脚本与观测配置，日志驱动总线并按脚本断言回归；此时显式日志覆盖工程里保存的
-  Playback queue。回放中的工程 Generator 默认静音，工程开启 Run generators during replay 时
-  才按重叠 ID 静音规则注入。日志自带的 id 会让同名发生器条目不发送，不会让两个来源混在一起。
+- `--replay`：用日志作为总线来源，`--speed <n>` 有限倍速（默认 1.0）、`--fast` 走内核 Fast
+  模式不限墙钟配速按日志时间全速排空（不能与 `--speed` 同用，固定日志回归推荐使用）、
+  `--duration <s>` 到时即停、`--stats <csv>` 结束后导出消息统计。可单独使用，也可与 `--project`
+  组合：工程提供 DBC/ARXML、派生信号、节点脚本与观测配置，日志驱动总线并按脚本断言回归；此时
+  显式日志覆盖工程里保存的 Playback queue。回放中的工程 Generator 默认静音，工程开启
+  Run generators during replay 时才按重叠 ID 静音规则注入。日志自带的 id 会让同名发生器条目不发送，
+  不会让两个来源混在一起。
 - `--project`：加载工程配置；单独使用时仿真虚拟总线，按工程里保存的条目开关与角色启动，必须配
   `--duration`（没有天然终点）；与 `--replay` 同用时日志提供终点，`--duration` 可选作上限。
 - `--profile`：叠加 `profiles/<名>.toml` 的角色覆盖与硬件映射，需配合 `--project`；档案有错
@@ -526,8 +528,8 @@ roxy-can -h                               完整帮助
 - `--test` / `--test-json <report.json>`：无头运行工程并收集 `test()` / `expect_*` 断言，失败时
   退出码非 0。文本报告列出每条断言的运行/失败次数，失败项附带 `line N at T s: ...` 的首次失败
   定位与 expected/actual/tolerance（或帧/次数）详情；Tests 面板与 Write 使用同一份定位/详情。
-  JSON 顶层为 `project` / `replay` / `source`（`simulation` 或 `replay`）/ `ok` / `total` /
-  `passed` / `failed` / `tests`，每条断言含 `node`、
+  JSON 顶层为 `project` / `replay` / `source`（`simulation` 或 `replay`）/ `fast` / `ok` /
+  `total` / `passed` / `failed` / `tests`，每条断言含 `node`、
   `file`、`name`、`passed`、`runs`、`failures`、`line`（失败时为首次失败行，通过时为最近行）、
   `failure_line`、`time_s`、`first_failure_time_s`、`last_failure_time_s` 和
   `failure`（`{kind,message,expected,actual,tolerance}`，通过时为 null）。`examples/ci-tests/`

@@ -88,6 +88,9 @@ pub struct CliOpts {
     pub profile: Option<String>,
     /// Replay playback rate; meaningful only with `--replay`.
     pub speed: f64,
+    /// Replay in the core's Fast mode: drain the log for its own timestamps
+    /// without wall pacing. Useful for deterministic regression.
+    pub fast: bool,
     /// Wall-clock seconds to run before stopping. Required for a virtual
     /// simulation; optional with replay (defaults to the whole log).
     pub duration_s: Option<f64>,
@@ -182,6 +185,7 @@ impl TestReport {
             "project": opts.project,
             "replay": opts.replay,
             "source": source.tag(),
+            "fast": opts.fast,
             "ok": self.failed == 0,
             "total": total,
             "passed": total - self.failed,
@@ -264,6 +268,8 @@ run options
                      directory onto the project's node roles (needs
                      --project); every unknown bus/node/role is an error
   --speed <n>        playback rate, 1.0 = real time (needs --replay, default 1.0)
+  --fast             drain the log at full speed without wall pacing (needs
+                     --replay; cannot combine with --speed)
   --duration <s>     stop after this many wall-clock seconds (required without
                      --replay; with --replay stops before the end of the log)
   --stats <path>     write the message-statistics CSV when the run ends
@@ -301,6 +307,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     let mut fibex = Vec::new();
     let mut speed = 1.0f64;
     let mut speed_set = false;
+    let mut fast = false;
     let mut duration_s = None;
     let mut stats_csv = None;
     let mut test_report = false;
@@ -355,6 +362,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
                 }
                 speed_set = true;
             }
+            "--fast" => fast = true,
             "--duration" => {
                 let raw = value(args, &mut i, "--duration")?;
                 let d: f64 = raw
@@ -373,9 +381,9 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
         i += 1;
     }
     if !scripts.is_empty() {
-        if replay.is_some() || project.is_some() {
+        if replay.is_some() || project.is_some() || fast {
             return Err(
-                "`--check-script` runs headless on its own; drop `--replay`/`--project`"
+                "`--check-script` runs headless on its own; drop `--replay`/`--project`/`--fast`"
                     .to_string(),
             );
         }
@@ -393,6 +401,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
             || vector_tx_probe.is_some()
             || stats_csv.is_some()
             || speed != 1.0
+            || fast
         {
             return Err(
                 "`--export-csv` decodes a log on its own; drop the other run flags".to_string(),
@@ -420,7 +429,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
         return Err("`--dbc`/`--node` belong to `--check-script` or `--export-csv`".to_string());
     }
     if let Some((input, output)) = convert {
-        if replay.is_some() || project.is_some() || profile.is_some() {
+        if replay.is_some() || project.is_some() || profile.is_some() || fast {
             return Err(
                 "`--convert` transcodes a log on its own; drop the other run flags".to_string(),
             );
@@ -431,13 +440,13 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
         return Ok(Cli::Convert(input, output));
     }
     if kvaser_probe {
-        if replay.is_some() || project.is_some() || profile.is_some() {
+        if replay.is_some() || project.is_some() || profile.is_some() || fast {
             return Err("`--kvaser-probe` runs on its own; drop the other run flags".to_string());
         }
         return Ok(Cli::KvaserProbe);
     }
     if let Some(channel) = vector_tx_probe {
-        if replay.is_some() || project.is_some() || profile.is_some() || vector_probe {
+        if replay.is_some() || project.is_some() || profile.is_some() || vector_probe || fast {
             return Err(
                 "`--vector-tx-probe` runs on its own; drop the other run flags".to_string(),
             );
@@ -448,7 +457,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
         return Ok(Cli::VectorTxProbe { channel });
     }
     if vector_probe {
-        if replay.is_some() || project.is_some() || profile.is_some() {
+        if replay.is_some() || project.is_some() || profile.is_some() || fast {
             return Err("`--vector-probe` runs on its own; drop the other run flags".to_string());
         }
         // The probe configures every channel it opens from one description, so
@@ -465,6 +474,12 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
     }
     if profile.is_some() && project.is_none() {
         return Err("`--profile` overlays a `--project`; give both".to_string());
+    }
+    if fast && speed_set {
+        return Err("`--fast` and `--speed` cannot be combined".to_string());
+    }
+    if fast && replay.is_none() {
+        return Err("`--fast` belongs to `--replay`; give both".to_string());
     }
     if speed_set && replay.is_none() {
         return Err("`--speed` belongs to `--replay`; give both".to_string());
@@ -489,6 +504,7 @@ pub fn parse_args(args: &[String]) -> Result<Cli, String> {
         project,
         profile,
         speed,
+        fast,
         duration_s,
         stats_csv,
         test_report,
@@ -541,6 +557,9 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
             // (No --record by design: the core drops Record state on replay
             // starts, since recording a replay would only duplicate the log.)
             app.set_replay_speed(opts.speed);
+            if opts.fast {
+                app.set_replay_fast(true);
+            }
             // The explicit CLI log is the whole playback queue; ignore any
             // queue saved in the project.
             app.clear_replay_queue()
@@ -600,7 +619,9 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
             // short nap so a stopped source is noticed promptly.
             None => std::time::Duration::from_millis(1),
         };
-        std::thread::sleep(wait);
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
     }
     if replaying && !saw_timeline {
         return Err("the replay never produced a timeline (is the log empty?)".to_string());
@@ -625,13 +646,17 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
         if let Some(project) = &opts.project {
             text.push_str(&format!("  project    : {project}\n"));
         }
+        let speed_label = if opts.fast {
+            "Fast".to_string()
+        } else {
+            format!("{}x", opts.speed)
+        };
         text.push_str(&format!(
-            "  log        : {}\n  frames     : {}\n  playhead   : {:.3} / {:.3} s at {}x\n",
+            "  log        : {}\n  frames     : {}\n  playhead   : {:.3} / {:.3} s at {speed_label}\n",
             opts.replay.as_deref().unwrap_or_default(),
             app.snap.frame_counter,
             pos.min(dur),
             dur,
-            opts.speed,
         ));
         text
     } else {

@@ -379,6 +379,7 @@ fn a_cli_replay_runs_the_log_and_exports() {
         project: None,
         profile: None,
         speed: 50.0, // a 1 s log finishes in ~20 ms of wall clock
+        fast: false,
         duration_s: None,
         stats_csv: Some(stats.clone()),
         test_report: false,
@@ -410,6 +411,7 @@ fn the_duration_flag_stops_before_the_log_ends() {
         project: None,
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.05),
         stats_csv: None,
         test_report: false,
@@ -441,6 +443,7 @@ fn a_missing_log_reports_instead_of_running() {
         project: None,
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: None,
         stats_csv: None,
         test_report: false,
@@ -484,6 +487,7 @@ fn a_project_simulates_headless_until_the_duration_stops_it() {
         project: Some(project.to_string_lossy().into_owned()),
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.2),
         stats_csv: Some(stats.clone()),
         test_report: false,
@@ -518,6 +522,15 @@ fn run_flag_combinations_validate() {
     let cases: &[(&[&str], &str)] = &[
         (&["--project", "p.rxproj"], "--duration"),
         (&["--project", "p.rxproj", "--speed", "2"], "--speed"),
+        (&["--fast"], "--fast"),
+        (
+            &["--project", "p.rxproj", "--duration", "1", "--fast"],
+            "--fast",
+        ),
+        (
+            &["--replay", "a.asc", "--fast", "--speed", "2"],
+            "cannot be combined",
+        ),
         (
             &["--convert", "a.blf", "b.asc", "--replay", "a.asc"],
             "on its own",
@@ -537,6 +550,7 @@ fn run_flag_combinations_validate() {
         "p.rxproj",
         "--replay",
         "a.asc",
+        "--fast",
         "--test",
     ]))
     .unwrap();
@@ -544,6 +558,7 @@ fn run_flag_combinations_validate() {
     assert_eq!(opts.project.as_deref(), Some("p.rxproj"));
     assert_eq!(opts.replay.as_deref(), Some("a.asc"));
     assert_eq!(opts.source(), super::RunSource::Replay);
+    assert!(opts.fast);
     assert_eq!(opts.duration_s, None);
     assert!(opts.test_report);
 }
@@ -705,6 +720,7 @@ fn a_project_node_script_drives_a_headless_simulation() {
         project: Some(project.to_string_lossy().into_owned()),
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.3),
         stats_csv: None,
         test_report: false,
@@ -761,6 +777,7 @@ fn a_profile_overlay_drives_a_muted_project() {
         project: Some(project.to_string_lossy().into_owned()),
         profile: Some("ci".to_string()),
         speed: 1.0,
+        fast: false,
         // The engine entry runs at the 100 ms default cycle; half a
         // second leaves margin even when parallel tests slow the laps.
         duration_s: Some(0.5),
@@ -812,6 +829,7 @@ fn a_bad_profile_aborts_the_run_before_traffic() {
         project: Some(project.to_string_lossy().into_owned()),
         profile: Some("typo".to_string()),
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.2),
         stats_csv: None,
         test_report: false,
@@ -1039,6 +1057,7 @@ fn a_project_test_report_localizes_failures_and_writes_json() {
         project: Some(project.to_string_lossy().into_owned()),
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.15),
         stats_csv: None,
         test_report: true,
@@ -1117,6 +1136,7 @@ fn shipped_ci_test_project_passes_headless() {
         project: Some("examples/ci-tests/ci_tests.rxproj".to_string()),
         profile: None,
         speed: 1.0,
+        fast: false,
         duration_s: Some(0.2),
         stats_csv: None,
         test_report: true,
@@ -1188,7 +1208,8 @@ fn a_project_replays_a_fixed_log_and_runs_its_assertions() {
         replay: Some(log.to_string_lossy().into_owned()),
         project: Some(project.to_string_lossy().into_owned()),
         profile: None,
-        speed: 50.0,
+        speed: 1.0,
+        fast: true,
         duration_s: None,
         stats_csv: None,
         test_report: true,
@@ -1206,6 +1227,7 @@ fn a_project_replays_a_fixed_log_and_runs_its_assertions() {
     let body: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
     assert_eq!(body["source"], "replay");
+    assert_eq!(body["fast"], true);
     assert_eq!(body["ok"], true);
     assert_eq!(body["project"], project.to_string_lossy().as_ref());
     assert_eq!(body["replay"], log.to_string_lossy().as_ref());
@@ -1224,7 +1246,8 @@ fn shipped_ci_regression_project_passes_headless() {
         replay: Some("examples/ci-tests/fixed.asc".to_string()),
         project: Some("examples/ci-tests/regression.rxproj".to_string()),
         profile: None,
-        speed: 100.0,
+        speed: 1.0,
+        fast: true,
         duration_s: None,
         stats_csv: None,
         test_report: true,
@@ -1232,6 +1255,7 @@ fn shipped_ci_regression_project_passes_headless() {
     })
     .expect("shipped replay-regression fixture passes its assertions");
     assert!(report.contains("replay finished (end of log)"), "{report}");
+    assert!(report.contains("at Fast"), "{report}");
     assert!(report.contains("frames     : 5"), "{report}");
     assert!(report.contains("tests      : 1 run, 0 failed"), "{report}");
 }
