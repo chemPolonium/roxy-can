@@ -354,6 +354,12 @@ pub(super) fn render_button(
 }
 
 /// Width in cells for one checkbox glyph plus a label.
+/// Shared resize-grip color used by Panel control corners and Standard
+/// workspace slot/column grips.
+pub(super) fn resize_grip_style(p: &Palette) -> Style {
+    Style::new().fg(p.accent).bold()
+}
+
 pub(super) fn checkbox_width(label: &str) -> u16 {
     canvat::CHOICE_LABEL_X + text_width(label) as u16
 }

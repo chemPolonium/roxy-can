@@ -3494,7 +3494,7 @@ pub(super) fn draw_panel_shell(
                 ));
                 if selected && rect.w > 0 && rect.h > 0 {
                     let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
-                    view.print(handle.x, handle.y, "█", Style::new().fg(p.accent).bold());
+                    view.print(handle.x, handle.y, "█", super::theme::resize_grip_style(p));
                 }
             } else if matches!(kind, "button" | "toggle" | "setpoint") {
                 hits.push((
