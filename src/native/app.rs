@@ -37,9 +37,9 @@ use crate::observation::ObservationPlan;
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
 pub(super) const MENU_TITLES: [&str; 4] = ["Project", "Layout", "Setup", "View"];
-/// Fast 回放每个窗口帧的核心推进预算；到预算后在当前批次结束时返回绘制并处理输入，
+/// Fast 回放每个窗口帧的核心推进预算（16 ms，目标约 60 FPS）；到预算后在当前批次结束时返回绘制并处理输入，
 /// 绘制结束后再请求下一帧。
-const FAST_FRAME_BUDGET: Duration = Duration::from_millis(8);
+const FAST_FRAME_BUDGET: Duration = Duration::from_millis(16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
