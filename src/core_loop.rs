@@ -4,8 +4,8 @@
 //! [`spawn_lane`] is the real thread that waits on the next deadline and
 //! laps. Tests and the headless CLI run the same laps by hand instead.
 
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::bus::{BusCommand, BusCore, SnapshotMailbox};
@@ -17,6 +17,39 @@ const SCAN_POLL_US: u64 = 20_000;
 const PRESENT_EVERY: Duration = Duration::from_millis(100);
 /// At most one snapshot per this interval on the fast RX path.
 const SNAPSHOT_EVERY: Duration = Duration::from_millis(10);
+/// Fast replay presents one snapshot per ~16 ms: the core thread keeps
+/// draining, while the GUI is woken at roughly 60 FPS.
+const FAST_PUBLISH_EVERY: Duration = Duration::from_millis(16);
+
+/// A thread-safe wake/repaint hook installed by the GUI host after the core
+/// thread has started. The core never depends on a UI library; it only calls
+/// this callback when it has news the GUI should paint promptly (command
+/// results, status lines, or one Fast-replay presentation frame).
+type WakeCallback = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub(crate) struct WakeSignal {
+    callback: Arc<Mutex<Option<WakeCallback>>>,
+}
+
+impl WakeSignal {
+    pub(crate) fn set(&self, callback: WakeCallback) {
+        if let Ok(mut slot) = self.callback.lock() {
+            *slot = Some(callback);
+        }
+    }
+
+    pub(crate) fn wake(&self) {
+        let callback = self
+            .callback
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(Arc::clone));
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+}
 
 /// Windows resolves condvar waits (and sleeps) on the system timer
 /// interrupt, 15.625 ms apart by default -- every `recv_timeout` here
@@ -92,6 +125,11 @@ pub(crate) struct CoreLoop {
     mail: SnapshotMailbox,
     /// Status text from applied commands, riding the next publish.
     pending_status: Option<String>,
+    wake: WakeSignal,
+    /// Cached exact decode context shared with each published snapshot.
+    /// Rebuilt only after commands or DBC reloads change the model.
+    exact_context: Option<Arc<crate::exact::ExactContext>>,
+    exact_dirty: bool,
 }
 
 impl CoreLoop {
@@ -101,7 +139,14 @@ impl CoreLoop {
             inbox,
             mail,
             pending_status: None,
+            wake: WakeSignal::default(),
+            exact_context: None,
+            exact_dirty: true,
         }
+    }
+
+    pub(crate) fn wake_signal(&self) -> WakeSignal {
+        self.wake.clone()
     }
 
     /// Puts one news line on the bar *and* in the Write ring. The bar shows a
@@ -123,6 +168,7 @@ impl CoreLoop {
         let mut status = String::new();
         self.core.handle(cmd, &mut status);
         self.note(crate::bus::WriteKind::Info, status);
+        self.exact_dirty = true;
         clock_reset
     }
 
@@ -145,8 +191,14 @@ impl CoreLoop {
         self.core.publish_nodes();
         self.core.publish_write();
         self.core.publish_trace();
+        if self.exact_dirty || self.exact_context.is_none() {
+            self.exact_context = Some(Arc::new(crate::exact::ExactContext::capture(&self.core)));
+            self.exact_dirty = false;
+        }
         let status = self.pending_status.take();
-        let snap = Arc::new(self.core.snapshot_with_status(status));
+        let mut snap = self.core.snapshot_with_status(status);
+        snap.exact_context = self.exact_context.clone();
+        let snap = Arc::new(snap);
         *self.mail.lock().expect("snapshot mailbox poisoned") = snap;
     }
 
@@ -188,11 +240,14 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
             let mut last_publish = Instant::now() - SNAPSHOT_EVERY;
             loop {
                 let now = elapsed_us(clock_zero);
+                let mut wake_ui = false;
                 // The Analyze scan runs off-thread even while the bus is
                 // stopped; publish its result without waiting for a step.
                 if lane.core.poll_replay_scan() {
                     lane.publish();
+                    wake_ui = true;
                 }
+                let fast_replay = lane.core.fast_replay_active();
                 let fast_rx =
                     lane.core.measuring && !lane.core.trace_paused && lane.core.wants_fast_rx();
                 // Earliest wall instant with work for this thread. `None`
@@ -249,6 +304,9 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                         any |= more;
                     }
                 }
+                if any {
+                    wake_ui = true;
+                }
                 if clock_reset {
                     // The run restarted: sim time zeroed by the command,
                     // wall anchor re-set here, in the same stroke.
@@ -261,8 +319,10 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                     if let Some(status) = lane.core.maybe_reload_changed_dbcs() {
                         lane.note(crate::bus::WriteKind::Info, status);
                         any = true;
+                        lane.exact_dirty = true;
                     }
                 }
+                let fast_replay = fast_replay || lane.core.fast_replay_active();
                 if lane.core.measuring && !lane.core.trace_paused {
                     let now = elapsed_us(clock_zero);
                     let mut status = String::new();
@@ -280,15 +340,30 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                     }
                     let had_status = !status.is_empty();
                     lane.note(crate::bus::WriteKind::Info, status);
+                    if panicked || had_status {
+                        wake_ui = true;
+                    }
                     // Fast RX laps are cheap; full snapshots are not. Keep the
-                    // mailbox fresh at 100 Hz instead of 1000 Hz.
+                    // mailbox fresh at 100 Hz instead of 1000 Hz. Fast replay
+                    // keeps draining on the core thread but only presents a
+                    // snapshot/wake to the GUI at ~60 FPS.
+                    let publish_interval = if fast_replay {
+                        FAST_PUBLISH_EVERY
+                    } else if fast_rx {
+                        SNAPSHOT_EVERY
+                    } else {
+                        Duration::ZERO
+                    };
                     if panicked
                         || had_status
-                        || !fast_rx
-                        || last_publish.elapsed() >= SNAPSHOT_EVERY
+                        || publish_interval.is_zero()
+                        || last_publish.elapsed() >= publish_interval
                     {
                         lane.publish();
                         last_publish = Instant::now();
+                        if fast_replay {
+                            wake_ui = true;
+                        }
                     }
                 } else if lane.core.measuring {
                     if !lane.core.pace.paused() {
@@ -303,6 +378,9 @@ pub(crate) fn spawn_lane(mut lane: CoreLoop, knobs: Arc<BusKnobs>) {
                     // command results ride the next published snapshot.
                     lane.publish();
                     last_publish = Instant::now();
+                }
+                if wake_ui || any {
+                    lane.wake.wake();
                 }
             }
         });

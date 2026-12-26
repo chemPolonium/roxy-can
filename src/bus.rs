@@ -1159,6 +1159,9 @@ pub struct Snapshot {
     /// `None` on routine frame publishes. Status is news, not state: the
     /// UI surfaces it once and the next publish clears it.
     pub status: Option<String>,
+    /// Immutable decode handles for exact Graphic/log/CSV queries, captured
+    /// on the core side so the threaded UI never touches `BusCore` directly.
+    pub(crate) exact_context: Option<std::sync::Arc<crate::exact::ExactContext>>,
 }
 
 /// The hand-off between core and UI: the latest published snapshot

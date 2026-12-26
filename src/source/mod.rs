@@ -92,6 +92,11 @@ pub trait FrameSource: Send {
         false
     }
 
+    /// Replay Fast mode: the source drains without wall pacing.
+    fn is_fast_mode(&self) -> bool {
+        false
+    }
+
     /// Advances the source's internal clock by `us`, used to skip over
     /// time spent paused so playback resumes where it stopped.
     fn shift_time(&mut self, _us: u64) {}

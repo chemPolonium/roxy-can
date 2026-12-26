@@ -711,6 +711,7 @@ impl NativeApp {
                     channel,
                     attached: bind,
                 });
+                self.session.settle();
                 let newest = self.session.snap.nodes.iter().map(|n| n.id).max();
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
                     state.new_open = false;
@@ -973,6 +974,7 @@ impl NativeApp {
                 }
                 let _ = crate::script::debug::stop();
                 self.session.send(BusCommand::RemoveNode { id });
+                self.session.settle();
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
                     state.confirm_remove = None;
                     state.drafts.remove(&id);

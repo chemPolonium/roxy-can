@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::app::App;
 use crate::bus::BusCore;
+use crate::can::frame::CanFrame;
 use crate::derived::{DerivedDef, DerivedState, DerivedValueSource, Expr};
 use crate::fr_db::FrDb;
 use crate::log::time_index::{LogTimeIndex, TimeCheckpoint, open_stream_at, open_stream_near};
@@ -74,18 +75,149 @@ struct EthModel {
     db: Arc<crate::eth::db::EthDb>,
 }
 
-/// Captures immutable decode handles from a manual-drive application. The
-/// native host always owns a manual drive; a threaded drive cannot hand out
-/// its core by design, so it simply has no exact-query context yet.
-pub(crate) fn capture_context(app: &App) -> Option<ExactContext> {
-    let core = match &app.drive {
-        crate::app::CoreDrive::Manual(lane) => &lane.core,
-        crate::app::CoreDrive::Threaded => return None,
-    };
-    Some(ExactContext::capture(core))
+impl std::fmt::Debug for ExactContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExactContext")
+            .field("can_buses", &self.can.len())
+            .field("fr_buses", &self.fr.len())
+            .field("eth_buses", &self.eth.len())
+            .field("derived", &self.derived.len())
+            .finish()
+    }
+}
+
+/// Captures immutable decode handles. The manual drive reads its local core;
+/// the threaded drive returns the context published in the latest snapshot,
+/// so the UI never touches the core thread. Shared `Arc` keeps per-frame
+/// Graphic reads cheap on the threaded drive.
+pub(crate) fn capture_context(app: &App) -> Option<Arc<ExactContext>> {
+    match &app.drive {
+        crate::app::CoreDrive::Manual(lane) => Some(Arc::new(ExactContext::capture(&lane.core))),
+        crate::app::CoreDrive::Threaded => app.snap.exact_context.clone(),
+    }
 }
 
 impl ExactContext {
+    pub(crate) fn can_comm(&self, ch: usize) -> Option<&Arc<Comm>> {
+        self.can.get(ch)?.as_ref().map(|model| &model.comm)
+    }
+
+    pub(crate) fn fr_comm(&self, bus: u8) -> Option<&Arc<Comm>> {
+        self.fr.get(&bus).map(|model| &model.comm)
+    }
+
+    pub(crate) fn eth_comm(&self, bus: u8) -> Option<&Arc<Comm>> {
+        self.eth.get(&bus).map(|model| &model.comm)
+    }
+
+    pub(crate) fn key_bus(&self, key: &SigKey) -> Option<u8> {
+        let cluster = key.cluster()?;
+        match key {
+            SigKey::Can { .. } => self
+                .can_clusters
+                .iter()
+                .position(|id| *id == cluster)
+                .map(|index| index as u8),
+            SigKey::Fr { .. } => self
+                .fr_clusters
+                .iter()
+                .find(|(_, id)| **id == cluster)
+                .map(|(bus, _)| *bus),
+            SigKey::Eth { .. } => self
+                .eth_clusters
+                .iter()
+                .find(|(_, id)| **id == cluster)
+                .map(|(bus, _)| *bus),
+            SigKey::Derived { .. } => None,
+        }
+    }
+
+    pub(crate) fn can_key(&self, ch: u8, id: u32, ext: bool, name: String) -> SigKey {
+        let cluster = self
+            .can_clusters
+            .get(ch as usize)
+            .copied()
+            .unwrap_or(ClusterId(0));
+        SigKey::can_in(cluster, id, ext, name)
+    }
+
+    pub(crate) fn fr_key(&self, bus: u8, slot: u16, name: String) -> SigKey {
+        let cluster = self.fr_clusters.get(&bus).copied().unwrap_or(ClusterId(0));
+        SigKey::fr_in(cluster, slot, name)
+    }
+
+    pub(crate) fn eth_key(&self, bus: u8, frame: String, name: String) -> SigKey {
+        let cluster = self.eth_clusters.get(&bus).copied().unwrap_or(ClusterId(0));
+        SigKey::eth_in(cluster, frame, name)
+    }
+
+    pub(crate) fn decode_can_all_values(
+        &self,
+        frame: &CanFrame,
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        let model = self.can.get(frame.channel as usize)?.as_ref()?;
+        let cluster = self.can_clusters.get(frame.channel as usize).copied()?;
+        let frame_id = model
+            .plans
+            .frame_for_can(cluster, frame.id, frame.extended)?;
+        let plan = model.plans.get(frame_id)?;
+        let payload = &frame.data[..frame.len as usize];
+        let decoded = crate::model::decode_payload(&model.comm, plan, payload);
+        let mut out = Vec::with_capacity(decoded.len());
+        for value in decoded {
+            if let Some(decoded) = BusCore::model_signal_decoded(&model.comm, value) {
+                out.push(decoded);
+            }
+        }
+        Some(out)
+    }
+
+    pub(crate) fn decode_fr_all_values(
+        &self,
+        row: &crate::trace::FrRow,
+        frame_ix: usize,
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        let model = self.fr.get(&row.bus)?;
+        let frame_name = &model.db.frame_index(frame_ix)?.name;
+        let cluster = self.fr_clusters.get(&row.bus).copied()?;
+        let frame_id = model
+            .plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| model.comm.frames.get(&frame))?;
+        let plan = model.plans.get(frame_id.id)?;
+        let decoded = crate::model::decode_payload(&model.comm, plan, &row.payload);
+        let mut out = Vec::with_capacity(decoded.len());
+        for value in decoded {
+            if let Some(decoded) = BusCore::model_signal_decoded(&model.comm, value) {
+                out.push(decoded);
+            }
+        }
+        Some(out)
+    }
+
+    pub(crate) fn decode_eth_all_values(
+        &self,
+        bus: u8,
+        frame_name: &str,
+        payload: &[u8],
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        let model = self.eth.get(&bus)?;
+        let cluster = self.eth_clusters.get(&bus).copied()?;
+        let frame_id = model
+            .plans
+            .frame_for_name(cluster, frame_name)
+            .and_then(|frame| model.comm.frames.get(&frame))?;
+        let plan = model.plans.get(frame_id.id)?;
+        let decoded = crate::model::decode_payload(&model.comm, plan, payload);
+        let mut out = Vec::with_capacity(decoded.len());
+        for value in decoded {
+            if let Some(decoded) = BusCore::model_signal_decoded(&model.comm, value) {
+                out.push(decoded);
+            }
+        }
+        Some(out)
+    }
+
     pub(crate) fn capture(core: &BusCore) -> Self {
         let can_clusters = core.can_cluster_ids.clone();
         let mut can = Vec::with_capacity(can_clusters.len());

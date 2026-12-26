@@ -237,6 +237,7 @@ impl BusCore {
             eth: ReplayIndex::channel_rows(&index.eth),
         });
         Snapshot {
+            exact_context: None,
             frame_counter: self.frame_counter,
             #[cfg(test)]
             trace_len: self.trace.len(),

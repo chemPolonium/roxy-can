@@ -61,7 +61,7 @@ struct ExactJob {
     id: u64,
     key: ExactViewKey,
     request: ExactRequest,
-    context: ExactContext,
+    context: Arc<ExactContext>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -309,7 +309,7 @@ impl ExactGraphicState {
         &mut self,
         key: ExactViewKey,
         request: ExactRequest,
-        context: Option<ExactContext>,
+        context: Option<Arc<ExactContext>>,
     ) -> ExactLookup {
         self.poll();
         if let Some((_, window)) = self.cache.iter().find(|(entry, _)| entry == &key) {

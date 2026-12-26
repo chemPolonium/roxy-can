@@ -26,8 +26,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 const TITLE: &str = "roxy-can — Native Standard workspace";
-/// Periodic UI/simulation tick. 100 ms = 10 Hz readout refresh so rapidly
-/// changing numbers stay readable; input events still repaint immediately.
+/// Periodic GUI tick. 100 ms = 10 Hz readout refresh so rapidly changing
+/// numbers stay readable; the bus core runs on its own `bus-core` thread and
+/// wakes the window through `RepaintHandle` for command results and Fast
+/// replay frames. Input events still repaint immediately.
 const UI_TICK: Duration = Duration::from_millis(100);
 
 fn data_dir() -> PathBuf {

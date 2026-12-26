@@ -1481,6 +1481,7 @@ impl NativeApp {
                             return;
                         }
                     };
+                self.session.settle();
                 if let Some(index) = draft.index {
                     if index < self.session.snap.triggers.len() {
                         self.session.apply_trigger_cmds(vec![TriggerCmd::Edit {
@@ -1697,6 +1698,7 @@ impl NativeApp {
                 }
             }
             TriggersAction::Export => {
+                self.session.settle();
                 let json = serde_json::to_string_pretty(&build_trigger_file(&self.session))
                     .unwrap_or_default();
                 let Some(path) = NativeApp::pick_save_path_owner(
@@ -1737,6 +1739,7 @@ impl NativeApp {
                         return;
                     }
                 };
+                self.session.settle();
                 let start = self.session.snap.triggers.len();
                 let mut cmds = Vec::new();
                 for (offset, draft) in drafts.iter().enumerate() {

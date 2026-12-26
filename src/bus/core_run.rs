@@ -3,6 +3,15 @@
 use super::*;
 
 impl BusCore {
+    /// Replay Fast mode on the current source; used by the core thread to
+    /// pace GUI presentations without changing replay semantics.
+    pub(crate) fn fast_replay_active(&self) -> bool {
+        self.measuring
+            && !self.trace_paused
+            && matches!(self.mode, Mode::Replay)
+            && self.source.is_fast_mode()
+    }
+
     /// Fresh virtual run: new source, blank run state, wall-clock
     /// measuring.
     pub(super) fn start_virtual(&mut self, status: &mut String) {

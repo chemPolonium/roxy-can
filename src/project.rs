@@ -226,6 +226,10 @@ impl ProjectV2 {
         let mut count = app.snap.channel_count;
         while count > can_clusters.len() {
             app.remove_channel(count - 1);
+            // Threaded restore removes channels through commands; settle so
+            // the next index/remap reads the snapshot the previous removal
+            // published instead of the pre-removal bus list.
+            app.settle();
             count -= 1;
         }
         while count < can_clusters.len() {
@@ -1066,7 +1070,7 @@ impl App {
         // tests rebuild their hand-cranked core.
         let threaded = matches!(self.drive, crate::app::CoreDrive::Threaded);
         *self = if threaded {
-            App::new()
+            App::reset_threaded()
         } else {
             App::headless()
         };
@@ -1117,6 +1121,7 @@ impl App {
             self.fail("project save needs a .rxcan file for every script");
             return false;
         }
+        self.settle();
         let base = path.parent().map(|d| d.to_path_buf());
         let project = ProjectV2::from_app(self, base.as_deref());
         let written = serde_json::to_string_pretty(&project)

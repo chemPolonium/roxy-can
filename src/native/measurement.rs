@@ -1020,6 +1020,7 @@ impl NativeApp {
                 self.session.send(BusCommand::AddRecorder {
                     name: String::new(),
                 });
+                self.session.settle();
                 let newest = self.session.snap.recorders.iter().map(|r| r.id).max();
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
                     if let Some(id) = newest {
@@ -1049,6 +1050,7 @@ impl NativeApp {
                     id,
                 };
                 self.session.send(BusCommand::RemoveRecorder { id });
+                self.session.settle();
                 self.ui.recorder_filters.remove(&id);
                 self.ui.window_filters.remove(&key);
                 self.ui.window_disconnected.remove(&key);

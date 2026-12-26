@@ -119,6 +119,10 @@ impl ReplaySource {
 }
 
 impl FrameSource for ReplaySource {
+    fn is_fast_mode(&self) -> bool {
+        self.fast
+    }
+
     fn poll(&mut self, now_us: u64, out: &mut Vec<CanFrame>) {
         if !self.fast {
             let prev = self.last.unwrap_or(now_us);

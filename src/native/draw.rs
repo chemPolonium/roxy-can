@@ -2824,7 +2824,7 @@ fn draw_graphic_panel(
             cursors: query_cursors.clone(),
             stats_range: query_stats_range,
         };
-        let window = crate::exact::query_recent_window(&request, &inputs, exact_context.as_ref());
+        let window = crate::exact::query_recent_window(&request, &inputs, exact_context.as_deref());
         let covered = requested_keys
             .iter()
             .filter(|key| window.series.contains_key(*key))
@@ -2897,7 +2897,7 @@ fn draw_graphic_panel(
                     let window = crate::exact::query_recent_window(
                         &fallback,
                         &inputs,
-                        exact_context.as_ref(),
+                        exact_context.as_deref(),
                     );
                     covered += merge_exact_window_into(&mut series, &window);
                 }

@@ -294,6 +294,40 @@ fn the_threaded_core_serves_frames_on_its_own_thread() {
     drop(app);
 }
 
+/// A command result wakes the GUI without waiting for a timer tick, and
+/// `settle` waits for the command's snapshot before the caller reads it.
+#[test]
+fn threaded_core_wakes_the_gui_and_settle_waits_for_commands() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut app = App::new();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&wakes);
+    app.set_wake_callback(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+    app.send(crate::bus::BusCommand::SetChannelConfig {
+        ch: 0,
+        name: Some("WakeBus".to_string()),
+        dbc_path: None,
+        bitrate_kbps: Some(250),
+        fd_data_kbps: None,
+        node_roles: None,
+    });
+    app.settle();
+    assert_eq!(app.snap.channels[0].name, "WakeBus");
+    assert_eq!(app.snap.channels[0].bitrate_kbps, 250);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while wakes.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        wakes.load(Ordering::SeqCst) > 0,
+        "the core thread must wake the GUI after applying a command"
+    );
+}
+
 /// Script nodes on the THREADED drive: the node runtime runs inside the
 /// core thread, so prints and sends must cross the snapshot boundary back
 /// to the UI. Same shape as the headless test, live clock.

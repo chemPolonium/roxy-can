@@ -54,7 +54,7 @@ fn signal_path(app: &App, key: &SigKey) -> Option<String> {
             ext,
             name,
         } => {
-            let comm = app.model_comms.get(bus as usize)?.as_ref()?;
+            let comm = app.can_comm(bus as usize)?;
             let frame = comm
                 .frame_by_can_id(*cluster, *id)
                 .into_iter()
@@ -72,7 +72,7 @@ fn signal_path(app: &App, key: &SigKey) -> Option<String> {
             slot,
             name,
         } => {
-            let comm = &app.fr_models.get(&bus)?.comm;
+            let comm = app.fr_comm(bus)?;
             for frame in comm.frame_by_slot(*cluster, *slot) {
                 if let Some(signal) = comm.signal_by_name(frame, name).into_iter().next() {
                     return Some(model_signal_path(comm, frame, signal));
@@ -85,7 +85,7 @@ fn signal_path(app: &App, key: &SigKey) -> Option<String> {
             frame,
             name,
         } => {
-            let comm = &app.eth_models.get(&bus)?.comm;
+            let comm = app.eth_comm(bus)?;
             let frame = comm.frame_by_name(*cluster, frame)?;
             let signal = comm.signal_by_name(frame, name).into_iter().next()?;
             Some(model_signal_path(comm, frame, signal))
@@ -237,7 +237,7 @@ fn signal_group_name(comm: &crate::model::Comm, signal: &crate::model::Signal) -
 pub fn build_catalog(app: &App) -> Catalog {
     let mut channels = Vec::new();
     for (ch, channel) in app.snap.channels.iter().enumerate() {
-        let Some(comm) = app.model_comms.get(ch).and_then(|entry| entry.as_ref()) else {
+        let Some(comm) = app.can_comm(ch) else {
             continue;
         };
         let Some(cluster) = app.snap.cluster_ids.can.get(ch).copied() else {
@@ -284,7 +284,7 @@ pub fn build_catalog(app: &App) -> Catalog {
         let Some(cluster) = app.snap.cluster_ids.fr.get(bus).copied() else {
             continue;
         };
-        let comm = app.fr_models.get(bus).map(|runtime| &runtime.comm);
+        let comm = app.fr_comm(*bus);
         let mut messages = Vec::new();
         if let Some(comm) = comm {
             for frame in comm.frames_in_cluster(crate::model::ClusterId(cluster)) {
@@ -328,7 +328,7 @@ pub fn build_catalog(app: &App) -> Catalog {
         let Some(cluster) = app.snap.cluster_ids.eth.get(bus).copied() else {
             continue;
         };
-        let comm = app.eth_models.get(bus).map(|runtime| &runtime.comm);
+        let comm = app.eth_comm(*bus);
         let mut messages = Vec::new();
         if let Some(comm) = comm {
             for frame in comm.frames_in_cluster(crate::model::ClusterId(cluster)) {
@@ -2044,10 +2044,8 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
         .collect();
     for bus in app.fr_buses.keys() {
         let watch = snap.fr_watches.iter().find(|watch| watch.bus == *bus);
-        let model = app
-            .fr_models
-            .get(bus)
-            .and_then(|runtime| runtime.clusters.values().next());
+        let fr_comm = app.fr_comm(*bus);
+        let model = fr_comm.and_then(|comm| comm.clusters.values().next());
         let descriptions: Vec<BusDescriptionView> = app
             .fr_sources
             .get(bus)
@@ -2055,13 +2053,9 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
             .flatten()
             .map(describe_source)
             .collect();
-        let frames = model
-            .map(|cluster| {
-                app.fr_models
-                    .get(bus)
-                    .map(|runtime| runtime.frames_in_cluster(cluster.id).count())
-                    .unwrap_or(0)
-            })
+        let frames = fr_comm
+            .zip(model)
+            .map(|(comm, cluster)| comm.frames_in_cluster(cluster.id).count())
             .filter(|count| *count > 0)
             .unwrap_or_else(|| app.fr_db(*bus).map_or(0, |db| db.frames.len()));
         let fr_db = app.fr_db(*bus);
@@ -2118,17 +2112,13 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
             .flatten()
             .map(describe_source)
             .collect();
-        let clusters = app
-            .eth_models
-            .get(bus)
-            .map(|runtime| runtime.clusters.len())
+        let eth_comm = app.eth_comm(*bus);
+        let clusters = eth_comm
+            .map(|comm| comm.clusters.len())
             .unwrap_or_else(|| app.eth_buses.get(bus).map_or(0, |db| db.clusters.len()));
-        let frames = app
-            .eth_models
-            .get(bus)
-            .map(|runtime| {
-                runtime
-                    .frames
+        let frames = eth_comm
+            .map(|comm| {
+                comm.frames
                     .values()
                     .filter(|frame| {
                         matches!(frame.address, crate::model::FrameAddress::Ethernet { .. })

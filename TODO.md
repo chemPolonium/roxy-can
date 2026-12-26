@@ -13,10 +13,6 @@
 3. **Measurement Profile 复用（等真实需求）**：只有当同一套观测/过滤/Recorder 配置需要跨工程
    或 CLI 复用时，再拆出可导入导出的 Measurement Profile；当前继续保持工程/工作区/profile
    的现有边界，不提前拆文件格式。
-4. **原生 UI 与核心线程隔离（观察中）**：当前原生窗口仍是 UI 线程手摇核心；Fast 回放已按 16 ms
-   帧时间片让出（目标约 60 FPS）并立即重绘，若其它重负载（DBC 解码、日志解析、脚本/硬件 I/O）仍造成卡顿，再评估
-   接入现有 `App::new()` 的 `bus-core` 线程驱动，不先引入协作式运行时。
-
 **canvat 框架需求**：canvat v0.13.0 已提供 `ThemePalette` 与
 `Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与

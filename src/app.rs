@@ -154,6 +154,12 @@ pub struct App {
     /// Command pipe to the core: `send` pushes here; the receiving end
     /// is the core thread's inbox (or the manual lane's).
     inbox_tx: std::sync::mpsc::Sender<crate::bus::BusCommand>,
+    /// Commands pushed since this App was built; `settle` waits until the
+    /// snapshot reports at least this many handled commands.
+    sent_commands: u64,
+    /// GUI wake/repaint hook called by the core thread when a command result,
+    /// status line, or Fast-replay snapshot is ready.
+    wake: crate::core_loop::WakeSignal,
     /// Where the core publishes snapshots and the UI picks them up,
     /// never by waiting.
     mail: crate::bus::SnapshotMailbox,
@@ -395,6 +401,7 @@ impl App {
         mail: crate::bus::SnapshotMailbox,
         knobs: std::sync::Arc<crate::core_loop::BusKnobs>,
         every_window_kind: bool,
+        wake: crate::core_loop::WakeSignal,
     ) -> Self {
         // Baseline only in the GUI: the headless suite builds hundreds of
         // App shells and must not call SetupAPI for each one.
@@ -406,6 +413,8 @@ impl App {
         let mut app = App {
             drive,
             inbox_tx,
+            sent_commands: 0,
+            wake,
             mail,
             knobs,
             snap: std::sync::Arc::new(crate::bus::Snapshot::default()),
@@ -514,17 +523,53 @@ impl App {
         }
     }
 
-    /// The production drive: the core boots here, then moves to its own
-    /// thread. The UI keeps the command sender and the mailbox reader.
-    pub fn new() -> Self {
-        let core = Self::build_core();
+    fn threaded_with_core(core: crate::bus::BusCore, every_window_kind: bool) -> Self {
         let (inbox_tx, inbox_rx) = std::sync::mpsc::channel();
         let mail = crate::bus::new_mailbox();
         let knobs = std::sync::Arc::new(crate::core_loop::BusKnobs::default());
         let mut lane = crate::core_loop::CoreLoop::new(core, inbox_rx, mail.clone());
+        let wake = lane.wake_signal();
         lane.publish();
         crate::core_loop::spawn_lane(lane, knobs.clone());
-        Self::shell(CoreDrive::Threaded, inbox_tx, mail, knobs, false)
+        Self::shell(
+            CoreDrive::Threaded,
+            inbox_tx,
+            mail,
+            knobs,
+            every_window_kind,
+            wake,
+        )
+    }
+
+    /// The production drive: the core boots here, then moves to its own
+    /// thread. The UI keeps the command sender and the mailbox reader.
+    pub fn new() -> Self {
+        Self::threaded_with_core(Self::build_core(), false)
+    }
+
+    /// The threaded twin of [`Self::blank`]: an empty bus core on its own
+    /// thread, used by the native shell before a project is loaded.
+    pub fn blank_threaded() -> Self {
+        Self::threaded_with_core(crate::bus::BusCore::new(Vec::new()), true)
+    }
+
+    /// The threaded twin of [`Self::headless`]: the full default workspace
+    /// used when a project load resets the live core.
+    pub(crate) fn reset_threaded() -> Self {
+        Self::threaded_with_core(Self::build_core(), true)
+    }
+
+    pub(crate) fn is_threaded(&self) -> bool {
+        matches!(self.drive, CoreDrive::Threaded)
+    }
+
+    /// Installs the GUI wake hook on the core thread (or the manual lane;
+    /// harmless there since no background thread publishes).
+    pub(crate) fn set_wake_callback<F>(&self, callback: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        self.wake.set(std::sync::Arc::new(callback));
     }
 
     /// The manual drive: the same booted core stays a plain value on this
@@ -552,6 +597,7 @@ impl App {
             mail,
             knobs,
             true,
+            crate::core_loop::WakeSignal::default(),
         )
     }
 
@@ -640,29 +686,21 @@ impl App {
         self.read_snapshot();
     }
 
-    /// Waits for the core thread to catch up with what was sent so far
-    /// (threaded drives only): blocks until the snapshot's lap counter
-    /// goes quiet, then returns with the freshest state. Manual drives
-    /// are always settled. Used by flows that read the bus back
-    /// mid-sequence -- project restore -- which is rare and user-paced,
-    /// so a bounded block is the honest shape.
+    /// Waits for the core thread to handle every command sent so far
+    /// (threaded drives only), then reads that resulting snapshot. Manual
+    /// drives already apply commands synchronously. Used by flows that need
+    /// the command result before continuing -- project restore/save, hardware
+    /// attach feedback -- which are user-paced, so a bounded block is honest.
     pub(crate) fn settle(&mut self) {
         if matches!(self.drive, CoreDrive::Threaded) {
-            let deadline = Instant::now() + std::time::Duration::from_millis(2_000);
-            let mut last = self.snap.laps;
-            let mut quiet = 0;
-            while Instant::now() < deadline {
-                std::thread::sleep(std::time::Duration::from_millis(2));
+            let target = self.sent_commands;
+            let deadline = Instant::now() + std::time::Duration::from_millis(5_000);
+            loop {
                 self.read_snapshot();
-                if self.snap.laps == last {
-                    quiet += 1;
-                    if quiet >= 3 {
-                        break;
-                    }
-                } else {
-                    quiet = 0;
+                if self.snap.laps >= target || Instant::now() >= deadline {
+                    break;
                 }
-                last = self.snap.laps;
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
     }
@@ -674,6 +712,7 @@ impl App {
     /// later. Every UI write action funnels through here -- that funnel
     /// is what made the core movable.
     pub fn send(&mut self, cmd: crate::bus::BusCommand) {
+        self.sent_commands = self.sent_commands.wrapping_add(1);
         let _ = self.inbox_tx.send(cmd);
         if let CoreDrive::Manual(lane) = &mut self.drive {
             lane.drain();
@@ -879,6 +918,15 @@ impl App {
     pub fn cancel_replay_queue(&mut self) {
         self.replay_queue_running = false;
         self.replay_queue_pending = false;
+    }
+
+    pub(crate) fn replay_scan_active(&self) -> bool {
+        match &self.drive {
+            CoreDrive::Manual(lane) => lane.core.replay_scan_active(),
+            CoreDrive::Threaded => {
+                self.snap.replay_analyzing || self.snap.replay_progress.is_some()
+            }
+        }
     }
 
     pub fn replay_queue_locked(&self) -> bool {

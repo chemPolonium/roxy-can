@@ -37,8 +37,9 @@ use crate::observation::ObservationPlan;
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
 pub(super) const MENU_TITLES: [&str; 4] = ["Project", "Layout", "Setup", "View"];
-/// Fast 回放每个窗口帧的核心推进预算（16 ms，目标约 60 FPS）；到预算后在当前批次结束时返回绘制并处理输入，
-/// 绘制结束后再请求下一帧。
+/// Manual-drive/test Fast replay slice budget (16 ms, ~60 FPS target). The
+/// threaded production core drains on its own thread and separately presents
+/// snapshots/wakes the GUI at the same ~16 ms cadence.
 const FAST_FRAME_BUDGET: Duration = Duration::from_millis(16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -1761,13 +1762,17 @@ pub(super) struct NativeApp {
     /// Machine-local recent-project list file; `None` in tests constructs a
     /// scratch app without touching the user's profile.
     recent_store: Option<PathBuf>,
-    /// 当前窗口的唤醒/重绘句柄；Fast 时间片结束后在 draw() 里请求下一帧。
+    /// 当前窗口的唤醒/重绘句柄；手动测试 drive 的 Fast 回放会用它请求下一帧。
     repaint: RepaintHandle,
+    /// Whether the current session's core thread has the repaint hook installed.
+    wake_bound: bool,
+    /// True once the first window event supplied a real RepaintHandle.
+    window_ready: bool,
 }
 
 impl NativeApp {
-    pub fn new() -> Self {
-        let mut session = crate::app::App::blank();
+    fn with_session(session: crate::app::App) -> Self {
+        let mut session = session;
         ensure_windows(&mut session);
         session.mark_clean();
         let mut ui = Ui::new();
@@ -1783,11 +1788,44 @@ impl NativeApp {
             ui,
             recent_store: None,
             repaint: RepaintHandle::noop(),
+            wake_bound: false,
+            window_ready: false,
+        }
+    }
+
+    /// Manual-drive native app used by deterministic offscreen tests.
+    #[cfg(test)]
+    pub fn new() -> Self {
+        Self::with_session(crate::app::App::blank())
+    }
+
+    /// Production native app: the bus core runs on its own thread; the GUI
+    /// only sends commands and reads snapshots.
+    pub(super) fn threaded() -> Self {
+        Self::with_session(crate::app::App::blank_threaded())
+    }
+
+    fn bind_wake(&mut self) {
+        if self.wake_bound {
+            return;
+        }
+        let repaint = self.repaint.clone();
+        self.session
+            .set_wake_callback(move || repaint.request_repaint());
+        self.wake_bound = true;
+    }
+
+    fn reinstall_wake_after_session_swap(&mut self) {
+        self.wake_bound = false;
+        // Before the first window event the handle is still the noop one used
+        // by headless tests/startup; wait for update() to bind the real one.
+        if self.window_ready {
+            self.bind_wake();
         }
     }
 
     pub fn with_args(args: &[String]) -> Result<Self, String> {
-        let mut app = Self::new();
+        let mut app = Self::threaded();
         let recent_store = super::recent_projects_path();
         app.session.recent_projects = load_recent_projects(&recent_store);
         app.recent_store = Some(recent_store);
@@ -1977,10 +2015,12 @@ impl NativeApp {
         self.poll_hardware_probe();
         self.session.update();
         self.measurement_drag_scroll_tick();
-        // Fast 回放按时间片推进，不在一次 tick 里排空整份日志；到预算后在当前
-        // 批次结束时返回，让窗口绘制并处理键鼠，随后由 draw() 请求下一帧继续。
-        while self.fast_replaying() && fast_start.elapsed() < budget {
-            self.session.update();
+        // Manual drive only: Fast 回放按时间片推进，不在一次 tick 里排空整份日志；
+        // 线程化核心自己推进，并按约 60 FPS 唤醒 GUI 绘制。
+        if !self.session.is_threaded() {
+            while self.fast_replaying() && fast_start.elapsed() < budget {
+                self.session.update();
+            }
         }
         self.sample_rate();
     }
@@ -2010,6 +2050,7 @@ impl NativeApp {
             self.session.stop();
         }
         self.session.open_project_path(path);
+        self.reinstall_wake_after_session_swap();
         if self.session.project_path.as_deref() == Some(path) {
             self.after_project_change(true);
             self.sync_recent_projects();
@@ -2021,8 +2062,14 @@ impl NativeApp {
             self.session.stop();
         }
         let recent_projects = std::mem::take(&mut self.session.recent_projects);
-        self.session = crate::app::App::blank();
+        let threaded = self.session.is_threaded();
+        self.session = if threaded {
+            crate::app::App::blank_threaded()
+        } else {
+            crate::app::App::blank()
+        };
         self.session.recent_projects = recent_projects;
+        self.reinstall_wake_after_session_swap();
         self.after_project_change(true);
         self.session.status = "new project".to_string();
     }
@@ -2076,6 +2123,7 @@ impl NativeApp {
         let Some(path) = target else {
             return false;
         };
+        self.session.settle();
         super::measurement::save_measurement_state(&mut self.session, &self.ui);
         save_workspace_state(&mut self.session, &self.ui);
         save_graphic_state(&mut self.session, &self.ui);
@@ -2090,6 +2138,7 @@ impl NativeApp {
     pub(super) fn open_recording_path(&mut self, path: &Path, play: bool) {
         if self.session.snap.measuring {
             self.session.stop();
+            self.session.settle();
         }
         let path_text = path.to_string_lossy().into_owned();
         self.session.load_log(&path_text);
@@ -2099,6 +2148,7 @@ impl NativeApp {
             self.session.send(crate::bus::BusCommand::ClearAggregates);
             self.session
                 .send(crate::bus::BusCommand::SetRunMode(crate::app::Mode::Replay));
+            self.session.settle();
             self.ui.trace_cache.clear();
             self.ui.rate_series.clear();
             self.ui.rate_window.clear();
@@ -2265,6 +2315,7 @@ impl NativeApp {
     }
 
     fn start_or_stop(&mut self) {
+        self.session.settle();
         if self.session.snap.measuring {
             self.session.stop();
             self.ui.rate_window.clear();
@@ -2276,6 +2327,7 @@ impl NativeApp {
         } else {
             let (errors, warnings) = self.prepare_observation_plan();
             self.session.start_selected();
+            self.session.settle();
             if self.session.snap.measuring && (errors > 0 || warnings > 0) {
                 self.session.status = format!(
                     "observation: {errors} error{}, {warnings} warning{} (details in Write)",
@@ -5098,6 +5150,7 @@ impl NativeApp {
                     self.session.stop();
                 }
                 self.session.add_empty_channel();
+                self.session.settle();
                 self.session.status = format!(
                     "CAN{} added; bind a DBC or ARXML description",
                     self.session.snap.channel_count
@@ -5114,6 +5167,7 @@ impl NativeApp {
                 }
                 match self.session.add_flexray_bus() {
                     Some(bus) => {
+                        self.session.settle();
                         if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                             state.selected = model::bus_views(&self.session)
                                 .iter()
@@ -5132,6 +5186,7 @@ impl NativeApp {
                 }
                 match self.session.add_eth_bus() {
                     Some(bus) => {
+                        self.session.settle();
                         if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                             state.selected = model::bus_views(&self.session)
                                 .iter()
@@ -5402,6 +5457,7 @@ impl NativeApp {
                         .remove_eth_description(bus.index, &path, &cluster),
                     _ => {}
                 }
+                self.session.settle();
                 let status = self.session.status.clone();
                 if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                     if status.to_lowercase().contains("attached")
@@ -5432,6 +5488,7 @@ impl NativeApp {
                     can.bitrate_kbps,
                     Some(can.fd_data_kbps),
                 );
+                self.session.settle();
                 let status = self.session.status.clone();
                 if status.to_lowercase().contains("fail")
                     || status.to_lowercase().contains("error")
@@ -5461,6 +5518,7 @@ impl NativeApp {
                     return;
                 };
                 self.session.attach_fr_watch_on(bus.index, index);
+                self.session.settle();
                 let status = self.session.status.clone();
                 if status.to_lowercase().contains("fail")
                     || status.to_lowercase().contains("error")
@@ -5492,6 +5550,7 @@ impl NativeApp {
                     bus: bus.index,
                     device,
                 });
+                self.session.settle();
                 let status = self.session.status.clone();
                 if status.to_lowercase().contains("fail")
                     || status.to_lowercase().contains("error")
@@ -5557,6 +5616,7 @@ impl NativeApp {
                 self.ui.trace_cache.clear();
                 self.ui.chart_areas.clear();
                 self.session.send(crate::bus::BusCommand::ClearAggregates);
+                self.session.settle();
                 if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
                     let count = model::bus_views(&self.session).len();
                     state.selected = state.selected.min(count.saturating_sub(1));
@@ -6069,6 +6129,7 @@ impl NativeApp {
                         name,
                         value,
                     });
+                    self.session.settle();
                     let status = self.session.status.clone();
                     if status.contains("could not be encoded") {
                         Err(status)
@@ -6115,6 +6176,7 @@ impl NativeApp {
                         name,
                         value,
                     });
+                    self.session.settle();
                     let status = self.session.status.clone();
                     if status.contains("could not be encoded") {
                         Err(status)
@@ -6690,6 +6752,7 @@ impl NativeApp {
             }
             GenAction::AddFrSlot { bus, slot } => {
                 self.session.add_fr_tx(bus, slot);
+                self.session.settle();
                 let status = self.session.status.clone();
                 if status.contains("description does not") || status.contains("has no cluster") {
                     self.gen_error(status);
@@ -9076,7 +9139,7 @@ impl NativeApp {
         match crate::exact::export_recent_window_csv(
             &request,
             &inputs,
-            context.as_ref(),
+            context.as_deref(),
             &labels,
             &path_text,
         ) {
@@ -10206,13 +10269,17 @@ impl CanvatApp for NativeApp {
         self.ui.ticks = self.ui.ticks.max(ctx.ticks);
         self.ui.window_handle = ctx.raw_window_handle();
         self.repaint = ctx.repaint_handle();
+        self.window_ready = true;
+        self.bind_wake();
         let refresh_info = match &event {
             Event::Tick
-            | Event::Wake
             | Event::Key(_)
             | Event::Paste(_)
             | Event::FilesDropped(_)
             | Event::CloseRequested => true,
+            // Fast replay wakes the GUI at ~60 FPS; recomputing the project
+            // dirty/title JSON on every one of those wakes is wasted GUI work.
+            Event::Wake => !self.fast_replaying(),
             Event::Mouse(m) => matches!(m.kind, MouseKind::Down(_)),
             _ => false,
         };
@@ -10476,9 +10543,9 @@ impl CanvatApp for NativeApp {
             self.session.update();
         }
         super::draw::draw_ui(&self.session, &mut self.ui, view);
-        if self.fast_replaying() {
-            // 在绘制完成后请求下一帧，避免在 update 中连续 PostMessage(Wake)
-            // 把 WM_PAINT 一直压在队列后面；这样每片都能刷新进度条和状态。
+        if self.fast_replaying() && !self.session.is_threaded() {
+            // Manual test drive: request the next slice after drawing. The
+            // threaded core publishes/wakes the GUI itself at ~60 FPS.
             self.repaint.request_repaint();
         }
     }
@@ -18065,5 +18132,204 @@ mod tests {
                 .expect_err("empty filtered export is an error")
                 .contains("matches no lines")
         );
+    }
+
+    fn wait_native_until(
+        native: &mut NativeApp,
+        timeout_ms: u64,
+        mut done: impl FnMut(&NativeApp) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            native.session.update();
+            if done(native) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out; status={} measuring={} channels={}",
+                native.session.status,
+                native.session.snap.measuring,
+                native.session.snap.channel_count
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn threaded_native_opens_sample_renders_and_runs_measurement() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("roxy_can_native_threaded_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::threaded();
+        native.open_project_path(&project);
+        assert!(native.session.is_threaded());
+        assert_eq!(native.session.snap.channels.len(), 2);
+        assert!(!native.session.snap.nodes.is_empty());
+        assert!(
+            crate::exact::capture_context(&native.session).is_some(),
+            "threaded snapshots carry the exact decode context"
+        );
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        native.session.set_wake_callback(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        native.session.send(crate::bus::BusCommand::LogStatus {
+            kind: crate::bus::WriteKind::Info,
+            text: "threaded wake probe".to_string(),
+        });
+        wait_native_until(&mut native, 2_000, |native| {
+            wakes.load(Ordering::SeqCst) > 0
+                && native
+                    .session
+                    .snap
+                    .write
+                    .iter()
+                    .any(|line| line.text == "threaded wake probe")
+        });
+
+        let mut buffer = canvat::Buffer::new(128, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let mut text = String::new();
+        for y in 0..40u16 {
+            for x in 0..128u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    text.push(ch);
+                }
+            }
+            text.push('\n');
+        }
+        assert!(text.contains("Trace"), "{}", text);
+        assert!(
+            crate::native::model::build_catalog(&native.session)
+                .channels
+                .iter()
+                .any(|channel| !channel.messages.is_empty()),
+            "CAN catalog comes from the threaded snapshot"
+        );
+
+        native.session.start_virtual();
+        wait_native_until(&mut native, 3_000, |native| {
+            native.session.snap.measuring && native.session.snap.frame_counter > 0
+        });
+        native.session.send(crate::bus::BusCommand::PanelAction {
+            name: "Beacon".to_string(),
+            value: None,
+        });
+        wait_native_until(&mut native, 2_000, |native| {
+            native
+                .session
+                .snap
+                .trace
+                .iter()
+                .any(|frame| frame.id == 0x640)
+        });
+        native.session.stop();
+        wait_native_until(&mut native, 2_000, |native| !native.session.snap.measuring);
+        let channels_before = native.session.snap.channels.len();
+        native.execute_bus_action(BusHit::AddCan);
+        assert_eq!(native.session.snap.channels.len(), channels_before + 1);
+        native.new_project();
+        assert!(native.session.is_threaded());
+        assert_eq!(native.session.snap.channel_count, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn threaded_native_fast_replay_completes_on_the_core_thread() {
+        use crate::can::frame::{CanFrame, Direction, FrameFlags, MAX_CAN_FD_LEN};
+        const FRAMES: u64 = 2_000;
+
+        let dir = std::env::temp_dir().join(format!(
+            "roxy_can_native_threaded_replay_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let log = dir.join("fast.asc");
+        let mut writer = crate::log::AscWriter::new(&log.to_string_lossy()).expect("asc writer");
+        for i in 0..FRAMES {
+            writer
+                .write(&CanFrame {
+                    t_us: i * 100,
+                    channel: 0,
+                    id: 0x100,
+                    extended: false,
+                    len: 2,
+                    data: [0; MAX_CAN_FD_LEN],
+                    dir: Direction::Rx,
+                    flags: FrameFlags::NONE,
+                })
+                .expect("write frame");
+        }
+        writer.finish().expect("finish asc");
+
+        let mut native = NativeApp::threaded();
+        native.open_project_path(&project);
+        native
+            .session
+            .add_to_replay_queue(log.to_string_lossy().into_owned())
+            .expect("queue recording");
+        native.open_recording_path(&log, false);
+        native.session.set_replay_fast(true);
+        native.start_or_stop();
+        wait_native_until(&mut native, 4_000, |native| {
+            !native.session.snap.measuring
+                && native.session.snap.frame_counter >= FRAMES
+                && (native.session.status.contains("replay finished")
+                    || native.session.status.contains("playback queue finished"))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn threaded_native_script_actions_wait_for_command_results() {
+        let dir = std::env::temp_dir().join(format!(
+            "roxy_can_native_threaded_scripts_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::threaded();
+        native.open_project_path(&project);
+        let before = native.session.snap.nodes.len();
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        if let Some(Modal::Scripts(state)) = native.ui.modal.as_mut() {
+            state.new_open = true;
+            state.new_name = "Threaded Node".to_string();
+        }
+        native.execute_scripts_action(ScriptsAction::AddNew);
+        assert_eq!(native.session.snap.nodes.len(), before + 1);
+        let added = native
+            .session
+            .snap
+            .nodes
+            .iter()
+            .find(|node| node.name == "Threaded Node")
+            .expect("added node visible in snapshot")
+            .id;
+        native.execute_scripts_action(ScriptsAction::RemoveConfirm(added));
+        assert!(
+            native
+                .session
+                .snap
+                .nodes
+                .iter()
+                .all(|node| node.id != added)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

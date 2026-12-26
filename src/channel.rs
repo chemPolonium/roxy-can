@@ -130,6 +130,215 @@ impl App {
         self.model_can_name(ch, id, ext)
     }
 
+    fn snapshot_key_bus(snap: &crate::bus::Snapshot, key: &SigKey) -> Option<u8> {
+        let cluster = key.cluster()?;
+        match key {
+            SigKey::Can { .. } => snap
+                .cluster_ids
+                .can
+                .iter()
+                .position(|id| *id == cluster.0)
+                .map(|index| index as u8),
+            SigKey::Fr { .. } => snap
+                .cluster_ids
+                .fr
+                .iter()
+                .find(|(_, id)| **id == cluster.0)
+                .map(|(bus, _)| *bus),
+            SigKey::Eth { .. } => snap
+                .cluster_ids
+                .eth
+                .iter()
+                .find(|(_, id)| **id == cluster.0)
+                .map(|(bus, _)| *bus),
+            SigKey::Derived { .. } => None,
+        }
+    }
+
+    pub(crate) fn key_bus(&self, key: &SigKey) -> Option<u8> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.key_bus(key),
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .exact_context
+                .as_ref()
+                .and_then(|context| context.key_bus(key))
+                .or_else(|| Self::snapshot_key_bus(&self.snap, key)),
+        }
+    }
+
+    pub(crate) fn resolve_key_text(&self, text: &str) -> Option<SigKey> {
+        let key = SigKey::from_text(text.trim())?;
+        if matches!(key, SigKey::Derived { .. }) {
+            return Some(key);
+        }
+        self.key_bus(&key).map(|_| key)
+    }
+
+    pub(crate) fn can_key(&self, ch: u8, id: u32, ext: bool, name: String) -> SigKey {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.can_key(ch, id, ext, name),
+            crate::app::CoreDrive::Threaded => {
+                if let Some(context) = self.snap.exact_context.as_ref() {
+                    return context.can_key(ch, id, ext, name);
+                }
+                let cluster = self
+                    .snap
+                    .cluster_ids
+                    .can
+                    .get(ch as usize)
+                    .copied()
+                    .unwrap_or(0);
+                SigKey::can_in(crate::model::ClusterId(cluster), id, ext, name)
+            }
+        }
+    }
+
+    pub(crate) fn fr_key(&self, bus: u8, slot: u16, name: String) -> SigKey {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.fr_key(bus, slot, name),
+            crate::app::CoreDrive::Threaded => {
+                if let Some(context) = self.snap.exact_context.as_ref() {
+                    return context.fr_key(bus, slot, name);
+                }
+                let cluster = self.snap.cluster_ids.fr.get(&bus).copied().unwrap_or(0);
+                SigKey::fr_in(crate::model::ClusterId(cluster), slot, name)
+            }
+        }
+    }
+
+    pub(crate) fn eth_key(&self, bus: u8, frame: String, name: String) -> SigKey {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.eth_key(bus, frame, name),
+            crate::app::CoreDrive::Threaded => {
+                if let Some(context) = self.snap.exact_context.as_ref() {
+                    return context.eth_key(bus, frame, name);
+                }
+                let cluster = self.snap.cluster_ids.eth.get(&bus).copied().unwrap_or(0);
+                SigKey::eth_in(crate::model::ClusterId(cluster), frame, name)
+            }
+        }
+    }
+
+    pub(crate) fn can_comm(&self, ch: usize) -> Option<&std::sync::Arc<crate::model::Comm>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.model_comms.get(ch)?.as_ref(),
+            crate::app::CoreDrive::Threaded => self.snap.exact_context.as_ref()?.can_comm(ch),
+        }
+    }
+
+    pub(crate) fn fr_comm(&self, bus: u8) -> Option<&std::sync::Arc<crate::model::Comm>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => {
+                lane.core.fr_models.get(&bus).map(|runtime| &runtime.comm)
+            }
+            crate::app::CoreDrive::Threaded => self.snap.exact_context.as_ref()?.fr_comm(bus),
+        }
+    }
+
+    pub(crate) fn eth_comm(&self, bus: u8) -> Option<&std::sync::Arc<crate::model::Comm>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => {
+                lane.core.eth_models.get(&bus).map(|runtime| &runtime.comm)
+            }
+            crate::app::CoreDrive::Threaded => self.snap.exact_context.as_ref()?.eth_comm(bus),
+        }
+    }
+
+    pub(crate) fn model_can_name(&self, ch: u8, id: u32, ext: bool) -> Option<String> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.model_can_name(ch, id, ext),
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .model_frames
+                .get(&(ch, id, ext))
+                .map(|frame| frame.name.clone()),
+        }
+    }
+
+    pub(crate) fn model_can_all_values(
+        &self,
+        frame: &crate::can::frame::CanFrame,
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.model_can_all_values(frame),
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .exact_context
+                .as_ref()?
+                .decode_can_all_values(frame),
+        }
+    }
+
+    pub(crate) fn model_fr_all_values(
+        &self,
+        row: &crate::trace::FrRow,
+        frame_ix: usize,
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.model_fr_all_values(row, frame_ix),
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .exact_context
+                .as_ref()?
+                .decode_fr_all_values(row, frame_ix),
+        }
+    }
+
+    pub(crate) fn model_eth_all_values(
+        &self,
+        bus: u8,
+        frame_name: &str,
+        payload: &[u8],
+    ) -> Option<Vec<crate::dbc::DecodedSignal>> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => {
+                lane.core.model_eth_all_values(bus, frame_name, payload)
+            }
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .exact_context
+                .as_ref()?
+                .decode_eth_all_values(bus, frame_name, payload),
+        }
+    }
+
+    pub(crate) fn can_paths(&self, ch: usize) -> Vec<String> {
+        match &self.drive {
+            crate::app::CoreDrive::Manual(lane) => lane.core.can_paths(ch),
+            crate::app::CoreDrive::Threaded => self
+                .snap
+                .channels
+                .get(ch)
+                .map(|channel| channel.dbc_paths.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn fr_description_path(&self, bus: u8) -> Option<String> {
+        self.fr_sources
+            .get(&bus)
+            .and_then(|sources| sources.first())
+            .and_then(|source| source.path())
+            .map(str::to_string)
+            .or_else(|| match &self.drive {
+                crate::app::CoreDrive::Manual(lane) => lane.core.fr_description_path(bus),
+                crate::app::CoreDrive::Threaded => None,
+            })
+    }
+
+    pub(crate) fn eth_description_path(&self, bus: u8) -> Option<String> {
+        self.eth_sources
+            .get(&bus)
+            .and_then(|sources| sources.first())
+            .and_then(|source| source.path())
+            .map(str::to_string)
+            .or_else(|| match &self.drive {
+                crate::app::CoreDrive::Manual(lane) => lane.core.eth_description_path(bus),
+                crate::app::CoreDrive::Threaded => None,
+            })
+    }
+
     pub fn channel_name(&self, ch: u8) -> String {
         self.snap
             .channels
@@ -552,6 +761,7 @@ impl App {
     /// Appends a DBC to a CAN bus. Dropping it on the same bus twice is a
     /// no-op, mirroring the drop handler.
     pub fn add_can_dbc(&mut self, bus: u8, path: &str) {
+        self.settle();
         let mut paths = self.can_paths(bus as usize);
         if paths.iter().any(|known| known == path) {
             self.status = format!("{path} is already bound");
@@ -566,6 +776,7 @@ impl App {
 
     /// Drops one DBC from a CAN bus; the last one leaves a raw-monitoring bus.
     pub fn remove_can_dbc(&mut self, bus: u8, path: &str) {
+        self.settle();
         let mut paths = self.can_paths(bus as usize);
         let before = paths.len();
         paths.retain(|known| known != path);
