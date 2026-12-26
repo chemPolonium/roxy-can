@@ -789,25 +789,46 @@ impl Vm {
     }
 
     /// Aggregates one assertion into the same report `test()` writes.
-    fn record_test(&mut self, name: String, ok: bool) {
+    /// The first failure keeps its line, time and structured detail even
+    /// when later calls of the same name pass.
+    fn record_test(&mut self, name: String, ok: bool, failure: Option<crate::script::TestFailure>) {
         let line = self.call_line();
         let time_s = self.host_input.now_s;
         match self.tests.iter_mut().find(|result| result.name == name) {
             Some(result) => {
                 result.runs += 1;
-                if !ok {
-                    result.failures += 1;
-                }
                 result.line = line;
                 result.time_s = time_s;
+                if !ok {
+                    result.failures += 1;
+                    if result.failures == 1 {
+                        result.failure_line = line;
+                        result.first_failure_time_s = Some(time_s);
+                        result.failure = Some(failure.unwrap_or_else(default_test_failure));
+                    }
+                    result.last_failure_time_s = Some(time_s);
+                }
             }
-            None => self.tests.push(crate::script::TestResult {
-                name,
-                runs: 1,
-                failures: u64::from(!ok),
-                line,
-                time_s,
-            }),
+            None => {
+                let mut result = crate::script::TestResult {
+                    name,
+                    runs: 1,
+                    failures: u64::from(!ok),
+                    line,
+                    time_s,
+                    failure_line: 0,
+                    first_failure_time_s: None,
+                    last_failure_time_s: None,
+                    failure: None,
+                };
+                if !ok {
+                    result.failure_line = line;
+                    result.first_failure_time_s = Some(time_s);
+                    result.last_failure_time_s = Some(time_s);
+                    result.failure = Some(failure.unwrap_or_else(default_test_failure));
+                }
+                self.tests.push(result);
+            }
         }
     }
 
@@ -850,7 +871,14 @@ impl Vm {
                         "test(\"name\", condition) needs a string and a bool".into(),
                     ));
                 };
-                self.record_test(name.clone(), *ok);
+                let failure = (!ok).then(|| crate::script::TestFailure {
+                    kind: "test".to_string(),
+                    message: "condition is false".to_string(),
+                    expected: None,
+                    actual: None,
+                    tolerance: None,
+                });
+                self.record_test(name.clone(), *ok, failure);
                 self.stack.push(Value::Nil);
                 return Ok(());
             }
@@ -1004,7 +1032,23 @@ impl Vm {
                         "expect_near needs numeric actual/expected/tolerance".into(),
                     ));
                 };
-                self.record_test(name.clone(), (a - b).abs() <= tol.abs());
+                let tolerance = tol.abs();
+                let ok = (a - b).abs() <= tolerance;
+                let failure = (!ok).then(|| {
+                    test_failure(
+                        "expect_near",
+                        format!(
+                            "expected {} ± {}, got {}",
+                            fmt_test_number(b),
+                            fmt_test_number(tolerance),
+                            fmt_test_number(a)
+                        ),
+                        Some(b),
+                        Some(a),
+                        Some(tolerance),
+                    )
+                });
+                self.record_test(name.clone(), ok, failure);
                 self.stack.push(Value::Nil);
                 return Ok(());
             }
@@ -1022,8 +1066,31 @@ impl Vm {
                     ));
                 };
                 let value = self.vm_signal_named(msg, sig);
-                let ok = value.is_some_and(|v| (v - expected).abs() <= tol.abs());
-                self.record_test(name.clone(), ok);
+                let tolerance = tol.abs();
+                let ok = value.is_some_and(|v| (v - expected).abs() <= tolerance);
+                let failure = (!ok).then(|| {
+                    let message = match value {
+                        Some(actual) => format!(
+                            "expected {} ± {}, got {}",
+                            fmt_test_number(expected),
+                            fmt_test_number(tolerance),
+                            fmt_test_number(actual)
+                        ),
+                        None => format!(
+                            "signal {msg}.{sig} not seen (expected {} ± {})",
+                            fmt_test_number(expected),
+                            fmt_test_number(tolerance)
+                        ),
+                    };
+                    test_failure(
+                        "expect_signal",
+                        message,
+                        Some(expected),
+                        value,
+                        Some(tolerance),
+                    )
+                });
+                self.record_test(name.clone(), ok, failure);
                 self.stack.push(Value::Nil);
                 return Ok(());
             }
@@ -1041,7 +1108,16 @@ impl Vm {
                     .frame_events
                     .iter()
                     .any(|(seen, at)| *seen as u64 == id && *at >= cutoff);
-                self.record_test(name.clone(), ok);
+                let failure = (!ok).then(|| {
+                    test_failure(
+                        "expect_frame",
+                        format!("no frame {id:#x} seen within {ms} ms"),
+                        None,
+                        None,
+                        None,
+                    )
+                });
+                self.record_test(name.clone(), ok, failure);
                 self.stack.push(Value::Nil);
                 return Ok(());
             }
@@ -1069,7 +1145,17 @@ impl Vm {
                     .iter()
                     .filter(|(frame, at)| *frame as u64 == id && *at >= cutoff)
                     .count() as u64;
-                self.record_test(name.clone(), seen == want);
+                let ok = seen == want;
+                let failure = (!ok).then(|| {
+                    test_failure(
+                        "expect_count",
+                        format!("expected {want} frame(s) {id:#x} within {ms} ms, saw {seen}"),
+                        Some(want as f64),
+                        Some(seen as f64),
+                        None,
+                    )
+                });
+                self.record_test(name.clone(), ok, failure);
                 self.stack.push(Value::Nil);
                 return Ok(());
             }
@@ -2294,6 +2380,46 @@ impl Vm {
         }
         self.stack.push(Value::Nil);
         Ok(())
+    }
+}
+
+fn test_failure(
+    kind: &str,
+    message: String,
+    expected: Option<f64>,
+    actual: Option<f64>,
+    tolerance: Option<f64>,
+) -> crate::script::TestFailure {
+    crate::script::TestFailure {
+        kind: kind.to_string(),
+        message,
+        expected,
+        actual,
+        tolerance,
+    }
+}
+
+fn default_test_failure() -> crate::script::TestFailure {
+    crate::script::TestFailure {
+        kind: "test".to_string(),
+        message: "assertion failed".to_string(),
+        expected: None,
+        actual: None,
+        tolerance: None,
+    }
+}
+
+fn fmt_test_number(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_string()
+    } else if value.is_infinite() {
+        if value.is_sign_negative() {
+            "-inf".to_string()
+        } else {
+            "inf".to_string()
+        }
+    } else {
+        format!("{value:?}")
     }
 }
 

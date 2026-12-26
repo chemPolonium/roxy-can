@@ -1318,6 +1318,13 @@ fn on_stop_keeps_aggregated_test_results_and_clears_them_on_restart() {
         node.log
     );
     assert!(
+        node.log.iter().any(|line| {
+            line.starts_with("[tests] FAIL range: line ") && line.contains("condition is false")
+        }),
+        "the verdict carries localized failure detail: {:?}",
+        node.log
+    );
+    assert!(
         app.write_log
             .iter()
             .any(|line| line.text.contains("3/4 passed; 1 failed: range")),

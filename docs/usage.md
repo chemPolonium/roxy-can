@@ -517,6 +517,14 @@ roxy-can -h                               完整帮助
   整份拒绝，中止在任何发送之前。硬件打不开只进状态行，不中止角色覆盖。
 - `--check-script`：通过退出码 0，任一失败非 0 并列出 `line N:M`；通过时打印静态收发集与响应
   映射。配 `--dbc`/`--node` 时运行 DBC 装配检查。
+- `--test` / `--test-json <report.json>`：无头运行工程并收集 `test()` / `expect_*` 断言，失败时
+  退出码非 0。文本报告列出每条断言的运行/失败次数，失败项附带 `line N at T s: ...` 的首次失败
+  定位与 expected/actual/tolerance（或帧/次数）详情；Tests 面板与 Write 使用同一份定位/详情。
+  JSON 顶层为 `project` / `ok` / `total` / `passed` / `failed` / `tests`，每条断言含 `node`、
+  `file`、`name`、`passed`、`runs`、`failures`、`line`（失败时为首次失败行，通过时为最近行）、
+  `failure_line`、`time_s`、`first_failure_time_s`、`last_failure_time_s` 和
+  `failure`（`{kind,message,expected,actual,tolerance}`，通过时为 null）。`examples/ci-tests/`
+  是 CI 冒烟用的最小工程。
 - 回放模式不能录制（录回放只是复刻日志）。
 
 ## 回放与录制口径

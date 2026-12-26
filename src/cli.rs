@@ -495,24 +495,64 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
 
     let mut test_failed = 0usize;
     let mut test_rows: Vec<serde_json::Value> = Vec::new();
+    let mut test_lines: Vec<String> = Vec::new();
     if opts.test_report {
         for node in app.snap.nodes.iter() {
             for test in &node.tests {
                 if test.failures > 0 {
                     test_failed += 1;
                 }
+                let failure = test.failure.as_ref().map(|failure| {
+                    serde_json::json!({
+                        "kind": failure.kind,
+                        "message": failure.message,
+                        "expected": failure.expected.and_then(serde_json::Number::from_f64),
+                        "actual": failure.actual.and_then(serde_json::Number::from_f64),
+                        "tolerance": failure.tolerance.and_then(serde_json::Number::from_f64),
+                    })
+                });
                 test_rows.push(serde_json::json!({
                     "node": node.name,
+                    "file": node.file_path,
                     "name": test.name,
+                    "passed": test.passed(),
                     "runs": test.runs,
                     "failures": test.failures,
+                    "line": test.jump_line(),
+                    "time_s": test.time_s,
+                    "failure_line": test.failure_line,
+                    "first_failure_time_s": test.first_failure_time_s,
+                    "last_failure_time_s": test.last_failure_time_s,
+                    "failure": failure,
                 }));
+                test_lines.push(format!(
+                    "    {} / {}: {} run, {} failed\n",
+                    node.name, test.name, test.runs, test.failures
+                ));
+                if test.failures > 0 {
+                    test_lines.push(format!(
+                        "      FAIL {} / {}: {}\n",
+                        node.name,
+                        test.name,
+                        test.failure_summary()
+                    ));
+                }
             }
         }
         if let Some(path) = &opts.test_json {
+            if let Some(parent) = std::path::Path::new(path).parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).map_err(|error| format!("{path}: {error}"))?;
+            }
+            let total = test_rows.len();
             let body = serde_json::json!({
-                "tests": test_rows,
+                "project": opts.project,
+                "ok": test_failed == 0,
+                "total": total,
+                "passed": total - test_failed,
                 "failed": test_failed,
+                "tests": test_rows,
             });
             std::fs::write(path, serde_json::to_string_pretty(&body).unwrap())
                 .map_err(|error| format!("{path}: {error}"))?;
@@ -560,14 +600,8 @@ pub fn run(opts: &CliOpts) -> Result<String, String> {
             test_rows.len(),
             test_failed
         ));
-        for row in &test_rows {
-            report.push_str(&format!(
-                "    {} / {}: {} run, {} failed\n",
-                row["node"].as_str().unwrap_or(""),
-                row["name"].as_str().unwrap_or(""),
-                row["runs"].as_u64().unwrap_or(0),
-                row["failures"].as_u64().unwrap_or(0),
-            ));
+        for line in &test_lines {
+            report.push_str(line);
         }
         if test_failed > 0 {
             return Err(report);

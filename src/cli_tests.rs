@@ -987,3 +987,135 @@ fn export_csv_walks_a_real_flexray_log() {
     );
     std::fs::remove_file(&out).ok();
 }
+
+/// `--test --test-json`: the machine report carries first-failure location,
+/// timing and structured expected/actual/tolerance values; the text report
+/// names the same failures and exits non-zero.
+#[test]
+fn a_project_test_report_localizes_failures_and_writes_json() {
+    let script =
+        std::env::temp_dir().join(format!("roxy_can_cli_tests_{}.rxcan", std::process::id()));
+    let source = "on start {\n\
+                  expect_near(\"near\", 1.0, 2.0, 0.25);\n\
+                  expect_frame(\"missed\", 0x123, 100);\n\
+                  test(\"started\", true);\n\
+                  }\n";
+    std::fs::write(&script, source).expect("script file");
+    let mut app = crate::app::App::headless();
+    app.tx_list.retain(|t| t.channel != 0);
+    app.send(crate::bus::BusCommand::SetNodes {
+        nodes: vec![crate::config::NodeCfg {
+            name: "checks".to_string(),
+            channel: 0,
+            path: script.to_string_lossy().to_string(),
+            source: source.to_string(),
+            load_error: None,
+            enabled: true,
+            attached: None,
+        }],
+    });
+    app.settle();
+    app.set_node_role(0, "EngineECU", crate::app::NodeRole::Simulated);
+    app.settle();
+    let project =
+        std::env::temp_dir().join(format!("roxy_can_cli_tests_{}.rxproj", std::process::id()));
+    assert!(app.save_project(Some(project.clone())), "save writes");
+    app.stop();
+
+    let json_path = std::env::temp_dir().join(format!(
+        "roxy_can_cli_tests_{}/report.json",
+        std::process::id()
+    ));
+    let err = run(&CliOpts {
+        replay: None,
+        project: Some(project.to_string_lossy().into_owned()),
+        profile: None,
+        speed: 1.0,
+        duration_s: Some(0.15),
+        stats_csv: None,
+        test_report: true,
+        test_json: Some(json_path.to_string_lossy().into_owned()),
+    })
+    .unwrap_err();
+    assert!(err.contains("tests      : 3 run, 2 failed"), "{err}");
+    assert!(err.contains("checks / near: 1 run, 1 failed"), "{err}");
+    assert!(
+        err.contains("FAIL checks / near: line 2 at ")
+            && err.contains("expected 2.0 ± 0.25, got 1.0"),
+        "{err}"
+    );
+    assert!(
+        err.contains("FAIL checks / missed: line 3 at ")
+            && err.contains("no frame 0x123 seen within 100 ms"),
+        "{err}"
+    );
+    assert!(err.contains("checks / started: 1 run, 0 failed"), "{err}");
+
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json_path).unwrap()).unwrap();
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["total"], 3);
+    assert_eq!(body["passed"], 1);
+    assert_eq!(body["failed"], 2);
+    let tests = body["tests"].as_array().expect("tests array");
+    let near = tests
+        .iter()
+        .find(|row| row["name"] == "near")
+        .expect("near row");
+    assert_eq!(near["node"], "checks");
+    assert_eq!(near["passed"], false);
+    assert_eq!(near["runs"], 1);
+    assert_eq!(near["failures"], 1);
+    assert_eq!(near["line"], 2);
+    assert_eq!(near["failure_line"], 2);
+    assert!(near["first_failure_time_s"].is_number());
+    assert_eq!(
+        near["first_failure_time_s"], near["last_failure_time_s"],
+        "one failed call has the same first and last failure time"
+    );
+    assert_eq!(near["failure"]["kind"], "expect_near");
+    assert_eq!(near["failure"]["expected"], 2.0);
+    assert_eq!(near["failure"]["actual"], 1.0);
+    assert_eq!(near["failure"]["tolerance"], 0.25);
+    let missed = tests
+        .iter()
+        .find(|row| row["name"] == "missed")
+        .expect("missed row");
+    assert_eq!(missed["failure"]["kind"], "expect_frame");
+    assert_eq!(
+        missed["failure"]["message"],
+        "no frame 0x123 seen within 100 ms"
+    );
+    let started = tests
+        .iter()
+        .find(|row| row["name"] == "started")
+        .expect("started row");
+    assert_eq!(started["passed"], true);
+    assert!(started["failure"].is_null());
+
+    std::fs::remove_file(&script).ok();
+    std::fs::remove_file(&project).ok();
+    std::fs::remove_dir_all(json_path.parent().unwrap()).ok();
+}
+
+/// The shipped CI fixture runs through the same `--project --test` path the
+/// workflow uses, so a broken fixture fails `cargo test` before CI.
+#[test]
+fn shipped_ci_test_project_passes_headless() {
+    let report = run(&CliOpts {
+        replay: None,
+        project: Some("examples/ci-tests/ci_tests.rxproj".to_string()),
+        profile: None,
+        speed: 1.0,
+        duration_s: Some(0.2),
+        stats_csv: None,
+        test_report: true,
+        test_json: None,
+    })
+    .expect("shipped CI fixture passes its assertions");
+    assert!(report.contains("tests      : 3 run, 0 failed"), "{report}");
+    assert!(
+        report.contains("CI Checks / addition: 1 run, 0 failed"),
+        "{report}"
+    );
+}

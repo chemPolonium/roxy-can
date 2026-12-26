@@ -1,0 +1,9 @@
+// Pass/fail assertions for the headless --test smoke run in CI.
+on start {
+    expect_near("addition", 1 + 1, 2, 0);
+    test("started", true);
+}
+
+on stop {
+    test("stopped", now() >= 0);
+}

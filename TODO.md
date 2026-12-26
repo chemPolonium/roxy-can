@@ -26,12 +26,17 @@
 `SplitState`；默认主字体链为 `Sarasa Fixed SC` → `SimHei` 并交由 DirectWrite 处理缺符号 fallback。roxy-can 不再维护自定义 hex 调色板，表格、弹窗、按钮、列表滚动、分隔条与
 文件选择全部走框架原语。后续框架建议记在 canvat 仓库 `ROXY_CAN_UI_REQUIREMENTS.md`。
 
+## 测试与回归
+
+- **工程脚本 + 固定日志回放回归**：当前 `--replay` 与 `--project` 互斥，`--test` 只支持
+  `--project`；需要设计确定性的回放回归入口，复用工程里的节点/脚本/断言与现有 `--test-json`
+  报告口径，不另起一套测试格式。
+
 ## 能力缺口
 
 - **Panel Value 多值布局**：Value 控件的 `"sources"` 有序接口与两栏多选选择器已就位，逐值的显示尺寸/排布规则尚未定稿；当前只绘制第一个来源。
 
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
-- **测试单元进 CI**：`--test --test-json` 已能输出 JSON/退出码；CI 尚未接。
 
 ## 硬件与台架
 

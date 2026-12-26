@@ -1,0 +1,15 @@
+{
+  "format": "roxy-can-project",
+  "version": 2,
+  "next_cluster_id": 1,
+  "clusters": [],
+  "bus_counter": 0,
+  "nodes": [
+    {
+      "name": "CI Checks",
+      "channel": 0,
+      "path": "checks.rxcan",
+      "enabled": true
+    }
+  ]
+}

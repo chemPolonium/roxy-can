@@ -44,3 +44,12 @@ jobs:
 
       - name: Test
         run: cargo test
+
+      - name: Headless test report smoke
+        shell: pwsh
+        run: |
+          cargo run --quiet -- --project examples/ci-tests/ci_tests.rxproj --duration 0.2 --test --test-json target/ci-test-report.json
+          $report = Get-Content target/ci-test-report.json -Raw | ConvertFrom-Json
+          if (-not $report.ok -or $report.total -ne 3 -or $report.failed -ne 0) {
+            throw "unexpected CI test report: $($report | ConvertTo-Json -Compress)"
+          }

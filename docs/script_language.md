@@ -720,8 +720,10 @@ on panel_action("Slice intervals") {
 ### test("name", condition)
 
 记录一条测试断言。名字相同的调用聚合成一条结果：执行次数、失败次数、最后一次
-调用的源码行与总线时间。`condition` 必须是 bool；还没采到值时先用 `defined(...)`，
-否则 nil 参与比较会按运行时错误处理（`on stop` 里只记 `[stop]` 日志，不产生结果）。
+调用的源码行与总线时间；失败时另保留首次失败的源码行、首次/最后失败时间，以及首次
+失败的结构化详情（内建类型、消息、expected/actual/tolerance）。`condition` 必须是 bool；
+还没采到值时先用 `defined(...)`，否则 nil 参与比较会按运行时错误处理（`on stop` 里只记
+`[stop]` 日志，不产生结果）。
 
 ```c
 on stop {
@@ -731,8 +733,9 @@ on stop {
 ```
 
 测量开始会清空结果；停止后 Scripts 左侧显示 `x/y tests`，编辑区的 **Tests**
-面板列出 PASS/FAIL、次数、最后一次行号与时间，点击行可跳转；Write 里同时出现
-一行 `[tests] 3/4 passed; 1 failed: name`。测试结果保留到下一次 Start/Apply。
+面板列出 PASS/FAIL、次数与定位信息，失败行显示首次失败行号/时间与详情、点击跳转到首次
+失败行；Write 在 `[tests] 3/4 passed; 1 failed: name` 汇总后为每个失败断言追加一行
+`[tests] FAIL name: line N at T s: ...`。测试结果保留到下一次 Start/Apply。
 
 ### defined(value)
 
@@ -878,7 +881,7 @@ on message 0x300, 0x400 { print("any bus"); }
 
 ### 断言内建
 
-这些断言汇入现有的 `test()` 报告（同名聚合、Tests 面板可跳转、Write 输出汇总）：
+这些断言汇入现有的 `test()` 报告（同名聚合、Tests 面板可跳转、Write 输出明细、`--test-json` 同口径字段）；失败时会记录 expected/actual/tolerance 或帧/次数详情：
 
 | 内建 | 说明 |
 |------|------|

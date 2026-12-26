@@ -84,6 +84,20 @@ mod vm;
 
 pub use vm::{TimerOp, Vm};
 
+/// Structured detail of the first failure for one aggregated assertion name.
+/// Kept so reports and the Tests panel can explain a failure without reading
+/// any volatile Trace/Graphic history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TestFailure {
+    /// Assertion builtin that failed: `test`, `expect_near`, ...
+    pub kind: String,
+    /// Human-readable failure detail shared by UI, Write and CLI text.
+    pub message: String,
+    pub expected: Option<f64>,
+    pub actual: Option<f64>,
+    pub tolerance: Option<f64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TestResult {
     pub name: String,
@@ -94,6 +108,60 @@ pub struct TestResult {
     pub line: u32,
     /// Simulation time of the latest call.
     pub time_s: f64,
+    /// Source line of the first failure, when at least one call failed.
+    pub failure_line: u32,
+    /// Simulation time of the first failure.
+    pub first_failure_time_s: Option<f64>,
+    /// Simulation time of the latest failure.
+    pub last_failure_time_s: Option<f64>,
+    /// Detail of the first failure; survives later passing calls.
+    pub failure: Option<TestFailure>,
+}
+
+impl TestResult {
+    pub fn passed(&self) -> bool {
+        self.failures == 0
+    }
+
+    /// Source line the UI should reveal: the first failed call when the
+    /// assertion failed, otherwise the latest call.
+    pub fn jump_line(&self) -> u32 {
+        if self.failures > 0 && self.failure_line > 0 {
+            self.failure_line
+        } else {
+            self.line
+        }
+    }
+
+    /// `(line, time_s)` of the failure when failed, otherwise the latest
+    /// call. Both UI and reports use this same location.
+    pub fn location(&self) -> (u32, f64) {
+        if self.failures > 0 {
+            (
+                self.jump_line(),
+                self.first_failure_time_s.unwrap_or(self.time_s),
+            )
+        } else {
+            (self.line, self.time_s)
+        }
+    }
+
+    /// One-line failure localization shared by Write, Tests row and CLI text.
+    pub fn failure_summary(&self) -> String {
+        let (line, time) = self.location();
+        let detail = self
+            .failure
+            .as_ref()
+            .map(|failure| failure.message.as_str())
+            .unwrap_or("assertion failed");
+        let mut text = format!("line {line} at {time:.3} s: {detail}");
+        if self.failures > 1
+            && let Some(last) = self.last_failure_time_s
+        {
+            text.push_str(&format!(" ({} failures; last {last:.3} s)", self.failures));
+        }
+        text
+    }
 }
 
 /// One SOME/IP datagram queued by `someip_send(…)`. The host owns the
@@ -1455,5 +1523,52 @@ mod tests {
         assert_eq!(vm.flags.get("h"), Some(&true));
         assert!(vm.windows.contains_key("m"));
         assert_eq!(vm.edge_counts.get("e"), Some(&1));
+    }
+
+    #[test]
+    fn failures_keep_first_location_and_structured_detail() {
+        let script = compile(
+            r#"expect_near("near", 1.0, 2.0, 0.5);
+expect_near("near", 2.0, 2.0, 0.5);
+expect_frame("missed", 0x100, 1000);
+test("plain", false);"#,
+        )
+        .unwrap();
+        let mut vm = Vm::new(script);
+        vm.host_input.now_s = 1.25;
+        vm.run().unwrap();
+        assert_eq!(vm.tests.len(), 3);
+
+        let near = &vm.tests[0];
+        assert_eq!((near.runs, near.failures), (2, 1));
+        assert_eq!(near.failure_line, 1);
+        assert_eq!(near.failure_line, near.jump_line());
+        assert_eq!(near.first_failure_time_s, Some(1.25));
+        assert_eq!(near.last_failure_time_s, Some(1.25));
+        assert_eq!(near.location(), (1, 1.25));
+        let detail = near.failure.as_ref().expect("numeric failure detail");
+        assert_eq!(detail.kind, "expect_near");
+        assert_eq!(detail.expected, Some(2.0));
+        assert_eq!(detail.actual, Some(1.0));
+        assert_eq!(detail.tolerance, Some(0.5));
+        assert_eq!(
+            near.failure_summary(),
+            "line 1 at 1.250 s: expected 2.0 ± 0.5, got 1.0"
+        );
+
+        let missed = &vm.tests[1];
+        assert_eq!((missed.runs, missed.failures), (1, 1));
+        assert_eq!(missed.failure_line, 3);
+        let detail = missed.failure.as_ref().expect("frame failure detail");
+        assert_eq!(detail.kind, "expect_frame");
+        assert_eq!(detail.message, "no frame 0x100 seen within 1000 ms");
+
+        let plain = &vm.tests[2];
+        assert_eq!((plain.runs, plain.failures), (1, 1));
+        assert_eq!(plain.failure_line, 4);
+        assert_eq!(
+            plain.failure.as_ref().expect("plain failure").message,
+            "condition is false"
+        );
     }
 }

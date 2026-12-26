@@ -2112,15 +2112,27 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 if y >= info_y + info_h {
                     break;
                 }
-                let line = format!(
-                    " {} {}  ({} run{}, line {}, {:.3} s)",
-                    if test.failures > 0 { "FAIL" } else { "PASS" },
-                    test.name,
-                    test.runs,
-                    if test.runs == 1 { "" } else { "s" },
-                    test.line,
-                    test.time_s
-                );
+                let line = if test.failures > 0 {
+                    let (line_no, time) = test.location();
+                    let detail = test
+                        .failure
+                        .as_ref()
+                        .map(|failure| format!(" — {}", failure.message))
+                        .unwrap_or_default();
+                    format!(
+                        " FAIL {}  ({}/{} failed, line {}, {:.3} s){}",
+                        test.name, test.failures, test.runs, line_no, time, detail
+                    )
+                } else {
+                    format!(
+                        " PASS {}  ({} run{}, line {}, {:.3} s)",
+                        test.name,
+                        test.runs,
+                        if test.runs == 1 { "" } else { "s" },
+                        test.line,
+                        test.time_s
+                    )
+                };
                 view.print(
                     right_x,
                     y,
@@ -2131,10 +2143,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                         st(p.text)
                     },
                 );
-                if test.line > 0 {
+                let jump = test.jump_line();
+                if jump > 0 {
                     hits.push((
                         Rect::new(right_x, y, right_w, 1),
-                        Hit::Scripts(ScriptsAction::JumpLine(test.line)),
+                        Hit::Scripts(ScriptsAction::JumpLine(jump)),
                     ));
                 }
             }

@@ -445,7 +445,16 @@ impl ScriptNode {
                     names.join(", ")
                 )
             };
+            let details: Vec<String> = self
+                .tests
+                .iter()
+                .filter(|test| test.failures > 0)
+                .map(|test| format!("[tests] FAIL {}: {}", test.name, test.failure_summary()))
+                .collect();
             self.push_log(summary);
+            for detail in details {
+                self.push_log(detail);
+            }
         }
     }
 
