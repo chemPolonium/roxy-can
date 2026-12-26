@@ -721,6 +721,15 @@ fn apply_grip_drag_preview(drag: &mut DockDrag, dock: &mut DockLayout, pointer: 
         *dock = start_layout.clone();
         return;
     }
+    // Dragging a lower slot's grip up onto the previous slot's header swaps
+    // the two slots (the previous slot moves down) instead of collapsing it.
+    if idx > 0 && pointer.1 <= slots[idx - 1].rect.y {
+        let col = &mut dock.columns[*column].slots;
+        if col.len() > idx && col[idx - 1].id == slots[idx - 1].id && col[idx].id == *slot {
+            col.swap(idx - 1, idx);
+        }
+        return;
+    }
     let delta = i32::from(pointer.1) - i32::from(*start_y);
     let prev_h = i32::from(heights[idx - 1]);
     let cur_h = i32::from(heights[idx]);
@@ -17007,12 +17016,12 @@ mod tests {
         ));
         native.handle_dock_mouse_test(dock_mouse_event(
             grip_b.x,
-            0,
+            area.y + 1,
             MouseKind::Drag(MouseButton::Left),
         ));
         let resized = compute_dock(&native.ui.dock, area);
-        assert_eq!(resized.column_slots(0)[0].rect.h, 0);
-        assert_eq!(resized.column_slots(0)[1].rect.h, 20);
+        assert_eq!(resized.column_slots(0)[0].rect.h, 1);
+        assert_eq!(resized.column_slots(0)[1].rect.h, 19);
         assert_eq!(resized.column_slots(0)[2].rect.h, 10);
     }
 
@@ -17066,6 +17075,74 @@ mod tests {
         native.handle_dock_mouse_test(dock_mouse_event(
             grip_a.x,
             boundary_b + 4,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        let final_order: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
+            .iter()
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(final_order, vec![ids[1], ids[0], ids[2]]);
+    }
+
+    #[test]
+    fn lower_slot_dragged_onto_previous_header_moves_previous_slot_below() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, ids) = dock_with_single_column(
+            &[PanelKind::Trace, PanelKind::Messages, PanelKind::Rate],
+            10,
+        );
+        let original_a = dock.columns[0].slots[0].clone();
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip_b = geometry.grip_rect(ids[1]).unwrap();
+        let a_top = geometry.column_slots(0)[0].rect.y;
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            a_top,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let order: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
+            .iter()
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(order, vec![ids[1], ids[0], ids[2]]);
+        assert_eq!(
+            native.ui.dock.columns[0].slots[1], original_a,
+            "Trace keeps its definition and moves below Messages"
+        );
+
+        // Dragging back to the original boundary restores the original order
+        // and heights before release.
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let restored: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
+            .iter()
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(restored, ids);
+        let resized = compute_dock(&native.ui.dock, area);
+        assert_eq!(resized.column_slots(0)[0].rect.h, 10);
+        assert_eq!(resized.column_slots(0)[1].rect.h, 10);
+
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            a_top,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            a_top,
             MouseKind::Up(MouseButton::Left),
         ));
         let final_order: Vec<SlotId> = native.ui.dock.columns[0]
