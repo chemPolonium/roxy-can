@@ -26,11 +26,15 @@
 接口新建一个指向 canvat 仓库、标题含 `canvat` 的 session，让它按 canvat 自身的 `AGENTS.md`
 流程完成修改、验证和提交；然后回到本仓库升级 `Cargo.toml` 中的 canvat 依赖 rev 并同步文档。
 
-- 固定外壳：Standard 工作区提供 **Focus / Split / Main + side / Quad** 四种固定布局
-  （顶栏 Layout 菜单切换）；每个槽位一个面板，用页眉菜单选择或移动到另一个槽位。
-  Trace / Messages / Graphic / Values / State 可多实例；一个实例只在一个槽、不浮动，
-  可在 Layout → Pages… 新建、隐藏或删除。顶栏 Standard / Panel 切换操作页。不要做自由
-  dock、任意嵌套分割或窗口管理器。
+- 固定外壳：Standard 工作区支持 **Single column / Double column** 两种列模式（顶栏 Layout
+  菜单切换），每列是纵向槽位栈，最多两列；每个槽位有稳定 id、面板内容（`None` 即内部
+  Empty 槽位，不出现在候选列表）和高度权重。每个槽位右上角有 1×1 方块：左键拖动调整
+  槽位高度/顺序或跨列按落点 y 插入，右键菜单 `Add empty panel above` /
+  `Add empty panel below` / `Close`；关闭一栏最后一个槽位后保留一个 Empty 槽位，只剩一个
+  Empty 时 Close 禁用。状态/信息行位于工具条/回放条下方、工作区上方，双栏时其专用 1×1
+  方块调整栏宽（单栏隐藏）；槽位方块不控制栏宽。Trace / Messages / Graphic / Values / State
+  可多实例；一个实例只在一个槽、不浮动，可在 Setup → Measurement setup 新建或隐藏。
+  顶栏 Standard / Panel 切换操作页。不要做自由 dock、任意嵌套分割或窗口管理器。
 - 界面风格：窄边距、直角（状态灯等小指示器除外）、无装饰阴影/渐变；颜色统一走
   `src/native/theme.rs` 的“固定色槽 `ColorSlot` → light/dark `ThemePalette` → 语义角色
   `Role`”三层，控件只请求角色，不直接写 RGB/hex。新增样式复用 canvat `Theme` 与

@@ -6,19 +6,19 @@
 
 use canvat::{
     Align, BarOrientation, BarStyle, BigTextOptions, Color, CompletionPopupStyle, Fill, Line,
-    PopupPlacement, Rect, SortState, SplitStyle, Stroke, Style, TableColumn, TableState,
-    TextInputOptions, TextInputState, VAlign, View, text_width, wrap_text,
+    PopupPlacement, Rect, SortState, Stroke, Style, TableColumn, TableState, TextInputOptions,
+    TextInputState, VAlign, View, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    BusHit, BusHwChoice, BusModal, ChartArea, GenAction, GenInput, GenModal, Hit, MenuAction,
-    MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef, PickTarget,
-    Picker, PickerLayout, SourceField, ToolbarMenu, TraceCache, TransferPickerLayout, Ui,
-    ValueRowAction, center_dialog_rect, compute_dock, fmt_num, instance_index,
-    message_display_rows, ms_text, panel_queries, panel_title, picker_entry_source,
+    BusHit, BusHwChoice, BusModal, ChartArea, DockDrag, GenAction, GenInput, GenModal, Hit,
+    MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef,
+    PickTarget, Picker, PickerLayout, SlotId, SourceField, ToolbarMenu, TraceCache,
+    TransferPickerLayout, Ui, ValueRowAction, center_dialog_rect, compute_dock, fmt_num,
+    instance_index, message_display_rows, ms_text, panel_queries, panel_title, picker_entry_source,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -100,10 +100,12 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let replay_track = replay_bar && replay_timeline(app).is_some();
     // Row 0 is the top menu; row 1 combines toolbar buttons and live stats;
     // the replay controls (and their inline progress track) use row 2.
+    // The status/info strip now sits below those header rows and above the
+    // workspace; in double-column mode its dedicated grip resizes the columns.
     let rows_top = 2 + u16::from(replay_bar);
-    let workspace_y = rows_top;
-    let status_y = h.saturating_sub(1);
-    let workspace_h = status_y.saturating_sub(workspace_y);
+    let status_y = rows_top;
+    let workspace_y = rows_top + 1;
+    let workspace_h = h.saturating_sub(workspace_y);
     let workspace = Rect::new(0, workspace_y, w, workspace_h);
 
     draw_top_menu(ui, view, w, &p);
@@ -114,10 +116,11 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     if replay_bar {
         draw_replay_bar(app, ui, view, 2, w, &p, replay_track);
     }
+    draw_status_bar(app, ui, view, status_y, w, &p);
     ui.workspace = workspace;
+    ui.dock_width_grip = None;
     if ui.shell_mode == super::panel::ShellMode::Panel {
         super::panel::draw_panel_shell(app, ui, view, workspace, &p);
-        draw_status_bar(app, ui, view, status_y, w, &p);
         if ui.picker.is_some() {
             draw_picker(app, ui, view, &p);
         }
@@ -131,41 +134,51 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         return;
     }
 
-    let geometry = compute_dock(ui.layout, &ui.splits, workspace);
-    let slots = ui.slots[ui.layout.index()];
-    if ui
+    let geometry = compute_dock(&ui.dock, workspace);
+    ui.maximized_slot = ui
         .maximized_slot
-        .is_some_and(|slot| slot >= geometry.slot_count)
-    {
-        ui.maximized_slot = None;
-    }
-    if let Some(slot) = ui.maximized_slot {
+        .filter(|slot| geometry.slots.iter().any(|entry| entry.id == *slot));
+    if let Some(max_id) = ui.maximized_slot {
         let mut geo = geometry.clone();
-        for rect in &mut geo.slots {
-            *rect = Rect::new(0, 0, 0, 0);
+        for slot in &mut geo.slots {
+            slot.rect = Rect::new(0, 0, 0, 0);
         }
-        geo.slots[slot] = workspace;
-        geo.dividers.clear();
+        if let Some(slot) = geo.slots.iter_mut().find(|entry| entry.id == max_id) {
+            slot.rect = workspace;
+        }
         ui.dock_geometry = Some(geo);
-        draw_panel(app, ui, view, slot, slots[slot], workspace, &p);
+        let panel = ui.dock.slot(max_id).and_then(|slot| slot.panel);
+        draw_panel(app, ui, view, max_id, panel, workspace, &p);
+        draw_dock_ghost(ui, view, &p);
     } else {
         ui.dock_geometry = Some(geometry.clone());
-        for (slot, pref) in slots.iter().enumerate().take(geometry.slot_count) {
-            draw_panel(app, ui, view, slot, *pref, geometry.slots[slot], &p);
+        for slot in &geometry.slots {
+            let panel = ui.dock.slot(slot.id).and_then(|entry| entry.panel);
+            draw_panel(app, ui, view, slot.id, panel, slot.rect, &p);
         }
-        let split_style = SplitStyle {
-            normal: Style::new().fg(p.border).bold(),
-            hovered: Style::new().fg(p.accent).bold(),
-            dragging: Style::new().fg(p.accent).bold().reversed(),
-        };
-        for divider in &geometry.dividers {
-            ui.splits
-                .get(divider.which)
-                .render_divider(view, &divider.layout, &split_style);
+        if let Some(right) = geometry.columns.get(1) {
+            view.vline(right.x, workspace.y, workspace.h, Line::thin(p.border));
         }
+        for slot in &geometry.slots {
+            if let Some(grip) = geometry.grip_rect(slot.id) {
+                let active = matches!(
+                    &ui.dock_drag,
+                    Some(DockDrag::Grip { slot: dragging, .. }) if *dragging == slot.id
+                );
+                draw_dock_grip(view, grip, active, &p);
+            }
+        }
+        if geometry.columns.len() == 2 {
+            let split_x = geometry.columns[1].x;
+            let grip = Rect::new(split_x.saturating_sub(1), status_y, 1, 1);
+            if grip.x < w {
+                let active = matches!(ui.dock_drag, Some(DockDrag::Width { .. }));
+                draw_dock_grip(view, grip, active, &p);
+                ui.dock_width_grip = Some(grip);
+            }
+        }
+        draw_dock_ghost(ui, view, &p);
     }
-
-    draw_status_bar(app, ui, view, status_y, w, &p);
 
     // Overlays last, topmost interaction first.
     if ui.picker.is_some() {
@@ -179,6 +192,45 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         menu.dropdown.render(view, &popup_style());
         let _ = &menu.actions;
     }
+}
+
+fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) {
+    let style = if dragging {
+        Style::new().fg(p.background).bg(p.accent).bold()
+    } else {
+        Style::new().fg(p.strong).bg(p.header)
+    };
+    view.fill_char(grip, '█', style);
+}
+
+fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
+    let Some(DockDrag::Grip {
+        slot,
+        pointer,
+        cross_column,
+        start_geometry,
+        ..
+    }) = &ui.dock_drag
+    else {
+        return;
+    };
+    let workspace = ui.workspace;
+    if workspace.is_empty() {
+        return;
+    }
+    let track_x = start_geometry
+        .grip_rect(*slot)
+        .map_or(pointer.0, |grip| grip.x);
+    let x = if *cross_column { pointer.0 } else { track_x }
+        .clamp(workspace.x, workspace.right().saturating_sub(1));
+    let y = pointer
+        .1
+        .clamp(workspace.y, workspace.bottom().saturating_sub(1));
+    view.fill_char(
+        Rect::new(x, y, 1, 1),
+        '█',
+        Style::new().fg(p.background).bg(p.accent).bold(),
+    );
 }
 
 fn show_replay_bar(app: &Session) -> bool {
@@ -901,18 +953,14 @@ fn draw_panel(
     app: &Session,
     ui: &mut Ui,
     view: &mut View<'_>,
-    slot: usize,
-    pref: PanelRef,
+    slot: SlotId,
+    pref: Option<PanelRef>,
     slot_rect: Rect,
     p: &Palette,
 ) {
     if slot_rect.is_empty() {
         return;
     }
-    let key = PanelKey {
-        kind: pref.kind,
-        id: pref.id,
-    };
     let header = Rect::new(slot_rect.x, slot_rect.y, slot_rect.w, 1);
     view.fill_bg(header, p.header);
     if slot_rect.y < slot_rect.bottom() {
@@ -923,6 +971,37 @@ fn draw_panel(
             Line::thin(p.border),
         );
     }
+    let Some(pref) = pref else {
+        let title_text = " ▾ Empty ";
+        let clip_w = slot_rect.w.saturating_sub(1).max(1);
+        view.print(
+            slot_rect.x,
+            slot_rect.y,
+            &TableState::clip_text(title_text, clip_w),
+            st(p.muted),
+        );
+        ui.hits.push((
+            Rect::new(slot_rect.x, slot_rect.y, clip_w, 1),
+            Hit::SlotHeader(slot),
+        ));
+        let body = Rect::new(
+            slot_rect.x,
+            slot_rect.y.saturating_add(1),
+            slot_rect.w,
+            slot_rect.h.saturating_sub(1),
+        );
+        if !body.is_empty() {
+            let hint = " Empty panel — click header to choose a panel ";
+            let y = body.y + body.h / 2;
+            let x = body.x + body.w.saturating_sub(text_width(hint) as u16) / 2;
+            view.print(x, y, &TableState::clip_text(hint, body.w), st(p.dim));
+        }
+        return;
+    };
+    let key = PanelKey {
+        kind: pref.kind,
+        id: pref.id,
+    };
     let mut title = panel_title(app, pref);
     if pref.kind == PanelKind::Trace {
         let (can_dropped, _) = app.snap.trace.head_loss();
@@ -936,9 +1015,10 @@ fn draw_panel(
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     let mut occupied =
         slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
-    // Reserve space for buttons right-to-left.
+    // Reserve the rightmost cell for the slot's 1x1 grip, then lay out header
+    // buttons right-to-left.
     let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
-    let mut right = slot_rect.right().saturating_sub(1);
+    let mut right = slot_rect.right().saturating_sub(2);
     for (label, action, width, enabled) in defs.iter().rev() {
         let width = *width;
         if width == 0 || right < slot_rect.x + width {
@@ -960,14 +1040,19 @@ fn draw_panel(
     occupied = occupied.min(right.saturating_add(1));
     let title_clip = TableState::clip_text(
         &title_text,
-        occupied.saturating_sub(slot_rect.x).min(slot_rect.w),
+        occupied
+            .saturating_sub(slot_rect.x)
+            .min(slot_rect.w.saturating_sub(1)),
     );
     view.print(slot_rect.x, slot_rect.y, &title_clip, panel_header_style(p));
     ui.hits.push((
         Rect::new(
             slot_rect.x,
             slot_rect.y,
-            occupied.saturating_sub(slot_rect.x).max(1),
+            occupied
+                .saturating_sub(slot_rect.x)
+                .max(1)
+                .min(slot_rect.w.saturating_sub(1).max(1)),
             1,
         ),
         Hit::SlotHeader(slot),

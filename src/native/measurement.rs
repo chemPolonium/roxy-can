@@ -573,14 +573,16 @@ fn panel_exists(app: &Session, key: PanelKey) -> bool {
 
 fn slot_replacement(
     app: &Session,
-    layout: super::app::LayoutId,
-    slots: &[PanelRef; 4],
-    slot: usize,
+    layout: &super::app::DockLayout,
+    slot: super::app::SlotId,
     removed: PanelKey,
-) -> PanelRef {
-    let used: Vec<PanelRef> = (0..layout.slot_count())
-        .filter(|&index| index != slot)
-        .map(|index| slots[index])
+) -> Option<PanelRef> {
+    let used: Vec<PanelRef> = layout
+        .columns
+        .iter()
+        .flat_map(|column| column.slots.iter())
+        .filter(|entry| entry.id != slot)
+        .filter_map(|entry| entry.panel)
         .collect();
     for kind in std::iter::once(removed.kind).chain(PanelKind::ALL) {
         for (id, _) in super::app::panel_instances(app, kind) {
@@ -589,11 +591,20 @@ fn slot_replacement(
             }
             let pref = PanelRef { kind, id };
             if !used.contains(&pref) {
-                return pref;
+                return Some(pref);
             }
         }
     }
-    super::app::first_ref(app, removed.kind)
+    None
+}
+
+fn slot_label_for_panel(dock: &super::app::DockLayout, key: PanelKey) -> Option<String> {
+    let pref = PanelRef {
+        kind: key.kind,
+        id: key.id,
+    };
+    dock.panel_slot(pref)
+        .and_then(|id| dock.slot_display_label(id))
 }
 
 fn unique_filter_identity(filters: &[NativeFilter]) -> (String, usize) {
@@ -1054,21 +1065,14 @@ impl NativeApp {
                 self.ui.recorder_filters.remove(&id);
                 self.ui.window_filters.remove(&key);
                 self.ui.window_disconnected.remove(&key);
-                for layout in super::app::LayoutId::ALL {
-                    let slots = self.ui.slots[layout.index()];
-                    let mut replacements = Vec::new();
-                    for slot in 0..layout.slot_count() {
-                        if slots[slot].kind == PanelKind::Recorder && slots[slot].id == id {
-                            replacements.push((
-                                slot,
-                                slot_replacement(&self.session, layout, &slots, slot, key),
-                            ));
-                        }
-                    }
-                    for (slot, pref) in replacements {
-                        self.ui.slots[layout.index()][slot] = pref;
-                    }
-                }
+                let session = &self.session;
+                self.ui.dock.replace_panel_where(
+                    PanelRef {
+                        kind: PanelKind::Recorder,
+                        id,
+                    },
+                    |layout, slot| slot_replacement(session, layout, slot, key),
+                );
                 self.ui.maximized_slot = None;
                 let next = super::app::panel_instances(&self.session, PanelKind::Recorder)
                     .first()
@@ -1407,27 +1411,30 @@ impl NativeApp {
                 self.persist_measurement();
             }
             MeasureAction::PanelSlotMenu(key) => {
-                let layout = self.ui.layout;
-                let slots = self.ui.slots[layout.index()];
-                let current = slots
-                    .iter()
-                    .take(layout.slot_count())
-                    .position(|pref| pref.kind == key.kind && pref.id == key.id);
+                let pref = PanelRef {
+                    kind: key.kind,
+                    id: key.id,
+                };
+                let current = self.ui.dock.panel_slot(pref);
                 let mut options = Vec::new();
-                for (slot, label) in layout.slot_labels().iter().enumerate() {
+                for (slot, id) in self.ui.dock.visible_slot_ids().into_iter().enumerate() {
+                    let label = self
+                        .ui
+                        .dock
+                        .slot_display_label(id)
+                        .unwrap_or_else(|| format!("Slot {}", slot + 1));
                     options.push((
-                        format!("{} ({label})", label),
-                        current == Some(slot),
+                        label,
+                        current == Some(id),
                         MenuAction::MeasureCmd(MeasureAction::PanelSetSlot(key, slot)),
                     ));
                 }
                 self.open_dropdown(options);
             }
             MeasureAction::PanelSetSlot(key, slot) => {
-                let layout = self.ui.layout;
-                if slot >= layout.slot_count() {
+                let Some(slot_id) = self.ui.dock.visible_slot_ids().into_iter().nth(slot) else {
                     return;
-                }
+                };
                 if !panel_exists(&self.session, key) {
                     self.set_measure_error("panel not found");
                     return;
@@ -1436,18 +1443,7 @@ impl NativeApp {
                     kind: key.kind,
                     id: key.id,
                 };
-                let slots = &mut self.ui.slots[layout.index()];
-                if let Some(other) = slots
-                    .iter()
-                    .take(layout.slot_count())
-                    .position(|existing| existing.kind == pref.kind && existing.id == pref.id)
-                {
-                    if other != slot {
-                        slots.swap(slot, other);
-                    }
-                } else {
-                    slots[slot] = pref;
-                }
+                self.ui.dock.set_panel(slot_id, pref);
                 self.ui.maximized_slot = None;
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
                     state.selected_page = Some(PageItem::Panel(key));
@@ -1510,21 +1506,14 @@ impl NativeApp {
                 {
                     self.ui.active_input = None;
                 }
-                for layout in super::app::LayoutId::ALL {
-                    let slots = self.ui.slots[layout.index()];
-                    let mut replacements = Vec::new();
-                    for slot in 0..layout.slot_count() {
-                        if slots[slot].kind == key.kind && slots[slot].id == key.id {
-                            replacements.push((
-                                slot,
-                                slot_replacement(&self.session, layout, &slots, slot, key),
-                            ));
-                        }
-                    }
-                    for (slot, pref) in replacements {
-                        self.ui.slots[layout.index()][slot] = pref;
-                    }
-                }
+                let session = &self.session;
+                self.ui.dock.replace_panel_where(
+                    PanelRef {
+                        kind: key.kind,
+                        id: key.id,
+                    },
+                    |layout, slot| slot_replacement(session, layout, slot, key),
+                );
                 self.ui.maximized_slot = None;
                 let next = super::app::panel_instances(&self.session, key.kind)
                     .first()
@@ -2060,8 +2049,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     let btn = Style::new().fg(p.text).bg(p.button);
     let recorder_filter_map = ui.recorder_filters.clone();
     let plan = ui.observation_plan.clone();
-    let layout = ui.layout;
-    let layout_slots = ui.slots[layout.index()];
+    let dock = ui.dock.clone();
     let window_filters = ui.window_filters.clone();
     let window_disconnected = ui.window_disconnected.clone();
     let title = format!(
@@ -2107,8 +2095,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
         draw_pages_tab(
             app,
             state,
-            layout,
-            &layout_slots,
+            &dock,
             &recorder_filter_map,
             &window_filters,
             &window_disconnected,
@@ -2193,8 +2180,7 @@ struct PageVisual {
 fn draw_pages_tab(
     app: &Session,
     state: &mut MeasurementModal,
-    layout: super::app::LayoutId,
-    layout_slots: &[PanelRef; 4],
+    dock: &super::app::DockLayout,
     recorder_filter_map: &std::collections::HashMap<u32, String>,
     window_filters: &std::collections::HashMap<PanelKey, String>,
     window_disconnected: &std::collections::HashSet<PanelKey>,
@@ -2406,11 +2392,7 @@ fn draw_pages_tab(
                 .unwrap_or(TREE_ROOT_KEY);
             let tree_key = panel_tree_key(key);
             nodes.push(TreeNode::new(tree_key).parent(Some(assigned)));
-            let slot = layout_slots
-                .iter()
-                .take(layout.slot_count())
-                .position(|pref| pref.kind == kind && pref.id == id)
-                .map(|slot| layout.slot_labels()[slot]);
+            let slot = slot_label_for_panel(dock, key);
             let branch_off = filter_id
                 .is_some_and(|filter_id| !filter_branch_enabled(&state.filters, filter_id));
             let recorder =
@@ -2604,8 +2586,7 @@ fn draw_pages_tab(
     draw_pages_inspector(
         app,
         state,
-        layout,
-        layout_slots,
+        dock,
         recorder_filter_map,
         window_filters,
         window_disconnected,
@@ -2626,8 +2607,7 @@ fn draw_pages_tab(
 fn draw_pages_inspector(
     app: &Session,
     state: &mut MeasurementModal,
-    layout: super::app::LayoutId,
-    layout_slots: &[PanelRef; 4],
+    dock: &super::app::DockLayout,
     recorder_filter_map: &std::collections::HashMap<u32, String>,
     window_filters: &std::collections::HashMap<PanelKey, String>,
     window_disconnected: &std::collections::HashSet<PanelKey>,
@@ -2847,8 +2827,7 @@ fn draw_pages_inspector(
             draw_recorder_inspector(
                 app,
                 state,
-                layout,
-                layout_slots,
+                dock,
                 recorder_filter_map,
                 key,
                 view,
@@ -2868,11 +2847,7 @@ fn draw_pages_inspector(
                 id: key.id,
             };
             let title = super::app::panel_title(app, pref);
-            let slot = layout_slots
-                .iter()
-                .take(layout.slot_count())
-                .position(|candidate| candidate.kind == key.kind && candidate.id == key.id)
-                .map(|slot| layout.slot_labels()[slot]);
+            let slot = slot_label_for_panel(dock, key);
             let filter_id = window_filters.get(&key).cloned();
             let assigned = filter_id
                 .as_deref()
@@ -2905,9 +2880,9 @@ fn draw_pages_inspector(
                 );
             }
             y += 2;
-            let visibility = match slot {
-                Some(slot) => format!("Shown in current layout: {slot} ({})", layout.label()),
-                None => format!("Hidden in current layout ({})", layout.label()),
+            let visibility = match &slot {
+                Some(slot) => format!("Shown in current layout: {slot} ({})", dock.mode.label()),
+                None => format!("Hidden in current layout ({})", dock.mode.label()),
             };
             view.print(
                 detail.x,
@@ -3192,8 +3167,7 @@ fn draw_pages_inspector(
 fn draw_recorder_inspector(
     app: &Session,
     state: &mut MeasurementModal,
-    layout: super::app::LayoutId,
-    layout_slots: &[PanelRef; 4],
+    dock: &super::app::DockLayout,
     recorder_filter_map: &std::collections::HashMap<u32, String>,
     key: PanelKey,
     view: &mut View<'_>,
@@ -3396,11 +3370,7 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        let slot = layout_slots
-            .iter()
-            .take(layout.slot_count())
-            .position(|candidate| candidate.kind == key.kind && candidate.id == key.id)
-            .map(|slot| layout.slot_labels()[slot]);
+        let slot = slot_label_for_panel(dock, key);
         view.print(detail.x, y, "Slot", muted);
         let slot_label = match slot {
             Some(slot) => format!("{slot} ▾"),

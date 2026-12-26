@@ -24,13 +24,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 
 ## 工作区与布局
 
-- **四种固定布局**：Focus（1 槽）、Split（左右 2 槽）、Main + side（主页 + 右侧上下 2 槽）、
-  Quad（2×2 4 槽，先左右分成两列，再在每列内上下分开）。顶栏 **Layout** 菜单切换；分隔比例随工程保存并通过每条分隔条右上角的 1 格竖向实心块 `█` 调整，双击小方块重置为默认比例；小方块统一使用固定高对比配色（悬停/拖动变色加粗），悬停/拖动时鼠标显示对应方向的双向箭头（横向或纵向调整）。所有横向/竖向分隔条都是面板边界上的细矢量线，不占字符行/列，分隔线本身只显示、不接收鼠标；小方块始终优先响应悬停与拖动，按钮、页眉、内容和滚动条在其他位置保持原有命中。没有自由 dock
-  或浮动窗口。
-- **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，菜单直接列出全部已有面板实例（不再显示槽位标题行，也不提供新建入口），从中切换面板，或 **Move / swap** 到另一槽位；新建 Trace / Messages / Graphic / Values / State 实例统一在 **Setup → Measurement setup** 中进行。
+- **动态槽位布局**：顶栏 **Layout** 菜单只切换 **Single column** / **Double column**；每列是纵向槽位栈，最多两列，没有自由 dock 或浮动窗口。每个槽位右上角有 1×1 方块 `█`：左键拖动在非顶部槽位上调整上一槽与本槽高度（本槽反向补偿，其余槽位不变）；拖动顶部槽位越过下一槽后交换两者顺序（未松手拖回恢复原顺序）；拖到另一列时按落点 y 将目标槽位切成上下两段插入（目标槽位保留上半段、新槽位获得下半段；落点在目标槽位顶部边界/方块位置时插到其上方），目标槽位高度不足/被压到 0 时直接拒绝拖动、不崩溃。点击空白处右键该方块打开菜单：**Add empty panel above** / **Add empty panel below** / **Close**；关闭一栏最后一个槽位后保留一个 **Empty** 槽位，只剩一个 Empty 时 **Close** 禁用。没有最小槽位高度限制。状态/信息行位于工具条/回放条下方、工作区上方，双栏时在该行分栏位置提供专用 1×1 方块调整左右栏宽（单栏时隐藏/禁用），槽位方块不控制栏宽；分隔线只显示、不拦截鼠标。布局（列模式、各列槽位顺序/面板/高度、栏宽）随工程保存；旧固定布局数据忽略并回退默认双栏布局。
+- **槽位面板**：点击槽位页眉 **▾** 打开槽位菜单，菜单直接列出全部已有面板实例（不显示 Empty、不提供新建入口），从中切换面板；若该面板已在其他槽位则交换两个槽位面板。Empty 槽位的页眉可直接点击选择真实面板。新建 Trace / Messages / Graphic / Values / State 实例统一在 **Setup → Measurement setup** 中进行。
   Trace / Messages / Graphic / Values / State 多实例；Recorder 是特殊的 Measurement 面板，可在
   Measurement Setup 的 Slot 下拉中放入槽位（也可在槽位菜单中直接选择已有 Recorder）；其余为单例。
-  每种布局各自记录槽位分配。
 - **面板页眉**：槽位标题栏统一使用克制的主题 `header` 表面底色与 `strong` 粗体标题，优先保证文字对比度和可读性，不再按观测器类型整条填充高饱和色；各面板自己的运维按钮放在页眉右侧（Trace 的 Clear，Messages 的
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
@@ -52,7 +49,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Bus mode；Frame rate 标签不显示，数值固定宽度右对齐保证位置稳定：Frames 9 格、帧率 8 格、Trace ring 9 格、
   Sim time 8 格，均按“整数位 + 小数点 + 小数位”的总字符数计算，后接 `f/s` / `s` 单位）；
   符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
-  Panel 页也保留这行工具条/统计（及回放条）。状态条不再重复 Record 状态。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
+  Panel 页也保留这行工具条/统计（及回放条）。状态/信息行位于工具条/回放条下方、工作区上方（不再在底部），不再重复 Record 状态；双栏时该行分栏位置有专用 1×1 方块调整左右栏宽，单栏隐藏。回放模式下 Replay 控件与进度轨共用再下一行，进度轨占据
   控件右侧剩余宽度，不单独占行。回放条上的倍速按钮只显示 `1x ▾` / `Fast ▾`；`▶ 1 s` 是分体按钮，
   点击主体按当前时长播放，点击右侧 `▾` 或右键按钮打开同一个时长预设菜单；`▶ to…` 打开目标时间输入
   弹窗，确认后播放到该时刻；Replay setup 不在回放条中，统一在 **Setup → Replay setup**。
@@ -115,7 +112,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 ## 打开工程、样例与录制
 
 - **Project** 菜单：New project（Ctrl+N；丢弃/保存当前改动后重置为空白无标题工程：无总线、无 DBC，
-  恢复默认观测面板与 Main + side 布局，保留最近工程列表并清空未保存标记）/ Open project… / Save /
+  恢复默认观测面板与默认双栏布局，保留最近工程列表并清空未保存标记）/ Open project… / Save /
   Save as… / Recent projects（最近工程列表，点击直接打开；不存在会提示并从列表移除；含
   Clear recent projects）/ Sample project（弹出系统文件夹选择器，在所选目录
   下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Quit。
@@ -217,7 +214,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   被多少面板/Recorder 使用。
 - **Panels**：列出全部面板实例（含未出现在当前布局的 hidden 实例）；多实例 Trace / Messages /
   Graphic / Values / State 可改名、删除（每类至少保留一个，删除后所有布局槽位中的引用替换为
-  剩余实例）、用 Slot 下拉放入当前布局槽位、分配命名 Filter、显式 Disconnect；单实例面板可
+  剩余实例）、用 Slot 下拉放入当前可见槽位、分配命名 Filter、显式 Disconnect；单实例面板可
   分配 Filter 与断开。
 - **Recorders**：与面板同列在数据流树中，可拖到 Filter 上分配；Inspector 提供 Name / File /
   Ids/FR/ETH、Filter 下拉、Slot 下拉、Start/Stop、Connect/Disconnect、Delete，并显示 State / Last、
@@ -242,7 +239,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   滚轮与方向键/PgUp/PgDn/Home/End/Left/Right。
 - 嵌套 Filter、面板/Recorder 分配、显式断开、Recorder 分配保存在工程 `workspace` 的
   `nativeMeasurement` 段；面板实例本身属于工程窗口配置（改名/增删计入工程未保存改动，随 Save
-  保存）；Recorder 槽位与当前布局一起保存在 `nativeWorkspace` 段。
+  保存）；Recorder 槽位与动态布局一起保存在 `nativeWorkspace` 段。
 
 ## Replay setup
 
@@ -605,6 +602,6 @@ roxy-can -h                               完整帮助
 - 恢复不发送：打开工程本身不启动测量，生成器条目的 active 位按文件恢复，回放块默认停用；Start 后
   虚拟仿真按 active 位运行，回放模式默认静音 Generator（工程开启 Run generators during replay 才注入）。
   Replay setup 的来源、Playback queue、Channel map 与 Panel 页面按工程恢复；CLI 显式 `--replay` 时以该日志替换 queue。CAN 硬件挂载随工程保存并自动重连；
-  窗口布局、槽位分配、分隔条比例、当前 Panel 页、Panel book 与 Measurement
+  窗口动态布局（列模式、槽位顺序/面板/高度、栏宽）、当前 Panel 页、Panel book 与 Measurement
   filters/disconnect 保存在工程 workspace（`nativeWorkspace` / `nativeMeasurement` 等段）。
 - 会话状态不写工程：Trace 选中行、游标位置、快速搜索文本等。

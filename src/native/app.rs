@@ -1,6 +1,6 @@
 //! Native canvat shell for the roxy-can Standard workspace.
 //!
-//! The stateful UI (layout presets, per-panel table/scroll state, overlays)
+//! The stateful UI (dynamic dock layout, per-panel table/scroll state, overlays)
 //! lives in [`Ui`]; [`NativeApp`] owns the core-facing [`App`] plus that UI.
 //! Rendering is in `draw.rs` and fills immediate-mode hit regions used by the
 //! event handlers here.
@@ -14,7 +14,7 @@ use canvat::{
     CompletionPopupLayout, CompletionPopupState, ConfirmDialog, Context, DialogOutcome,
     DropdownButton, DropdownOutcome, Event, Key, KeyEvent, MenuBarOutcome, MenuBarState, MenuItem,
     MouseButton, MouseEvent, MouseKind, PaletteOutcome, PointerShape, Rect, RepaintHandle,
-    SortState, SplitState, TableEvent, TableState, TextInputState, View,
+    SortState, TableEvent, TableState, TextInputState, View,
 };
 #[cfg(windows)]
 use canvat::{OpenFileDialog, SaveFileDialog, SelectFolderDialog};
@@ -126,207 +126,608 @@ pub(super) struct PanelKey {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum LayoutId {
-    Focus,
-    Split,
-    MainSide,
-    Quad,
+pub(super) enum ColumnMode {
+    Single,
+    Double,
 }
 
-impl LayoutId {
-    pub(super) const ALL: [LayoutId; 4] = [
-        LayoutId::Focus,
-        LayoutId::Split,
-        LayoutId::MainSide,
-        LayoutId::Quad,
-    ];
+impl ColumnMode {
+    pub(super) const ALL: [ColumnMode; 2] = [ColumnMode::Single, ColumnMode::Double];
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            LayoutId::Focus => "Focus",
-            LayoutId::Split => "Split",
-            LayoutId::MainSide => "Main + side",
-            LayoutId::Quad => "Quad",
+            ColumnMode::Single => "Single column",
+            ColumnMode::Double => "Double column",
         }
     }
 
-    pub(super) fn index(self) -> usize {
+    pub(super) fn column_count(self) -> usize {
         match self {
-            LayoutId::Focus => 0,
-            LayoutId::Split => 1,
-            LayoutId::MainSide => 2,
-            LayoutId::Quad => 3,
-        }
-    }
-
-    pub(super) fn slot_count(self) -> usize {
-        match self {
-            LayoutId::Focus => 1,
-            LayoutId::Split => 2,
-            LayoutId::MainSide => 3,
-            LayoutId::Quad => 4,
-        }
-    }
-
-    pub(super) fn slot_labels(self) -> &'static [&'static str] {
-        match self {
-            LayoutId::Focus => &["Page"],
-            LayoutId::Split => &["Left", "Right"],
-            LayoutId::MainSide => &["Main", "Side top", "Side bottom"],
-            LayoutId::Quad => &["Top left", "Top right", "Bottom left", "Bottom right"],
+            ColumnMode::Single => 1,
+            ColumnMode::Double => 2,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum DockSplit {
-    SplitX,
-    MainX,
-    MainY,
-    QuadX,
-    QuadLeftY,
-    QuadRightY,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(super) struct SlotId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct DockSlot {
+    pub id: SlotId,
+    /// `None` is the built-in Empty panel; Empty is not a `PanelKind` and is
+    /// never offered in the slot's panel chooser.
+    pub panel: Option<PanelRef>,
+    /// Preferred height weight; per-slot grips adjust this directly.
+    pub weight: u16,
 }
 
-pub(super) struct DockSplits {
-    pub(super) split_x: SplitState,
-    pub(super) main_x: SplitState,
-    pub(super) main_y: SplitState,
-    pub(super) quad_x: SplitState,
-    pub(super) quad_left_y: SplitState,
-    pub(super) quad_right_y: SplitState,
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct DockColumn {
+    pub slots: Vec<DockSlot>,
 }
 
-impl DockSplits {
-    fn new() -> Self {
+const DEFAULT_SLOT_WEIGHT: u16 = 18;
+const NEW_EMPTY_WEIGHT: u16 = 4;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct DockLayout {
+    pub mode: ColumnMode,
+    pub columns: [DockColumn; 2],
+    pub left_width: u16,
+    pub next_slot: u64,
+}
+
+impl DockLayout {
+    fn new(app: &crate::app::App) -> Self {
+        let mut layout = Self {
+            mode: ColumnMode::Double,
+            columns: [DockColumn::default(), DockColumn::default()],
+            left_width: 84,
+            next_slot: 1,
+        };
+        let left = layout.make_slot(
+            Some(first_ref(app, PanelKind::Messages)),
+            DEFAULT_SLOT_WEIGHT,
+        );
+        let rate = layout.make_slot(Some(first_ref(app, PanelKind::Rate)), DEFAULT_SLOT_WEIGHT);
+        let stats = layout.make_slot(
+            Some(first_ref(app, PanelKind::Statistics)),
+            DEFAULT_SLOT_WEIGHT,
+        );
+        layout.columns[0].slots.push(left);
+        layout.columns[1].slots.extend([rate, stats]);
+        layout
+    }
+
+    fn blank() -> Self {
         Self {
-            split_x: SplitState::horizontal(68)
-                .min_size(30)
-                .min_other(30)
-                .overlay_divider(true)
-                .resize_grip(true),
-            main_x: SplitState::horizontal(84)
-                .min_size(36)
-                .min_other(28)
-                .overlay_divider(true)
-                .resize_grip(true),
-            main_y: SplitState::vertical(18)
-                .min_size(6)
-                .min_other(6)
-                .overlay_divider(true)
-                .resize_grip(true),
-            quad_x: SplitState::horizontal(68)
-                .min_size(28)
-                .min_other(28)
-                .overlay_divider(true)
-                .resize_grip(true),
-            quad_left_y: SplitState::vertical(18)
-                .min_size(8)
-                .min_other(8)
-                .overlay_divider(true)
-                .resize_grip(true),
-            quad_right_y: SplitState::vertical(18)
-                .min_size(8)
-                .min_other(8)
-                .overlay_divider(true)
-                .resize_grip(true),
+            mode: ColumnMode::Double,
+            columns: [DockColumn::default(), DockColumn::default()],
+            left_width: 84,
+            next_slot: 1,
         }
     }
 
-    pub(super) fn get_mut(&mut self, which: DockSplit) -> &mut SplitState {
-        match which {
-            DockSplit::SplitX => &mut self.split_x,
-            DockSplit::MainX => &mut self.main_x,
-            DockSplit::MainY => &mut self.main_y,
-            DockSplit::QuadX => &mut self.quad_x,
-            DockSplit::QuadLeftY => &mut self.quad_left_y,
-            DockSplit::QuadRightY => &mut self.quad_right_y,
+    /// Test/helper constructor: one visible single-column slot.
+    #[cfg(test)]
+    pub(super) fn single(panel: Option<PanelRef>) -> Self {
+        let mut dock = Self::blank();
+        dock.mode = ColumnMode::Single;
+        let slot = dock.make_slot(panel, DEFAULT_SLOT_WEIGHT);
+        dock.columns[0].slots.push(slot);
+        dock
+    }
+
+    #[cfg(test)]
+    pub(super) fn first_visible_slot(&self) -> Option<SlotId> {
+        self.visible_slot_ids().into_iter().next()
+    }
+
+    #[cfg(test)]
+    pub(super) fn visible_panel(&self, index: usize) -> Option<PanelRef> {
+        let id = self.visible_slot_ids().into_iter().nth(index)?;
+        self.slot(id).and_then(|slot| slot.panel)
+    }
+
+    fn make_slot(&mut self, panel: Option<PanelRef>, weight: u16) -> DockSlot {
+        let id = SlotId(self.next_slot);
+        self.next_slot = self.next_slot.saturating_add(1);
+        DockSlot { id, panel, weight }
+    }
+
+    pub(super) fn ensure_nonempty(&mut self, column: usize) {
+        if column < 2 && self.columns[column].slots.is_empty() {
+            let slot = self.make_slot(None, DEFAULT_SLOT_WEIGHT);
+            self.columns[column].slots.push(slot);
         }
     }
 
-    pub(super) fn get(&self, which: DockSplit) -> &SplitState {
-        match which {
-            DockSplit::SplitX => &self.split_x,
-            DockSplit::MainX => &self.main_x,
-            DockSplit::MainY => &self.main_y,
-            DockSplit::QuadX => &self.quad_x,
-            DockSplit::QuadLeftY => &self.quad_left_y,
-            DockSplit::QuadRightY => &self.quad_right_y,
+    pub(super) fn slot(&self, id: SlotId) -> Option<&DockSlot> {
+        self.columns
+            .iter()
+            .flat_map(|column| column.slots.iter())
+            .find(|slot| slot.id == id)
+    }
+
+    pub(super) fn slot_mut(&mut self, id: SlotId) -> Option<&mut DockSlot> {
+        self.columns
+            .iter_mut()
+            .flat_map(|column| column.slots.iter_mut())
+            .find(|slot| slot.id == id)
+    }
+
+    pub(super) fn find_slot(&self, id: SlotId) -> Option<(usize, usize)> {
+        self.columns.iter().enumerate().find_map(|(column, col)| {
+            col.slots
+                .iter()
+                .position(|slot| slot.id == id)
+                .map(|index| (column, index))
+        })
+    }
+
+    pub(super) fn visible_columns(&self) -> usize {
+        self.mode.column_count()
+    }
+
+    pub(super) fn visible_slot_ids(&self) -> Vec<SlotId> {
+        self.columns[..self.visible_columns()]
+            .iter()
+            .flat_map(|column| column.slots.iter().map(|slot| slot.id))
+            .collect()
+    }
+
+    pub(super) fn panel_slot(&self, panel: PanelRef) -> Option<SlotId> {
+        self.visible_slot_ids()
+            .into_iter()
+            .find(|id| self.slot(*id).is_some_and(|slot| slot.panel == Some(panel)))
+    }
+
+    fn any_slot_with_panel(&self, panel: PanelRef) -> Option<SlotId> {
+        self.columns
+            .iter()
+            .flat_map(|column| column.slots.iter())
+            .find(|slot| slot.panel == Some(panel))
+            .map(|slot| slot.id)
+    }
+
+    pub(super) fn set_panel(&mut self, slot_id: SlotId, panel: PanelRef) {
+        let current = self.slot(slot_id).and_then(|slot| slot.panel);
+        if let Some(other_id) = self.any_slot_with_panel(panel)
+            && other_id != slot_id
+            && current != Some(panel)
+            && let Some(other) = self.slot_mut(other_id)
+        {
+            other.panel = current;
+        }
+        if let Some(slot) = self.slot_mut(slot_id) {
+            slot.panel = Some(panel);
+        }
+    }
+
+    fn add_empty_relative(&mut self, slot_id: SlotId, above: bool) -> Option<SlotId> {
+        let (column, index) = self.find_slot(slot_id)?;
+        let empty = self.make_slot(None, NEW_EMPTY_WEIGHT);
+        let id = empty.id;
+        let insert_at = if above { index } else { index + 1 };
+        self.columns[column].slots.insert(insert_at, empty);
+        Some(id)
+    }
+
+    fn can_close_slot(&self, slot_id: SlotId) -> bool {
+        let Some((column, _)) = self.find_slot(slot_id) else {
+            return false;
+        };
+        self.columns[column].slots.len() > 1
+            || self.columns[column]
+                .slots
+                .first()
+                .is_some_and(|slot| slot.panel.is_some())
+    }
+
+    fn close_slot(&mut self, slot_id: SlotId) -> bool {
+        let Some((column, index)) = self.find_slot(slot_id) else {
+            return false;
+        };
+        if self.columns[column].slots.len() > 1 {
+            self.columns[column].slots.remove(index);
+            true
+        } else {
+            self.columns[column].slots[0].panel.take().is_some()
+        }
+    }
+
+    pub(super) fn slot_display_label(&self, id: SlotId) -> Option<String> {
+        let (column, index) = self.find_slot(id)?;
+        if column >= self.visible_columns() {
+            return None;
+        }
+        let count = self.columns[column].slots.len();
+        Some(if self.mode == ColumnMode::Double {
+            format!("Column {} · Slot {}", column + 1, index + 1)
+        } else if count <= 1 {
+            "Current slot".to_string()
+        } else {
+            format!("Slot {}", index + 1)
+        })
+    }
+
+    /// Replace every slot holding `removed` with a replacement panel chosen by
+    /// `pick`; slots that cannot get a replacement become Empty.
+    pub(super) fn replace_panel_where(
+        &mut self,
+        removed: PanelRef,
+        mut pick: impl FnMut(&DockLayout, SlotId) -> Option<PanelRef>,
+    ) {
+        let mut replacements = Vec::new();
+        for column in &self.columns {
+            for slot in &column.slots {
+                if slot.panel == Some(removed) {
+                    replacements.push((slot.id, pick(self, slot.id)));
+                }
+            }
+        }
+        for (id, panel) in replacements {
+            if let Some(slot) = self.slot_mut(id) {
+                slot.panel = panel;
+            }
         }
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct DockDivider {
-    pub(super) which: DockSplit,
-    pub(super) layout: canvat::SplitLayout,
+/// One visible slot rectangle produced from the dynamic dock layout.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DockSlotGeometry {
+    pub id: SlotId,
+    pub column: usize,
+    pub index: usize,
+    pub rect: Rect,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct DockGeometry {
-    pub(super) slots: [Rect; 4],
-    pub(super) slot_count: usize,
-    pub(super) dividers: Vec<DockDivider>,
+    pub columns: Vec<Rect>,
+    pub slots: Vec<DockSlotGeometry>,
 }
 
-pub(super) fn compute_dock(layout: LayoutId, splits: &DockSplits, area: Rect) -> DockGeometry {
-    let mut slots = [Rect::new(0, 0, 0, 0); 4];
-    let mut dividers = Vec::new();
-    match layout {
-        LayoutId::Focus => {
-            slots[0] = area;
+impl DockGeometry {
+    pub(super) fn slot_rect(&self, id: SlotId) -> Option<Rect> {
+        self.slots
+            .iter()
+            .find(|slot| slot.id == id)
+            .map(|slot| slot.rect)
+    }
+
+    pub(super) fn slot_at(&self, x: u16, y: u16) -> Option<SlotId> {
+        self.slots
+            .iter()
+            .find(|slot| !slot.rect.is_empty() && slot.rect.contains(x, y))
+            .map(|slot| slot.id)
+    }
+
+    pub(super) fn grip_rect(&self, id: SlotId) -> Option<Rect> {
+        let rect = self.slot_rect(id)?;
+        (rect.w > 0 && rect.h > 0).then(|| Rect::new(rect.right().saturating_sub(1), rect.y, 1, 1))
+    }
+
+    pub(super) fn column_of(&self, x: u16) -> Option<usize> {
+        self.columns
+            .iter()
+            .position(|rect| x >= rect.x && x < rect.right())
+    }
+
+    pub(super) fn column_slots(&self, column: usize) -> Vec<DockSlotGeometry> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.column == column)
+            .copied()
+            .collect()
+    }
+}
+
+fn split_slot_heights(weights: &[u16], height: u16) -> Vec<u16> {
+    let count = weights.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 {
+        return vec![height];
+    }
+    let sum: u32 = weights.iter().map(|weight| u32::from(*weight)).sum();
+    if sum == 0 {
+        let base = height / count as u16;
+        let extra = height % count as u16;
+        return (0..count)
+            .map(|index| base + u16::from((index as u16) < extra))
+            .collect();
+    }
+    let mut heights = vec![0u16; count];
+    let mut remainders = Vec::with_capacity(count);
+    let mut used = 0u32;
+    for (index, weight) in weights.iter().copied().enumerate() {
+        let numerator = u64::from(height) * u64::from(weight);
+        let value = (numerator / u64::from(sum)) as u16;
+        heights[index] = value;
+        used += u32::from(value);
+        remainders.push((index, numerator % u64::from(sum)));
+    }
+    let mut leftover = u32::from(height).saturating_sub(used);
+    remainders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (index, _) in remainders {
+        if leftover == 0 {
+            break;
         }
-        LayoutId::Split => {
-            let x = splits.split_x.layout(area);
-            slots[0] = x.first;
-            slots[1] = x.second;
-            dividers.push(DockDivider {
-                which: DockSplit::SplitX,
-                layout: x,
+        heights[index] = heights[index].saturating_add(1);
+        leftover -= 1;
+    }
+    heights
+}
+
+fn set_column_heights(dock: &mut DockLayout, column: usize, heights: &[u16]) -> bool {
+    let Some(col) = dock.columns.get_mut(column) else {
+        return false;
+    };
+    if col.slots.len() != heights.len() {
+        return false;
+    }
+    for (slot, height) in col.slots.iter_mut().zip(heights.iter().copied()) {
+        slot.weight = height;
+    }
+    true
+}
+
+pub(super) fn compute_dock(dock: &DockLayout, area: Rect) -> DockGeometry {
+    let mut columns = Vec::new();
+    let mut slots = Vec::new();
+    let column_count = dock.visible_columns();
+    if column_count == 1 {
+        columns.push(area);
+    } else if area.w > 0 {
+        let left_w = if area.w <= 1 {
+            area.w
+        } else {
+            dock.left_width.clamp(1, area.w.saturating_sub(1))
+        };
+        columns.push(Rect::new(area.x, area.y, left_w, area.h));
+        columns.push(Rect::new(
+            area.x.saturating_add(left_w),
+            area.y,
+            area.w.saturating_sub(left_w),
+            area.h,
+        ));
+    }
+    for (column_index, col_rect) in columns.iter().copied().enumerate() {
+        let column = &dock.columns[column_index];
+        let weights: Vec<u16> = column.slots.iter().map(|slot| slot.weight).collect();
+        let heights = split_slot_heights(&weights, col_rect.h);
+        let mut y = col_rect.y;
+        for (index, slot) in column.slots.iter().enumerate() {
+            let h = heights.get(index).copied().unwrap_or(0);
+            slots.push(DockSlotGeometry {
+                id: slot.id,
+                column: column_index,
+                index,
+                rect: Rect::new(col_rect.x, y, col_rect.w, h),
             });
-        }
-        LayoutId::MainSide => {
-            let x = splits.main_x.layout(area);
-            let y = splits.main_y.layout(x.second);
-            slots[0] = x.first;
-            slots[1] = y.first;
-            slots[2] = y.second;
-            dividers.push(DockDivider {
-                which: DockSplit::MainX,
-                layout: x,
-            });
-            dividers.push(DockDivider {
-                which: DockSplit::MainY,
-                layout: y,
-            });
-        }
-        LayoutId::Quad => {
-            // Split left/right first, then top/bottom inside each column.
-            let columns = splits.quad_x.layout(area);
-            let left = splits.quad_left_y.layout(columns.first);
-            let right = splits.quad_right_y.layout(columns.second);
-            slots[0] = left.first;
-            slots[1] = right.first;
-            slots[2] = left.second;
-            slots[3] = right.second;
-            dividers.push(DockDivider {
-                which: DockSplit::QuadX,
-                layout: columns,
-            });
-            dividers.push(DockDivider {
-                which: DockSplit::QuadLeftY,
-                layout: left,
-            });
-            dividers.push(DockDivider {
-                which: DockSplit::QuadRightY,
-                layout: right,
-            });
+            y = y.saturating_add(h);
         }
     }
-    DockGeometry {
-        slots,
-        slot_count: layout.slot_count(),
-        dividers,
+    DockGeometry { columns, slots }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DockAction {
+    AddEmptyAbove(SlotId),
+    AddEmptyBelow(SlotId),
+    CloseSlot(SlotId),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DockDrag {
+    Width {
+        start_x: u16,
+        start_width: u16,
+    },
+    Grip {
+        slot: SlotId,
+        column: usize,
+        index: usize,
+        start_y: u16,
+        start_layout: DockLayout,
+        start_geometry: DockGeometry,
+        pointer: (u16, u16),
+        valid: bool,
+        cross_column: bool,
+    },
+}
+
+/// Compute a cross-column insertion preview from the drag-start snapshot.
+/// Returns `None` when the target column cannot fit a new slot (for example a
+/// zero-height target whose column has no space to push down), which rejects
+/// the drop without mutating the layout.
+fn cross_column_preview(
+    start_layout: &DockLayout,
+    start_geometry: &DockGeometry,
+    source: SlotId,
+    target_column: usize,
+    pointer_y: u16,
+) -> Option<DockLayout> {
+    if target_column >= start_layout.visible_columns() {
+        return None;
+    }
+    let (source_column, source_index) = start_layout.find_slot(source)?;
+    if source_column == target_column {
+        return None;
+    }
+    let target_rects: Vec<Rect> = start_geometry
+        .column_slots(target_column)
+        .into_iter()
+        .map(|slot| slot.rect)
+        .collect();
+    let column_rect = *start_geometry.columns.get(target_column)?;
+    if target_rects.is_empty() {
+        return None;
+    }
+    let pointer_y = pointer_y.clamp(column_rect.y, column_rect.bottom());
+    let heights: Vec<u16> = target_rects.iter().map(|rect| rect.h).collect();
+
+    enum Placement {
+        Boundary(usize),
+        Interior(usize, u16),
+    }
+    let placement = if pointer_y <= target_rects[0].y {
+        Placement::Boundary(0)
+    } else {
+        let mut found = None;
+        for (index, rect) in target_rects.iter().enumerate() {
+            if pointer_y == rect.y {
+                found = Some(Placement::Boundary(index));
+                break;
+            }
+            if pointer_y > rect.y && pointer_y < rect.bottom() {
+                found = Some(Placement::Interior(index, pointer_y - rect.y));
+                break;
+            }
+            if pointer_y == rect.bottom() {
+                if index + 1 < target_rects.len() {
+                    found = Some(Placement::Boundary(index + 1));
+                } else {
+                    found = Some(Placement::Boundary(target_rects.len()));
+                }
+                break;
+            }
+        }
+        found.unwrap_or(Placement::Boundary(target_rects.len()))
+    };
+
+    let mut new_heights = heights.clone();
+    let insert_index = match placement {
+        Placement::Interior(index, upper) => {
+            let total = heights[index];
+            if upper == 0 || upper >= total {
+                return None;
+            }
+            new_heights[index] = upper;
+            new_heights.insert(index + 1, total - upper);
+            index + 1
+        }
+        Placement::Boundary(index) => {
+            if index < heights.len() {
+                let target_h = heights[index];
+                if target_h < 2 {
+                    return None;
+                }
+                let above = (target_h / 2).max(1);
+                new_heights[index] = target_h - above;
+                new_heights.insert(index, above);
+                index
+            } else {
+                let last_index = heights.len() - 1;
+                let last_h = heights[last_index];
+                if last_h < 2 {
+                    return None;
+                }
+                let below = (last_h / 2).max(1);
+                new_heights[last_index] = last_h - below;
+                new_heights.push(below);
+                heights.len()
+            }
+        }
+    };
+
+    let mut dock = start_layout.clone();
+    let slot = dock.columns[source_column].slots.get(source_index)?.clone();
+    dock.columns[source_column].slots.remove(source_index);
+    if dock.columns[source_column].slots.is_empty() {
+        let empty = dock.make_slot(None, DEFAULT_SLOT_WEIGHT);
+        dock.columns[source_column].slots.push(empty);
+    }
+    let mut moved = slot;
+    if let Some(weight) = new_heights.get(insert_index).copied() {
+        moved.weight = weight;
+    }
+    if target_column >= dock.columns.len() {
+        return None;
+    }
+    let insert_at = insert_index.min(dock.columns[target_column].slots.len());
+    dock.columns[target_column].slots.insert(insert_at, moved);
+    if !set_column_heights(&mut dock, target_column, &new_heights) {
+        return None;
+    }
+    Some(dock)
+}
+
+fn apply_grip_drag_preview(drag: &mut DockDrag, dock: &mut DockLayout, pointer: (u16, u16)) {
+    let DockDrag::Grip {
+        slot,
+        column,
+        index,
+        start_y,
+        start_layout,
+        start_geometry,
+        pointer: stored_pointer,
+        valid,
+        cross_column,
+    } = drag
+    else {
+        return;
+    };
+    *stored_pointer = pointer;
+    dock.clone_from(start_layout);
+    *cross_column = false;
+    *valid = true;
+
+    if dock.visible_columns() == 2
+        && let Some(target_column) = start_geometry.column_of(pointer.0)
+        && target_column != *column
+    {
+        *cross_column = true;
+        match cross_column_preview(
+            start_layout,
+            start_geometry,
+            *slot,
+            target_column,
+            pointer.1,
+        ) {
+            Some(preview) => *dock = preview,
+            None => {
+                *dock = start_layout.clone();
+                *valid = false;
+            }
+        }
+        return;
+    }
+
+    let slots = start_geometry.column_slots(*column);
+    if slots.is_empty() {
+        return;
+    }
+    if *index == 0 {
+        if slots.len() >= 2 && pointer.1 >= slots[1].rect.y {
+            let col = &mut dock.columns[*column].slots;
+            if col.len() >= 2 && col[0].id == *slot {
+                col.swap(0, 1);
+            }
+        }
+        return;
+    }
+    let heights: Vec<u16> = slots.iter().map(|slot| slot.rect.h).collect();
+    let idx = *index;
+    if idx >= heights.len() || heights.len() != dock.columns[*column].slots.len() {
+        *valid = false;
+        *dock = start_layout.clone();
+        return;
+    }
+    let delta = i32::from(pointer.1) - i32::from(*start_y);
+    let prev_h = i32::from(heights[idx - 1]);
+    let cur_h = i32::from(heights[idx]);
+    let delta = delta.clamp(-prev_h, cur_h);
+    let mut next_heights = heights;
+    next_heights[idx - 1] = (prev_h + delta) as u16;
+    next_heights[idx] = (cur_h - delta) as u16;
+    if !set_column_heights(dock, *column, &next_heights) {
+        *valid = false;
+        *dock = start_layout.clone();
     }
 }
 
@@ -353,9 +754,8 @@ pub(super) enum MenuAction {
     ReplaySpeed(f64, bool),
     ReplayPlayFor(u64),
     ToggleRecord,
-    SetLayout(LayoutId),
-    ResetPanels,
-    ResetLayouts,
+    SetLayout(ColumnMode),
+    Dock(DockAction),
     ToggleTheme,
     SetShellMode(ShellMode),
     Buses,
@@ -368,14 +768,8 @@ pub(super) enum MenuAction {
     Help,
     About,
     SlotSet {
-        layout: LayoutId,
-        slot: usize,
+        slot: SlotId,
         panel: PanelRef,
-    },
-    SlotSwap {
-        layout: LayoutId,
-        from: usize,
-        to: usize,
     },
     ValuesRow {
         window: usize,
@@ -549,7 +943,7 @@ pub(super) enum PanelAction {
 pub(super) enum Hit {
     ToolbarMenu(ToolbarMenu, Rect),
     Toolbar(MenuAction),
-    SlotHeader(usize),
+    SlotHeader(SlotId),
     PanelAction { key: PanelKey, action: PanelAction },
     PanelFilter { key: PanelKey },
     Search { key: PanelKey },
@@ -1549,9 +1943,9 @@ pub(super) enum PendingAction {
 }
 
 pub(super) struct Ui {
-    pub(super) layout: LayoutId,
-    pub(super) slots: [[PanelRef; 4]; 4],
-    pub(super) splits: DockSplits,
+    pub(super) dock: DockLayout,
+    pub(super) dock_drag: Option<DockDrag>,
+    pub(super) dock_width_grip: Option<Rect>,
     pub(super) tables: HashMap<PanelKey, TableState>,
     pub(super) table_areas: HashMap<PanelKey, Rect>,
     pub(super) scrolls: HashMap<PanelKey, canvat::ScrollState>,
@@ -1568,7 +1962,7 @@ pub(super) struct Ui {
     /// Background exact-window queries for Graphic panels (full-resolution
     /// points, cursor values and A/B stats from the original log).
     pub(super) exact: super::exact::ExactGraphicState,
-    pub(super) maximized_slot: Option<usize>,
+    pub(super) maximized_slot: Option<SlotId>,
     pub(super) panel_filters: HashMap<PanelKey, FilterGroup>,
     pub(super) filter_library: Vec<SavedFilter>,
     pub(super) next_filter_id: u64,
@@ -1594,7 +1988,6 @@ pub(super) struct Ui {
     pub(super) ticks: u64,
     pub(super) focused_table: Option<PanelKey>,
     pub(super) active_table: Option<PanelKey>,
-    pub(super) active_split: Option<DockSplit>,
     pub(super) dock_geometry: Option<DockGeometry>,
     pub(super) workspace: Rect,
     pub(super) picker_layout: Option<PickerLayout>,
@@ -1636,9 +2029,9 @@ impl Ui {
         let mut panel_add_select = canvat::SelectState::new(super::panel::widget_kind_labels());
         panel_add_select.set_searchable(false);
         Self {
-            layout: LayoutId::MainSide,
-            slots: [[PanelRef::singleton(PanelKind::Messages); 4]; 4],
-            splits: DockSplits::new(),
+            dock: DockLayout::blank(),
+            dock_drag: None,
+            dock_width_grip: None,
             tables: HashMap::new(),
             table_areas: HashMap::new(),
             scrolls: HashMap::new(),
@@ -1675,7 +2068,6 @@ impl Ui {
             ticks: 0,
             focused_table: None,
             active_table: None,
-            active_split: None,
             dock_geometry: None,
             workspace: Rect::new(0, 0, 0, 0),
             picker_layout: None,
@@ -1748,7 +2140,8 @@ impl Ui {
         self.overlay_hit_start = 0;
         self.focused_table = None;
         self.active_table = None;
-        self.active_split = None;
+        self.dock_drag = None;
+        self.dock_width_grip = None;
         self.panel_undo.clear();
         self.panel_redo.clear();
         self.panel_clipboard = None;
@@ -1781,13 +2174,7 @@ impl NativeApp {
         ensure_windows(&mut session);
         session.mark_clean();
         let mut ui = Ui::new();
-        reset_slots(&mut ui, &session, LayoutId::MainSide);
-        // Fill every layout preset with its defaults so switching layouts
-        // immediately shows useful panels.
-        for layout in LayoutId::ALL {
-            let defaults = default_panels(&session, layout);
-            ui.slots[layout.index()] = defaults;
-        }
+        ui.dock = DockLayout::new(&session);
         Self {
             session,
             ui,
@@ -2040,8 +2427,9 @@ impl NativeApp {
         super::measurement::load_measurement_state(&self.session, &mut self.ui);
         super::panel::load_panel_book(&mut self.session, &mut self.ui);
         if reset_layout_panels {
-            reset_slots(&mut self.ui, &self.session, LayoutId::MainSide);
-            self.ui.splits = DockSplits::new();
+            self.ui.dock = DockLayout::new(&self.session);
+            self.ui.dock_drag = None;
+            self.ui.dock_width_grip = None;
         }
         load_workspace_state(&self.session, &mut self.ui);
         load_graphic_state(&self.session, &mut self.ui);
@@ -2586,26 +2974,17 @@ impl NativeApp {
                 push(MenuItem::action("Quit"), Some(MenuAction::Quit));
             }
             1 => {
-                for layout in LayoutId::ALL {
-                    let active = self.ui.layout == layout;
+                for mode in ColumnMode::ALL {
+                    let active = self.ui.dock.mode == mode;
                     push(
                         MenuItem::action(format!(
                             "{}{}",
                             if active { "● " } else { "  " },
-                            layout.label()
+                            mode.label()
                         )),
-                        Some(MenuAction::SetLayout(layout)),
+                        Some(MenuAction::SetLayout(mode)),
                     );
                 }
-                push(MenuItem::separator(), None);
-                push(
-                    MenuItem::action("Reset this layout's panels"),
-                    Some(MenuAction::ResetPanels),
-                );
-                push(
-                    MenuItem::action("Reset all layouts"),
-                    Some(MenuAction::ResetLayouts),
-                );
             }
             2 => {
                 push(MenuItem::section("Bus & replay"), None);
@@ -2658,7 +3037,7 @@ impl NativeApp {
     fn open_slot_menu(
         &mut self,
         ctx: &mut Context,
-        slot: usize,
+        slot: SlotId,
         anchor: Rect,
         trigger: Rect,
         press: MouseEvent,
@@ -2670,18 +3049,16 @@ impl NativeApp {
         &mut self,
         width: u16,
         height: u16,
-        slot: usize,
+        slot: SlotId,
         anchor: Rect,
         trigger: Rect,
         press: Option<MouseEvent>,
     ) {
-        let layout = self.ui.layout;
-        if slot >= layout.slot_count() {
+        let Some(current) = self.ui.dock.slot(slot).map(|entry| entry.panel) else {
             return;
-        }
+        };
         let mut items = Vec::new();
         let mut actions = Vec::new();
-        let current = self.ui.slots[layout.index()][slot];
         let mut push = |item: MenuItem, action: Option<MenuAction>| {
             items.push(item);
             actions.push(action);
@@ -2690,7 +3067,7 @@ impl NativeApp {
             let instances = panel_instances(&self.session, kind);
             for (idx, (id, title)) in instances.into_iter().enumerate() {
                 let panel = PanelRef { kind, id };
-                let active = current == panel;
+                let active = current == Some(panel);
                 let label = if kind.is_multi() {
                     format!("{}{}", if active { "● " } else { "  " }, title)
                 } else {
@@ -2699,27 +3076,8 @@ impl NativeApp {
                 let _ = idx;
                 push(
                     MenuItem::action(label),
-                    Some(MenuAction::SlotSet {
-                        layout,
-                        slot,
-                        panel,
-                    }),
+                    Some(MenuAction::SlotSet { slot, panel }),
                 );
-            }
-        }
-        if layout.slot_count() > 1 {
-            push(MenuItem::separator(), None);
-            for to in 0..layout.slot_count() {
-                if to != slot {
-                    push(
-                        MenuItem::action(format!("Move / swap with {}", layout.slot_labels()[to])),
-                        Some(MenuAction::SlotSwap {
-                            layout,
-                            from: slot,
-                            to,
-                        }),
-                    );
-                }
             }
         }
         let mut dropdown = DropdownButton::new(items);
@@ -2926,24 +3284,8 @@ impl NativeApp {
                 }
             }
             MenuAction::ToggleRecord => self.toggle_record(),
-            MenuAction::SetLayout(layout) => {
-                self.ui.layout = layout;
-                self.ui.maximized_slot = None;
-                self.ui.focused_table = None;
-                self.ui.active_input = None;
-            }
-            MenuAction::ResetPanels => {
-                let layout = self.ui.layout;
-                self.ui.slots[layout.index()] = default_panels(&self.session, layout);
-                self.ui.maximized_slot = None;
-            }
-            MenuAction::ResetLayouts => {
-                for layout in LayoutId::ALL {
-                    self.ui.slots[layout.index()] = default_panels(&self.session, layout);
-                }
-                self.ui.layout = LayoutId::MainSide;
-                self.ui.maximized_slot = None;
-            }
+            MenuAction::SetLayout(mode) => self.set_dock_mode(mode),
+            MenuAction::Dock(action) => self.execute_dock_action(action),
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
                 theme::persist_theme(ctx);
@@ -2995,26 +3337,11 @@ impl NativeApp {
             MenuAction::GenCmd(action) => self.execute_gen_action(action),
             MenuAction::PanelShellCmd(action) => self.execute_panel_action(action),
             MenuAction::FilterCmd(action) => self.execute_filter_action(action),
-            MenuAction::SlotSet {
-                layout,
-                slot,
-                panel,
-            } => {
-                let slots = &mut self.ui.slots[layout.index()];
-                if let Some(other) = slots.iter().position(|existing| *existing == panel)
-                    && other != slot
-                {
-                    slots.swap(slot, other);
-                } else {
-                    slots[slot] = panel;
+            MenuAction::SlotSet { slot, panel } => {
+                if self.ui.dock.slot(slot).is_some() {
+                    self.ui.dock.set_panel(slot, panel);
+                    self.ui.maximized_slot = None;
                 }
-                self.ui.layout = layout;
-                self.ui.maximized_slot = None;
-            }
-            MenuAction::SlotSwap { layout, from, to } => {
-                self.ui.slots[layout.index()].swap(from, to);
-                self.ui.layout = layout;
-                self.ui.maximized_slot = None;
             }
             MenuAction::ValuesRow {
                 window,
@@ -4479,11 +4806,13 @@ impl NativeApp {
             }
             PanelAction::GraphicExportPng => {}
             PanelAction::GraphicToggleMax => {
-                let slots = &self.ui.slots[self.ui.layout.index()];
-                let slot = slots
-                    .iter()
-                    .take(self.ui.layout.slot_count())
-                    .position(|pref| panel_key(&self.session, *pref) == key);
+                let slot = self.ui.dock.visible_slot_ids().into_iter().find(|id| {
+                    self.ui.dock.slot(*id).is_some_and(|entry| {
+                        entry
+                            .panel
+                            .is_some_and(|pref| panel_key(&self.session, pref) == key)
+                    })
+                });
                 if let Some(slot) = slot {
                     self.ui.maximized_slot = if self.ui.maximized_slot == Some(slot) {
                         None
@@ -7980,9 +8309,10 @@ impl NativeApp {
             return;
         };
         let mut candidates = Vec::new();
-        for slot in 0..geometry.slot_count {
-            let pref = self.ui.slots[self.ui.layout.index()][slot];
-            candidates.push(panel_key(&self.session, pref));
+        for slot in &geometry.slots {
+            if let Some(pref) = self.ui.dock.slot(slot.id).and_then(|entry| entry.panel) {
+                candidates.push(panel_key(&self.session, pref));
+            }
         }
         if candidates.is_empty() {
             return;
@@ -8168,9 +8498,9 @@ impl NativeApp {
         if self.handle_chart_drag(m) {
             return;
         }
-        // Split drag / hover.
-        let split_consumed = self.handle_split_mouse(ctx, m);
-        if split_consumed
+        // Dynamic dock grips (column width, slot resize/reorder/cross-column).
+        let dock_consumed = self.handle_dock_mouse(ctx, m);
+        if dock_consumed
             && matches!(
                 m.kind,
                 MouseKind::Down(_) | MouseKind::Drag(_) | MouseKind::Up(_)
@@ -8418,8 +8748,9 @@ impl NativeApp {
                 | MouseKind::ScrollRight
         ) {
             let slot = self.slot_at(m.x, m.y);
-            if let Some(slot) = slot {
-                let pref = self.ui.slots[self.ui.layout.index()][slot];
+            if let Some(slot) = slot
+                && let Some(pref) = self.ui.dock.slot(slot).and_then(|entry| entry.panel)
+            {
                 let key = panel_key(&self.session, pref);
                 if let Some(scroll) = self.ui.scrolls.get_mut(&key)
                     && scroll.handle_wheel(m)
@@ -8533,10 +8864,8 @@ impl NativeApp {
                         .ui
                         .dock_geometry
                         .as_ref()
-                        .map(|geometry| {
-                            let rect = geometry.slots[slot];
-                            Rect::new(rect.x, rect.y, 1, 1)
-                        })
+                        .and_then(|geometry| geometry.slot_rect(slot))
+                        .map(|rect| Rect::new(rect.x, rect.y, 1, 1))
                         .unwrap_or(Rect::new(0, 1, 1, 1));
                     let trigger = self.ui.last_hit_rect.unwrap_or(anchor);
                     self.open_slot_menu(ctx, slot, anchor, trigger, m);
@@ -8940,14 +9269,18 @@ impl NativeApp {
             .map_err(|error| format!("chart export failed: {error}"))?;
         // Prefer just the visible Graphic panel (without its slot header); if
         // no Graphic slot is visible, fall back to the whole window frame.
-        let slot = self.ui.slots[self.ui.layout.index()]
-            .iter()
-            .position(|pref| pref.kind == PanelKind::Graphic && pref.id == key.id)
-            .and_then(|slot| {
+        let slot = self
+            .ui
+            .dock
+            .panel_slot(PanelRef {
+                kind: PanelKind::Graphic,
+                id: key.id,
+            })
+            .and_then(|id| {
                 self.ui
                     .dock_geometry
                     .as_ref()
-                    .and_then(|geometry| geometry.slots.get(slot).copied())
+                    .and_then(|geometry| geometry.slot_rect(id))
             });
         let cropped = slot.and_then(|rect| {
             if rect.h <= 1 {
@@ -9265,16 +9598,33 @@ impl NativeApp {
     fn jump_to_trace_id(&mut self, id: u32) {
         let query = format!("id:0x{id:X}");
         let trace_ref = first_ref(&self.session, PanelKind::Trace);
-        let layout = self.ui.layout;
-        let slot = self.ui.slots[layout.index()]
-            .iter()
-            .take(layout.slot_count())
-            .position(|pref| pref.kind == PanelKind::Trace);
+        let slot = self.ui.dock.visible_slot_ids().into_iter().find(|id| {
+            self.ui
+                .dock
+                .slot(*id)
+                .and_then(|entry| entry.panel)
+                .is_some_and(|pref| pref.kind == PanelKind::Trace)
+        });
         let target_slot = if let Some(slot) = slot {
             slot
         } else {
-            self.ui.slots[layout.index()][0] = trace_ref;
-            0
+            let first = self
+                .ui
+                .dock
+                .visible_slot_ids()
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| {
+                    self.ui.dock.columns[0].slots.push(DockSlot {
+                        id: SlotId(self.ui.dock.next_slot),
+                        panel: None,
+                        weight: DEFAULT_SLOT_WEIGHT,
+                    });
+                    self.ui.dock.next_slot = self.ui.dock.next_slot.saturating_add(1);
+                    self.ui.dock.columns[0].slots[0].id
+                });
+            self.ui.dock.set_panel(first, trace_ref);
+            first
         };
         if self.ui.maximized_slot.is_some() && self.ui.maximized_slot != Some(target_slot) {
             self.ui.maximized_slot = None;
@@ -9643,58 +9993,203 @@ impl NativeApp {
         }
     }
 
-    fn pointer_over_control(&self, m: MouseEvent) -> bool {
-        self.ui.hits.iter().any(|(rect, _)| rect.contains(m.x, m.y))
+    fn open_dock_grip_menu(&mut self, ctx: &mut Context, slot: SlotId, m: MouseEvent) {
+        self.open_dock_grip_menu_size(ctx.width, ctx.height, slot, m);
     }
 
-    fn handle_split_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
+    fn open_dock_grip_menu_size(&mut self, width: u16, height: u16, slot: SlotId, m: MouseEvent) {
+        let can_close = self.ui.dock.can_close_slot(slot);
+        let items = vec![
+            MenuItem::action("Add empty panel above"),
+            MenuItem::action("Add empty panel below"),
+            MenuItem::separator(),
+            if can_close {
+                MenuItem::action("Close")
+            } else {
+                MenuItem::action("Close").disabled()
+            },
+        ];
+        let actions = vec![
+            Some(MenuAction::Dock(DockAction::AddEmptyAbove(slot))),
+            Some(MenuAction::Dock(DockAction::AddEmptyBelow(slot))),
+            None,
+            can_close.then_some(MenuAction::Dock(DockAction::CloseSlot(slot))),
+        ];
+        self.open_context_menu_at_size(width, height, Rect::new(m.x, m.y, 1, 1), items, actions);
+    }
+
+    pub(super) fn set_dock_mode(&mut self, mode: ColumnMode) {
+        self.ui.dock.mode = mode;
+        if mode == ColumnMode::Double {
+            self.ui.dock.ensure_nonempty(1);
+        }
+        if let Some(max) = self.ui.maximized_slot {
+            let visible = self
+                .ui
+                .dock
+                .find_slot(max)
+                .is_some_and(|(column, _)| column < self.ui.dock.visible_columns());
+            if !visible {
+                self.ui.maximized_slot = None;
+            }
+        }
+        self.ui.dock_drag = None;
+        self.ui.focused_table = None;
+        self.ui.active_input = None;
+    }
+
+    pub(super) fn execute_dock_action(&mut self, action: DockAction) {
+        match action {
+            DockAction::AddEmptyAbove(slot) => {
+                self.ui.dock.add_empty_relative(slot, true);
+            }
+            DockAction::AddEmptyBelow(slot) => {
+                self.ui.dock.add_empty_relative(slot, false);
+            }
+            DockAction::CloseSlot(slot) => {
+                if self.ui.dock.close_slot(slot) && self.ui.maximized_slot == Some(slot) {
+                    self.ui.maximized_slot = None;
+                }
+            }
+        }
+        self.ui.dock_drag = None;
+    }
+
+    fn handle_dock_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
+        self.handle_dock_mouse_impl(m, Some(ctx))
+    }
+
+    #[cfg(test)]
+    fn handle_dock_mouse_test(&mut self, m: MouseEvent) -> bool {
+        self.handle_dock_mouse_impl(m, None)
+    }
+
+    fn handle_dock_mouse_impl(&mut self, m: MouseEvent, ctx: Option<&mut Context>) -> bool {
+        let mut ctx = ctx;
+        if self.ui.dock_drag.is_some() {
+            match m.kind {
+                MouseKind::Move
+                | MouseKind::Drag(MouseButton::Left)
+                | MouseKind::Up(MouseButton::Left) => {
+                    let pointer = (m.x, m.y);
+                    let mut drag = self.ui.dock_drag.take().expect("active dock drag");
+                    match &mut drag {
+                        DockDrag::Grip { .. } => {
+                            apply_grip_drag_preview(&mut drag, &mut self.ui.dock, pointer);
+                        }
+                        DockDrag::Width {
+                            start_x,
+                            start_width,
+                        } => {
+                            if self.ui.dock.visible_columns() == 2 {
+                                let area = self.ui.workspace;
+                                if area.w > 1 {
+                                    let dx = i32::from(pointer.0) - i32::from(*start_x);
+                                    let width = (i32::from(*start_width) + dx)
+                                        .clamp(1, i32::from(area.w.saturating_sub(1)))
+                                        as u16;
+                                    self.ui.dock.left_width = width;
+                                }
+                            }
+                        }
+                    }
+                    if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                        if let DockDrag::Grip {
+                            start_layout,
+                            valid,
+                            ..
+                        } = &drag
+                            && !*valid
+                        {
+                            self.ui.dock = start_layout.clone();
+                        }
+                        if let Some(ctx) = ctx.as_deref_mut() {
+                            ctx.reset_cursor();
+                        }
+                    } else {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    return true;
+                }
+                MouseKind::Down(MouseButton::Left) => return true,
+                _ => {}
+            }
+        }
+        if let Some(grip) = self.ui.dock_width_grip
+            && grip.contains(m.x, m.y)
+        {
+            match m.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    if self.ui.dock.visible_columns() == 2 {
+                        self.ui.dock_drag = Some(DockDrag::Width {
+                            start_x: m.x,
+                            start_width: self.ui.dock.left_width,
+                        });
+                    }
+                    return true;
+                }
+                MouseKind::Move => {
+                    if self.ui.dock.visible_columns() == 2
+                        && let Some(ctx) = ctx.as_deref_mut()
+                    {
+                        ctx.set_cursor(PointerShape::ResizeHorizontal);
+                    }
+                    return false;
+                }
+                MouseKind::Up(_) => return true,
+                _ => {}
+            }
+        }
+        if self.ui.maximized_slot.is_some() {
+            return false;
+        }
         let Some(geometry) = self.ui.dock_geometry.clone() else {
             return false;
         };
-        // Interactive controls (panel header buttons/titles, toolbar cells)
-        // win over the thin overlay divider hit band; canvat keeps an
-        // in-progress divider drag captured while crossing controls.
-        let content_claimed = self.pointer_over_control(m);
-        let mut consumed = false;
-        let mut hovered = None;
-        for divider in &geometry.dividers {
-            let active = self.ui.active_split == Some(divider.which);
-            if matches!(m.kind, MouseKind::Drag(_) | MouseKind::Up(_)) && !active {
+        for slot in &geometry.slots {
+            let Some(grip) = geometry.grip_rect(slot.id) else {
+                continue;
+            };
+            if !grip.contains(m.x, m.y) {
                 continue;
             }
-            let state = self.ui.splits.get_mut(divider.which);
-            let event = state.handle_mouse_low_priority(divider.layout.area, m, content_claimed);
-            let on = state.is_hovered();
-            if on && m.kind == MouseKind::Move {
-                hovered = Some(divider.which);
-            }
-            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) && on {
-                self.ui.active_split = Some(divider.which);
-                consumed = true;
-            }
-            if event.is_some() {
-                consumed = true;
+            match m.kind {
+                MouseKind::Down(MouseButton::Left) => {
+                    let start_layout = self.ui.dock.clone();
+                    self.ui.dock_drag = Some(DockDrag::Grip {
+                        slot: slot.id,
+                        column: slot.column,
+                        index: slot.index,
+                        start_y: slot.rect.y,
+                        start_layout,
+                        start_geometry: geometry.clone(),
+                        pointer: (m.x, m.y),
+                        valid: true,
+                        cross_column: false,
+                    });
+                    return true;
+                }
+                MouseKind::Down(MouseButton::Right) => {
+                    if let Some(ctx) = ctx.as_deref_mut() {
+                        self.open_dock_grip_menu(ctx, slot.id, m);
+                    } else {
+                        let width = self.ui.view_width.max(120);
+                        let height = self.ui.view_height.max(40);
+                        self.open_dock_grip_menu_size(width, height, slot.id, m);
+                    }
+                    return true;
+                }
+                MouseKind::Move => {
+                    if let Some(ctx) = ctx.as_deref_mut() {
+                        ctx.set_cursor(PointerShape::ResizeVertical);
+                    }
+                    return false;
+                }
+                MouseKind::Up(_) => return true,
+                _ => {}
             }
         }
-        if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
-            self.ui.active_split = None;
-        }
-        if matches!(m.kind, MouseKind::Move | MouseKind::Drag(MouseButton::Left))
-            && let Some(split) = hovered.or(self.ui.active_split)
-        {
-            let shape = self
-                .ui
-                .splits
-                .get(split)
-                .grip_pointer_shape(m.ctrl, m.shift);
-            if shape != PointerShape::Arrow {
-                ctx.set_cursor(shape);
-            }
-        }
-        if matches!(m.kind, MouseKind::Drag(MouseButton::Left)) && self.ui.active_split.is_some() {
-            consumed = true;
-        }
-        consumed
+        false
     }
 
     fn handle_picker_mouse(&mut self, m: MouseEvent) {
@@ -10167,9 +10662,11 @@ impl NativeApp {
         }
     }
 
-    fn slot_at(&self, x: u16, y: u16) -> Option<usize> {
-        let geometry = self.ui.dock_geometry.as_ref()?;
-        (0..geometry.slot_count).find(|&slot| geometry.slots[slot].contains(x, y))
+    fn slot_at(&self, x: u16, y: u16) -> Option<SlotId> {
+        self.ui
+            .dock_geometry
+            .as_ref()
+            .and_then(|geometry| geometry.slot_at(x, y))
     }
 
     fn messages_rows_for(&self, key: PanelKey, query: &str) -> Vec<model::MessageRow> {
@@ -10526,7 +11023,7 @@ impl CanvatApp for NativeApp {
                 {
                     table.cancel_drag();
                 }
-                self.ui.active_split = None;
+                self.ui.dock_drag = None;
                 ctx.reset_cursor();
                 self.ui.close_menu();
             }
@@ -10628,15 +11125,6 @@ const WORKSPACE_STATE_KEY: &str = "nativeWorkspace";
 const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
 const FILTER_STATE_KEY: &str = "nativeFilters";
 
-fn workspace_layout_key(layout: LayoutId) -> &'static str {
-    match layout {
-        LayoutId::Focus => "focus",
-        LayoutId::Split => "split",
-        LayoutId::MainSide => "mainSide",
-        LayoutId::Quad => "quad",
-    }
-}
-
 fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
     let Some(state) = session
         .project_workspace
@@ -10645,46 +11133,30 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
     else {
         return;
     };
-    if let Some(layout) = state
-        .get("layout")
-        .and_then(|value| serde_json::from_value::<LayoutId>(value.clone()).ok())
+    if let Some(saved) = state.get("dock")
+        && let Ok(mut dock) = serde_json::from_value::<DockLayout>(saved.clone())
+        && dock_is_valid(&dock)
     {
-        ui.layout = layout;
-    }
-    if let Some(slots) = state.get("slots").and_then(|value| value.as_object()) {
-        for layout in LayoutId::ALL {
-            let Some(raw) = slots.get(workspace_layout_key(layout)) else {
-                continue;
-            };
-            let Ok(saved) = serde_json::from_value::<Vec<PanelRef>>(raw.clone()) else {
-                continue;
-            };
-            let mut resolved = default_panels(session, layout);
-            for (slot, saved) in saved.into_iter().take(layout.slot_count()).enumerate() {
-                resolved[slot] = resolve_workspace_panel(session, saved);
+        for column in 0..2 {
+            for slot in &mut dock.columns[column].slots {
+                if let Some(panel) = slot.panel {
+                    slot.panel = Some(resolve_workspace_panel(session, panel));
+                }
             }
-            ui.slots[layout.index()] = resolved;
         }
-    }
-    if let Some(splits) = state.get("splits").and_then(|value| value.as_object()) {
-        for (key, which) in [
-            ("splitX", DockSplit::SplitX),
-            ("mainX", DockSplit::MainX),
-            ("mainY", DockSplit::MainY),
-            ("quadX", DockSplit::QuadX),
-            ("quadLeftY", DockSplit::QuadLeftY),
-            ("quadRightY", DockSplit::QuadRightY),
-        ] {
-            let Some(size) = splits
-                .get(key)
-                .and_then(|value| value.as_u64())
-                .and_then(|size| u16::try_from(size).ok())
-                .filter(|size| *size > 0)
-            else {
-                continue;
-            };
-            ui.splits.get_mut(which).set_size(size);
+        for column in 0..dock.visible_columns() {
+            if dock.columns[column].slots.is_empty() {
+                let id = SlotId(dock.next_slot);
+                dock.next_slot = dock.next_slot.saturating_add(1);
+                dock.columns[column].slots.push(DockSlot {
+                    id,
+                    panel: None,
+                    weight: DEFAULT_SLOT_WEIGHT,
+                });
+            }
         }
+        ui.dock = dock;
+        ui.maximized_slot = None;
     }
     if let Some(page) = state.get("panelPage").and_then(|value| value.as_str())
         && ui
@@ -10696,6 +11168,23 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
         ui.panel_book.active_id = page.to_string();
         ui.panel_selected = None;
     }
+}
+
+fn dock_is_valid(dock: &DockLayout) -> bool {
+    if dock.next_slot == 0 {
+        return false;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut max_id = 0u64;
+    for column in &dock.columns {
+        for slot in &column.slots {
+            if slot.id.0 == 0 || !seen.insert(slot.id) {
+                return false;
+            }
+            max_id = max_id.max(slot.id.0);
+        }
+    }
+    dock.next_slot > max_id
 }
 
 fn resolve_workspace_panel(app: &crate::app::App, saved: PanelRef) -> PanelRef {
@@ -10711,26 +11200,8 @@ fn resolve_workspace_panel(app: &crate::app::App, saved: PanelRef) -> PanelRef {
 }
 
 fn save_workspace_state(session: &mut crate::app::App, ui: &Ui) {
-    let slot_list = |layout: LayoutId| -> Vec<PanelRef> {
-        ui.slots[layout.index()][..layout.slot_count()].to_vec()
-    };
-    let splits = &ui.splits;
     let mut state = serde_json::json!({
-        "layout": ui.layout,
-        "slots": {
-            "focus": slot_list(LayoutId::Focus),
-            "split": slot_list(LayoutId::Split),
-            "mainSide": slot_list(LayoutId::MainSide),
-            "quad": slot_list(LayoutId::Quad),
-        },
-        "splits": {
-            "splitX": splits.split_x.size(),
-            "mainX": splits.main_x.size(),
-            "mainY": splits.main_y.size(),
-            "quadX": splits.quad_x.size(),
-            "quadLeftY": splits.quad_left_y.size(),
-            "quadRightY": splits.quad_right_y.size(),
-        },
+        "dock": ui.dock,
     });
     if !ui.panel_book.active_id.is_empty() {
         state["panelPage"] = serde_json::Value::String(ui.panel_book.active_id.clone());
@@ -11103,32 +11574,6 @@ pub(super) fn first_ref(app: &crate::app::App, kind: PanelKind) -> PanelRef {
         _ => 0,
     };
     PanelRef { kind, id }
-}
-
-pub(super) fn default_panels(app: &crate::app::App, layout: LayoutId) -> [PanelRef; 4] {
-    let kinds: &[PanelKind] = match layout {
-        LayoutId::Focus => &[PanelKind::Messages],
-        LayoutId::Split => &[PanelKind::Trace, PanelKind::Rate],
-        LayoutId::MainSide => &[PanelKind::Messages, PanelKind::Rate, PanelKind::Statistics],
-        LayoutId::Quad => &[
-            PanelKind::Trace,
-            PanelKind::Graphic,
-            PanelKind::Rate,
-            PanelKind::Statistics,
-        ],
-    };
-    let mut out = [first_ref(app, PanelKind::Messages); 4];
-    for (slot, kind) in kinds.iter().enumerate() {
-        out[slot] = first_ref(app, *kind);
-    }
-    out
-}
-
-fn reset_slots(ui: &mut Ui, app: &crate::app::App, layout: LayoutId) {
-    for each in LayoutId::ALL {
-        ui.slots[each.index()] = default_panels(app, each);
-    }
-    ui.layout = layout;
 }
 
 pub(super) fn create_window(app: &mut crate::app::App, kind: PanelKind) -> u32 {
@@ -11573,27 +12018,46 @@ mod tests {
         let stats = first_ref(&native.session, PanelKind::Statistics);
         let trace = first_ref(&native.session, PanelKind::Trace);
 
-        // 1. Main + side: Graphic / Values / Rate.
-        native.ui.layout = LayoutId::MainSide;
-        native.ui.splits.main_x.set_size(100);
+        // 1. Double column: Graphic / Values | Rate.
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 100;
+        let left = [
+            dock.make_slot(Some(graphic), DEFAULT_SLOT_WEIGHT),
+            dock.make_slot(Some(values), DEFAULT_SLOT_WEIGHT),
+        ];
+        let right = dock.make_slot(Some(rate), DEFAULT_SLOT_WEIGHT);
+        dock.columns[0].slots.extend(left);
+        dock.columns[1].slots.push(right);
+        native.ui.dock = dock;
         native.ui.maximized_slot = None;
-        native.ui.slots[LayoutId::MainSide.index()] = [graphic, values, rate, rate];
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].time_window_s = 10.0;
         let dims = save_screenshot(&mut native, 160, 36, "screenshot.png");
         println!("screenshot.png {}x{}", dims.0, dims.1);
 
-        // 2. Quad layout: Trace / Bus load / State / Messages stats.
-        native.ui.layout = LayoutId::Quad;
+        // 2. Double column: Trace / Bus load | State / Messages stats.
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 80;
+        let left = [
+            dock.make_slot(Some(trace), DEFAULT_SLOT_WEIGHT),
+            dock.make_slot(Some(bus), DEFAULT_SLOT_WEIGHT),
+        ];
+        let right = [
+            dock.make_slot(Some(state), DEFAULT_SLOT_WEIGHT),
+            dock.make_slot(Some(stats), DEFAULT_SLOT_WEIGHT),
+        ];
+        dock.columns[0].slots.extend(left);
+        dock.columns[1].slots.extend(right);
+        native.ui.dock = dock;
         native.ui.maximized_slot = None;
-        native.ui.slots[LayoutId::Quad.index()] = [trace, bus, state, stats];
         let dims = save_screenshot(&mut native, 160, 36, "screenshot-layouts.png");
         println!("screenshot-layouts.png {}x{}", dims.0, dims.1);
 
-        // 3. Focus Graphic maximized with A/B analysis.
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] = graphic;
-        native.ui.maximized_slot = Some(0);
+        // 3. Single column Graphic maximized with A/B analysis.
+        native.ui.dock = DockLayout::single(Some(graphic));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].time_window_s = 9.0;
         let last_s = model::chart_data_bounds(&native.session, 0)
@@ -14125,7 +14589,7 @@ mod tests {
             kind: PanelKind::Recorder,
             id: recorder_id,
         };
-        native.ui.layout = LayoutId::Focus;
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Messages)));
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
         ))));
@@ -14133,16 +14597,16 @@ mod tests {
         native.execute_measure_action(MeasureAction::PanelSlotMenu(key));
         assert!(matches!(
             &native.ui.menu,
-            Some(menu) if menu.actions.len() == LayoutId::Focus.slot_count()
+            Some(menu) if menu.actions.len() == 1
         ));
         native.ui.close_menu();
         native.execute_measure_action(MeasureAction::PanelSetSlot(key, 0));
         assert_eq!(
-            native.ui.slots[LayoutId::Focus.index()][0],
-            PanelRef {
+            native.ui.dock.visible_panel(0),
+            Some(PanelRef {
                 kind: PanelKind::Recorder,
                 id: recorder_id,
-            }
+            })
         );
         native.execute_measure_action(MeasureAction::Close);
 
@@ -14207,13 +14671,13 @@ mod tests {
             .expect("second recorder");
         native.execute_measure_action(MeasureAction::PanelSetSlot(key, 0));
         native.execute_measure_action(MeasureAction::RecorderDelete(recorder_id));
-        let slot = native.ui.slots[LayoutId::Focus.index()][0];
+        let slot = native.ui.dock.visible_panel(0);
         assert_eq!(
             slot,
-            PanelRef {
+            Some(PanelRef {
                 kind: PanelKind::Recorder,
                 id: second_id,
-            },
+            }),
             "deleting a recorder replaces its slot with the remaining recorder"
         );
         assert_eq!(native.session.snap.recorders.len(), 1);
@@ -14290,7 +14754,7 @@ mod tests {
         ));
         native.execute_measure_action(MeasureAction::FilterToggle(filter_id.clone()));
         let slot_key = {
-            let pref = native.ui.slots[native.ui.layout.index()][0];
+            let pref = native.ui.dock.visible_panel(0).expect("slot panel");
             PanelKey {
                 kind: pref.kind,
                 id: pref.id,
@@ -14474,7 +14938,7 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        reset_slots(&mut native.ui, &native.session, LayoutId::MainSide);
+        native.ui.dock = DockLayout::new(&native.session);
         native.ui.modal = Some(Modal::Measurement(Box::new(MeasurementModal::new(
             &native.ui,
         ))));
@@ -14531,10 +14995,17 @@ mod tests {
             "adding a window changes the project settings"
         );
         assert!(
-            !native.ui.slots[native.ui.layout.index()]
-                .iter()
-                .take(native.ui.layout.slot_count())
-                .any(|pref| pref.kind == PanelKind::Trace && pref.id == new_id),
+            !native
+                .ui
+                .dock
+                .visible_slot_ids()
+                .into_iter()
+                .any(|id| native
+                    .ui
+                    .dock
+                    .slot(id)
+                    .and_then(|slot| slot.panel)
+                    .is_some_and(|pref| pref.kind == PanelKind::Trace && pref.id == new_id)),
             "new instances start hidden in the current layout"
         );
         set(&mut native, MI::PanelName(new_key), "Bus overview");
@@ -14548,11 +15019,11 @@ mod tests {
         assert_eq!(title, "Bus overview");
         native.execute_measure_action(MeasureAction::PanelSetSlot(new_key, 0));
         assert_eq!(
-            native.ui.slots[native.ui.layout.index()][0],
-            PanelRef {
+            native.ui.dock.visible_panel(0),
+            Some(PanelRef {
                 kind: PanelKind::Trace,
                 id: new_id
-            }
+            })
         );
         native.execute_measure_action(MeasureAction::PanelSlotMenu(new_key));
         assert!(matches!(&native.ui.menu, Some(menu) if menu.actions.len() == 3));
@@ -14592,13 +15063,12 @@ mod tests {
                 .iter()
                 .all(|(id, _)| *id == new_id)
         );
-        for layout in LayoutId::ALL {
-            for pref in native.ui.slots[layout.index()]
-                .iter()
-                .take(layout.slot_count())
-            {
+        for column in &native.ui.dock.columns {
+            for slot in &column.slots {
                 assert!(
-                    !(pref.kind == PanelKind::Trace && pref.id == original_trace_id),
+                    !slot.panel.is_some_and(|pref| {
+                        pref.kind == PanelKind::Trace && pref.id == original_trace_id
+                    }),
                     "removed instance leaves no dangling slot reference"
                 );
             }
@@ -15282,15 +15752,19 @@ mod tests {
 
         let (layout, _) = native.build_top_menu(1);
         let layout_labels: Vec<&str> = layout.iter().filter_map(|item| item.label()).collect();
-        assert!(
+        assert_eq!(
             layout_labels
                 .iter()
-                .any(|label| label.contains("Main + side"))
+                .filter(|label| label.contains("Single column") || label.contains("Double column"))
+                .count(),
+            2
         );
         assert!(
-            layout_labels
+            !layout_labels
                 .iter()
-                .any(|label| label == &"Reset all layouts")
+                .any(|label| label.contains("Main + side")
+                    || label.contains("Quad")
+                    || label.contains("Reset"))
         );
 
         let (setup, _) = native.build_top_menu(2);
@@ -15665,10 +16139,12 @@ mod tests {
         };
         let anchor = Rect::new(0, 2, 1, 1);
         let trigger = Rect::new(0, 2, 32, 1);
+        native.ui.dock = DockLayout::single(None);
+        let slot = native.ui.dock.first_visible_slot().expect("slot");
         native.open_slot_menu_size(
             140,
             40,
-            0,
+            slot,
             anchor,
             trigger,
             Some(mouse(25, 2, MouseKind::Down(MouseButton::Left))),
@@ -15897,7 +16373,7 @@ mod tests {
                 .iter()
                 .any(|item| item
                     .label()
-                    .is_some_and(|label| label.contains("Main + side")))
+                    .is_some_and(|label| label.contains("Double column")))
         );
         assert_eq!(
             native
@@ -15959,14 +16435,22 @@ mod tests {
     }
 
     #[test]
-    fn shell_opens_with_main_side_defaults() {
+    fn shell_opens_with_double_column_defaults() {
         let app = NativeApp::new();
-        let layout = app.ui.layout;
-        assert_eq!(layout, LayoutId::MainSide);
-        let slots = app.ui.slots[layout.index()];
-        assert_eq!(slots[0].kind, PanelKind::Messages);
-        assert_eq!(slots[1].kind, PanelKind::Rate);
-        assert_eq!(slots[2].kind, PanelKind::Statistics);
+        assert_eq!(app.ui.dock.mode, ColumnMode::Double);
+        let left = &app.ui.dock.columns[0].slots;
+        let right = &app.ui.dock.columns[1].slots;
+        assert_eq!(left.len(), 1);
+        assert_eq!(
+            left[0].panel.map(|pref| pref.kind),
+            Some(PanelKind::Messages)
+        );
+        assert_eq!(right.len(), 2);
+        assert_eq!(right[0].panel.map(|pref| pref.kind), Some(PanelKind::Rate));
+        assert_eq!(
+            right[1].panel.map(|pref| pref.kind),
+            Some(PanelKind::Statistics)
+        );
         assert_eq!(app.session.trace_windows.len(), 1);
         assert_eq!(app.session.graphics.len(), 1);
         assert_eq!(app.session.values_windows.len(), 1);
@@ -16003,10 +16487,12 @@ mod tests {
         assert!(!native.session.is_dirty());
         assert!(!native.session.trace_windows.is_empty());
         assert!(!native.session.msg_windows.is_empty());
-        assert_eq!(native.ui.layout, LayoutId::MainSide);
+        assert_eq!(native.ui.dock.mode, ColumnMode::Double);
         assert_eq!(
-            native.ui.slots[LayoutId::MainSide.index()][0].kind,
-            PanelKind::Messages
+            native.ui.dock.columns[0].slots[0]
+                .panel
+                .map(|pref| pref.kind),
+            Some(PanelKind::Messages)
         );
     }
 
@@ -16032,23 +16518,24 @@ mod tests {
             kind: PanelKind::Trace,
             id: trace_id,
         };
-        native.ui.layout = LayoutId::Quad;
-        native.ui.slots[LayoutId::Quad.index()] = [
-            trace_ref,
-            graphic,
-            first_ref(&native.session, PanelKind::Values),
-            PanelRef::singleton(PanelKind::Bus),
-        ];
-        native.ui.slots[LayoutId::Focus.index()][0] = graphic;
-        native.ui.slots[LayoutId::Split.index()][0] = trace_ref;
+        let values = first_ref(&native.session, PanelKind::Values);
+        let bus = PanelRef::singleton(PanelKind::Bus);
         let recorder_ref = first_ref(&native.session, PanelKind::Recorder);
-        native.ui.slots[LayoutId::MainSide.index()][2] = recorder_ref;
-        native.ui.splits.split_x.set_size(55);
-        native.ui.splits.main_x.set_size(70);
-        native.ui.splits.main_y.set_size(12);
-        native.ui.splits.quad_x.set_size(54);
-        native.ui.splits.quad_left_y.set_size(12);
-        native.ui.splits.quad_right_y.set_size(16);
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 55;
+        let left = [
+            dock.make_slot(Some(trace_ref), 10),
+            dock.make_slot(Some(graphic), 12),
+        ];
+        let right = [
+            dock.make_slot(Some(values), 8),
+            dock.make_slot(Some(bus), 9),
+            dock.make_slot(Some(recorder_ref), 11),
+        ];
+        dock.columns[0].slots.extend(left);
+        dock.columns[1].slots.extend(right);
+        native.ui.dock = dock;
         native
             .ui
             .panel_book
@@ -16067,28 +16554,46 @@ mod tests {
 
         let mut reopened = NativeApp::new();
         reopened.open_project_path(&project);
-        assert_eq!(reopened.ui.layout, LayoutId::Quad);
-        assert_eq!(reopened.ui.slots[LayoutId::Quad.index()][0], trace_ref);
-        assert_eq!(reopened.ui.slots[LayoutId::Quad.index()][1], graphic);
+        assert_eq!(reopened.ui.dock.mode, ColumnMode::Double);
+        assert_eq!(reopened.ui.dock.left_width, 55);
+        assert_eq!(reopened.ui.dock.columns[0].slots.len(), 2);
+        assert_eq!(reopened.ui.dock.columns[1].slots.len(), 3);
+        assert_eq!(reopened.ui.dock.columns[0].slots[0].panel, Some(trace_ref));
+        assert_eq!(reopened.ui.dock.columns[0].slots[1].panel, Some(graphic));
+        assert_eq!(reopened.ui.dock.columns[1].slots[0].panel, Some(values));
+        assert_eq!(reopened.ui.dock.columns[1].slots[1].panel, Some(bus));
         assert_eq!(
-            reopened.ui.slots[LayoutId::Quad.index()][3],
-            PanelRef::singleton(PanelKind::Bus)
-        );
-        assert_eq!(reopened.ui.slots[LayoutId::Focus.index()][0], graphic);
-        assert_eq!(reopened.ui.slots[LayoutId::Split.index()][0], trace_ref);
-        assert_eq!(
-            reopened.ui.slots[LayoutId::MainSide.index()][2],
-            recorder_ref,
+            reopened.ui.dock.columns[1].slots[2].panel,
+            Some(recorder_ref),
             "Recorder slot keeps the recorder id across project load"
         );
-        assert_eq!(reopened.ui.splits.split_x.size(), 55);
-        assert_eq!(reopened.ui.splits.main_x.size(), 70);
-        assert_eq!(reopened.ui.splits.main_y.size(), 12);
-        assert_eq!(reopened.ui.splits.quad_x.size(), 54);
-        assert_eq!(reopened.ui.splits.quad_left_y.size(), 12);
-        assert_eq!(reopened.ui.splits.quad_right_y.size(), 16);
+        assert_eq!(reopened.ui.dock.columns[0].slots[0].weight, 10);
+        assert_eq!(reopened.ui.dock.columns[0].slots[1].weight, 12);
+        assert_eq!(reopened.ui.dock.columns[1].slots[2].weight, 11);
         assert_eq!(reopened.ui.panel_book.active_id, "page2");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_workspace_layout_falls_back_to_default_dock() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.project_workspace = Some(serde_json::json!({
+            "nativeWorkspace": {
+                "layout": "quad",
+                "slots": {
+                    "quad": [{"kind": "trace", "id": 0}]
+                },
+                "splits": {"quadX": 54}
+            }
+        }));
+        let mut ui = Ui::new();
+        ui.dock = DockLayout::new(&native.session);
+        load_workspace_state(&native.session, &mut ui);
+        assert_eq!(ui.dock.mode, ColumnMode::Double);
+        assert_eq!(ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(ui.dock.columns[1].slots.len(), 2);
     }
 
     #[test]
@@ -16211,231 +16716,557 @@ mod tests {
     }
 
     #[test]
-    fn dock_geometry_tiles_the_workspace() {
-        let splits = DockSplits::new();
+    fn dock_geometry_tiles_the_workspace_and_scales_slot_weights() {
         let area = Rect::new(0, 0, 100, 30);
-        for layout in LayoutId::ALL {
-            let geometry = compute_dock(layout, &splits, area);
-            assert_eq!(geometry.slot_count, layout.slot_count());
-            for slot in 0..geometry.slot_count {
-                assert!(!geometry.slots[slot].is_empty());
-                assert!(area.contains(geometry.slots[slot].x, geometry.slots[slot].y));
-            }
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 60;
+        let a = dock.make_slot(Some(PanelRef::singleton(PanelKind::Trace)), 10);
+        let b = dock.make_slot(Some(PanelRef::singleton(PanelKind::Graphic)), 20);
+        let c = dock.make_slot(Some(PanelRef::singleton(PanelKind::Rate)), 1);
+        let d = dock.make_slot(Some(PanelRef::singleton(PanelKind::Values)), 3);
+        dock.columns[0].slots.extend([a, b]);
+        dock.columns[1].slots.extend([c, d]);
+        let geometry = compute_dock(&dock, area);
+        assert_eq!(geometry.columns.len(), 2);
+        assert_eq!(geometry.columns[0], Rect::new(0, 0, 60, 30));
+        assert_eq!(geometry.columns[1], Rect::new(60, 0, 40, 30));
+        assert_eq!(geometry.slots.len(), 4);
+        assert_eq!(geometry.column_slots(0)[0].rect.h, 10);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 20);
+        assert_eq!(geometry.column_slots(1)[0].rect.h, 8);
+        assert_eq!(geometry.column_slots(1)[1].rect.h, 22);
+        for slot in &geometry.slots {
+            let grip = geometry.grip_rect(slot.id).expect("slot grip");
+            assert_eq!((grip.w, grip.h), (1, 1));
+            assert_eq!((grip.x, grip.y), (slot.rect.right() - 1, slot.rect.y));
         }
+
+        // Zero weights are legal: no minimum slot height is enforced.
+        let mut zero = dock.clone();
+        zero.columns[0].slots[0].weight = 0;
+        zero.columns[0].slots[1].weight = 30;
+        let geometry = compute_dock(&zero, area);
+        assert_eq!(geometry.column_slots(0)[0].rect.h, 0);
+        assert_eq!(geometry.column_slots(0)[1].rect.y, 0);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 30);
+
+        // Single column hides the right column and fills the full width.
+        dock.mode = ColumnMode::Single;
+        let geometry = compute_dock(&dock, area);
+        assert_eq!(geometry.columns.len(), 1);
+        assert_eq!(geometry.slots.len(), 2);
+        assert!(geometry.slots.iter().all(|slot| slot.rect.w == 100));
     }
 
     #[test]
-    fn divider_hover_yields_to_interactive_controls() {
-        let mut native = NativeApp::new();
-        native
-            .ui
-            .hits
-            .push((Rect::new(10, 5, 6, 1), Hit::SlotHeader(0)));
-        let event = |x: u16, y: u16| MouseEvent {
+    fn closed_last_slot_keeps_empty_and_empty_close_is_noop() {
+        let mut dock = DockLayout::single(Some(PanelRef::singleton(PanelKind::Trace)));
+        let id = dock.first_visible_slot().unwrap();
+        assert!(dock.close_slot(id));
+        assert_eq!(dock.columns[0].slots.len(), 1);
+        assert_eq!(dock.columns[0].slots[0].panel, None);
+        assert!(!dock.can_close_slot(id));
+        assert!(!dock.close_slot(id));
+        assert_eq!(dock.columns[0].slots.len(), 1);
+        assert_eq!(dock.columns[0].slots[0].panel, None);
+    }
+
+    #[test]
+    fn empty_slot_is_not_in_panel_chooser() {
+        let mut dock = DockLayout::single(None);
+        let id = dock.first_visible_slot().unwrap();
+        let added = dock.add_empty_relative(id, true).unwrap();
+        assert_ne!(added, id);
+        assert_eq!(dock.columns[0].slots.len(), 2);
+        assert_eq!(dock.columns[0].slots[0].panel, None);
+        assert_eq!(dock.columns[0].slots[1].panel, None);
+    }
+
+    fn dock_mouse_event(x: u16, y: u16, kind: MouseKind) -> MouseEvent {
+        MouseEvent {
             x,
             y,
             x_frac: 0,
             y_frac: 0,
-            kind: MouseKind::Move,
-            clicks: 0,
+            kind,
+            clicks: u8::from(matches!(kind, MouseKind::Down(_))),
             ctrl: false,
             alt: false,
             shift: false,
             wheel_x: 0,
             wheel_y: 0,
-        };
-        assert!(native.pointer_over_control(event(12, 5)));
-        assert!(!native.pointer_over_control(event(12, 6)));
+        }
+    }
+
+    fn dock_with_single_column(panels: &[PanelKind], weight: u16) -> (DockLayout, Vec<SlotId>) {
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Single;
+        let mut ids = Vec::new();
+        for kind in panels {
+            let slot = dock.make_slot(Some(PanelRef::singleton(*kind)), weight);
+            ids.push(slot.id);
+            dock.columns[0].slots.push(slot);
+        }
+        (dock, ids)
+    }
+
+    fn dock_with_two_columns(
+        left: &[PanelKind],
+        right: &[PanelKind],
+        right_weights: Option<&[u16]>,
+    ) -> (DockLayout, Vec<SlotId>, Vec<SlotId>) {
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 60;
+        let mut left_ids = Vec::new();
+        for kind in left {
+            let slot = dock.make_slot(Some(PanelRef::singleton(*kind)), 30);
+            left_ids.push(slot.id);
+            dock.columns[0].slots.push(slot);
+        }
+        let mut right_ids = Vec::new();
+        for (index, kind) in right.iter().enumerate() {
+            let weight = right_weights
+                .and_then(|weights| weights.get(index).copied())
+                .unwrap_or(10);
+            let slot = dock.make_slot(Some(PanelRef::singleton(*kind)), weight);
+            right_ids.push(slot.id);
+            dock.columns[1].slots.push(slot);
+        }
+        (dock, left_ids, right_ids)
+    }
+
+    fn dock_test_native(dock: DockLayout, area: Rect) -> NativeApp {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.shell_mode = ShellMode::Standard;
+        native.ui.workspace = area;
+        native.ui.dock = dock;
+        native.ui.dock_geometry = Some(compute_dock(&native.ui.dock, area));
+        native
     }
 
     #[test]
-    fn split_resize_grips_use_top_right_cell_and_win_over_claimed_content() {
-        use canvat::SplitOrientation;
-        let area = Rect::new(0, 10, 120, 24);
-        let mut splits = DockSplits::new();
-        for layout in LayoutId::ALL {
-            if layout == LayoutId::Focus {
-                continue;
-            }
-            let geometry = compute_dock(layout, &splits, area);
-            for divider in &geometry.dividers {
-                let state = splits.get(divider.which);
-                let grip = state
-                    .grip_rect(&divider.layout)
-                    .expect("every dock split has a resize grip");
-                assert_eq!((grip.w, grip.h), (1, 1));
-                let expected = match state.orientation() {
-                    SplitOrientation::Horizontal => {
-                        let first = divider.layout.first;
-                        (first.right() - 1, first.y)
-                    }
-                    SplitOrientation::Vertical => {
-                        let second = divider.layout.second;
-                        (second.right() - 1, second.y)
-                    }
-                };
-                assert_eq!(
-                    (grip.x, grip.y),
-                    expected,
-                    "layout {layout:?} split {:?}",
-                    divider.which
-                );
-            }
-        }
+    fn slot_grip_vertical_resize_changes_previous_slot_and_compensates_self() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, ids) =
+            dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate], 10);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        assert_eq!(geometry.column_slots(0)[0].rect.h, 10);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 10);
+        assert_eq!(geometry.column_slots(0)[2].rect.h, 10);
 
-        // Hovering the grip requests the axis-appropriate resize cursor;
-        // single-axis splits ignore Ctrl/Shift locks.
-        for layout in [LayoutId::Split, LayoutId::MainSide, LayoutId::Quad] {
-            let geometry = compute_dock(layout, &splits, area);
-            for divider in &geometry.dividers {
-                let state = splits.get_mut(divider.which);
-                let grip = state.grip_rect(&divider.layout).expect("grip");
-                let expected = match state.orientation() {
-                    SplitOrientation::Horizontal => PointerShape::ResizeHorizontal,
-                    SplitOrientation::Vertical => PointerShape::ResizeVertical,
-                };
-                let hover = MouseEvent {
-                    x: grip.x,
-                    y: grip.y,
-                    x_frac: 0,
-                    y_frac: 0,
-                    kind: MouseKind::Move,
-                    clicks: 0,
-                    ctrl: false,
-                    alt: false,
-                    shift: false,
-                    wheel_x: 0,
-                    wheel_y: 0,
-                };
-                let _ = state.handle_mouse_low_priority(divider.layout.area, hover, false);
-                assert_eq!(
-                    state.grip_pointer_shape(false, false),
-                    expected,
-                    "layout {layout:?} split {:?}",
-                    divider.which
-                );
-                assert_eq!(state.grip_pointer_shape(true, false), expected);
-                assert_eq!(state.grip_pointer_shape(false, true), expected);
-                let leave = MouseEvent {
-                    x: divider.layout.area.x,
-                    y: divider.layout.area.y,
-                    ..hover
-                };
-                let _ = state.handle_mouse_low_priority(divider.layout.area, leave, false);
-                assert_eq!(state.grip_pointer_shape(false, false), PointerShape::Arrow);
-            }
-        }
-        // Put the states back to a clean hover-free state after the loop above.
-        splits = DockSplits::new();
+        let grip_b = geometry.grip_rect(ids[1]).unwrap();
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y,
+            MouseKind::Down(MouseButton::Left)
+        )));
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y + 5,
+            MouseKind::Drag(MouseButton::Left)
+        )));
+        let resized = compute_dock(&native.ui.dock, area);
+        assert_eq!(
+            resized.column_slots(0)[0].rect.h,
+            15,
+            "A grows by drag delta"
+        );
+        assert_eq!(resized.column_slots(0)[1].rect.h, 5, "B compensates");
+        assert_eq!(resized.column_slots(0)[2].rect.h, 10, "C is unchanged");
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y + 5,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(native.ui.dock_drag.is_none());
 
-        let geometry = compute_dock(LayoutId::Split, &splits, area);
-        let divider = geometry
-            .dividers
-            .iter()
-            .find(|divider| divider.which == DockSplit::SplitX)
-            .expect("split divider");
-        let dock_area = divider.layout.area;
-        let grip = splits
-            .get(DockSplit::SplitX)
-            .grip_rect(&divider.layout)
-            .expect("grip");
-        let before = splits.get(DockSplit::SplitX).size();
-        let mouse = |x: u16, y: u16, x_frac: u8, kind: MouseKind, clicks: u8| MouseEvent {
-            x,
-            y,
-            x_frac,
-            y_frac: 0,
-            kind,
-            clicks,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            wheel_x: 0,
-            wheel_y: 0,
-        };
-        let down = mouse(grip.x, grip.y, 255, MouseKind::Down(MouseButton::Left), 1);
-        assert_eq!(
-            splits
-                .get_mut(DockSplit::SplitX)
-                .handle_mouse_low_priority(dock_area, down, true),
-            None
+        // Dragging C's grip changes B's height and leaves A untouched.
+        let mut native = dock_test_native(
+            dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate], 10).0,
+            area,
         );
-        assert!(splits.get(DockSplit::SplitX).is_dragging());
-        assert_eq!(
-            splits
-                .get(DockSplit::SplitX)
-                .grip_pointer_shape(false, false),
-            PointerShape::ResizeHorizontal
+        let ids = native.ui.dock.visible_slot_ids();
+        let grip_c = geometry.grip_rect(ids[2]).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_c.x,
+            grip_c.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_c.x,
+            grip_c.y + 3,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let resized = compute_dock(&native.ui.dock, area);
+        assert_eq!(resized.column_slots(0)[0].rect.h, 10, "A is unchanged");
+        assert_eq!(resized.column_slots(0)[1].rect.h, 13, "B grows");
+        assert_eq!(resized.column_slots(0)[2].rect.h, 7, "C compensates");
+
+        // Extreme drag clamps at zero without panicking or losing total height.
+        let grip_b = geometry.grip_rect(ids[1]).unwrap();
+        let mut native = dock_test_native(
+            dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate], 10).0,
+            area,
         );
-        let drag = mouse(
-            grip.x.saturating_sub(4),
-            grip.y,
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
+            grip_b.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_b.x,
             0,
             MouseKind::Drag(MouseButton::Left),
-            0,
-        );
-        assert_eq!(
-            splits
-                .get_mut(DockSplit::SplitX)
-                .handle_mouse_low_priority(dock_area, drag, true),
-            Some(canvat::SplitEvent::Resized)
-        );
-        assert_eq!(splits.get(DockSplit::SplitX).size(), before - 4);
-        let up = mouse(
-            grip.x.saturating_sub(4),
-            grip.y,
-            0,
-            MouseKind::Up(MouseButton::Left),
-            0,
-        );
-        let _ = splits
-            .get_mut(DockSplit::SplitX)
-            .handle_mouse_low_priority(dock_area, up, true);
-        assert!(!splits.get(DockSplit::SplitX).is_dragging());
+        ));
+        let resized = compute_dock(&native.ui.dock, area);
+        assert_eq!(resized.column_slots(0)[0].rect.h, 0);
+        assert_eq!(resized.column_slots(0)[1].rect.h, 20);
+        assert_eq!(resized.column_slots(0)[2].rect.h, 10);
     }
 
     #[test]
-    fn quad_layout_splits_left_right_before_top_bottom() {
-        let splits = DockSplits::new();
-        let area = Rect::new(0, 0, 100, 30);
-        let geometry = compute_dock(LayoutId::Quad, &splits, area);
-        let [top_left, top_right, bottom_left, bottom_right] = geometry.slots;
-        assert_eq!(top_left.x, bottom_left.x);
-        assert_eq!(top_left.w, bottom_left.w);
-        assert_eq!(top_right.x, bottom_right.x);
-        assert_eq!(top_right.w, bottom_right.w);
-        assert_eq!(top_left.y, top_right.y);
-        assert_eq!(top_left.h, top_right.h);
-        assert_eq!(bottom_left.y, bottom_right.y);
-        assert_eq!(bottom_left.h, bottom_right.h);
-        let divider = |which: DockSplit| {
-            geometry
-                .dividers
-                .iter()
-                .find(|divider| divider.which == which)
-                .expect("quad divider")
-                .layout
-                .divider
-        };
-        assert_eq!(divider(DockSplit::QuadX).h, area.h);
-        assert_eq!(divider(DockSplit::QuadX).w, 0);
-        assert_eq!(divider(DockSplit::QuadLeftY).w, top_left.w);
-        assert_eq!(divider(DockSplit::QuadRightY).w, top_right.w);
-        assert_eq!(divider(DockSplit::QuadLeftY).h, 0);
-        assert_eq!(divider(DockSplit::QuadRightY).h, 0);
-        assert_eq!(top_left.bottom(), bottom_left.y);
-        assert_eq!(top_right.bottom(), bottom_right.y);
-
-        let main = compute_dock(LayoutId::MainSide, &splits, area);
-        assert_eq!(main.slots[1].bottom(), main.slots[2].y);
-        let main_divider = main
-            .dividers
+    fn top_slot_grip_reorders_with_next_slot_and_restores_when_dragged_back() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, ids) =
+            dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate], 10);
+        let original_b = dock.columns[0].slots[1].clone();
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip_a = geometry.grip_rect(ids[0]).unwrap();
+        let boundary_b = geometry.column_slots(0)[1].rect.y;
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_a.x,
+            grip_a.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_a.x,
+            boundary_b,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let order: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
             .iter()
-            .find(|divider| divider.which == DockSplit::MainY)
-            .expect("main side divider")
-            .layout
-            .divider;
-        assert_eq!(main_divider.h, 0);
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(order, vec![ids[1], ids[0], ids[2]]);
+
+        // Drag back above B before release restores the original order and B.
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_a.x,
+            grip_a.y + 1,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let restored: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
+            .iter()
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(restored, ids);
+        assert_eq!(native.ui.dock.columns[0].slots[1], original_b);
+
+        // Crossing again and releasing keeps the swapped order.
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_a.x,
+            boundary_b + 4,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_a.x,
+            boundary_b + 4,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        let final_order: Vec<SlotId> = native.ui.dock.columns[0]
+            .slots
+            .iter()
+            .map(|slot| slot.id)
+            .collect();
+        assert_eq!(final_order, vec![ids[1], ids[0], ids[2]]);
+    }
+
+    #[test]
+    fn cross_column_drag_splits_target_by_drop_y_and_moves_source_slot() {
+        let area = Rect::new(0, 3, 120, 30);
+        let right_x = 90;
+
+        // Drop inside C -> [A, B, C, X], A/B heights unchanged.
+        let (dock, left_ids, right_ids) = dock_with_two_columns(
+            &[PanelKind::Values],
+            &[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate],
+            None,
+        );
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip_x = geometry.grip_rect(left_ids[0]).unwrap();
+        let c_rect = geometry.slot_rect(right_ids[2]).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_x.x,
+            grip_x.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            right_x,
+            c_rect.y + 5,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let order: Vec<Option<PanelKind>> = native.ui.dock.columns[1]
+            .slots
+            .iter()
+            .map(|slot| slot.panel.map(|pref| pref.kind))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                Some(PanelKind::Trace),
+                Some(PanelKind::Graphic),
+                Some(PanelKind::Rate),
+                Some(PanelKind::Values),
+            ]
+        );
+        let moved_geometry = compute_dock(&native.ui.dock, area);
+        let right_rects: Vec<Rect> = moved_geometry
+            .column_slots(1)
+            .into_iter()
+            .map(|slot| slot.rect)
+            .collect();
+        assert_eq!(right_rects[0].h, 10);
+        assert_eq!(right_rects[1].h, 10);
+        assert_eq!(right_rects[2].h, 5);
+        assert_eq!(right_rects[3].h, 5);
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+        native.handle_dock_mouse_test(dock_mouse_event(
+            right_x,
+            c_rect.y + 5,
+            MouseKind::Up(MouseButton::Left),
+        ));
+
+        // Drop on A's top boundary/grip -> [X, A, B, C].
+        let (dock, left_ids, right_ids) = dock_with_two_columns(
+            &[PanelKind::Values],
+            &[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate],
+            None,
+        );
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip_x = geometry.grip_rect(left_ids[0]).unwrap();
+        let a_rect = geometry.slot_rect(right_ids[0]).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_x.x,
+            grip_x.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            right_x,
+            a_rect.y,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let order: Vec<Option<PanelKind>> = native.ui.dock.columns[1]
+            .slots
+            .iter()
+            .map(|slot| slot.panel.map(|pref| pref.kind))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                Some(PanelKind::Values),
+                Some(PanelKind::Trace),
+                Some(PanelKind::Graphic),
+                Some(PanelKind::Rate),
+            ]
+        );
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+    }
+
+    #[test]
+    fn cross_column_drop_on_zero_height_target_is_rejected_without_panic() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, left_ids, right_ids) = dock_with_two_columns(
+            &[PanelKind::Values],
+            &[PanelKind::Trace, PanelKind::Graphic],
+            Some(&[0, 30]),
+        );
+        let start = dock.clone();
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        assert_eq!(geometry.slot_rect(right_ids[0]).unwrap().h, 0);
+        let grip_x = geometry.grip_rect(left_ids[0]).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip_x.x,
+            grip_x.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            90,
+            area.y,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            90,
+            area.y,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert_eq!(native.ui.dock, start);
+    }
+
+    #[test]
+    fn grip_context_menu_adds_empty_open_or_close_and_disables_last_empty_close() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip = geometry.grip_rect(ids[0]).unwrap();
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right)
+        )));
+        let menu = native.ui.menu.as_ref().expect("grip menu open");
+        assert_eq!(menu.actions.len(), 4);
+        assert!(matches!(
+            menu.actions[0],
+            Some(MenuAction::Dock(DockAction::AddEmptyAbove(slot))) if slot == ids[0]
+        ));
+        assert!(matches!(
+            menu.actions[1],
+            Some(MenuAction::Dock(DockAction::AddEmptyBelow(slot))) if slot == ids[0]
+        ));
+        assert!(menu.actions[2].is_none());
+        assert!(matches!(
+            menu.actions[3],
+            Some(MenuAction::Dock(DockAction::CloseSlot(slot))) if slot == ids[0]
+        ));
+        native.ui.close_menu();
+
+        native.execute_dock_action(DockAction::AddEmptyAbove(ids[0]));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 3);
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+        assert_eq!(native.ui.dock.columns[0].slots[1].id, ids[0]);
+        let added = native.ui.dock.columns[0].slots[0].id;
+        native.execute_dock_action(DockAction::AddEmptyBelow(ids[0]));
+        assert_eq!(native.ui.dock.columns[0].slots[2].panel, None);
+        native.execute_dock_action(DockAction::CloseSlot(added));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 3);
+        assert!(
+            !native.ui.dock.columns[0]
+                .slots
+                .iter()
+                .any(|slot| slot.id == added)
+        );
+
+        // Last remaining slot closes to Empty; its close item is disabled.
+        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace], 10);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip = geometry.grip_rect(ids[0]).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        let menu = native.ui.menu.as_ref().expect("grip menu open");
+        assert!(menu.dropdown.items()[3].is_action_enabled());
+        native.ui.close_menu();
+        native.execute_dock_action(DockAction::CloseSlot(ids[0]));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let empty_id = native.ui.dock.columns[0].slots[0].id;
+        assert!(geometry.grip_rect(empty_id).is_some());
+        let grip = geometry.grip_rect(empty_id).unwrap();
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        let menu = native.ui.menu.as_ref().expect("grip menu open");
+        assert!(!menu.dropdown.items()[3].is_action_enabled());
+        assert!(menu.actions[3].is_none());
+        native.ui.close_menu();
+        native.execute_dock_action(DockAction::CloseSlot(empty_id));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+    }
+
+    #[test]
+    fn empty_slot_header_chooser_excludes_empty_and_picks_real_panel() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.dock = DockLayout::single(None);
+        let slot = native.ui.dock.first_visible_slot().unwrap();
+        let anchor = Rect::new(0, 3, 1, 1);
+        let trigger = Rect::new(0, 3, 20, 1);
+        native.open_slot_menu_size(120, 40, slot, anchor, trigger, None);
+        let menu = native.ui.menu.as_ref().expect("empty chooser opens");
+        assert!(!menu.dropdown.items().is_empty());
+        assert!(
+            menu.actions
+                .iter()
+                .all(|action| matches!(action, Some(MenuAction::SlotSet { .. }))),
+            "chooser lists only real panels"
+        );
+        assert!(
+            menu.dropdown
+                .items()
+                .iter()
+                .all(|item| item.label().is_some_and(|label| !label.contains("Empty")))
+        );
+        let action = menu.actions[0].clone().expect("panel choice");
+        native.ui.close_menu();
+        match action {
+            MenuAction::SlotSet { slot, panel } => native.ui.dock.set_panel(slot, panel),
+            other => panic!("unexpected action: {other:?}"),
+        }
+        assert!(native.ui.dock.visible_panel(0).is_some());
+    }
+
+    #[test]
+    fn width_grip_resizes_columns_and_single_column_hides_it() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let mut buffer = canvat::Buffer::new(120, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let grip = native.ui.dock_width_grip.expect("double column width grip");
+        let before = native.ui.dock.left_width;
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x.saturating_sub(10),
+            grip.y,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        assert_eq!(native.ui.dock.left_width, before - 10);
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x.saturating_sub(10),
+            grip.y,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(native.ui.dock_drag.is_none());
+
+        native.set_dock_mode(ColumnMode::Single);
+        assert_eq!(native.ui.dock.mode, ColumnMode::Single);
+        let mut buffer = canvat::Buffer::new(120, 40);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        assert!(native.ui.dock_width_grip.is_none());
+        native.set_dock_mode(ColumnMode::Double);
+        assert_eq!(native.ui.dock.mode, ColumnMode::Double);
+        assert!(!native.ui.dock.columns[1].slots.is_empty());
     }
 
     #[test]
@@ -16518,9 +17349,7 @@ mod tests {
         native
             .session
             .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Graphic)));
         let path =
             std::env::temp_dir().join(format!("roxy_can_chart_export_{}.png", std::process::id()));
         let graphic_key = PanelKey {
@@ -17250,10 +18079,8 @@ mod tests {
         native
             .session
             .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Graphic)));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].time_window_s = 0.1;
         let window_id = native.session.graphics[0].id;
         native.ui.chart_views.insert(
@@ -17524,10 +18351,8 @@ mod tests {
         native.session.tick(3_100_000);
         native.session.refresh_snapshot();
         let window_id = native.session.graphics[0].id;
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Graphic)));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].time_window_s = 2.0;
         native.ui.chart_views.insert(
             window_id,
@@ -17759,10 +18584,8 @@ mod tests {
         native
             .session
             .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Graphic)));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].time_window_s = 0.1;
         let window_id = native.session.graphics[0].id;
         native.ui.chart_views.insert(
@@ -17852,9 +18675,9 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] = first_ref(&native.session, PanelKind::Spec);
-        let spec_key = panel_key(&native.session, native.ui.slots[LayoutId::Focus.index()][0]);
+        native.ui.dock = DockLayout::single(Some(first_ref(&native.session, PanelKind::Spec)));
+        let spec_pref = native.ui.dock.visible_panel(0).expect("spec slot panel");
+        let spec_key = panel_key(&native.session, spec_pref);
         // The Setup menu no longer carries Spec rules; the Spec slot header
         // owns the toggle.
         let (items, _) = native.build_top_menu(2);
@@ -18030,9 +18853,8 @@ mod tests {
         native.session.refresh_snapshot();
         let write_ref = first_ref(&native.session, PanelKind::Write);
         let write_key = panel_key(&native.session, write_ref);
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] = write_ref;
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = DockLayout::single(Some(write_ref));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native
             .ui
             .queries
@@ -18113,8 +18935,8 @@ mod tests {
             native.session.status
         );
         assert_eq!(
-            native.ui.slots[LayoutId::Focus.index()][0].kind,
-            PanelKind::Trace,
+            native.ui.dock.visible_panel(0).map(|pref| pref.kind),
+            Some(PanelKind::Trace),
             "a layout without Trace slots swaps the first slot to Trace so the jump is visible"
         );
         let trace_out = render(&mut native);

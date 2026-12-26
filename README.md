@@ -6,17 +6,17 @@
 
 赞美洛琪希
 
-![Main + side: Graphic, Values and Rate](screenshot.png)
+![Double column: Graphic, Values and Rate](screenshot.png)
 
-![Quad layout: Trace, Bus load, State and Messages stats](screenshot-layouts.png)
+![Double column: Trace, Bus load, State and Messages stats](screenshot-layouts.png)
 
-![Focus layout with maximized Graphic A/B analysis](screenshot-signals.png)
+![Maximized Graphic with A/B analysis](screenshot-signals.png)
 
 ![Panel workspace in edit mode](screenshot-panel.png)
 
-截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是 Main + side（Graphic / Values / Rate）；随后是
-Quad（Trace / Bus load / State / Messages stats）、Focus（最大化 Graphic、实线 A/B 游标与两列区间
-读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
+截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是双栏工作区（左栏 Graphic / Values，右栏 Rate）；
+随后是另一组双栏组合（Trace / Bus load | State / Messages stats）、最大化 Graphic（实线 A/B 游标与
+两列区间读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
 Roxy / Orange / Dark 三套主题。Roxy 默认主题灵感来自 `Roxy.jpg` 角色的低饱和冷蓝配色：
 Mist `#F4F6FB` 页面底、White `#FFFFFF` 卡片/输入/弹窗、`#E9EDF6` / `#EDF0F7` / `#DDE3F0` 冷中性表面、
 `#C9D2E5` 柔和长春花蓝选中行、`#1B2233` / `#121826` 墨蓝正文、`#4E586C` 可读次级/禁用文字、
@@ -45,8 +45,7 @@ Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独�
 Bus mode 实时统计（数值固定宽度右对齐：Frames 9 格、帧率 8 格、Trace ring 9 格、Sim time 8 格，后接 `f/s` / `s` 单位）；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
 按钮打开时长预设菜单；`▶ to…` 打开输入目标时间的确认弹窗；Replay setup 只在 Setup 菜单里），
-进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Focus / Split / Main + side / Quad（先左右分列、再各列上下分槽）四种固定布局，
-槽位页眉 **▾** 直接列出已有面板供切换或移动，不再重复显示槽位标题或提供新建入口（新建面板在 Measurement Setup）；所有横向/竖向分隔条都用细矢量线画在面板边界上，不占字符行/列，分隔线本身只显示不接收鼠标；每条分隔条在右上角提供一个 1 格竖向实心块 `█`（统一高对比配色，不随面板页眉颜色变化），拖动小方块调整比例、双击小方块重置，比例随工程保存；悬停或拖动小方块时鼠标显示水平或垂直双向箭头，小方块命中优先于页眉控件，其它内容与滚动条保持原有命中。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
+进度轨嵌在该行右侧剩余宽度里，不再单独占一行。Standard 工作区支持 **Single column / Double column** 两种列模式（顶栏 Layout 菜单切换），每列是纵向槽位栈：每个槽位右上角有 1×1 方块 `█`（左键拖动调整上槽高度/顶部槽位与下一槽重排/跨列按落点 y 插入，右键菜单 Add empty panel above / Add empty panel below / Close；关闭一栏最后一个槽位保留一个 Empty 槽位，只剩一个 Empty 时 Close 禁用）；空面板页眉可直接点击选择已有面板，Empty 不在候选列表里。状态/信息行位于工具条/回放条下方、工作区上方，双栏时其专用 1×1 方块调整左右栏宽（单栏隐藏），槽位方块不改变栏宽；没有自由 dock 或浮动窗口。槽位页眉 **▾** 直接列出已有面板供切换（若面板已在其他槽位则交换），不再重复显示槽位标题或提供新建入口（新建面板在 Measurement Setup）。原生辅助快捷键：`Ctrl+N` 新建工程、`Ctrl+O` 打开工程、
 `Ctrl+S` 保存、`Ctrl+Shift+S` 另存、`Ctrl+T` 在 Roxy / Orange / Dark 主题间循环切换（随窗口状态持久化，下次启动恢复）、`F5` 启动/停止、`F9` 暂停/恢复整个仿真、`F1` 帮助、
 `Tab` 在表格间切换焦点、`Ctrl+C` 复制选中行；所有文本输入框（面板搜索、弹窗表单、Panel 属性栏等）支持左键点击定位光标、拖动选区、双击选词，选中后可用 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` 复制、剪切、粘贴或全选。界面内不在按钮、菜单、状态栏、底部提示或弹窗里重复显示
 快捷键提示，完整快捷键表统一放在 **Help** 页（`F1`）里；弹窗表单统一标签列宽、正文/底部提示分隔线、底部错误/提示行裁剪方式，主操作与危险操作靠右；所有弹出窗口都可用键盘 Esc 或右上/底部的

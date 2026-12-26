@@ -171,9 +171,10 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Trace);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Trace,
+        )));
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
         let header = out
@@ -234,9 +235,10 @@ mod tests {
             measuring: true,
             ..Default::default()
         });
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Messages);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Messages,
+        )));
         let buffer = render(&mut native, 64, 16);
         let out = text(&buffer, 64, 16);
         assert!(
@@ -267,44 +269,45 @@ mod tests {
     }
 
     #[test]
-    fn split_resize_grips_render_at_the_top_right_corner() {
-        use super::app::LayoutId;
+    fn dock_grips_render_at_top_right_corners_and_status_row() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        for layout in [LayoutId::Split, LayoutId::MainSide, LayoutId::Quad] {
-            native.ui.layout = layout;
-            let buffer = render(&mut native, 140, 40);
-            let geometry = native
-                .ui
-                .dock_geometry
-                .clone()
-                .expect("dock geometry after draw");
-            for divider in &geometry.dividers {
-                let state = native.ui.splits.get(divider.which);
-                let grip = state.grip_rect(&divider.layout).expect("split resize grip");
-                assert_eq!(
-                    buffer.cell(grip.x, grip.y).ch,
-                    '█',
-                    "layout {layout:?} split {:?} draws the single block grip",
-                    divider.which
-                );
-                assert!(
-                    buffer.vectors().iter().all(|layer| layer.rect() != grip),
-                    "grip is a plain character, not a vector layer"
-                );
-            }
+        let buffer = render(&mut native, 140, 40);
+        let geometry = native
+            .ui
+            .dock_geometry
+            .clone()
+            .expect("dock geometry after draw");
+        assert!(!geometry.slots.is_empty());
+        for slot in &geometry.slots {
+            let grip = geometry.grip_rect(slot.id).expect("slot grip");
+            assert_eq!(
+                buffer.cell(grip.x, grip.y).ch,
+                '█',
+                "slot {:?} draws the single block grip",
+                slot.id
+            );
+            assert!(
+                buffer.vectors().iter().all(|layer| layer.rect() != grip),
+                "grip is a plain character, not a vector layer"
+            );
         }
+        let width_grip = native.ui.dock_width_grip.expect("double column width grip");
+        assert_eq!(buffer.cell(width_grip.x, width_grip.y).ch, '█');
+
+        native.ui.dock.mode = super::app::ColumnMode::Single;
+        let _ = render(&mut native, 140, 40);
+        assert!(native.ui.dock_width_grip.is_none());
     }
 
     #[test]
     fn every_panel_kind_renders_without_panicking() {
         let mut native = NativeApp::new();
         for kind in PanelKind::ALL {
-            native.ui.layout = super::app::LayoutId::Focus;
             let pref = super::app::first_ref(&native.session, kind);
             let title = super::app::panel_title(&native.session, pref);
-            native.ui.slots[0][0] = pref;
+            native.ui.dock = super::app::DockLayout::single(Some(pref));
             let buffer = render(&mut native, 120, 34);
             let out = text(&buffer, 120, 34);
             assert!(
@@ -453,10 +456,9 @@ mod tests {
             bus_rates: vec![70.0, 50.0],
         });
         for kind in PanelKind::ALL {
-            native.ui.layout = super::app::LayoutId::Focus;
             let pref = super::app::first_ref(&native.session, kind);
             let title = super::app::panel_title(&native.session, pref);
-            native.ui.slots[0][0] = pref;
+            native.ui.dock = super::app::DockLayout::single(Some(pref));
             let buffer = render(&mut native, 140, 40);
             let out = text(&buffer, 140, 40);
             assert!(out.contains(&title), "{} panel", kind.label());
@@ -480,11 +482,14 @@ mod tests {
     #[test]
     fn layouts_and_overlays_draw_at_1024x768() {
         let mut native = NativeApp::new();
-        for layout in super::app::LayoutId::ALL {
-            native.ui.layout = layout;
+        for mode in super::app::ColumnMode::ALL {
+            native.ui.dock.mode = mode;
+            if mode == super::app::ColumnMode::Double {
+                native.ui.dock.ensure_nonempty(1);
+            }
             let buffer = render(&mut native, 112, 40);
             let out = text(&buffer, 112, 40);
-            assert!(out.contains(layout.label()) || out.contains(" ▾ "), "{out}");
+            assert!(out.contains(" ▾ "), "{out}");
         }
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -886,9 +891,10 @@ mod tests {
         native
             .session
             .set_win_signal(crate::workspace::PopupTarget::Values(0), key.clone(), true);
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Values);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Values,
+        )));
         native.ui.modal = Some(super::app::Modal::ValueRow(Box::new(
             super::app::ValueRowModal {
                 window: 0,
@@ -990,7 +996,13 @@ mod tests {
         assert!(out.contains("Filter 2"), "{out}");
         assert!(out.contains("Filter 1 / Filter 2"), "{out}");
         assert!(out.contains("├─") || out.contains("└─"), "{out}");
-        let pref = native.ui.slots[native.ui.layout.index()][0];
+        let pref = native
+            .ui
+            .dock
+            .first_visible_slot()
+            .and_then(|id| native.ui.dock.slot(id))
+            .and_then(|slot| slot.panel)
+            .expect("slot panel");
         let key = super::app::PanelKey {
             kind: pref.kind,
             id: pref.id,
@@ -1657,9 +1669,10 @@ mod tests {
             ..Default::default()
         };
         native.ui.chart_views.insert(window_id, view);
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         let search_line = out
@@ -1690,9 +1703,10 @@ mod tests {
             .session
             .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
         native.session.start_virtual();
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         native.session.graphics[0].time_window_s = 10.0;
         let graphic_key = super::app::PanelKey {
             kind: PanelKind::Graphic,
@@ -1772,10 +1786,11 @@ mod tests {
         native
             .session
             .set_win_signal(crate::workspace::PopupTarget::Graphics(0), key, true);
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].time_window_s = 10.0;
         let window_id = native.session.graphics[0].id;
         native.open_recording_path(&path, false);
@@ -1859,10 +1874,11 @@ mod tests {
             key.clone(),
             true,
         );
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         native.session.graphics[0].time_window_s = 10.0;
         let window_id = native.session.graphics[0].id;
         native.open_recording_path(&path, false);
@@ -1948,9 +1964,10 @@ mod tests {
             native.session.tick(now);
         }
         native.session.graphics[0].stacked = true;
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         let area = *native
@@ -2033,9 +2050,10 @@ mod tests {
         }
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].signals[2].plot = false;
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         let area = *native
@@ -2104,9 +2122,10 @@ mod tests {
             );
         }
         native.session.graphics[0].stacked = true;
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 120, 16);
         let area = *native
             .ui
@@ -2151,9 +2170,10 @@ mod tests {
             );
         }
         native.session.graphics[0].stacked = false;
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 120, 10);
         let out = text(&buffer, 120, 10);
         let plot = native
@@ -2173,7 +2193,7 @@ mod tests {
 
     #[test]
     fn disabled_actions_hide_hits_and_explain_replay_record_state() {
-        use super::app::{Hit, LayoutId, MenuAction, PanelAction, ToolbarMenu};
+        use super::app::{Hit, MenuAction, PanelAction, ToolbarMenu};
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -2183,9 +2203,10 @@ mod tests {
             })
         };
 
-        native.ui.layout = LayoutId::Focus;
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Values);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Values,
+        )));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(out.contains("No signals yet"), "{out}");
@@ -2195,15 +2216,19 @@ mod tests {
         );
         assert!(has_panel(&native, PanelAction::ValuesAdd));
 
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Messages);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Messages,
+        )));
         let _ = render(&mut native, 140, 40);
         assert!(!has_panel(&native, PanelAction::ClearMessages));
         assert!(!has_panel(&native, PanelAction::ExpandMessages));
         assert!(!has_panel(&native, PanelAction::CollapseMessages));
 
-        native.ui.slots[LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let _ = render(&mut native, 140, 40);
         assert!(!has_panel(&native, PanelAction::GraphicExportPng));
         assert!(!has_panel(&native, PanelAction::GraphicFit));
@@ -2274,42 +2299,48 @@ mod tests {
         }
         let sizes = [(140u16, 40u16), (112, 32)];
         for (w, h) in sizes {
-            for layout in super::app::LayoutId::ALL {
-                native.ui.layout = layout;
+            for mode in super::app::ColumnMode::ALL {
+                native.ui.dock.mode = mode;
+                if mode == super::app::ColumnMode::Double {
+                    native.ui.dock.ensure_nonempty(1);
+                }
                 let buffer = render(&mut native, w, h);
                 let out = text(&buffer, w, h);
                 assert!(
                     out.contains("Project") && out.contains("Mode: Simulation"),
-                    "dark {w}x{h} {layout:?}: {out}"
+                    "dark {w}x{h} {mode:?}: {out}"
                 );
             }
         }
 
         let p = Theme::dark().palette;
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(0, 2).style.bg,
+            buffer.cell(0, 3).style.bg,
             p.header,
             "dark Graphic title bar uses the neutral theme header surface"
         );
         assert_eq!(
-            buffer.cell(0, 2).style.fg,
+            buffer.cell(0, 3).style.fg,
             p.strong,
             "dark panel title uses strong body text"
         );
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Values);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Values,
+        )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(1, 4).style.bg,
+            buffer.cell(1, 5).style.bg,
             p.header,
             "dark Values card header keeps its distinct strip"
         );
         assert_eq!(
-            buffer.cell(1, 5).style.bg,
+            buffer.cell(1, 6).style.bg,
             p.panel_alt,
             "dark Values card body stays on panel_alt"
         );
@@ -2392,10 +2423,11 @@ mod tests {
                 lane_scroll: 0,
             },
         );
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(out.contains("A/B analysis"), "{out}");
@@ -2472,10 +2504,11 @@ mod tests {
                 lane_scroll: 0,
             },
         );
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
-        native.ui.maximized_slot = Some(0);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         let lines: Vec<&str> = out.lines().collect();
@@ -2534,9 +2567,10 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let catalog = super::model::build_catalog(&native.session);
         let signal_key = catalog.channels[0].messages[0].signals[0].key.clone();
         native
@@ -2570,7 +2604,7 @@ mod tests {
         native.session.graphics[0].time_window_s = 3600.0;
         let id = native.session.graphics[0].id;
         native.ui.chart_views.entry(id).or_default().end_s = Some(1.0);
-        native.ui.maximized_slot = Some(0);
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let after = header_rects(&mut native);
         assert_eq!(
             before, after,
@@ -2612,9 +2646,10 @@ mod tests {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
-        native.ui.layout = super::app::LayoutId::Focus;
-        native.ui.slots[super::app::LayoutId::Focus.index()][0] =
-            super::app::first_ref(&native.session, PanelKind::Graphic);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let has = |native: &NativeApp, pred: &dyn Fn(&MenuAction) -> bool| -> bool {
             native
                 .ui
