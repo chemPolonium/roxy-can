@@ -1495,7 +1495,7 @@ fn table_columns(kind: PanelKind) -> Vec<TableColumn> {
             left("Name", 15),
             left("Dir", 4),
             right("Len", 4),
-            left("Data", 20),
+            left("Data", 25),
         ],
         PanelKind::Messages => vec![
             left("Bus", 5).sortable(false),
@@ -1505,8 +1505,10 @@ fn table_columns(kind: PanelKind) -> Vec<TableColumn> {
             right("Cycle", 8),
             right("Len", 4),
             // One leading cell plus eight uppercase hex bytes with spaces
-            // ("AA BB CC DD EE FF 00 11"): 8 * 2 + 7 + 1 = 24 cells.
-            left("Data", 24),
+            // ("AA BB CC DD EE FF 00 11") = 23 chars, with a spare cell:
+            // 25 cells keeps classic 8-byte payloads readable and longer
+            // CAN FD payloads visibly truncated.
+            left("Data", 25),
         ],
         PanelKind::Statistics => vec![
             left("Label", 20),

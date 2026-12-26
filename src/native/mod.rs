@@ -318,6 +318,35 @@ mod tests {
     }
 
     #[test]
+    fn messages_and_trace_tables_only_reserve_hbar_when_columns_overflow() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        for kind in [PanelKind::Messages, PanelKind::Trace] {
+            let pref = super::app::first_ref(&native.session, kind);
+            let key = super::app::PanelKey { kind, id: pref.id };
+            native.ui.dock = super::app::DockLayout::single(Some(pref));
+            let _ = render(&mut native, 112, 32);
+            let table = native.ui.tables.get(&key).expect("table state");
+            assert_eq!(
+                table.columns().last().expect("data column").width,
+                25,
+                "{kind:?} Data column"
+            );
+            assert!(
+                table.last_layout().hbar.is_empty(),
+                "{kind:?} fitting columns reclaim the horizontal scrollbar row"
+            );
+            let _ = render(&mut native, 40, 20);
+            let table = native.ui.tables.get(&key).expect("table state");
+            assert!(
+                !table.last_layout().hbar.is_empty(),
+                "{kind:?} overflowing columns reserve the horizontal scrollbar row"
+            );
+        }
+    }
+
+    #[test]
     fn every_panel_kind_renders_without_panicking() {
         let mut native = NativeApp::new();
         for kind in PanelKind::ALL {

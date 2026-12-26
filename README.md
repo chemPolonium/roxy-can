@@ -68,7 +68,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Write 支持按类别/文本/`0x…` 过滤、
   行右键复制/导出 CSV 与点击 `0x` 地址跳转 Trace 查询；Recorder 作为特殊 Measurement 面板也可从
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
-  Trace 页眉只有 Clear；Messages 的 Data 列默认宽度留足 8 字节十六进制载荷（含前导空格共 24 格）；Messages 页眉
+  Trace 页眉只有 Clear；Messages / Trace 的 Data 列默认宽 25 格，完整显示 8 字节十六进制载荷并留出余量；Messages 页眉
   Expand / Collapse / Clear，Expand 与 Collapse 作用于全部已解码信号行；展开的信号子行用 `TableState::row_span_rect` 跨整行显示名称/值/raw/label，数值按声明 min/max 与 factor 精度固定宽度，同一消息的展开行再按弹性制表符对齐 `=`、值、单位、raw 与 label 列。暂停是整场仿真暂停（工具条
   符号暂停/恢复或 F9）：发生器/脚本/触发器不再发送，Trace/录制/统计不再接收新帧。Trace / Messages / Graphic / Values /
   State 支持多实例；Values / State 的 `+ Add` 打开可搜索信号选择器（支持 `bus:` / `msg:` / `ecu:` / `sig:` / `unit:` 组合筛选，输入字段前缀时弹出补全列表，可用上下键或鼠标选中，Enter/Tab 采用，鼠标滚轮只滚动候选窗口并保持选中项不变，弹层复用 canvat `CompletionPopupState`）。Graphic 的 `+ Add` 打开两栏传输式信号选择器：左栏 **Available** 列出尚未加入的信号，右栏 **Selected** 按显示顺序列出已加入信号；两栏上方各有独立筛选框（当前激活框显示主题高亮闪烁光标，未激活框由 canvat `TextInputState` 自动显示灰色静态光标），中间 `->` / `<-` / `>>` / `<<` 四个按钮（单行按钮移动当前选中行，`>>` / `<<` 移动对应栏当前筛选结果的全部行），双击列表行可直接移到另一栏；右栏右侧 `↑` / `↓` 调整选中行顺序，也可直接拖动右栏行重排。右栏成员恒为已选中的读数信号（一定显示在图例与底部读数表），每行只保留 **Plot** 勾选框控制是否画曲线（取消 Plot 后仍留在右栏只读数、用 `◇` 标记；移回左栏才移除）；右栏表头 Plot 勾选框只对当前右栏筛选结果全选/取消 Plot。图例右键的 **Mode** 也只切换 Plot；Plot 状态与顺序随工程保存。行 / 图例 / 曲线右键菜单随面板变化。
