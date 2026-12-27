@@ -27,6 +27,7 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条
 `BarStyle`/`BarSegment`/`ScrollbarStyle`（含外框与 `ThemePalette::scrollbar_style()` 主题轨道/半透明滑块）与矢量滚动条、菜单栏/菜单原语
 （`MenuBarState` / `MenuState` 连续整行高亮 / `clear_highlight` / `MenuItem::section` /
+`MenuItem::submenu` 任意深度级联子菜单（左右翻转/夹取、每层独立滚动、`▸` 箭头、跨层鼠标与 Right/Left/Esc 键盘导航、`MenuPath` 完整激活路径）/
 按下-拖动-释放选择、`DropdownButton` 下拉按钮完整触发/弹窗交互（长菜单与触发区重叠时普通松开不误选，打开后重叠区域可见弹窗命中优先可正常点击，显式拖离触发区后拖走再拖回可见项仍选中）、`WindowConfig::borderless(true)` 默认集成无边框 chrome（行 0 右侧最小化/最大化-还原/关闭
 矢量按钮、`window_controls_rect`、`add_window_drag_rect`、原生拖动/拖到顶部最大化/贴靠）、`BorderlessChrome` 模式与
 `Context::titlebar_rows()`、`PersistedState` 与 `Context::state_value`/`set_state_value` 共享状态文件）、

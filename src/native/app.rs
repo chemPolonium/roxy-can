@@ -8867,7 +8867,8 @@ impl NativeApp {
     fn handle_popup_menu_mouse(&mut self, m: MouseEvent) -> Option<PopupMouseResult> {
         let restart_context = {
             let menu = self.ui.menu.as_ref()?;
-            matches!(m.kind, MouseKind::Down(MouseButton::Right)) && !menu.rect.contains(m.x, m.y)
+            matches!(m.kind, MouseKind::Down(MouseButton::Right))
+                && !menu.dropdown.menu().contains_point(m.x, m.y)
         };
         if restart_context {
             // A right click elsewhere dismisses the current menu and falls
@@ -8878,12 +8879,13 @@ impl NativeApp {
         }
         let outcome = self.ui.menu.as_mut()?.dropdown.handle_mouse(m);
         match outcome {
-            DropdownOutcome::Activate(index) => {
-                let action = self
-                    .ui
-                    .menu
-                    .as_ref()
-                    .and_then(|menu| menu.actions.get(index).cloned().flatten());
+            DropdownOutcome::Activate(path) => {
+                let action = self.ui.menu.as_ref().and_then(|menu| {
+                    let index = path.root_index()?;
+                    (path.len() == 1)
+                        .then(|| menu.actions.get(index).cloned().flatten())
+                        .flatten()
+                });
                 self.ui.close_menu();
                 Some(match action {
                     Some(action) => PopupMouseResult::Activate(action),
@@ -8902,12 +8904,13 @@ impl NativeApp {
 
     fn apply_dropdown_outcome(&mut self, ctx: &mut Context, outcome: DropdownOutcome) {
         match outcome {
-            DropdownOutcome::Activate(index) => {
-                let action = self
-                    .ui
-                    .menu
-                    .as_ref()
-                    .and_then(|menu| menu.actions.get(index).cloned().flatten());
+            DropdownOutcome::Activate(path) => {
+                let action = self.ui.menu.as_ref().and_then(|menu| {
+                    let index = path.root_index()?;
+                    (path.len() == 1)
+                        .then(|| menu.actions.get(index).cloned().flatten())
+                        .flatten()
+                });
                 self.ui.close_menu();
                 if let Some(action) = action {
                     self.execute_menu_action(ctx, action);
