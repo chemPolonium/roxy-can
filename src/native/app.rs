@@ -2032,6 +2032,7 @@ pub(super) struct Ui {
     pub(super) view_height: u16,
     pub(super) last_hit_rect: Option<Rect>,
     pub(super) hovered_slot_header: Option<SlotId>,
+    pub(super) hovered_panel_action: Option<(PanelKey, PanelAction)>,
     /// Left button press captured for the current `handle_mouse` dispatch so a
     /// newly focused text field can position the caret at the click point.
     pub(super) pending_text_click: Option<MouseEvent>,
@@ -2116,6 +2117,7 @@ impl Ui {
             view_height: DEFAULT_H,
             last_hit_rect: None,
             hovered_slot_header: None,
+            hovered_panel_action: None,
             pending_text_click: None,
             picker: None,
             modal: None,
@@ -2191,6 +2193,7 @@ impl Ui {
         self.menu = None;
         self.last_hit_rect = None;
         self.hovered_slot_header = None;
+        self.hovered_panel_action = None;
         self.pending_text_click = None;
         self.picker = None;
         self.modal = None;
@@ -8519,19 +8522,27 @@ impl NativeApp {
         if !matches!(m.kind, MouseKind::Move) {
             return;
         }
-        let hovered = if self.ui.shell_mode == ShellMode::Standard
+        let mut hovered_header = None;
+        let mut hovered_action = None;
+        if self.ui.shell_mode == ShellMode::Standard
             && self.ui.menu.is_none()
             && self.ui.picker.is_none()
             && self.ui.modal.is_none()
+            && let Some((_, hit)) = self
+                .ui
+                .hits
+                .iter()
+                .rev()
+                .find(|(rect, _)| rect.contains(m.x, m.y))
         {
-            self.ui.hits.iter().rev().find_map(|(rect, hit)| match hit {
-                Hit::SlotHeader(slot) if rect.contains(m.x, m.y) => Some(*slot),
-                _ => None,
-            })
-        } else {
-            None
-        };
-        self.ui.hovered_slot_header = hovered;
+            match hit {
+                Hit::SlotHeader(slot) => hovered_header = Some(*slot),
+                Hit::PanelAction { key, action } => hovered_action = Some((*key, *action)),
+                _ => {}
+            }
+        }
+        self.ui.hovered_slot_header = hovered_header;
+        self.ui.hovered_panel_action = hovered_action;
     }
 
     fn dispatch_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
@@ -11146,6 +11157,7 @@ impl CanvatApp for NativeApp {
                 }
                 self.ui.dock_drag = None;
                 self.ui.hovered_slot_header = None;
+                self.ui.hovered_panel_action = None;
                 ctx.reset_cursor();
                 self.ui.close_menu();
             }

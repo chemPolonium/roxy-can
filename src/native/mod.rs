@@ -268,6 +268,132 @@ mod tests {
     }
 
     #[test]
+    fn panel_header_actions_follow_menu_on_left_and_bold_only_on_hover() {
+        use super::app::{Hit, PanelAction};
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let key = "can:0:256:false".to_string();
+        native.session.expanded_messages.insert(key);
+        native.session.snap = std::sync::Arc::new(crate::bus::Snapshot {
+            aggs: vec![crate::aggregate::MessageAgg {
+                id: 0x100,
+                extended: false,
+                channel: 0,
+                dir: crate::can::frame::Direction::Rx,
+                count: 2,
+                rx: 2,
+                tx: 0,
+                last_t_us: 10_000,
+                cycle_us: 10_000.0,
+                min_us: 10_000.0,
+                max_us: 10_000.0,
+                jitter_us: 0.0,
+                len: 4,
+                data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                changed_mask: 0,
+                flags: crate::can::frame::FrameFlags::NONE,
+            }],
+            model_frames: std::collections::BTreeMap::from([(
+                (0, 0x100, false),
+                crate::bus::ModelFrameView {
+                    name: "Msg".into(),
+                    signal_count: 1,
+                },
+            )]),
+            measuring: true,
+            ..Default::default()
+        });
+        let pref = super::app::first_ref(&native.session, PanelKind::Messages);
+        let key = super::app::panel_key(&native.session, pref);
+        native.ui.dock = super::app::DockLayout::single(Some(pref));
+        let buffer = render(&mut native, 120, 30);
+        let out = text(&buffer, 120, 30);
+        let header = out
+            .lines()
+            .find(|line| line.contains("Messages 1 ▾"))
+            .expect("messages header");
+        assert!(
+            header.contains("Messages 1 ▾") && header.contains("Expand"),
+            "Expand follows the menu arrow: {header}"
+        );
+        assert!(
+            header.contains("Collapse") && header.contains("Clear"),
+            "{header}"
+        );
+        let title_rect = native
+            .ui
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| matches!(hit, Hit::SlotHeader(_)).then_some(*rect))
+            .expect("title hit");
+        let action_rect = |action: PanelAction| {
+            native
+                .ui
+                .hits
+                .iter()
+                .find_map(|(rect, hit)| match hit {
+                    Hit::PanelAction { key: k, action: a } if *k == key && *a == action => {
+                        Some(*rect)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing header action {action:?}"))
+        };
+        let expand = action_rect(PanelAction::ExpandMessages);
+        let collapse = action_rect(PanelAction::CollapseMessages);
+        let clear = action_rect(PanelAction::ClearMessages);
+        assert_eq!(
+            expand.x,
+            title_rect.x + title_rect.w,
+            "actions start immediately after the title/menu"
+        );
+        assert_eq!(collapse.x, expand.x + expand.w);
+        assert_eq!(clear.x, collapse.x + collapse.w);
+        assert!(clear.right() < 60, "actions stay on the left: {clear:?}");
+
+        let p = super::theme::palette();
+        let cell = buffer.cell(expand.x + 1, expand.y);
+        assert_eq!(cell.ch, 'E');
+        assert_eq!(cell.style.fg, p.text);
+        assert_eq!(
+            cell.style.bg, p.header,
+            "action label has no special background"
+        );
+        assert!(
+            !cell.style.mods.contains(canvat::Mods::BOLD),
+            "action label is regular weight at rest"
+        );
+
+        let mouse = |x, y| canvat::MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: canvat::MouseKind::Move,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.update_slot_header_hover(mouse(expand.x + 1, expand.y));
+        assert_eq!(
+            native.ui.hovered_panel_action,
+            Some((key, PanelAction::ExpandMessages))
+        );
+        let buffer = render(&mut native, 120, 30);
+        let cell = buffer.cell(expand.x + 1, expand.y);
+        assert!(cell.style.mods.contains(canvat::Mods::BOLD));
+        assert_eq!(cell.style.fg, p.strong);
+        assert_eq!(cell.style.bg, p.header);
+
+        native.update_slot_header_hover(mouse(0, 29));
+        assert_eq!(native.ui.hovered_panel_action, None);
+    }
+
+    #[test]
     fn messages_expanded_signal_rows_use_full_body_width() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

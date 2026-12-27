@@ -1071,39 +1071,31 @@ fn draw_panel(
         }
     }
     let title_text = format!(" {title} ▾ ");
+    let title_w = text_width(&title_text).min(slot_rect.w.saturating_sub(1));
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
-    let mut occupied =
-        slot_rect.x + text_width(&title_text).min(slot_rect.w.saturating_sub(1)) as u16;
-    // Reserve the rightmost cell for the slot's 1x1 grip, then lay out header
-    // buttons right-to-left.
+    // Header actions sit immediately after the panel name + menu arrow on the
+    // left, leaving the right side open except for the slot's 1x1 grip.
+    let max_end = slot_rect.right().saturating_sub(2);
+    let mut cursor = slot_rect.x.saturating_add(title_w);
     let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
-    let mut right = slot_rect.right().saturating_sub(2);
-    for (label, action, width, enabled) in defs.iter().rev() {
-        let width = *width;
-        if width == 0 || right < slot_rect.x + width {
-            break;
+    for (label, action, width, enabled) in defs {
+        if width == 0 {
+            continue;
         }
-        let start = right.saturating_sub(width);
-        if start < occupied.saturating_add(2) {
+        let end = cursor.saturating_add(width);
+        if end > max_end {
             break;
         }
         buttons.push((
-            Rect::new(start, slot_rect.y, width, 1),
-            label.clone(),
-            *action,
-            *enabled,
+            Rect::new(cursor, slot_rect.y, width, 1),
+            label,
+            action,
+            enabled,
         ));
-        right = start.saturating_sub(1);
+        cursor = end;
     }
-    buttons.reverse();
-    occupied = occupied.min(right.saturating_add(1));
-    let title_clip = TableState::clip_text(
-        &title_text,
-        occupied
-            .saturating_sub(slot_rect.x)
-            .min(slot_rect.w.saturating_sub(1)),
-    );
+    let title_clip = TableState::clip_text(&title_text, title_w);
     let title_style = if hovered {
         panel_header_hover_style(p)
     } else {
@@ -1114,27 +1106,24 @@ fn draw_panel(
         Rect::new(
             slot_rect.x,
             slot_rect.y,
-            occupied
-                .saturating_sub(slot_rect.x)
-                .max(1)
-                .min(slot_rect.w.saturating_sub(1).max(1)),
+            title_w.max(1).min(slot_rect.w.saturating_sub(1).max(1)),
             1,
         ),
         Hit::SlotHeader(slot),
     ));
+    let hovered_action = ui.hovered_panel_action;
     for (rect, label, action, enabled) in buttons {
-        // Header buttons use the panel surface instead of p.button: p.button
-        // is nearly identical to p.header in both themes and made panel
-        // header actions blend into the background.
-        draw_button_enabled(
-            ui,
-            view,
-            rect,
-            &label,
-            Style::new().fg(p.strong).bg(p.panel),
-            Some(Hit::PanelAction { key, action }),
-            enabled,
-        );
+        let style = if !enabled {
+            Style::new().fg(p.muted).bg(p.header)
+        } else if hovered_action == Some((key, action)) {
+            panel_header_hover_style(p)
+        } else {
+            panel_header_style(p)
+        };
+        view.print_aligned(rect.x, rect.y, rect.w, &label, Align::Center, style);
+        if enabled {
+            ui.hits.push((rect, Hit::PanelAction { key, action }));
+        }
     }
 
     let body = Rect::new(
