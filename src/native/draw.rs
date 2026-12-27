@@ -411,7 +411,8 @@ fn draw_toolbar(
         *x += width + 1;
     };
     let symbol_w = 3u16;
-    let record_w = max_label_width(&["● Record", "● REC"]) + 2;
+    let record_label = "● REC";
+    let record_w = max_label_width(&[record_label]) + 2;
     let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 2;
     // Start / Pause / Resume share one symbol button; Stop sits next to it.
     if !measuring {
@@ -441,11 +442,6 @@ fn draw_toolbar(
         x += symbol_w + 1;
     }
     let replay_mode = app.snap.run_mode == crate::app::Mode::Replay;
-    let record_label = if app.snap.recording {
-        "● REC"
-    } else {
-        "● Record"
-    };
     if x + record_w <= w.saturating_sub(1) {
         let record_rect = Rect::new(x, y, record_w, 1);
         draw_button_enabled(

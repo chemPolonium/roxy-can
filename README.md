@@ -40,7 +40,7 @@ Sky `#6A9BCC`、Error `#BF4D43`；Dark 保持深蓝高对比。三套主题的�
 
 默认且唯一的界面是 **canvat 原生 Standard 工作台**：顶栏 Project / Layout / Setup / View / Help 菜单（Project
 把新建 / 打开 / 保存放在最前，View 含工作区与主题，Help 含帮助页与 About 版本信息）；下一行左侧是高频的
-Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、Record、Mode 工具条
+Start/Pause/Resume 合并符号键（▶ / ⏸ / ▶，随状态切换）、独立 Stop 键（■）、`● REC`（始终显示，录制中红色强调）、Mode 工具条
 （符号键保留颜色区分、不显示文字），右侧紧接 Frames / 帧率（不显示 Frame rate 标签）/ Trace ring / Sim time /
 Bus mode 实时统计（数值固定宽度右对齐：Frames 9 格、帧率 8 格、Trace ring 9 格、Sim time 8 格，后接 `f/s` / `s` 单位）；无效操作按钮统一灰显且不接收点击：停止时 Stop、Replay 模式 Record、空面板的 Expand/Collapse/Clear、无信号的 Graphic PNG/+Cur/Fit/Hold/Stack、空回放队列的 `▶`/`▶ to…`，空列表的空状态同时给出下一步提示（窄窗口自动省略放不下的项）；回放模式下第三行放
 Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主体按当前时长播放，点右侧 `▾` 或右键
@@ -56,7 +56,7 @@ Replay 控件（倍速只显示倍率/Fast，`▶ 1 s` 是分体按钮：点主�
 右键菜单）支持原生按下-拖动-释放选择：在启用项按下并拖到目标项后松开即选中，拖出菜单或菜单外松开
 取消；直接点击触发按钮后松开仍保持菜单打开，由 canvat `MenuState::handle_mouse` 统一处理。任一菜单打开时在菜单外右键会直接关闭当前菜单并把这次右键交给新位置（可立刻弹出新目标的上下文菜单），在菜单内右键保持忽略。打开顶栏
 或工具条下拉菜单时不会先预亮第一项，移出菜单栏或下拉菜单后悬停高亮会清除，不会残留。
-Start/Pause/Resume 与 Stop 符号按钮、Record、Mode、回放速度/时长、面板页眉
+Start/Pause/Resume 与 Stop 符号按钮、Mode、回放速度/时长、面板页眉
 （Max/Restore、Hold/Live、时间窗、Overlay/Stacked、Expand/Collapse）等会切换文案/符号的按钮按最长候选
 预留固定宽度并按左右各 1 格内边距居中，点击时按钮和相邻按钮位置不跳动；下拉菜单的选中/悬停项绘制连续整行背景，
 分组使用独立强调色的 `MenuItem::section` 标题与分隔线（Project 的 Recent projects、Setup 的

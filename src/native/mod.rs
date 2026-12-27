@@ -2986,6 +2986,8 @@ mod tests {
         };
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
+        assert!(out.contains("● REC"), "Record always shows REC: {out}");
+        assert!(!out.contains("● Record"), "{out}");
         assert!(has(&native, &|action| matches!(action, MenuAction::Start)));
         assert!(
             !has(&native, &|action| matches!(action, MenuAction::Stop)),
@@ -3005,7 +3007,17 @@ mod tests {
         let snap = std::sync::Arc::make_mut(&mut native.session.snap);
         snap.measuring = true;
         snap.trace_paused = false;
-        let _ = render(&mut native, 140, 40);
+        let buffer = render(&mut native, 140, 40);
+        let toolbar = text(&buffer, 140, 40);
+        let toolbar = toolbar
+            .lines()
+            .find(|line| line.contains("Mode: Simulation"))
+            .expect("toolbar row");
+        assert!(
+            toolbar.contains("● REC"),
+            "Record always shows REC: {toolbar}"
+        );
+        assert!(!toolbar.contains("● Record"), "{toolbar}");
         assert!(
             has(&native, &|action| matches!(
                 action,

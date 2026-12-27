@@ -32,7 +32,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Expand / Collapse / Clear（Expand / Collapse 作用于全部信号行），Values 的 + Add / 1 col|2 col 下拉 / Clear，State 的 + Add /
   时间窗下拉 / Clear，Graphic 的 Overlay|Stacked 下拉 / + Add / + Cur / Fit / Hold|Live /
   PNG / Max|Restore，Spec 的 Rules / Clear）。所有选择型按钮点击后打开下拉菜单，不再点一次换一项。
-  会切换文案的按钮（Start/Stop、Pause/Resume、Record/REC、Mode、回放倍速/播放时长/播放按钮、
+  会切换文案的按钮（Start/Stop、Pause/Resume、Mode、回放倍速/播放时长/播放按钮、
   面板页眉按钮等）按最长候选文案固定宽度并左右各留 1 格内边距，点击时按钮自身和相邻按钮都不会移位。
 - **按钮禁用态**：当前状态无作用的操作统一灰显且不接收点击，并在控件附近/空状态说明原因：停止时 Stop、Replay 模式 Record、空面板的 Expand / Collapse / Clear、无信号 Graphic 的 PNG / + Cur / Fit / Hold / Stack、空回放队列的 `▶` / `▶ to…`（回放条显示 `queue empty`）、单页时 Delete 页；空列表同时给出下一步提示。
 - **弹窗表单**：Buses、Generator、Measurement Setup、Replay setup、Variables、Triggers、Scripts 统一标签列宽、正文与底部提示/错误行之间的细分隔线，以及底部提示/错误的裁剪方式；主操作与危险操作在底部或行尾靠右对齐，字段与按钮在 1024×768 下不互相挤压。
@@ -45,7 +45,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   工作区与主题，Help 放帮助页（完整快捷键表，`F1`）与 About roxy-can；Start/Stop、Pause/Resume、Record
   不在顶栏菜单重复，面板 Clear 也不在 Setup 菜单重复。
   紧接菜单的下一行同时放 Start/Pause/Resume 合并符号键（停止时 ▶、运行中 ⏸、暂停后 ▶ 恢复）、独立
-  Stop 符号键（■，停止时灰显禁用且不接收点击）、Record、Mode 工具条与实时统计（Frames / 帧率 / Trace ring / Sim time /
+  Stop 符号键（■，停止时灰显禁用且不接收点击）、始终显示 `● REC` 的录制按钮（录制中红色强调）、Mode 工具条与实时统计（Frames / 帧率 / Trace ring / Sim time /
   Bus mode；Frame rate 标签不显示，数值固定宽度右对齐保证位置稳定：Frames 9 格、帧率 8 格、Trace ring 9 格、
   Sim time 8 格，均按“整数位 + 小数点 + 小数位”的总字符数计算，后接 `f/s` / `s` 单位）；
   符号按钮不显示文字但保留颜色区分（Start 绿、Stop 黄、Resume 黄、Pause 普通）。
@@ -144,8 +144,8 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   仿真停在当前时刻，发生器/脚本/触发器不再发包，回放不前进，Trace、录制、聚合统计不再接收新帧，
   硬件接收也不轮询；恢复后从原时刻继续并跳过暂停墙钟区间。回放的 Play for / To 完成时仍按核心语义
   自动暂停。状态栏显示运行消息、FPS 等信息；工具条与统计条显示 Frames / 帧率 / Trace ring /
-  Sim time / Bus mode（Record 状态只由工具条 Record 按钮显示）。
-- **录制**：工具条 Record 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
+  Sim time / Bus mode（Record 状态只由始终显示 `● REC` 的工具条录制按钮以颜色区分）。
+- **录制**：工具条 `● REC` 按钮切换当前 Recorder 的录制；各 Recorder 的独立 Start/Stop 在
   Measurement Setup 选中 Recorder 的 Inspector，或放在布局槽位里的 Recorder 面板上。回放模式不录制。
 
 ## Buses 窗口
