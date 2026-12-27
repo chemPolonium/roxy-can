@@ -38,8 +38,8 @@ use super::model::{
 use super::replay::ReplayBarAction;
 use super::theme::{
     self, Palette, Role, bus_color, bus_kind_color, bus_role, dialog_style, max_label_width,
-    menu_bar_style, palette, panel_header_style, popup_style, role_color, role_fill_style,
-    role_style, st, table_style, title_style,
+    menu_bar_style, palette, panel_header_hover_style, panel_header_style, popup_style, role_color,
+    role_fill_style, role_style, st, table_style, title_style,
 };
 
 pub(super) fn trace_filter_target(row: &TraceRow) -> Option<FilterTarget> {
@@ -1025,14 +1025,20 @@ fn draw_panel(
             Line::thin(p.border),
         );
     }
+    let hovered = ui.hovered_slot_header == Some(slot);
     let Some(pref) = pref else {
-        let title_text = " ▾ Empty ";
+        let title_text = " Empty ▾ ";
         let clip_w = slot_rect.w.saturating_sub(1).max(1);
+        let style = if hovered {
+            panel_header_hover_style(p)
+        } else {
+            st(p.muted).bg(p.header)
+        };
         view.print(
             slot_rect.x,
             slot_rect.y,
             &TableState::clip_text(title_text, clip_w),
-            st(p.muted),
+            style,
         );
         ui.hits.push((
             Rect::new(slot_rect.x, slot_rect.y, clip_w, 1),
@@ -1064,7 +1070,7 @@ fn draw_panel(
             title = format!("{title} · {dropped} dropped");
         }
     }
-    let title_text = format!(" ▾ {title} ");
+    let title_text = format!(" {title} ▾ ");
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     let mut occupied =
@@ -1098,7 +1104,12 @@ fn draw_panel(
             .saturating_sub(slot_rect.x)
             .min(slot_rect.w.saturating_sub(1)),
     );
-    view.print(slot_rect.x, slot_rect.y, &title_clip, panel_header_style(p));
+    let title_style = if hovered {
+        panel_header_hover_style(p)
+    } else {
+        panel_header_style(p)
+    };
+    view.print(slot_rect.x, slot_rect.y, &title_clip, title_style);
     ui.hits.push((
         Rect::new(
             slot_rect.x,
@@ -5249,7 +5260,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  Ctrl+/ Comment   Alt+Up/Down Move line   Shift+Alt+Down Copy line",
         "  Ctrl+F Search   F9 Breakpoint   Backspace Remove indent",
         "",
-        "  Click a panel header ▾ to choose/move a panel; drag split corner squares to resize",
+        "  Click a panel name ▾ to choose/move a panel; drag split corner squares to resize",
         "  Right-click rows, chart legend or plot for per-item actions",
     ];
     let width = view.width().saturating_sub(8).clamp(40, 84);

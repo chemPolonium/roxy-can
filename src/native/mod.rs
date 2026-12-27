@@ -180,12 +180,90 @@ mod tests {
         let out = text(&buffer, 120, 34);
         let header = out
             .lines()
-            .find(|line| line.contains("▾ Trace"))
+            .find(|line| line.contains("Trace 1 ▾"))
             .expect("trace panel header");
         assert!(header.contains("Clear"), "{header}");
         assert!(
             !header.contains("Pause") && !header.contains("Resume"),
             "whole-simulation pause belongs in toolbar/Run/F9, not the Trace header: {header}"
+        );
+    }
+
+    #[test]
+    fn panel_header_menu_follows_name_and_bolds_only_on_hover() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let pref = super::app::first_ref(&native.session, PanelKind::Trace);
+        let title = super::app::panel_title(&native.session, pref);
+        native.ui.dock = super::app::DockLayout::single(Some(pref));
+        let buffer = render(&mut native, 120, 34);
+        let out = text(&buffer, 120, 34);
+        assert!(
+            out.lines().any(|line| line.contains(&format!("{title} ▾"))),
+            "panel menu indicator follows {title}: {out}"
+        );
+        assert!(
+            !out.lines().any(|line| line.contains(&format!("▾ {title}"))),
+            "panel menu indicator no longer precedes the panel name: {out}"
+        );
+        let (rect, slot) = native
+            .ui
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                super::app::Hit::SlotHeader(slot) => Some((*rect, *slot)),
+                _ => None,
+            })
+            .expect("slot header hit");
+        let (title_x, title_y) = (rect.x + 1, rect.y);
+        let cell = buffer.cell(title_x, title_y);
+        assert_eq!(cell.ch, 'T');
+        let p = super::theme::palette();
+        assert!(
+            !cell.style.mods.contains(canvat::Mods::BOLD),
+            "panel header menu is regular weight at rest"
+        );
+        assert_eq!(cell.style.fg, p.text);
+        assert_eq!(cell.style.bg, p.header);
+
+        let mouse = |x, y, kind| canvat::MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+        native.update_slot_header_hover(mouse(title_x, title_y, canvat::MouseKind::Move));
+        assert_eq!(native.ui.hovered_slot_header, Some(slot));
+        let buffer = render(&mut native, 120, 34);
+        let cell = buffer.cell(title_x, title_y);
+        assert!(
+            cell.style.mods.contains(canvat::Mods::BOLD),
+            "hovering the panel header menu bolds it"
+        );
+        assert_eq!(cell.style.fg, p.strong);
+        assert_eq!(
+            cell.style.bg, p.header,
+            "hovering the panel header menu uses no special background"
+        );
+
+        native.update_slot_header_hover(mouse(0, 33, canvat::MouseKind::Move));
+        assert_eq!(native.ui.hovered_slot_header, None);
+        let buffer = render(&mut native, 120, 34);
+        assert!(
+            !buffer
+                .cell(title_x, title_y)
+                .style
+                .mods
+                .contains(canvat::Mods::BOLD),
+            "leaving the panel header menu restores regular weight"
         );
     }
 
@@ -489,7 +567,7 @@ mod tests {
         let normalized = modal_out.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             normalized.contains(
-                "Click a panel header ▾ to choose/move a panel; drag split corner squares to resize"
+                "Click a panel name ▾ to choose/move a panel; drag split corner squares to resize"
             ),
             "long help lines wrap instead of clipping: {modal_out}"
         );
@@ -2445,8 +2523,12 @@ mod tests {
         );
         assert_eq!(
             buffer.cell(0, 3).style.fg,
-            p.strong,
-            "dark panel title uses strong body text"
+            p.text,
+            "dark panel header menu uses regular body text at rest"
+        );
+        assert!(
+            !buffer.cell(0, 3).style.mods.contains(canvat::Mods::BOLD),
+            "dark panel header menu is not bold until hovered"
         );
         native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
             &native.session,

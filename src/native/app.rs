@@ -2031,6 +2031,7 @@ pub(super) struct Ui {
     pub(super) view_width: u16,
     pub(super) view_height: u16,
     pub(super) last_hit_rect: Option<Rect>,
+    pub(super) hovered_slot_header: Option<SlotId>,
     /// Left button press captured for the current `handle_mouse` dispatch so a
     /// newly focused text field can position the caret at the click point.
     pub(super) pending_text_click: Option<MouseEvent>,
@@ -2114,6 +2115,7 @@ impl Ui {
             view_width: DEFAULT_W,
             view_height: DEFAULT_H,
             last_hit_rect: None,
+            hovered_slot_header: None,
             pending_text_click: None,
             picker: None,
             modal: None,
@@ -2188,6 +2190,7 @@ impl Ui {
         self.menu_bar_rect = Rect::new(0, 0, 0, 0);
         self.menu = None;
         self.last_hit_rect = None;
+        self.hovered_slot_header = None;
         self.pending_text_click = None;
         self.picker = None;
         self.modal = None;
@@ -8512,8 +8515,28 @@ impl NativeApp {
         self.ui.pending_text_click = None;
     }
 
+    pub(super) fn update_slot_header_hover(&mut self, m: MouseEvent) {
+        if !matches!(m.kind, MouseKind::Move) {
+            return;
+        }
+        let hovered = if self.ui.shell_mode == ShellMode::Standard
+            && self.ui.menu.is_none()
+            && self.ui.picker.is_none()
+            && self.ui.modal.is_none()
+        {
+            self.ui.hits.iter().rev().find_map(|(rect, hit)| match hit {
+                Hit::SlotHeader(slot) if rect.contains(m.x, m.y) => Some(*slot),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        self.ui.hovered_slot_header = hovered;
+    }
+
     fn dispatch_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
         if matches!(m.kind, MouseKind::Move) {
+            self.update_slot_header_hover(m);
             ctx.reset_cursor();
             // Forward every move to the open dropdown so leaving it clears
             // the hovered item highlight, even when over the top bar.
@@ -11122,6 +11145,7 @@ impl CanvatApp for NativeApp {
                     table.cancel_drag();
                 }
                 self.ui.dock_drag = None;
+                self.ui.hovered_slot_header = None;
                 ctx.reset_cursor();
                 self.ui.close_menu();
             }
@@ -14731,7 +14755,7 @@ mod tests {
             out
         };
         let out = render_out(&mut native);
-        assert!(out.contains("▾ Record 1"), "{out}");
+        assert!(out.contains("Record 1 ▾"), "{out}");
         assert!(out.contains("Disconnect"), "{out}");
         assert!(out.contains("State:"), "{out}");
         assert!(out.contains("File:"), "{out}");
@@ -14743,7 +14767,7 @@ mod tests {
         assert!(out.contains("Disconnected — connect before Start"), "{out}");
         let header = out
             .lines()
-            .find(|line| line.contains("▾ Record 1"))
+            .find(|line| line.contains("Record 1 ▾"))
             .expect("recorder panel header");
         assert!(header.contains("Connect"), "{header}");
         assert!(!header.contains("Disconnect"), "{header}");

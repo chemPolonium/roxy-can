@@ -153,9 +153,14 @@ pub fn menu_bar_style() -> ControlStyle {
     }
 }
 
-/// Restrained panel header: neutral theme header surface with strong body text;
-/// keeps every panel title readable without a saturated full-width fill.
+/// Restrained panel header menu label: neutral theme header surface with
+/// regular body text, matching the top menu bar without a special background.
 pub(super) fn panel_header_style(p: &Palette) -> Style {
+    Style::new().fg(p.text).bg(p.header)
+}
+
+/// Hovered panel header menu label: same header surface, bold strong text.
+pub(super) fn panel_header_hover_style(p: &Palette) -> Style {
     Style::new().fg(p.strong).bg(p.header).bold()
 }
 
@@ -531,8 +536,13 @@ mod tests {
             assert_eq!(role_color(&palette, Role::StatusError), palette.error);
             assert_eq!(role_color(&palette, Role::StatusInfo), palette.info);
             let header = panel_header_style(&palette);
-            assert_eq!(header.fg, palette.strong);
+            assert_eq!(header.fg, palette.text);
             assert_eq!(header.bg, palette.header);
+            assert!(!header.mods.contains(canvat::Mods::BOLD));
+            let hover = panel_header_hover_style(&palette);
+            assert_eq!(hover.fg, palette.strong);
+            assert_eq!(hover.bg, palette.header);
+            assert!(hover.mods.contains(canvat::Mods::BOLD));
             let disabled_ratio = contrast(palette.muted, palette.panel_alt);
             assert!(
                 disabled_ratio >= 4.5,
