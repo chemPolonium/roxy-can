@@ -4,6 +4,8 @@
 //! configuration; stateful UI pieces (scroll offsets, selections, drafts)
 //! stay in [`super::app`].
 
+use canvat::{text_width, wrap_text};
+
 use crate::app::App;
 use crate::band::{Band, band_index};
 use crate::bus::SubView;
@@ -1587,6 +1589,45 @@ pub fn write_rows_filtered(app: &App, query: &str) -> Vec<WriteRow> {
         .collect()
 }
 
+/// Formats one Write row into display lines wrapped to `width` cells. The
+/// timestamp prefix is drawn on the first line only; continuation lines align
+/// under the message text. Every display line remains part of the same log
+/// row for filtering, copy, jump and export.
+pub fn write_wrapped_lines(wall_us: u64, text: &str, width: u16) -> Vec<String> {
+    let total_ms = wall_us / 1000;
+    let h = (total_ms / 3_600_000) % 24;
+    let m = (total_ms / 60_000) % 60;
+    let s = (total_ms / 1000) % 60;
+    let ms = total_ms % 1000;
+    let prefix = format!(" {h:02}:{m:02}:{s:02}.{ms:03}  ");
+    let width = width.max(1);
+    if text.is_empty() {
+        return vec![prefix.trim_end().to_string()];
+    }
+    let prefix_width = text_width(&prefix) as u16;
+    if width <= prefix_width {
+        let full = format!("{prefix}{text}");
+        let parts = wrap_text(&full, width);
+        return if parts.is_empty() { vec![full] } else { parts };
+    }
+    let parts = wrap_text(text, width - prefix_width);
+    if parts.is_empty() {
+        return vec![prefix.trim_end().to_string()];
+    }
+    let indent = " ".repeat(usize::from(prefix_width));
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            if index == 0 {
+                format!("{prefix}{part}")
+            } else {
+                format!("{indent}{part}")
+            }
+        })
+        .collect()
+}
+
 /// Distinct `0x…` hexadecimal ids mentioned in a Write line, in order.
 pub fn write_hex_ids(text: &str) -> Vec<u32> {
     let mut out = Vec::new();
@@ -2678,6 +2719,44 @@ mod tests {
             lines[2],
             "00:00:03.662,error,\"handler failed, \"\"quoted\"\" 0x3F4\""
         );
+    }
+
+    #[test]
+    fn write_lines_wrap_with_timestamp_prefix_and_continuation_indent() {
+        let wrapped = write_wrapped_lines(
+            3_661_234,
+            "bad frame 0x100 from node and a longer trailing marker",
+            36,
+        );
+        assert!(wrapped.len() > 1, "{wrapped:?}");
+        for line in &wrapped {
+            assert!(canvat::text_width(line) <= 36, "too wide: {line:?}");
+        }
+        assert!(wrapped[0].starts_with(" 00:00:03.661  bad"));
+        for line in &wrapped[1..] {
+            assert!(line.starts_with("               "), "aligned: {line:?}");
+        }
+        let joined: String = wrapped
+            .iter()
+            .map(|line| {
+                line.strip_prefix("               ")
+                    .unwrap_or(line)
+                    .trim_start()
+            })
+            .collect();
+        let compact: String = joined.chars().filter(|ch| !ch.is_whitespace()).collect();
+        assert!(compact.contains("trailingmarker"), "{wrapped:?}");
+        assert_eq!(
+            write_wrapped_lines(3_661_234, "", 80),
+            vec![" 00:00:03.661"]
+        );
+        let narrow = write_wrapped_lines(0, "abcdefgh", 4);
+        assert!(!narrow.is_empty());
+        for line in &narrow {
+            assert!(canvat::text_width(line) <= 4, "too wide: {line:?}");
+        }
+        let narrow_joined: String = narrow.iter().map(|line| line.trim()).collect();
+        assert!(narrow_joined.contains("abcdefgh"), "{narrow:?}");
     }
 
     #[test]

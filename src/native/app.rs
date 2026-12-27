@@ -19004,6 +19004,55 @@ mod tests {
     }
 
     #[test]
+    fn write_panel_wraps_long_lines_and_keeps_original_text_in_hits() {
+        use crate::bus::WriteKind;
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        let message = format!("start 0x100 {} tail-marker", "abcdefghij".repeat(8));
+        native.session.write_push(WriteKind::Info, message.clone());
+        native.session.refresh_snapshot();
+        let write_ref = first_ref(&native.session, PanelKind::Write);
+        let write_key = panel_key(&native.session, write_ref);
+        native.ui.dock = DockLayout::single(Some(write_ref));
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
+        let mut buffer = canvat::Buffer::new(60, 30);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let mut out = String::new();
+        for y in 0..30u16 {
+            for x in 0..60u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+        assert!(out.contains("start 0x100"), "{out}");
+        assert!(
+            out.contains("tail-marker"),
+            "wrapped continuation is visible: {out}"
+        );
+        let hits: Vec<&String> = native
+            .ui
+            .hits
+            .iter()
+            .filter_map(|(_, hit)| match hit {
+                Hit::WriteLine { key, text } if *key == write_key => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(hits.len() > 1, "long message occupies several display rows");
+        assert!(
+            hits.iter().all(|text| **text == message),
+            "each wrapped row keeps the full source text for copy/jump/export"
+        );
+    }
+
+    #[test]
     fn write_panel_filters_exports_and_jumps_to_trace() {
         use crate::bus::WriteKind;
         let mut native = NativeApp::new();

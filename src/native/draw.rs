@@ -4284,6 +4284,9 @@ fn draw_write_panel(
     area: Rect,
     p: &Palette,
 ) {
+    if area.is_empty() {
+        return;
+    }
     let all_rows: Vec<WriteRow> = model::write_rows(app);
     if all_rows.is_empty() {
         draw_empty(
@@ -4311,26 +4314,19 @@ fn draw_write_panel(
         ui.hits.push((area, Hit::WriteArea { key }));
         return;
     }
-    let lines: Vec<(String, Style)> = rows
-        .iter()
-        .map(|row| {
-            let total_ms = row.wall_us / 1000;
-            let h = (total_ms / 3_600_000) % 24;
-            let m = (total_ms / 60_000) % 60;
-            let s = (total_ms / 1000) % 60;
-            let ms = total_ms % 1000;
-            let color = match row.kind {
-                "error" => p.error,
-                "warn" => p.warning,
-                "script" => p.accent,
-                _ => p.text,
-            };
-            (
-                format!(" {h:02}:{m:02}:{s:02}.{ms:03}  {}", row.text),
-                Style::new().fg(color),
-            )
-        })
-        .collect();
+    let mut lines: Vec<(String, Style, usize)> = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let color = match row.kind {
+            "error" => p.error,
+            "warn" => p.warning,
+            "script" => p.accent,
+            _ => p.text,
+        };
+        let style = Style::new().fg(color);
+        for line in model::write_wrapped_lines(row.wall_us, &row.text, area.w) {
+            lines.push((line, style, row_index));
+        }
+    }
     let auto = ui.auto_follow.entry(key).or_insert(true);
     let scroll = ui.scrolls.entry(key).or_default();
     scroll.set_len(lines.len());
@@ -4342,7 +4338,7 @@ fn draw_write_panel(
     ui.hits.push((area, Hit::WriteArea { key }));
     let visible = scroll.visible_range();
     let viewport_h = area.h;
-    for (index, (text, style)) in lines
+    for (index, (text, style, row_index)) in lines
         .iter()
         .enumerate()
         .skip(visible.start)
@@ -4355,7 +4351,7 @@ fn draw_write_panel(
             Rect::new(area.x, y, area.w, 1),
             Hit::WriteLine {
                 key,
-                text: text.clone(),
+                text: rows[*row_index].text.clone(),
             },
         ));
     }

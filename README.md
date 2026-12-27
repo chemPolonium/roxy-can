@@ -65,7 +65,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 重复 Clear 项；状态条不再重复 Record，顶栏项目名旁也不再重复 Mode。
 
 - **观测主面板**：Trace / Messages / Rate / Graphic / Values / State / Messages stats /
-  Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Write 支持按类别/文本/`0x…` 过滤、
+  Bus load / Spec / SOME/IP / Write 都可放进任意槽位；Write 长行按面板宽度自动折行（时间戳只在首行显示，续行缩进对齐消息正文）、支持按类别/文本/`0x…` 过滤、
   行右键复制/导出 CSV 与点击 `0x` 地址跳转 Trace 查询；Recorder 作为特殊 Measurement 面板也可从
   Measurement Setup 放入槽位（显示状态、文件、过滤、计数与 Start/Stop、Connect/Disconnect）。
   Trace 页眉只有 Clear；Messages / Trace 的 Data 列默认宽 25 格，完整显示 8 字节十六进制载荷并留出余量；Messages 页眉
