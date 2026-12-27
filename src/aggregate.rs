@@ -26,6 +26,10 @@ pub struct MessageAgg {
     pub jitter_us: f64,
     pub len: u8,
     pub data: [u8; MAX_CAN_FD_LEN],
+    /// Bit `i` is set when byte `i` of the latest payload differs from the
+    /// previous frame's payload (or is a newly added byte). Zero on the first
+    /// frame, for unchanged payloads and for remote frames.
+    pub changed_mask: u64,
     pub flags: FrameFlags,
 }
 

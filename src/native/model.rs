@@ -1018,6 +1018,9 @@ pub struct MessageRow {
     pub cycle_ms: f64,
     pub len: u8,
     pub data: String,
+    /// CAN payload change mask: bit `i` marks byte `i` changed against the
+    /// previous frame. Always zero for FlexRay/Ethernet rows.
+    pub changed_mask: u64,
     pub signal_count: usize,
     pub signals: Vec<MessageSignalRow>,
     pub e2e: Option<String>,
@@ -1090,6 +1093,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             cycle_ms: m.cycle_us / 1000.0,
             len: m.len,
             data: hex(m.payload()),
+            changed_mask: m.changed_mask,
             signal_count,
             signals,
             e2e,
@@ -1150,6 +1154,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             cycle_ms: m.cycle_us / 1000.0,
             len: m.payload.len().min(u8::MAX as usize) as u8,
             data: hex(&m.payload),
+            changed_mask: 0,
             signal_count,
             signals,
             e2e: snap.fr_e2e.get(&(m.bus, m.slot)).map(e2e_text),
@@ -1209,6 +1214,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
             cycle_ms: a.cycle_us / 1000.0,
             len: a.key.len.min(u8::MAX as usize) as u8,
             data: String::new(),
+            changed_mask: 0,
             signal_count,
             signals,
             e2e: matched.and_then(|frame| snap.eth_e2e.get(&frame.name).map(e2e_text)),

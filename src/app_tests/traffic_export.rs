@@ -30,6 +30,7 @@ fn channels_can_be_added_removed_and_renamed() {
             jitter_us: 0.0,
             len: 8,
             data: [0; MAX_CAN_FD_LEN],
+            changed_mask: 0,
             flags: FrameFlags::NONE,
         },
     );

@@ -67,6 +67,7 @@ impl BusCore {
                 jitter_us: 0.0,
                 len: f.len,
                 data: f.data,
+                changed_mask: 0,
                 flags: f.flags,
             });
         // Only a strictly later timestamp marks a real cycle. A backwards
@@ -101,12 +102,31 @@ impl BusCore {
             Direction::Rx => agg.rx += 1,
             Direction::Tx => agg.tx += 1,
         }
+        let changed_mask = if agg.count == 0 || f.flags.contains(crate::can::frame::FrameFlags::RTR)
+        {
+            0
+        } else {
+            let old_len = if agg.flags.contains(crate::can::frame::FrameFlags::RTR) {
+                0
+            } else {
+                usize::from(agg.len).min(crate::can::frame::MAX_CAN_FD_LEN)
+            };
+            let new_len = usize::from(f.len).min(crate::can::frame::MAX_CAN_FD_LEN);
+            let mut mask = 0u64;
+            for index in 0..new_len {
+                if index >= old_len || agg.data[index] != f.data[index] {
+                    mask |= 1u64 << index;
+                }
+            }
+            mask
+        };
         agg.count += 1;
         agg.last_t_us = f.t_us;
         agg.channel = f.channel;
         agg.dir = f.dir;
         agg.len = f.len;
         agg.data = f.data;
+        agg.changed_mask = changed_mask;
         agg.flags = f.flags;
         self.ingest_subscriptions(&f, stride);
         self.trace.push(f);

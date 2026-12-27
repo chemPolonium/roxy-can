@@ -212,6 +212,7 @@ mod tests {
                 jitter_us: 0.0,
                 len: 2,
                 data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                changed_mask: 0,
                 flags: crate::can::frame::FrameFlags::NONE,
             }],
             expanded_signals: std::collections::BTreeMap::from([(
@@ -315,6 +316,79 @@ mod tests {
         native.ui.dock.mode = super::app::ColumnMode::Single;
         let _ = render(&mut native, 140, 40);
         assert!(native.ui.dock_width_grip.is_none());
+    }
+
+    #[test]
+    fn messages_highlights_changed_can_bytes_in_data_column() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.snap = std::sync::Arc::new(crate::bus::Snapshot {
+            aggs: vec![crate::aggregate::MessageAgg {
+                id: 0x100,
+                extended: false,
+                channel: 0,
+                dir: crate::can::frame::Direction::Rx,
+                count: 2,
+                rx: 2,
+                tx: 0,
+                last_t_us: 10_000,
+                cycle_us: 10_000.0,
+                min_us: 10_000.0,
+                max_us: 10_000.0,
+                jitter_us: 0.0,
+                len: 4,
+                data: {
+                    let mut data = [0; crate::can::frame::MAX_CAN_FD_LEN];
+                    data[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+                    data
+                },
+                changed_mask: (1 << 1) | (1 << 3),
+                flags: crate::can::frame::FrameFlags::NONE,
+            }],
+            measuring: true,
+            ..Default::default()
+        });
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Messages,
+        )));
+        let buffer = render(&mut native, 120, 30);
+        let out = text(&buffer, 120, 30);
+        let (row, line) = out
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("11 22 33 44"))
+            .expect("message row with payload");
+        let start = line.find("11 22 33 44").expect("payload column");
+        let p = super::theme::palette();
+        let changed = |offset: usize| {
+            let cell = buffer.cell((start + offset) as u16, row as u16);
+            assert_eq!(cell.style.fg, p.accent, "changed byte color at +{offset}");
+            assert!(
+                cell.style.mods.contains(canvat::Mods::BOLD),
+                "changed byte is bold at +{offset}"
+            );
+        };
+        let unchanged = |offset: usize| {
+            let cell = buffer.cell((start + offset) as u16, row as u16);
+            assert_ne!(
+                cell.style.fg, p.accent,
+                "unchanged byte keeps base color at +{offset}"
+            );
+            assert!(
+                !cell.style.mods.contains(canvat::Mods::BOLD),
+                "unchanged byte stays regular at +{offset}"
+            );
+        };
+        unchanged(0);
+        unchanged(1);
+        changed(3);
+        changed(4);
+        unchanged(6);
+        unchanged(7);
+        changed(9);
+        changed(10);
     }
 
     #[test]

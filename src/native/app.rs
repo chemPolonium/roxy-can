@@ -13380,6 +13380,7 @@ mod tests {
                 jitter_us: 0.0,
                 len: 0,
                 data: [0; crate::can::frame::MAX_CAN_FD_LEN],
+                changed_mask: 0,
                 flags: FrameFlags::NONE,
             }],
             fr_aggs: vec![FrFrameAgg {

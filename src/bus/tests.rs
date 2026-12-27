@@ -1190,6 +1190,51 @@ fn frame_on(channel: u8, id: u32) -> crate::can::frame::CanFrame {
     }
 }
 
+/// The Messages lane highlights byte positions that changed between the two
+/// most recent CAN frames of the same message; first frame and repeats stay 0.
+#[test]
+fn can_message_aggregate_tracks_changed_byte_mask() {
+    let mut core = BusCore::new(Vec::new());
+    let mut first = frame_on(0, 0x100);
+    first.len = 4;
+    first.data[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    core.ingest(first, 1_000);
+    core.publish_trace();
+    let snap = core.snapshot();
+    assert_eq!(snap.aggs[0].changed_mask, 0, "first frame has no delta");
+
+    let mut moved = first;
+    moved.t_us = 10_000;
+    moved.len = 5;
+    moved.data[..5].copy_from_slice(&[0x11, 0xAA, 0x33, 0x44, 0x55]);
+    core.ingest(moved, 1_000);
+    core.publish_trace();
+    let snap = core.snapshot();
+    assert_eq!(
+        snap.aggs[0].changed_mask,
+        (1 << 1) | (1 << 4),
+        "only changed and newly appended bytes are marked"
+    );
+
+    moved.t_us = 20_000;
+    core.ingest(moved, 1_000);
+    core.publish_trace();
+    let snap = core.snapshot();
+    assert_eq!(
+        snap.aggs[0].changed_mask, 0,
+        "identical repeat clears delta"
+    );
+
+    let mut remote = frame_on(0, 0x100);
+    remote.t_us = 30_000;
+    remote.len = 0;
+    remote.flags = crate::can::frame::FrameFlags::RTR;
+    core.ingest(remote, 1_000);
+    core.publish_trace();
+    let snap = core.snapshot();
+    assert_eq!(snap.aggs[0].changed_mask, 0, "remote frames carry no bytes");
+}
+
 /// 一条总线、一段日志。日志自带的编号换成本工程的第几路，回放时钟照常推进。
 fn replay_core(
     frames: Vec<crate::can::frame::CanFrame>,

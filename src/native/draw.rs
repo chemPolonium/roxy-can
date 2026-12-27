@@ -1942,6 +1942,100 @@ fn draw_messages_panel(
         hint,
         p,
     );
+    draw_changed_message_bytes(ui, view, key, area, &rows, &display, p);
+}
+
+fn push_clipped_span(
+    spans: &mut Vec<(String, Style)>,
+    remaining: &mut u16,
+    text: &str,
+    style: Style,
+) {
+    if *remaining == 0 || text.is_empty() {
+        return;
+    }
+    let clipped = TableState::clip_text(text, *remaining);
+    if clipped.is_empty() {
+        return;
+    }
+    let width = text_width(&clipped) as u16;
+    *remaining = (*remaining).saturating_sub(width);
+    if let Some((last, last_style)) = spans.last_mut()
+        && *last_style == style
+    {
+        last.push_str(&clipped);
+    } else {
+        spans.push((clipped, style));
+    }
+}
+
+/// Repaints the Data cell of CAN Messages rows whose latest payload differs
+/// from the previous frame, styling changed bytes with the theme accent while
+/// preserving the row/selection background, column clipping and E2E suffix.
+fn draw_changed_message_bytes(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    key: PanelKey,
+    area: Rect,
+    rows: &[MessageRow],
+    display: &[MessageDisplay],
+    p: &Palette,
+) {
+    let Some(table) = ui.tables.get_mut(&key) else {
+        return;
+    };
+    let layout = table.layout(area);
+    let style = table_style();
+    let base = st(p.muted);
+    for row in table.visible_rows() {
+        let Some(entry) = display.get(row) else {
+            continue;
+        };
+        if entry.child.is_some() {
+            continue;
+        }
+        let Some(msg) = rows.get(entry.msg) else {
+            continue;
+        };
+        if msg.kind != "can" || msg.changed_mask == 0 || msg.data.is_empty() {
+            continue;
+        }
+        let Some(cell_rect) = table.cell_rect(&layout, row, 6) else {
+            continue;
+        };
+        if cell_rect.is_empty() {
+            continue;
+        }
+        let eff = table.cell_style(row, 6, base, &style);
+        let changed = eff.fg(p.accent).bold();
+        let mut spans: Vec<(String, Style)> = Vec::new();
+        let mut remaining = cell_rect.w;
+        push_clipped_span(&mut spans, &mut remaining, " ", eff);
+        for (byte, token) in msg.data.split(' ').enumerate() {
+            if byte > 0 {
+                push_clipped_span(&mut spans, &mut remaining, " ", eff);
+            }
+            let byte_style =
+                if byte < u64::BITS as usize && (msg.changed_mask & (1u64 << byte)) != 0 {
+                    changed
+                } else {
+                    eff
+                };
+            push_clipped_span(&mut spans, &mut remaining, token, byte_style);
+        }
+        if let Some(e2e) = &msg.e2e {
+            push_clipped_span(&mut spans, &mut remaining, "  ", eff);
+            push_clipped_span(&mut spans, &mut remaining, e2e, eff);
+        }
+        if spans.is_empty() {
+            continue;
+        }
+        let refs: Vec<(&str, Style)> = spans
+            .iter()
+            .map(|(text, style)| (text.as_str(), *style))
+            .collect();
+        let _ = view.print_spans(cell_rect.x, cell_rect.y, &refs);
+    }
 }
 
 fn draw_stats_panel(

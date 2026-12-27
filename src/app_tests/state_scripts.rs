@@ -1607,6 +1607,7 @@ fn an_analysis_window_can_be_scoped_to_one_flexray_cluster() {
             jitter_us: 0.0,
             len: 8,
             data: [0; MAX_CAN_FD_LEN],
+            changed_mask: 0,
             flags: FrameFlags::NONE,
         },
     );
