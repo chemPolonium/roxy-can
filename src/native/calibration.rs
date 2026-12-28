@@ -2319,6 +2319,8 @@ mod tests {
             assert!(out.contains("FlashInterval"), "{out}");
             assert!(out.contains("Graphic"), "{out}");
             assert!(out.contains("Trace"), "{out}");
+            assert!(out.contains("Messages"), "{out}");
+            assert!(out.contains("Values"), "{out}");
         }
         native.ui.shell_mode = super::super::panel::ShellMode::Panel;
         let out = render(&mut native, 112, 32);

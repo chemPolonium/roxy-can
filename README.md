@@ -259,9 +259,9 @@ Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 
 1. 菜单 **Project → New project**（Ctrl+N）新建空白工程（无总线、无 DBC，使用默认观测面板与布局），
    或 **Open project…**（Ctrl+O）打开已有工程，或 **Sample project** 自己选择目标文件夹，
-   在其中的 `roxy-can-sample/` 下生成示例（`databases/sample.dbc`、3 条发生器信号与 Graphic、
-   默认打开 Calibration 与 Trace 的 Standard 工作区，以及 `scripts/body_ecu.rxcan` 车灯 ECU 脚本
-   和名为 `Car lights` 的 Panel 页）；在 **Buses**
+   在其中的 `roxy-can-sample/` 下生成示例（`databases/sample.dbc`、3 条发生器信号与
+   Trace / Messages / Graphic / Values / Calibration 默认工作区，以及 `scripts/body_ecu.rxcan`
+   车灯 ECU 脚本和名为 `Car lights` 的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
    **Setup → Replay setup** 把录制加入 Playback queue（单项就是单文件回放），再点 ▶。

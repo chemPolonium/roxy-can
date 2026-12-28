@@ -280,6 +280,7 @@ pub(crate) fn write_sample_project(parent: &std::path::Path) -> Result<std::path
     app.settle();
     replace_can_dbc(&mut app, 0, "builtin:sample.dbc", &sample_dbc);
     seed_sample_entries(&mut app);
+    seed_sample_values(&mut app);
     seed_sample_script(&mut app, &dir.join("scripts"))?;
     seed_sample_band_set(&mut app);
     seed_sample_panel(&mut app);
@@ -333,6 +334,37 @@ fn seed_sample_script(app: &mut App, scripts: &std::path::Path) -> Result<(), St
         source: SAMPLE_SCRIPT.to_string(),
     });
     Ok(())
+}
+
+fn seed_sample_values(app: &mut App) {
+    if app.values_windows.is_empty() {
+        app.new_values_window();
+    }
+    for spec in &SAMPLE_SIGNALS {
+        let key = app.can_key(spec.ch, spec.id, false, spec.name.to_string());
+        app.set_win_signal(crate::workspace::PopupTarget::Values(0), key, true);
+    }
+    if let Some(window) = app.values_windows.first_mut() {
+        window.columns = 1;
+        for row in &mut window.rows {
+            match row.key.name() {
+                "EngineSpeed" => {
+                    row.band_set_id = Some(SAMPLE_SCRIPT_BAND_SET.to_string());
+                    row.bar = crate::observe::ValueBar::Bands;
+                    row.digits = 0;
+                }
+                "ThrottlePos" => {
+                    row.bar = crate::observe::ValueBar::Range;
+                    row.digits = 0;
+                }
+                "VehicleSpeed" => {
+                    row.bar = crate::observe::ValueBar::Range;
+                    row.digits = 1;
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn seed_sample_band_set(app: &mut App) {
@@ -424,12 +456,14 @@ fn seed_sample_workspace(app: &mut App) {
                     },
                     {
                         "slots": [
-                            { "id": 3, "panel": { "kind": "trace", "id": 1 }, "weight": 20 }
+                            { "id": 3, "panel": { "kind": "trace", "id": 1 }, "weight": 18 },
+                            { "id": 4, "panel": { "kind": "messages", "id": 1 }, "weight": 16 },
+                            { "id": 5, "panel": { "kind": "values", "id": 1 }, "weight": 14 }
                         ]
                     }
                 ],
                 "left_width": 84,
-                "next_slot": 4
+                "next_slot": 6
             },
             "panelPage": "page1"
         },
@@ -567,6 +601,19 @@ mod tests {
             dock["columns"][0]["slots"][0]["panel"]["kind"],
             "calibration"
         );
+        let mut kinds: Vec<&str> = dock["columns"]
+            .as_array()
+            .expect("dock columns")
+            .iter()
+            .flat_map(|column| column["slots"].as_array().expect("dock slots"))
+            .filter_map(|slot| slot["panel"]["kind"].as_str())
+            .collect();
+        kinds.sort_unstable();
+        assert_eq!(
+            kinds,
+            ["calibration", "graphic", "messages", "trace", "values"],
+            "sample default workspace shows all five panels"
+        );
         let calibration = &workspace["nativeCalibration"]["config"];
         assert_eq!(calibration["croId"], 0x600);
         assert_eq!(calibration["dtoId"], 0x700);
@@ -605,6 +652,11 @@ mod tests {
             "the loaded bus points at a file"
         );
         assert_eq!(app.graphics[0].signals.len(), 3, "sample lanes carry over");
+        assert_eq!(
+            app.values_windows[0].rows.len(),
+            3,
+            "sample values rows carry over"
+        );
         assert_eq!(app.snap.nodes.len(), 1, "the linked script reopens");
         assert_eq!(app.snap.nodes[0].source, SAMPLE_SCRIPT);
         assert!(

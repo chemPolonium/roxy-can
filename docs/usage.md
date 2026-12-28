@@ -118,9 +118,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Quit。
   样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
   `databases/sample.dbc`、`scripts/body_ecu.rxcan`、3 条发生器背景信号（EngineSpeed /
-  ThrottlePos / VehicleSpeed）与一个 BandSet。Standard 工作区默认打开 Calibration 与 Graphic /
-  Trace；Panel 页 `Car lights` 含 Button `Toggle lights`（发送 `LightSwitch` 0x501）、Lamp
-  `Left light` 和 Value `Right light`（均读 `LightStatus` 0x502）。
+  ThrottlePos / VehicleSpeed）与一个 BandSet。Standard 工作区默认同时显示 Trace、Messages、
+  Graphic、Values（3 行背景信号）和 Calibration；Panel 页 `Car lights` 含 Button
+  `Toggle lights`（发送 `LightSwitch` 0x501）、Lamp `Left light` 和 Value `Right light`
+  （均读 `LightStatus` 0x502）。
   - **车灯演示**：点 Start 后切到 **View → Workspace → Panel page**，点 `Toggle lights`；脚本
     收到 0x501 后按闪烁间隔发送 0x502，Lamp 与 Value 随左右灯亮灭切换。再次点击关闭车灯。
   - **CCP 标定**：切回 **Standard workspace**，Calibration 已预置 VALUE `FlashInterval`

@@ -735,11 +735,6 @@ mod tests {
         let catalog = super::model::build_catalog(&native.session);
         let first = &catalog.channels[0].messages[0].signals[0];
         native.session.set_win_signal(
-            crate::workspace::PopupTarget::Values(0),
-            first.key.clone(),
-            true,
-        );
-        native.session.set_win_signal(
             crate::workspace::PopupTarget::State(0),
             first.key.clone(),
             true,
@@ -751,7 +746,7 @@ mod tests {
             native.session.tick(now);
         }
         let values = super::model::values_view(&native.session, 0, "");
-        assert_eq!(values.rows.len(), 1);
+        assert_eq!(values.rows.len(), 3);
         assert!(
             values.rows[0].has_value,
             "the sample generator feeds the row"
