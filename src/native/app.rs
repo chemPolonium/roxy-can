@@ -930,7 +930,7 @@ pub(super) enum CalibrationInput {
     Def(super::calibration::DefField),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CalibrationAction {
     StartInput(CalibrationInput),
     BusMenu,
@@ -987,6 +987,7 @@ pub(super) enum PanelAction {
     SpecClear,
     RecorderToggle,
     RecorderEnable(bool),
+    Calibration(CalibrationAction),
 }
 
 #[derive(Clone, Debug)]
@@ -4927,6 +4928,9 @@ impl NativeApp {
                             enabled,
                         });
                 }
+            }
+            PanelAction::Calibration(action) => {
+                self.execute_calibration_action(action);
             }
         }
     }

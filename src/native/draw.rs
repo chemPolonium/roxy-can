@@ -14,11 +14,12 @@ use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    BusHit, BusHwChoice, BusModal, ChartArea, DockDrag, GenAction, GenInput, GenModal, Hit,
-    MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey, PanelKind, PanelRef,
-    PickTarget, Picker, PickerLayout, SlotId, SourceField, ToolbarMenu, TraceCache,
-    TransferPickerLayout, Ui, ValueRowAction, center_dialog_rect, compute_dock, fmt_num,
-    instance_index, message_display_rows, ms_text, panel_queries, panel_title, picker_entry_source,
+    BusHit, BusHwChoice, BusModal, CalibrationAction, ChartArea, DockDrag, GenAction, GenInput,
+    GenModal, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
+    PanelKind, PanelRef, PickTarget, Picker, PickerLayout, SlotId, SourceField, ToolbarMenu,
+    TraceCache, TransferPickerLayout, Ui, ValueRowAction, center_dialog_rect, compute_dock,
+    fmt_num, instance_index, message_display_rows, ms_text, panel_queries, panel_title,
+    picker_entry_source,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -969,7 +970,71 @@ fn header_button_defs(
                 (clear.0, clear.1, clear.2, !model::spec_rows(app).is_empty()),
             ]
         }
-        PanelKind::Calibration => Vec::new(),
+        PanelKind::Calibration => {
+            let cal = &app.snap.calibration;
+            let active_session = cal.connected || cal.connecting;
+            let has_values = !cal.values.is_empty();
+            let has_selected = ui
+                .calibration
+                .selected
+                .is_some_and(|id| cal.values.iter().any(|value| value.def.id == id));
+            let form_open = ui.calibration.form.is_some();
+            let mut defs = vec![
+                fixed(
+                    if active_session {
+                        "Disconnect"
+                    } else {
+                        "Connect"
+                    },
+                    PanelAction::Calibration(if active_session {
+                        CalibrationAction::Disconnect
+                    } else {
+                        CalibrationAction::Connect
+                    }),
+                    &["Connect", "Disconnect"],
+                ),
+                fixed(
+                    "Read all",
+                    PanelAction::Calibration(CalibrationAction::ReadAll),
+                    &["Read all"],
+                ),
+                fixed(
+                    "Restore all",
+                    PanelAction::Calibration(CalibrationAction::RestoreAll),
+                    &["Restore all"],
+                ),
+                fixed(
+                    "+ Add",
+                    PanelAction::Calibration(CalibrationAction::StartAdd),
+                    &["+ Add"],
+                ),
+                fixed(
+                    "Edit",
+                    PanelAction::Calibration(CalibrationAction::StartEdit),
+                    &["Edit"],
+                ),
+                fixed(
+                    "Delete",
+                    PanelAction::Calibration(CalibrationAction::Delete),
+                    &["Delete"],
+                ),
+                fixed(
+                    "Load A2L…",
+                    PanelAction::Calibration(CalibrationAction::LoadA2l),
+                    &["Load A2L…"],
+                ),
+            ];
+            defs[1].3 = cal.connected && has_values;
+            defs[2].3 = cal.connected
+                && cal
+                    .values
+                    .iter()
+                    .any(|value| value.baseline.is_some() && !value.def.read_only);
+            defs[3].3 = !form_open;
+            defs[4].3 = has_selected && !form_open;
+            defs[5].3 = has_selected && !form_open;
+            defs
+        }
         PanelKind::Recorder => {
             let recorder = app
                 .snap

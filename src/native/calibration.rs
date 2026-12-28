@@ -11,7 +11,8 @@ use canvat::{
 };
 
 use super::app::{CalibrationAction, CalibrationInput, Hit, MenuAction, NativeApp, PanelKey, Ui};
-use super::theme::{self, Palette, max_label_width, st};
+use super::form;
+use super::theme::{self, Palette, st};
 use crate::app::App as Session;
 use crate::bus::BusCommand;
 use crate::ccp::{
@@ -1064,21 +1065,28 @@ fn auto_button(
     *x += width + 1;
 }
 
-fn draw_label(
+#[allow(clippy::too_many_arguments)]
+fn draw_labeled_field(
+    ui: &mut Ui,
     view: &mut View<'_>,
     x: &mut u16,
-    right: u16,
     y: u16,
+    right: u16,
     label: &str,
-    style: Style,
-) -> bool {
-    let width = text_width(label) as u16;
-    if *x + width > right {
-        return false;
+    value: &str,
+    kind: CalibrationInput,
+    width: u16,
+    p: &Palette,
+    ticks: u64,
+) {
+    let label_w = text_width(label) as u16;
+    if *x + label_w + 1 + width > right {
+        return;
     }
-    view.print(*x, y, label, style);
-    *x += width;
-    true
+    view.print(*x, y, label, st(p.muted));
+    *x += label_w + 1;
+    draw_field(ui, view, Rect::new(*x, y, width, 1), value, kind, p, ticks);
+    *x += width + 2;
 }
 
 fn draw_field(
@@ -1138,17 +1146,19 @@ fn draw_value_list(
     }
     let values = &view_model.values;
     if values.is_empty() {
+        let x = rect.x.saturating_add(1);
+        let w = rect.w.saturating_sub(2);
         view.print(
-            rect.x,
+            x,
             rect.y,
-            &TableState::clip_text(" No VALUE definitions", rect.w),
+            &TableState::clip_text("No VALUE definitions", w),
             st(p.muted),
         );
         if rect.h > 1 {
             view.print(
-                rect.x,
+                x,
                 rect.y + 1,
-                &TableState::clip_text(" Click + Add to create one", rect.w),
+                &TableState::clip_text("Click + Add in the header to create one", w),
                 st(p.dim),
             );
         }
@@ -1158,6 +1168,9 @@ fn draw_value_list(
     scroll.set_len(values.len());
     scroll.set_viewport(rect.h);
     let visible = scroll.visible_range();
+    let scrollable = scroll.can_scroll();
+    let text_left = rect.x.saturating_add(1);
+    let text_right = rect.right().saturating_sub(if scrollable { 2 } else { 1 });
     for (row, index) in visible.enumerate() {
         let item = &values[index];
         let row_rect = Rect::new(rect.x, rect.y + row as u16, rect.w, 1);
@@ -1177,7 +1190,6 @@ fn draw_value_list(
                 }
             })
             .unwrap_or_else(|| "—".to_string());
-        let line = format!(" {marker} {}  {}", item.def.name, value_text);
         let style = if is_selected {
             Style::new().fg(p.strong).bg(p.selection_row)
         } else if item.busy {
@@ -1185,16 +1197,38 @@ fn draw_value_list(
         } else {
             st(p.text)
         };
-        view.print(
-            row_rect.x,
-            row_rect.y,
-            &TableState::clip_text(&line, row_rect.w),
-            style,
-        );
+        view.print(text_left, row_rect.y, marker, style);
+        let value_w = (text_width(&value_text) as u16).min(text_right.saturating_sub(text_left));
+        let value_x = text_right.saturating_sub(value_w);
+        let name_x = text_left.saturating_add(2);
+        let name_w = value_x.saturating_sub(name_x.saturating_add(1));
+        if name_w > 0 {
+            view.print(
+                name_x,
+                row_rect.y,
+                &TableState::clip_text(&item.def.name, name_w),
+                style,
+            );
+        }
+        if value_w > 0 {
+            view.print(
+                value_x,
+                row_rect.y,
+                &TableState::clip_text(&value_text, value_w),
+                style,
+            );
+        }
         ui.hits.push((
             row_rect,
             Hit::Calibration(CalibrationAction::Select(item.def.id)),
         ));
+    }
+    if scrollable {
+        scroll.draw_scrollbar(
+            view,
+            Rect::new(rect.right().saturating_sub(1), rect.y, 1, rect.h),
+            &p.scrollbar_style(),
+        );
     }
 }
 
@@ -1216,7 +1250,18 @@ fn draw_def_form(
     let bottom = rect.bottom();
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let label_w = 11u16;
+    let label_w = form::label_column_width([
+        "Name",
+        "Address",
+        "Factor",
+        "Offset",
+        "Unit",
+        "Min",
+        "Max",
+        "Data type",
+        "Byte order",
+        "Read-only",
+    ]);
     let field_x = x0 + label_w;
     let field_w = right.saturating_sub(field_x).clamp(6, 30);
     let field_rect = |y: u16| Rect::new(field_x, y, field_w, 1);
@@ -1225,9 +1270,9 @@ fn draw_def_form(
         x0,
         y,
         if draft.id.is_some() {
-            " Edit VALUE definition"
+            "Edit VALUE definition"
         } else {
-            " New VALUE definition"
+            "New VALUE definition"
         },
         Style::new().fg(p.strong).bold(),
     );
@@ -1311,6 +1356,9 @@ fn draw_def_form(
         Hit::Calibration(CalibrationAction::ToggleReadOnly),
     ));
     y += 1;
+    if y + 2 < bottom {
+        y += 1;
+    }
     if y < bottom {
         let mut bx = x0;
         auto_button(
@@ -1343,7 +1391,7 @@ fn draw_def_form(
         view.print(
             x0,
             y,
-            &TableState::clip_text(&format!(" ! {error}"), right.saturating_sub(x0)),
+            &TableState::clip_text(&format!("! {error}"), right.saturating_sub(x0)),
             Style::new().fg(p.error).bold(),
         );
     }
@@ -1369,6 +1417,12 @@ fn draw_value_detail(
     let mut y = rect.y;
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
+    let label_w = form::label_column_width([
+        "Address", "Type", "Scaling", "Range", "Baseline", "Raw", "Phys",
+    ]);
+    let field_x = x + label_w;
+    let value_x = field_x.saturating_add(1);
+    let field_w = right.saturating_sub(field_x).saturating_sub(1).clamp(8, 30);
     view.print(
         x,
         y,
@@ -1376,169 +1430,195 @@ fn draw_value_detail(
         Style::new().fg(p.strong).bold(),
     );
     y += 1;
-    if y >= bottom {
-        return;
-    }
-    let access = if item.def.read_only { "RO" } else { "RW" };
-    let line = format!(
-        " 0x{:08X} · {} {} · {}",
-        item.def.address,
-        item.def.value_type.label(),
-        item.def.endian.label(),
-        access
-    );
-    view.print(x, y, &TableState::clip_text(&line, rect.w), st(p.muted));
-    y += 1;
-    if y >= bottom {
-        return;
-    }
-    let line = format!(
-        " x{} y{} {}",
-        format_number(item.def.factor),
-        format_number(item.def.offset),
-        item.def.unit.trim()
-    );
-    view.print(x, y, &TableState::clip_text(&line, rect.w), st(p.muted));
-    y += 1;
-    if y >= bottom {
-        return;
-    }
-    let range = match (item.def.min, item.def.max) {
-        (Some(min), Some(max)) => format!(" range {}..{}", format_number(min), format_number(max)),
-        (Some(min), None) => format!(" range >= {}", format_number(min)),
-        (None, Some(max)) => format!(" range <= {}", format_number(max)),
-        (None, None) => " range —".to_string(),
+
+    let info = |y: u16, label: &str, value: &str, style: Style, view: &mut View<'_>| {
+        view.print(
+            x,
+            y,
+            &TableState::clip_text(label, label_w.saturating_sub(1)),
+            st(p.muted),
+        );
+        view.print(
+            value_x,
+            y,
+            &TableState::clip_text(value, right.saturating_sub(value_x)),
+            style,
+        );
     };
-    view.print(x, y, &TableState::clip_text(&range, rect.w), st(p.muted));
-    y += 1;
-    if y >= bottom {
-        return;
-    }
-    let baseline = match (&item.baseline_physical, &item.baseline_text) {
-        (Some(phys), _) => {
-            let unit = item.def.unit.trim();
-            if unit.is_empty() {
-                format!(
-                    " baseline {} (raw {})",
-                    format_number(*phys),
-                    item.baseline_text.clone().unwrap_or_default()
-                )
-            } else {
-                format!(
-                    " baseline {} {} (raw {})",
-                    format_number(*phys),
-                    unit,
-                    item.baseline_text.clone().unwrap_or_default()
-                )
-            }
-        }
-        (None, _) => " baseline — (read first)".to_string(),
-    };
-    view.print(
-        x,
-        y,
-        &TableState::clip_text(&baseline, rect.w),
-        if item.baseline.is_some() {
-            st(p.muted)
-        } else {
-            st(p.dim)
-        },
-    );
-    y += 1;
-    if y >= bottom {
-        return;
-    }
-    let label_w = 6u16;
-    view.print(x, y, " Raw", st(p.muted));
-    let raw_rect = Rect::new(x + label_w, y, right.saturating_sub(x + label_w), 1);
-    draw_field(
-        ui,
-        view,
-        raw_rect,
-        raw_text,
-        CalibrationInput::Raw,
-        p,
-        ticks,
-    );
-    y += 1;
-    if y >= bottom {
-        return;
-    }
-    view.print(x, y, " Phys", st(p.muted));
-    let phys_rect = Rect::new(x + label_w, y, right.saturating_sub(x + label_w), 1);
-    draw_field(
-        ui,
-        view,
-        phys_rect,
-        phys_text,
-        CalibrationInput::Phys,
-        p,
-        ticks,
-    );
-    y += 1;
+
     if y < bottom {
-        let mut bx = x;
-        let id = item.def.id;
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
+        let access = if item.def.read_only { "RO" } else { "RW" };
+        info(
             y,
-            "Read",
-            btn,
-            CalibrationAction::Read(id),
-            true,
-            p,
-        );
-        auto_button(
-            ui,
+            "Address",
+            &format!("0x{:08X}", item.def.address),
+            st(p.text),
             view,
-            &mut bx,
-            right,
-            y,
-            "Write raw",
-            primary,
-            CalibrationAction::WriteRaw(id),
-            !item.def.read_only,
-            p,
         );
-        if bx + 12 > right {
-            bx = x;
+        y += 1;
+        if y < bottom {
+            info(
+                y,
+                "Type",
+                &format!(
+                    "{} {} · {}",
+                    item.def.value_type.label(),
+                    item.def.endian.label(),
+                    access
+                ),
+                st(p.text),
+                view,
+            );
             y += 1;
         }
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
+    }
+    if y < bottom {
+        let unit = item.def.unit.trim();
+        let scaling = if unit.is_empty() {
+            format!(
+                "x{} y{}",
+                format_number(item.def.factor),
+                format_number(item.def.offset)
+            )
+        } else {
+            format!(
+                "x{} y{} {}",
+                format_number(item.def.factor),
+                format_number(item.def.offset),
+                unit
+            )
+        };
+        info(y, "Scaling", &scaling, st(p.text), view);
+        y += 1;
+    }
+    if y < bottom {
+        let range = match (item.def.min, item.def.max) {
+            (Some(min), Some(max)) => format!("{}..{}", format_number(min), format_number(max)),
+            (Some(min), None) => format!(">= {}", format_number(min)),
+            (None, Some(max)) => format!("<= {}", format_number(max)),
+            (None, None) => "—".to_string(),
+        };
+        info(y, "Range", &range, st(p.text), view);
+        y += 1;
+    }
+    if y < bottom {
+        let baseline = match (&item.baseline_physical, &item.baseline_text) {
+            (Some(phys), raw) => {
+                let unit = item.def.unit.trim();
+                let raw = raw.clone().unwrap_or_default();
+                if unit.is_empty() {
+                    format!("{} (raw {})", format_number(*phys), raw)
+                } else {
+                    format!("{} {} (raw {})", format_number(*phys), unit, raw)
+                }
+            }
+            (None, _) => "— (read first)".to_string(),
+        };
+        info(
             y,
-            "Write phys",
-            primary,
-            CalibrationAction::WritePhysical(id),
-            !item.def.read_only,
-            p,
-        );
-        auto_button(
-            ui,
+            "Baseline",
+            &baseline,
+            if item.baseline.is_some() {
+                st(p.text)
+            } else {
+                st(p.dim)
+            },
             view,
-            &mut bx,
-            right,
-            y,
-            "Restore",
-            btn,
-            CalibrationAction::Restore(id),
-            item.baseline.is_some() && !item.def.read_only,
-            p,
         );
         y += 1;
     }
+    if y < bottom {
+        view.print(
+            x,
+            y,
+            &TableState::clip_text("Raw", label_w.saturating_sub(1)),
+            st(p.muted),
+        );
+        draw_field(
+            ui,
+            view,
+            Rect::new(field_x, y, field_w, 1),
+            raw_text,
+            CalibrationInput::Raw,
+            p,
+            ticks,
+        );
+        y += 1;
+    }
+    if y < bottom {
+        view.print(
+            x,
+            y,
+            &TableState::clip_text("Phys", label_w.saturating_sub(1)),
+            st(p.muted),
+        );
+        draw_field(
+            ui,
+            view,
+            Rect::new(field_x, y, field_w, 1),
+            phys_text,
+            CalibrationInput::Phys,
+            p,
+            ticks,
+        );
+        y += 1;
+    }
+    if y + 2 < bottom {
+        y += 1;
+    }
+    if y < bottom {
+        let id = item.def.id;
+        let buttons = [
+            ("Read", btn, CalibrationAction::Read(id), true),
+            (
+                "Write raw",
+                primary,
+                CalibrationAction::WriteRaw(id),
+                !item.def.read_only,
+            ),
+            (
+                "Write phys",
+                primary,
+                CalibrationAction::WritePhysical(id),
+                !item.def.read_only,
+            ),
+            (
+                "Restore",
+                btn,
+                CalibrationAction::Restore(id),
+                item.baseline.is_some() && !item.def.read_only,
+            ),
+        ];
+        let mut bx = x;
+        let mut by = y;
+        for (label, style, action, enabled) in buttons {
+            let w = text_width(label) as u16 + 2;
+            if bx > x && bx + w > right {
+                bx = x;
+                by += 1;
+            }
+            if by >= bottom {
+                break;
+            }
+            if bx + w <= right {
+                draw_button(
+                    ui,
+                    view,
+                    Rect::new(bx, by, w, 1),
+                    label,
+                    style,
+                    action,
+                    enabled,
+                    p,
+                );
+                bx += w + 1;
+            }
+        }
+        y = by.saturating_add(1);
+    }
     if !item.error.is_empty() && y < bottom {
         let style = Style::new().fg(p.error).bold();
-        for line in wrap_text(
-            &format!("! {}", item.error),
-            rect.w.saturating_sub(1).max(8),
-        ) {
+        for line in wrap_text(&format!("! {}", item.error), rect.w.max(8)) {
             if y >= bottom {
                 break;
             }
@@ -1568,10 +1648,10 @@ pub(super) fn draw_calibration_panel(
     let right = content.right().saturating_sub(1);
     let bottom = content.bottom();
     let btn = Style::new().fg(p.text).bg(p.button);
-    let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let mut y = content.y;
 
-    // Connection bar: Bus dropdown, CRO/DTO ids, station address.
+    // Connection settings: bus, CRO/DTO ids, station address. actions live
+    // in the slot header so this row stays a plain settings form.
     let mut x = x0;
     let bus_name = app
         .snap
@@ -1592,211 +1672,96 @@ pub(super) fn draw_calibration_panel(
             true,
             p,
         );
-        x += bus_w + 1;
+        x += bus_w + 2;
     }
-    let field_w = 9u16;
-    if draw_label(view, &mut x, right, y, " CRO", st(p.muted)) {
-        x += 1;
-        if x + field_w <= right {
-            draw_field(
-                ui,
-                view,
-                Rect::new(x, y, field_w, 1),
-                &format!("0x{:X}", cal_view.config.cro_id),
-                CalibrationInput::Cro,
-                p,
-                ticks,
-            );
-            x += field_w + 1;
-        }
-    }
-    if draw_label(view, &mut x, right, y, " DTO", st(p.muted)) {
-        x += 1;
-        if x + field_w <= right {
-            draw_field(
-                ui,
-                view,
-                Rect::new(x, y, field_w, 1),
-                &format!("0x{:X}", cal_view.config.dto_id),
-                CalibrationInput::Dto,
-                p,
-                ticks,
-            );
-            x += field_w + 1;
-        }
-    }
-    if draw_label(view, &mut x, right, y, " Station", st(p.muted)) {
-        x += 1;
-        let station_w = 5u16;
-        if x + station_w <= right {
-            draw_field(
-                ui,
-                view,
-                Rect::new(x, y, station_w, 1),
-                &cal_view.config.station_address.to_string(),
-                CalibrationInput::Station,
-                p,
-                ticks,
-            );
-        }
-    }
+    draw_labeled_field(
+        ui,
+        view,
+        &mut x,
+        y,
+        right,
+        "CRO",
+        &format!("0x{:X}", cal_view.config.cro_id),
+        CalibrationInput::Cro,
+        9,
+        p,
+        ticks,
+    );
+    draw_labeled_field(
+        ui,
+        view,
+        &mut x,
+        y,
+        right,
+        "DTO",
+        &format!("0x{:X}", cal_view.config.dto_id),
+        CalibrationInput::Dto,
+        9,
+        p,
+        ticks,
+    );
+    draw_labeled_field(
+        ui,
+        view,
+        &mut x,
+        y,
+        right,
+        "Station",
+        &cal_view.config.station_address.to_string(),
+        CalibrationInput::Station,
+        5,
+        p,
+        ticks,
+    );
     y += 1;
 
-    // Connect/Disconnect and connection status.
+    // Connection state line, matching the state-first layout of other panels.
     if y < bottom {
-        let connect_w = max_label_width(&["Connect", "Disconnect", "Connecting…"]) + 2;
-        let active_session = cal_view.connected || cal_view.connecting;
-        let (label, action) = if active_session {
-            ("Disconnect", CalibrationAction::Disconnect)
-        } else {
-            ("Connect", CalibrationAction::Connect)
-        };
-        draw_button(
-            ui,
-            view,
-            Rect::new(x0, y, connect_w, 1),
-            label,
-            if active_session { btn } else { primary },
-            action,
-            true,
-            p,
-        );
         let mut status = cal_view.connection_label();
         if cal_view.pending > 0 {
             status.push_str(&format!(" · {} pending", cal_view.pending));
         }
-        let sx = x0 + connect_w + 1;
-        if sx < right {
-            view.print(
-                sx,
-                y,
-                &TableState::clip_text(&status, right.saturating_sub(sx)),
-                if cal_view.connected {
-                    Style::new().fg(p.accent).bold()
-                } else if cal_view.connecting {
-                    st(p.warning)
-                } else {
-                    st(p.muted)
-                },
-            );
-        }
-    }
-    y += 1;
-
-    // Action buttons.
-    if y < bottom {
-        let mut bx = x0;
-        let has_values = !cal_view.values.is_empty();
-        let has_selected = ui
-            .calibration
-            .selected
-            .is_some_and(|id| cal_view.values.iter().any(|value| value.def.id == id));
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "Read all",
-            btn,
-            CalibrationAction::ReadAll,
-            cal_view.connected && has_values,
-            p,
-        );
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "Restore all",
-            btn,
-            CalibrationAction::RestoreAll,
-            cal_view.connected
-                && cal_view
-                    .values
-                    .iter()
-                    .any(|value| value.baseline.is_some() && !value.def.read_only),
-            p,
-        );
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "+ Add",
-            btn,
-            CalibrationAction::StartAdd,
-            ui.calibration.form.is_none(),
-            p,
-        );
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "Edit",
-            btn,
-            CalibrationAction::StartEdit,
-            has_selected && ui.calibration.form.is_none(),
-            p,
-        );
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "Delete",
-            Style::new().fg(p.error).bg(p.button),
-            CalibrationAction::Delete,
-            has_selected && ui.calibration.form.is_none(),
-            p,
-        );
-        auto_button(
-            ui,
-            view,
-            &mut bx,
-            right,
-            y,
-            "Load A2L…",
-            btn,
-            CalibrationAction::LoadA2l,
-            true,
-            p,
-        );
-    }
-    y += 1;
-
-    // Message line near the controls.
-    if y < bottom {
-        let (message, style) = if !ui.calibration.error.is_empty() {
-            (
-                ui.calibration.error.clone(),
-                Style::new().fg(p.error).bold(),
-            )
-        } else if !cal_view.error.is_empty() {
-            (cal_view.error.clone(), Style::new().fg(p.error).bold())
+        let style = if cal_view.connected {
+            Style::new().fg(p.accent).bold()
+        } else if cal_view.connecting {
+            st(p.warning)
         } else {
-            (ui.calibration.notice.clone(), st(p.muted))
+            st(p.muted)
         };
-        if !message.is_empty() {
-            view.print(
-                x0,
-                y,
-                &TableState::clip_text(&message, right.saturating_sub(x0)),
-                style,
-            );
-        }
+        view.print(
+            x0,
+            y,
+            &TableState::clip_text(&format!("Status: {status}"), right.saturating_sub(x0)),
+            style,
+        );
+        y += 1;
     }
-    y += 1;
+
+    // Inline feedback/error line; omitted when idle so the body stays tight.
+    let (message, message_style) = if !ui.calibration.error.is_empty() {
+        (
+            ui.calibration.error.clone(),
+            Style::new().fg(p.error).bold(),
+        )
+    } else if !cal_view.error.is_empty() {
+        (cal_view.error.clone(), Style::new().fg(p.error).bold())
+    } else {
+        (ui.calibration.notice.clone(), st(p.muted))
+    };
+    if !message.is_empty() && y < bottom {
+        view.print(
+            x0,
+            y,
+            &TableState::clip_text(&message, right.saturating_sub(x0)),
+            message_style,
+        );
+        y += 1;
+    }
 
     if y < bottom {
         view.hline(x0, y, right.saturating_sub(x0), Line::thin(p.border_soft));
+        y += 1;
     }
-    y += 1;
     let body = Rect::new(x0, y, right.saturating_sub(x0), bottom.saturating_sub(y));
     if body.is_empty() || body.w < 8 || body.h == 0 {
         return;
@@ -1809,10 +1774,14 @@ pub(super) fn draw_calibration_panel(
     }
 
     let split = ((body.w * 2) / 5)
-        .clamp(14, 40)
+        .clamp(16, 36)
         .min(body.w.saturating_sub(1));
     let left = Rect::new(body.x, body.y, split, body.h);
-    let detail_x = body.x + split + 1;
+    let rule_x = body.x + split;
+    if rule_x < body.right() {
+        view.vline(rule_x, body.y, body.h, Line::thin(p.border_soft));
+    }
+    let detail_x = rule_x.saturating_add(2);
     let detail = Rect::new(
         detail_x,
         body.y,
@@ -1834,7 +1803,7 @@ pub(super) fn draw_calibration_panel(
         view.print(
             detail.x,
             detail.y,
-            &TableState::clip_text(" Select a VALUE or click + Add", detail.w),
+            &TableState::clip_text("Select a VALUE or use + Add in the header", detail.w),
             st(p.muted),
         );
     }
@@ -1879,7 +1848,7 @@ mod tests {
     #[test]
     fn calibration_panel_renders_connection_bar_actions_and_empty_state() {
         let mut native = calibration_app();
-        for (w, h) in [(140u16, 40u16), (112, 32), (64, 24)] {
+        for (w, h) in [(140u16, 40u16), (112, 32)] {
             let out = render(&mut native, w, h);
             assert!(out.contains("Calibration"), "{out}");
             assert!(out.contains("CRO"), "{out}");
@@ -1893,6 +1862,11 @@ mod tests {
             assert!(out.contains("Delete"), "{out}");
             assert!(out.contains("Load A2L"), "{out}");
         }
+        let narrow = render(&mut native, 64, 24);
+        assert!(narrow.contains("Calibration"), "{narrow}");
+        assert!(narrow.contains("CRO"), "{narrow}");
+        assert!(narrow.contains("Status: Disconnected"), "{narrow}");
+        assert!(narrow.contains("No VALUE definitions"), "{narrow}");
         let out = render(&mut native, 140, 40);
         assert!(out.contains("No VALUE definitions"), "{out}");
     }
