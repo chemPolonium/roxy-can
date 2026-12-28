@@ -289,6 +289,9 @@ pub(crate) fn write_sample_project(parent: &std::path::Path) -> Result<std::path
         let key = app.can_key(spec.ch, spec.id, false, spec.name.to_string());
         chart_select_key(&mut app, key);
     }
+    if let Some(graphic) = app.graphics.first_mut() {
+        graphic.stacked = true;
+    }
     if !app.save_project(Some(project_path.clone())) {
         return Err(app.status.clone());
     }
@@ -418,7 +421,7 @@ fn seed_sample_panel(app: &mut App) {
                         "extended": false,
                         "data": "01"
                     },
-                    "x": 28, "y": 5, "w": 24, "h": 1
+                    "x": 28, "y": 8, "w": 24, "h": 1
                 },
                 {
                     "kind": "lamp",
@@ -426,14 +429,14 @@ fn seed_sample_panel(app: &mut App) {
                     "source": left,
                     "threshold": 0.5,
                     "color": 2,
-                    "x": 17, "y": 9, "w": 18, "h": 1
+                    "x": 17, "y": 12, "w": 18, "h": 1
                 },
                 {
                     "kind": "value",
                     "label": "Right light",
                     "source": right,
                     "digits": 0,
-                    "x": 43, "y": 9, "w": 18, "h": 2
+                    "x": 43, "y": 12, "w": 18, "h": 2
                 }
             ]
         }
@@ -456,9 +459,9 @@ fn seed_sample_workspace(app: &mut App) {
                     },
                     {
                         "slots": [
-                            { "id": 3, "panel": { "kind": "trace", "id": 1 }, "weight": 18 },
-                            { "id": 4, "panel": { "kind": "messages", "id": 1 }, "weight": 16 },
-                            { "id": 5, "panel": { "kind": "values", "id": 1 }, "weight": 14 }
+                            { "id": 3, "panel": { "kind": "trace", "id": 1 }, "weight": 17 },
+                            { "id": 4, "panel": { "kind": "messages", "id": 1 }, "weight": 15 },
+                            { "id": 5, "panel": { "kind": "values", "id": 1 }, "weight": 18 }
                         ]
                     }
                 ],

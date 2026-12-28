@@ -6,17 +6,28 @@
 
 赞美洛琪希
 
-![Double column: Graphic, Values and Rate](screenshot.png)
+![Sample workspace: Calibration and Graphic | Trace, Messages and Values](screenshot.png)
 
-![Double column: Trace, Bus load, State and Messages stats](screenshot-layouts.png)
+![Analysis layout: Rate and Bus load | State and Messages stats](screenshot-layouts.png)
 
 ![Maximized Graphic with A/B analysis](screenshot-signals.png)
 
-![Panel workspace in edit mode](screenshot-panel.png)
+![Calibration connected to the scripted Body ECU with Trace](screenshot-calibration.png)
 
-截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是双栏工作区（左栏 Graphic / Values，右栏 Rate）；
-随后是另一组双栏组合（Trace / Bus load | State / Messages stats）、最大化 Graphic（实线 A/B 游标与
-两列区间读数统计），最后是 Panel 操作页（编辑模式与属性栏）。界面风格窄边距、直角、无装饰阴影，支持
+![Car lights Panel operation page](screenshot-panel.png)
+
+![Panel edit mode with the Right light Value selected](screenshot-panel-edit.png)
+
+![Node Scripts editor with the sample Body ECU source](screenshot-scripts.png)
+
+![Interactive Generator with EngineStatus signal sources](screenshot-generator.png)
+
+截图来自原生 canvat 窗口，使用默认 Roxy 主题：首图是 sample 默认工作区（左栏 Calibration / Graphic，
+右栏 Trace / Messages / Values，显示已连接的脚本 ECU 与闪烁中的车灯）；随后依次是分析布局
+（Rate / Bus load | State / Messages stats）、最大化 Graphic（实线 A/B 游标与两列区间读数统计）、
+Calibration 与 Trace 并排（已连接状态与读写确认）、Panel 操作页（车灯按钮 / Lamp / Value）、
+Panel 编辑模式（属性栏）、Node Scripts 编辑器（示例 Body ECU 脚本）和 Interactive Generator
+（Generator 条目与展开的信号源）。界面风格窄边距、直角、无装饰阴影，支持
 Roxy / Orange / Dark 三套主题。Roxy 默认主题灵感来自 `Roxy.jpg` 角色的低饱和冷蓝配色：
 Mist `#F4F6FB` 页面底、White `#FFFFFF` 卡片/输入/弹窗、`#E9EDF6` / `#EDF0F7` / `#DDE3F0` 冷中性表面、
 `#C9D2E5` 柔和长春花蓝选中行、`#1B2233` / `#121826` 墨蓝正文、`#4E586C` 可读次级/禁用文字、

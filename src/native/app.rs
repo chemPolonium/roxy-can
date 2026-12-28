@@ -12110,11 +12110,53 @@ mod tests {
         native.session.state_trackers[0].time_window_s = 20.0;
 
         native.session.start_virtual();
-        for step in 1..=800u64 {
+        for step in 1..=290u64 {
             let now = step * 50_000;
+            if step == 40 {
+                native.execute_calibration_action(CalibrationAction::Connect);
+            }
+            if step == 80 {
+                native.execute_calibration_action(CalibrationAction::ReadAll);
+            }
+            if step == 100 {
+                native.session.send(crate::bus::BusCommand::PanelSendFrame {
+                    channel: 0,
+                    id: 0x501,
+                    extended: false,
+                    data: vec![1],
+                    physical: false,
+                    signals: Default::default(),
+                });
+            }
             native.session.advance_clock(now);
             native.session.tick(now);
         }
+        let mut now = 290 * 50_000;
+        let mut lights_on = false;
+        for _ in 0..2 {
+            native.session.send(crate::bus::BusCommand::PanelSendFrame {
+                channel: 0,
+                id: 0x501,
+                extended: false,
+                data: vec![1],
+                physical: false,
+                signals: Default::default(),
+            });
+            now += 50_000;
+            native.session.advance_clock(now);
+            native.session.tick(now);
+            let mut last_light_level = 0u8;
+            for frame in native.session.snap.trace.iter() {
+                if frame.id == 0x502 {
+                    last_light_level = frame.data[0] & 3;
+                }
+            }
+            if last_light_level == 3 {
+                lights_on = true;
+                break;
+            }
+        }
+        assert!(lights_on, "car lights end the screenshot run switched on");
         native.session.status = "measuring · Simulation · 1 bus · 2 generator entries".to_string();
         for index in 0..120 {
             let x = index as f64;
@@ -12139,37 +12181,27 @@ mod tests {
         native.ui.project_label = "roxy-can-sample.rxproj".to_string();
         native.ui.project_dirty = false;
         let graphic = first_ref(&native.session, PanelKind::Graphic);
-        let values = first_ref(&native.session, PanelKind::Values);
         let state = first_ref(&native.session, PanelKind::State);
         let rate = first_ref(&native.session, PanelKind::Rate);
         let bus = first_ref(&native.session, PanelKind::Bus);
         let stats = first_ref(&native.session, PanelKind::Statistics);
         let trace = first_ref(&native.session, PanelKind::Trace);
+        let calibration = first_ref(&native.session, PanelKind::Calibration);
+        let sample_dock = native.ui.dock.clone();
 
-        // 1. Double column: Graphic / Values | Rate.
-        let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 100;
-        let left = [
-            dock.make_slot(Some(graphic), DEFAULT_SLOT_WEIGHT),
-            dock.make_slot(Some(values), DEFAULT_SLOT_WEIGHT),
-        ];
-        let right = dock.make_slot(Some(rate), DEFAULT_SLOT_WEIGHT);
-        dock.columns[0].slots.extend(left);
-        dock.columns[1].slots.push(right);
-        native.ui.dock = dock;
+        // 1. Sample default workspace: Calibration / Graphic | Trace / Messages / Values.
         native.ui.maximized_slot = None;
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].time_window_s = 10.0;
-        let dims = save_screenshot(&mut native, 160, 36, "screenshot.png");
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot.png");
         println!("screenshot.png {}x{}", dims.0, dims.1);
 
-        // 2. Double column: Trace / Bus load | State / Messages stats.
+        // 2. Analysis layout: Rate / Bus load | State / Messages stats.
         let mut dock = DockLayout::blank();
         dock.mode = ColumnMode::Double;
         dock.left_width = 80;
         let left = [
-            dock.make_slot(Some(trace), DEFAULT_SLOT_WEIGHT),
+            dock.make_slot(Some(rate), DEFAULT_SLOT_WEIGHT),
             dock.make_slot(Some(bus), DEFAULT_SLOT_WEIGHT),
         ];
         let right = [
@@ -12180,7 +12212,7 @@ mod tests {
         dock.columns[1].slots.extend(right);
         native.ui.dock = dock;
         native.ui.maximized_slot = None;
-        let dims = save_screenshot(&mut native, 160, 36, "screenshot-layouts.png");
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-layouts.png");
         println!("screenshot-layouts.png {}x{}", dims.0, dims.1);
 
         // 3. Single column Graphic maximized with A/B analysis.
@@ -12190,7 +12222,7 @@ mod tests {
         native.session.graphics[0].time_window_s = 9.0;
         let last_s = model::chart_data_bounds(&native.session, 0)
             .map(|(_, last)| last as f64 / 1e6)
-            .unwrap_or(40.0);
+            .unwrap_or(15.0);
         let window_id = native.session.graphics[0].id;
         native.ui.chart_views.insert(
             window_id,
@@ -12212,25 +12244,95 @@ mod tests {
                 lane_scroll: 0,
             },
         );
-        let dims = save_screenshot(&mut native, 160, 36, "screenshot-signals.png");
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-signals.png");
         println!("screenshot-signals.png {}x{}", dims.0, dims.1);
 
-        // 4. Panel operation page in edit mode with a selected value widget.
+        // 4. Calibration connected to the scripted ECU, with Trace alongside.
+        let mut dock = DockLayout::blank();
+        dock.mode = ColumnMode::Double;
+        dock.left_width = 100;
+        let left = [dock.make_slot(Some(calibration), DEFAULT_SLOT_WEIGHT)];
+        let right = [dock.make_slot(Some(trace), DEFAULT_SLOT_WEIGHT)];
+        dock.columns[0].slots.extend(left);
+        dock.columns[1].slots.extend(right);
+        native.ui.dock = dock;
+        native.ui.maximized_slot = None;
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-calibration.png");
+        println!("screenshot-calibration.png {}x{}", dims.0, dims.1);
+
+        // 5. Panel operation page showing live car-light status.
+        native.ui.dock = sample_dock.clone();
         native.ui.maximized_slot = None;
         native.ui.shell_mode = ShellMode::Panel;
+        native.ui.panel_edit = false;
+        native.ui.panel_selected = None;
+        if let Some(page) = native
+            .ui
+            .panel_book
+            .pages
+            .iter()
+            .find(|page| page.name == "Car lights")
+        {
+            native.ui.panel_book.active_id = page.id.clone();
+        }
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-panel.png");
+        println!("screenshot-panel.png {}x{}", dims.0, dims.1);
+
+        // 6. Panel edit mode with the Right light Value selected in the inspector.
         native.execute_panel_action(PanelShellAction::EditToggle);
         let selected = native
             .ui
             .panel_book
             .active()
-            .and_then(|page| page.widgets.first())
+            .and_then(|page| {
+                page.widgets.iter().find(|widget| {
+                    widget.get("kind").and_then(|value| value.as_str()) == Some("value")
+                })
+            })
             .and_then(|widget| widget.get("id"))
             .and_then(|id| id.as_str())
             .map(str::to_string)
             .expect("sample value widget");
         native.execute_panel_action(PanelShellAction::SelectWidget(selected));
-        let dims = save_screenshot(&mut native, 160, 36, "screenshot-panel.png");
-        println!("screenshot-panel.png {}x{}", dims.0, dims.1);
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-panel-edit.png");
+        println!("screenshot-panel-edit.png {}x{}", dims.0, dims.1);
+        native.execute_panel_action(PanelShellAction::EditToggle);
+        native.ui.panel_selected = None;
+        native.ui.shell_mode = ShellMode::Standard;
+
+        // 7. Node Scripts editor with the sample body ECU source checked.
+        native.ui.dock = sample_dock.clone();
+        native.ui.maximized_slot = None;
+        let node_id = native
+            .session
+            .snap
+            .nodes
+            .first()
+            .expect("sample script node")
+            .id;
+        let source = native.session.snap.nodes[0].source.clone();
+        native
+            .session
+            .send(crate::bus::BusCommand::CheckNodeSource {
+                id: node_id,
+                source,
+            });
+        native.session.settle();
+        native.ui.modal = Some(Modal::Scripts(Box::new(ScriptsModal::new())));
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-scripts.png");
+        println!("screenshot-scripts.png {}x{}", dims.0, dims.1);
+
+        // 8. Interactive Generator with the EngineStatus sources expanded.
+        native.ui.modal = None;
+        native.open_generator_modal();
+        if let Some(Modal::Generator(state)) = native.ui.modal.as_mut() {
+            state.selected = 0;
+            state.entry_selected = 0;
+            state.sources_open.clear();
+            state.sources_open.insert((0, 0x100));
+        }
+        let dims = save_screenshot(&mut native, 160, 40, "screenshot-generator.png");
+        println!("screenshot-generator.png {}x{}", dims.0, dims.1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
