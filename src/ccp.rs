@@ -416,6 +416,10 @@ pub struct CalibrationView {
     pub status: String,
     pub error: String,
     pub config_error: String,
+    /// Last completed protocol operation (positive ACK confirmation), or
+    /// empty after a failure so the inline error line stands alone.
+    pub operation_result: String,
+    pub operation_rev: u64,
     #[allow(dead_code)]
     pub version: Option<(u8, u8)>,
     #[allow(dead_code)]
@@ -511,6 +515,8 @@ pub struct CcpRuntime {
     error: String,
     config_error: String,
     status: String,
+    operation_result: String,
+    operation_rev: u64,
     ctr: u8,
     jobs: VecDeque<Job>,
     active: Option<Active>,
@@ -536,6 +542,8 @@ impl CcpRuntime {
             error: String::new(),
             config_error: String::new(),
             status: "Disconnected".to_string(),
+            operation_result: String::new(),
+            operation_rev: 0,
             ctr: 0,
             jobs: VecDeque::new(),
             active: None,
@@ -596,6 +604,12 @@ impl CcpRuntime {
         self.version = None;
         self.ecu_id.clear();
         self.status = "Disconnected".to_string();
+        self.operation_result.clear();
+    }
+
+    fn report_operation(&mut self, text: impl Into<String>) {
+        self.operation_result = text.into();
+        self.operation_rev = self.operation_rev.wrapping_add(1);
     }
 
     /// Record a command-level error next to a specific VALUE or on the
@@ -617,6 +631,7 @@ impl CcpRuntime {
         for state in &mut self.states {
             state.error.clear();
         }
+        self.report_operation(String::new());
     }
 
     pub fn next_deadline(&self, sim_us: u64) -> Option<u64> {
@@ -1203,18 +1218,21 @@ impl CcpRuntime {
                 self.connecting = false;
                 self.error.clear();
                 self.status = self.connection_status();
+                self.report_operation(self.status.clone());
             }
             JobKind::GetVersion => {
                 if let Some(version) = job.version {
                     self.version = Some(version);
-                    self.status = self.connection_status();
                 }
+                self.status = self.connection_status();
+                self.report_operation(self.status.clone());
             }
             JobKind::ExchangeId => {
                 if !job.ecu_id.is_empty() {
                     self.ecu_id = job.ecu_id;
-                    self.status = self.connection_status();
                 }
+                self.status = self.connection_status();
+                self.report_operation(self.status.clone());
             }
             JobKind::Disconnect => {
                 self.connected = false;
@@ -1222,6 +1240,7 @@ impl CcpRuntime {
                 self.version = None;
                 self.ecu_id.clear();
                 self.status = "Disconnected".to_string();
+                self.report_operation("Disconnected");
             }
             JobKind::Read { value_id } => {
                 let Some(index) = self.value_index(value_id) else {
@@ -1235,42 +1254,63 @@ impl CcpRuntime {
                         job.read.len(),
                         def.size()
                     );
+                    self.report_operation(String::new());
                     return;
                 }
-                let state = &mut self.states[index];
-                state.current = Some(job.read.clone());
-                if state.baseline.is_none() {
-                    state.baseline = Some(job.read);
+                {
+                    let state = &mut self.states[index];
+                    state.current = Some(job.read.clone());
+                    if state.baseline.is_none() {
+                        state.baseline = Some(job.read.clone());
+                    }
+                    state.error.clear();
                 }
-                state.error.clear();
+                self.report_operation(format!(
+                    "Read {} = {}",
+                    def.name,
+                    value_display(&def, &job.read)
+                ));
             }
             JobKind::Write { value_id, expected } => {
                 let Some(index) = self.value_index(value_id) else {
                     return;
                 };
                 let def = self.config.values[index].clone();
-                let state = &mut self.states[index];
-                if job.read.len() != expected.len() {
-                    state.error = format!(
+                let error = if job.read.len() != expected.len() {
+                    Some(format!(
                         "{}: readback returned {} byte(s), expected {}",
                         def.name,
                         job.read.len(),
                         expected.len()
-                    );
-                    return;
-                }
-                if job.read != expected {
-                    state.error = format!(
+                    ))
+                } else if job.read != expected {
+                    Some(format!(
                         "{}: readback mismatch: expected {}, got {}",
                         def.name,
                         hex_bytes(&expected),
                         hex_bytes(&job.read)
-                    );
-                    state.current = Some(job.read);
+                    ))
+                } else {
+                    None
+                };
+                if let Some(error) = error {
+                    self.states[index].error = error;
+                    if job.read.len() == expected.len() {
+                        self.states[index].current = Some(job.read);
+                    }
+                    self.report_operation(String::new());
                     return;
                 }
-                state.current = Some(job.read);
-                state.error.clear();
+                {
+                    let state = &mut self.states[index];
+                    state.current = Some(job.read.clone());
+                    state.error.clear();
+                }
+                self.report_operation(format!(
+                    "Wrote {} = {} · readback verified",
+                    def.name,
+                    value_display(&def, &job.read)
+                ));
             }
         }
     }
@@ -1282,6 +1322,7 @@ impl CcpRuntime {
             }
             JobKind::GetVersion => {
                 self.error = format!("GET_CCP_VERSION failed: {msg}");
+                self.report_operation(String::new());
             }
             JobKind::Connect => {
                 self.connected = false;
@@ -1292,12 +1333,14 @@ impl CcpRuntime {
                 self.error = format!("Connect failed: {msg}");
                 self.jobs.clear();
                 self.ready.clear();
+                self.report_operation(String::new());
             }
             JobKind::Disconnect => {}
             JobKind::Read { value_id } | JobKind::Write { value_id, .. } => {
                 if let Some(index) = self.value_index(value_id) {
                     self.states[index].error = format!("{}: {msg}", command_name(step.code));
                 }
+                self.report_operation(String::new());
             }
         }
     }
@@ -1374,6 +1417,8 @@ impl CcpRuntime {
                 self.config_error.clone()
             },
             config_error: self.config_error.clone(),
+            operation_result: self.operation_result.clone(),
+            operation_rev: self.operation_rev,
             version: self.version,
             ecu_id: self.ecu_id.clone(),
             values,
@@ -1427,6 +1472,22 @@ fn hex_bytes(bytes: &[u8]) -> String {
         .map(|byte| format!("{byte:02X}"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Human-readable physical + raw value used in completion feedback.
+fn value_display(def: &CalibrationValueDef, bytes: &[u8]) -> String {
+    let raw = def.format_raw(bytes).unwrap_or_else(|_| hex_bytes(bytes));
+    match def.decode_physical(bytes) {
+        Ok(physical) => {
+            let unit = def.unit.trim();
+            if unit.is_empty() {
+                format!("{} (raw {})", format_number(physical), raw)
+            } else {
+                format!("{} {} (raw {})", format_number(physical), unit, raw)
+            }
+        }
+        Err(_) => format!("raw {raw}"),
+    }
 }
 
 fn parse_ecu_id(data: &[u8]) -> String {
@@ -1808,6 +1869,10 @@ mod tests {
             );
             assert_eq!(view.version, Some((2, 1)));
             assert_eq!(view.ecu_id, "ECU1");
+            assert_eq!(
+                view.operation_result, "Connected · CCP 2.1 · ECU1",
+                "positive CCP responses confirm the connected session"
+            );
 
             runtime.read_all().unwrap();
             drive(&mut runtime, &mut ecu, &mut now);
@@ -1816,6 +1881,11 @@ mod tests {
             assert_eq!(view.values[0].baseline, view.values[0].raw);
             assert_eq!(view.values[1].physical, Some(5.0));
             assert!(!view.values[0].modified);
+            assert!(
+                view.operation_result.contains("Read Flags = 5"),
+                "{}",
+                view.operation_result
+            );
 
             runtime.write_physical(1, 100.0).unwrap();
             drive(&mut runtime, &mut ecu, &mut now);
@@ -1828,6 +1898,12 @@ mod tests {
             assert!(view.values[0].modified);
             assert_eq!(ecu.bytes(0x2000, 2), (560u16).to_be_bytes().to_vec());
             assert!(view.values[0].error.is_empty());
+            assert!(
+                view.operation_result
+                    .contains("Wrote EngineSpeed = 100 rpm (raw 560) · readback verified"),
+                "{}",
+                view.operation_result
+            );
 
             runtime.write_raw(2, 7.0).unwrap();
             drive(&mut runtime, &mut ecu, &mut now);
@@ -1894,6 +1970,10 @@ mod tests {
         assert!(!view.connected);
         assert!(view.error.contains("timeout"), "{}", view.error);
         assert!(view.error.contains("CONNECT"), "{}", view.error);
+        assert!(
+            view.operation_result.is_empty(),
+            "failed connect clears the stale in-progress notice"
+        );
     }
 
     #[test]

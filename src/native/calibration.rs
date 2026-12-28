@@ -240,6 +240,7 @@ pub(super) struct CalibrationUi {
     pub(super) raw_text: String,
     pub(super) phys_text: String,
     synced: Option<SyncedSnapshot>,
+    last_operation_rev: u64,
 }
 
 impl CalibrationUi {
@@ -328,6 +329,10 @@ pub(super) fn save_calibration_state(session: &mut Session, ui: &Ui) {
 
 fn sync_calibration_ui(ui: &mut Ui, view: &CalibrationView) {
     let cal = &mut ui.calibration;
+    if cal.last_operation_rev != view.operation_rev {
+        cal.last_operation_rev = view.operation_rev;
+        cal.notice = view.operation_result.clone();
+    }
     let valid_selected = cal
         .selected
         .filter(|id| view.config.values.iter().any(|def| def.id == *id));
@@ -611,7 +616,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "connecting…".to_string();
+                    self.ui.calibration.notice = "Connecting…".to_string();
                 }
             }
             CalibrationAction::Disconnect => {
@@ -619,7 +624,7 @@ impl NativeApp {
                 self.session.send(BusCommand::CalibrationDisconnect);
                 self.session.settle();
                 self.ui.calibration.error.clear();
-                self.ui.calibration.notice = "disconnected".to_string();
+                self.ui.calibration.notice = "Disconnected".to_string();
             }
             CalibrationAction::ReadAll => {
                 if !self.commit_calibration_input() {
@@ -629,7 +634,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "reading all values…".to_string();
+                    self.ui.calibration.notice = "Reading all values…".to_string();
                 }
             }
             CalibrationAction::RestoreAll => {
@@ -641,7 +646,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "restoring saved baselines…".to_string();
+                    self.ui.calibration.notice = "Restoring saved baselines…".to_string();
                 }
             }
             CalibrationAction::Select(id) => {
@@ -810,7 +815,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "reading…".to_string();
+                    self.ui.calibration.notice = "Reading…".to_string();
                 }
             }
             CalibrationAction::WriteRaw(id) => {
@@ -829,7 +834,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "writing raw value…".to_string();
+                    self.ui.calibration.notice = "Writing raw value…".to_string();
                 }
             }
             CalibrationAction::WritePhysical(id) => {
@@ -868,7 +873,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "writing physical value…".to_string();
+                    self.ui.calibration.notice = "Writing physical value…".to_string();
                 }
             }
             CalibrationAction::Restore(id) => {
@@ -880,7 +885,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "restoring baseline…".to_string();
+                    self.ui.calibration.notice = "Restoring baseline…".to_string();
                 }
             }
             CalibrationAction::LoadA2l => {
@@ -2365,11 +2370,22 @@ mod tests {
             "connect: {:?}",
             native.session.snap.calibration.error
         );
+        let out = render(&mut native, 140, 36);
+        assert!(out.contains("Connected · CCP 2.1 · SIM"), "{out}");
+        assert!(
+            !out.contains("Connecting…"),
+            "completion replaces the in-progress notice: {out}"
+        );
         native.execute_calibration_action(CalibrationAction::ReadAll);
         advance(&mut native, &mut now, 20);
         let view = &native.session.snap.calibration;
         assert_eq!(view.values[0].physical, Some(500.0));
         assert_eq!(view.values[0].baseline, Some(vec![0xF4, 0x01]));
+        let out = render(&mut native, 140, 36);
+        assert!(
+            out.contains("Read FlashInterval = 500 ms (raw 500)"),
+            "{out}"
+        );
 
         native.ui.calibration.phys_text = "200".to_string();
         native.execute_calibration_action(CalibrationAction::WritePhysical(value_id));
@@ -2380,6 +2396,11 @@ mod tests {
             Some(200.0),
             "write: {:?}",
             view.values[0].error
+        );
+        let out = render(&mut native, 140, 36);
+        assert!(
+            out.contains("Wrote FlashInterval = 200 ms (raw 200) · readback verified"),
+            "{out}"
         );
 
         let pressed_at = now;
