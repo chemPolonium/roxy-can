@@ -1112,6 +1112,9 @@ fn draw_field(
             Style::new().fg(p.text).bg(p.input),
         );
     }
+    // Draw the field boundary as rules so the input area reads as editable
+    // without stealing cell columns from the text.
+    view.outline(rect, Line::thin(if active { p.accent } else { p.border }));
     ui.hits
         .push((rect, Hit::Calibration(CalibrationAction::StartInput(kind))));
 }
