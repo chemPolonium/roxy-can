@@ -259,8 +259,9 @@ Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 
 1. 菜单 **Project → New project**（Ctrl+N）新建空白工程（无总线、无 DBC，使用默认观测面板与布局），
    或 **Open project…**（Ctrl+O）打开已有工程，或 **Sample project** 自己选择目标文件夹，
-   在其中的 `roxy-can-sample/` 下生成示例（两条 DBC、一条周期发帧的 `.rxcan` 脚本、一组 BandSet
-   和一个带控件的 Panel 页）；在 **Buses**
+   在其中的 `roxy-can-sample/` 下生成示例（`databases/sample.dbc`、3 条发生器信号与 Graphic、
+   默认打开 Calibration 与 Trace 的 Standard 工作区，以及 `scripts/body_ecu.rxcan` 车灯 ECU 脚本
+   和名为 `Car lights` 的 Panel 页）；在 **Buses**
    里加总线、加载 DBC 或 ARXML/FIBEX。
 2. 工具条 **Mode** 选择 Simulation / Replay 后点 **▶ Start**；回放统一在
    **Setup → Replay setup** 把录制加入 Playback queue（单项就是单文件回放），再点 ▶。
@@ -269,6 +270,14 @@ Buses 里的 `hardware: ...` 内联错误，不会带崩主窗口。
 4. 要录制时在 **Setup → Measurement setup** 选中 Recorder（或把 Recorder 放进工作区槽位）设置文件与 Input filter，用 Start / Stop 单独控制；按 **Ctrl+S** 保存工程。
 5. **Spec** 页看实测流量与数据库声明的对账结果；**Variables / Triggers / Scripts** 在 **Setup**
    菜单打开；**Panel** 页在 **View** 菜单切换。
+
+样例演示车灯控制与 CCP 标定：点 **▶ Start**，在 **View → Workspace → Panel page** 打开
+`Car lights`，点 **Toggle lights** 按钮发送 `LightSwitch`（0x501），`Body ECU` 脚本收到后发送
+`LightStatus`（0x502）驱动 **Left light**（Lamp）和 **Right light**（Value）闪烁；切回
+**Standard workspace** 的 **Calibration** 面板，`Connect` 后 `Read all` 可读到预置的
+`FlashInterval`（地址 `0x2000`，U16 LE，单位 ms，默认 500，范围 50–2000），用 `Write phys`
+改小/改大间隔即可实时改变脚本的闪烁节奏，`Restore` 还原默认值。该示例用脚本模拟 CCP 2.1
+从站，属于标定读写演示，不是 UDS 诊断；脚本内存每次 Start 重新初始化为 500 ms。
 
 ## 命令行
 

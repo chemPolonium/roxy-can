@@ -1135,14 +1135,19 @@ BA_ "GenMsgCycleTime" BO_ 258 0;
     fn sample_dbc_parses() {
         let content = std::fs::read_to_string(crate::test_assets::path("sample.dbc")).unwrap();
         let table = load_dbc_str(&content).unwrap();
-        assert_eq!(table.order.len(), 4);
+        assert_eq!(table.order.len(), 6);
         let engine = table.messages.get(&(0x100, false)).unwrap();
         assert_eq!(engine.name, "EngineStatus");
         assert_eq!(engine.signals.len(), 3);
         assert_eq!(engine.signals[0].name, "EngineSpeed");
         assert_eq!(table.message_name(0x320), Some("BrakeInfo"));
+        assert_eq!(table.message_name(0x501), Some("LightSwitch"));
+        assert_eq!(table.message_name(0x502), Some("LightStatus"));
         assert_eq!(table.message_name(0x999), None);
-        assert_eq!(table.nodes, vec!["EngineECU", "ChassisECU", "Dashboard"]);
+        assert_eq!(
+            table.nodes,
+            vec!["EngineECU", "ChassisECU", "Dashboard", "BodyECU"]
+        );
         assert_eq!(engine.transmitter, "EngineECU");
         assert!(engine.signals[0].receivers.iter().any(|r| r == "Dashboard"));
         assert!(
@@ -1159,7 +1164,8 @@ BA_ "GenMsgCycleTime" BO_ 258 0;
         let table = load_dbc_str(&content).unwrap();
         assert_eq!(table.node_tx_ids("EngineECU"), vec![0x100, 0x640]);
         assert_eq!(table.node_tx_ids("ChassisECU"), vec![0x200, 0x320]);
-        assert!(table.node_tx_ids("Dashboard").is_empty());
+        assert_eq!(table.node_tx_ids("Dashboard"), vec![0x501]);
+        assert_eq!(table.node_tx_ids("BodyECU"), vec![0x502]);
         let rx = table.node_rx_signals("Dashboard");
         assert!(rx.iter().any(|((id, _), sig, sender)| *id == 0x100
             && sig == "EngineSpeed"
@@ -1168,7 +1174,7 @@ BA_ "GenMsgCycleTime" BO_ 258 0;
             rx.iter()
                 .any(|((id, _), sig, _)| *id == 0x320 && sig == "BrakePressure")
         );
-        assert_eq!(rx.len(), 7, "Dashboard receives every sample signal");
+        assert_eq!(rx.len(), 9, "Dashboard receives every sample signal");
         assert!(
             table
                 .node_rx_signals("ChassisECU")

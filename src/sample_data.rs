@@ -6,7 +6,7 @@ pub const SAMPLE_DBC: &str = r#"VERSION "roxy-can sample database"
 
 NS_ :
 
-BU_: EngineECU ChassisECU Dashboard
+BU_: EngineECU ChassisECU Dashboard BodyECU
 
 BO_ 256 EngineStatus: 8 EngineECU
  SG_ EngineSpeed : 0|16@1+ (0.25,0) [0|8000] "rpm" Dashboard,ChassisECU
@@ -20,9 +20,20 @@ BO_ 512 VehicleState: 8 ChassisECU
 BO_ 800 BrakeInfo: 8 ChassisECU
  SG_ BrakePressure : 0|16@1+ (0.1,0) [0|100] "bar" Dashboard,EngineECU
 
+BO_ 1281 LightSwitch: 1 Dashboard
+ SG_ ToggleLight : 0|1@1+ (1,0) [0|1] "" BodyECU
+
+BO_ 1282 LightStatus: 1 BodyECU
+ SG_ LeftLight : 0|1@1+ (1,0) [0|1] "" Dashboard
+ SG_ RightLight : 1|1@1+ (1,0) [0|1] "" Dashboard
+
 BO_ 1600 BeaconStatus: 3 EngineECU
  SG_ BeaconCounter : 0|8@1+ (1,0) [0|255] "" Dashboard
  SG_ BeaconMarker : 8|8@1+ (1,0) [0|255] "" Dashboard
+
+VAL_ 1281 ToggleLight 1 "Press" 0 "Released" ;
+VAL_ 1282 LeftLight 1 "On" 0 "Off" ;
+VAL_ 1282 RightLight 1 "On" 0 "Off" ;
 "#;
 
 pub const MOTBUS_DBC: &str = r#"VERSION "DNPBNNNYNNNNNNNNNNNNNNNNNNYYYNYNNNNNNNNNNN/4/%%%/4/'%**4NNN///"

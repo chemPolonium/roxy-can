@@ -2285,4 +2285,122 @@ mod tests {
         );
         assert!(native.session.snap.calibration.config.values.is_empty());
     }
+
+    #[test]
+    fn sample_project_calibration_controls_script_flash_interval() {
+        let dir = std::env::temp_dir().join(format!(
+            "roxy_can_sample_calibration_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let project = crate::sample_project::write_sample_project(&dir).expect("sample project");
+        let mut native = NativeApp::new();
+        native.session = Session::headless();
+        native.ensure_windows();
+        native.open_project_path(&project);
+
+        let cal = &native.session.snap.calibration;
+        assert_eq!(cal.config.values.len(), 1);
+        let value_id = cal.config.values[0].id;
+        assert_eq!(cal.config.values[0].name, "FlashInterval");
+        assert_eq!(cal.config.values[0].address, 0x2000);
+        assert_eq!(cal.config.values[0].unit, "ms");
+        assert_eq!(native.ui.calibration.selected, Some(value_id));
+        assert!(
+            native
+                .ui
+                .dock
+                .visible_slot_ids()
+                .into_iter()
+                .any(|slot| native
+                    .ui
+                    .dock
+                    .slot(slot)
+                    .and_then(|slot| slot.panel)
+                    .is_some_and(|panel| panel.kind == super::super::app::PanelKind::Calibration)),
+            "sample workspace opens with the Calibration panel visible"
+        );
+        let page = native.ui.panel_book.active().expect("panel page");
+        assert_eq!(page.name, "Car lights");
+        let button_id = page
+            .widgets
+            .iter()
+            .find(|widget| widget.get("kind").and_then(|v| v.as_str()) == Some("button"))
+            .and_then(|widget| widget.get("id"))
+            .and_then(|id| id.as_str())
+            .expect("toggle button")
+            .to_string();
+        for (w, h) in [(140u16, 36u16), (112, 32)] {
+            let out = render(&mut native, w, h);
+            assert!(out.contains("Calibration"), "{out}");
+            assert!(out.contains("FlashInterval"), "{out}");
+            assert!(out.contains("Graphic"), "{out}");
+            assert!(out.contains("Trace"), "{out}");
+        }
+        native.ui.shell_mode = super::super::panel::ShellMode::Panel;
+        let out = render(&mut native, 112, 32);
+        assert!(out.contains("Toggle lights"), "{out}");
+        assert!(out.contains("Left light"), "{out}");
+        assert!(out.contains("Right light"), "{out}");
+        native.ui.shell_mode = super::super::panel::ShellMode::Standard;
+
+        native.session.start_virtual();
+        let mut now = 0u64;
+        let advance = |native: &mut NativeApp, now: &mut u64, ticks: u64| {
+            for _ in 0..ticks {
+                *now += 10_000;
+                native.session.advance_clock(*now);
+                native.session.tick(*now);
+            }
+        };
+        advance(&mut native, &mut now, 20);
+        native.execute_calibration_action(CalibrationAction::Connect);
+        advance(&mut native, &mut now, 100);
+        assert!(
+            native.session.snap.calibration.connected,
+            "connect: {:?}",
+            native.session.snap.calibration.error
+        );
+        native.execute_calibration_action(CalibrationAction::ReadAll);
+        advance(&mut native, &mut now, 20);
+        let view = &native.session.snap.calibration;
+        assert_eq!(view.values[0].physical, Some(500.0));
+        assert_eq!(view.values[0].baseline, Some(vec![0xF4, 0x01]));
+
+        native.ui.calibration.phys_text = "200".to_string();
+        native.execute_calibration_action(CalibrationAction::WritePhysical(value_id));
+        advance(&mut native, &mut now, 20);
+        let view = &native.session.snap.calibration;
+        assert_eq!(
+            view.values[0].physical,
+            Some(200.0),
+            "write: {:?}",
+            view.values[0].error
+        );
+
+        let pressed_at = now;
+        native.execute_panel_action(super::super::panel::PanelShellAction::WidgetPress(
+            button_id,
+        ));
+        advance(&mut native, &mut now, 40);
+        let mut saw_on = false;
+        let mut saw_off = false;
+        for frame in native.session.snap.trace.iter() {
+            if frame.id != 0x502 || frame.t_us <= pressed_at {
+                continue;
+            }
+            if frame.data[0] == 3 {
+                saw_on = true;
+            } else if frame.data[0] == 0 && saw_on {
+                saw_off = true;
+            }
+        }
+        assert!(saw_on, "pressing the panel button switches the lights on");
+        assert!(
+            saw_off,
+            "the calibrated 200 ms interval toggles the lights within 400 ms"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

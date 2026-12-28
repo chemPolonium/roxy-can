@@ -117,9 +117,19 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Clear recent projects）/ Sample project（弹出系统文件夹选择器，在所选目录
   下创建 `roxy-can-sample/` 示例工程；取消不会改动当前工程）/ Quit。
   样例工程生成在用户文档目录下的 `roxy-can-sample`（已有则复用），带
-  `databases/sample.dbc` 与
-  `motbus.dbc`、`scripts/engine_beacon.rxcan`、一个 BandSet 和一个带 Value / Bar / Lamp / Button
-  的 Panel 页。
+  `databases/sample.dbc`、`scripts/body_ecu.rxcan`、3 条发生器背景信号（EngineSpeed /
+  ThrottlePos / VehicleSpeed）与一个 BandSet。Standard 工作区默认打开 Calibration 与 Graphic /
+  Trace；Panel 页 `Car lights` 含 Button `Toggle lights`（发送 `LightSwitch` 0x501）、Lamp
+  `Left light` 和 Value `Right light`（均读 `LightStatus` 0x502）。
+  - **车灯演示**：点 Start 后切到 **View → Workspace → Panel page**，点 `Toggle lights`；脚本
+    收到 0x501 后按闪烁间隔发送 0x502，Lamp 与 Value 随左右灯亮灭切换。再次点击关闭车灯。
+  - **CCP 标定**：切回 **Standard workspace**，Calibration 已预置 VALUE `FlashInterval`
+    （地址 `0x2000`，U16 LE，factor 1 / offset 0，单位 ms，范围 50–2000，默认 500）。
+    `Connect` → `Read all` 读到 500 ms，`Write phys` 写入新间隔（例如 200）后脚本立即按新节奏
+    闪烁，`Restore` 还原读取到的 baseline。该脚本是最小 CCP 2.1 从站（CONNECT / GET_CCP_VERSION /
+    EXCHANGE_ID / SET_MTA / UPLOAD / SHORT_UP / DNLOAD / DISCONNECT），模拟内存 0x2000..0x20FF
+    对应脚本 `bytes(256)`；每次 Start 后内存重新初始化为默认 500 ms。这是 CCP 标定链路演示，
+    不是 UDS 诊断功能。
 - **录制来源统一由 Replay setup 管理**：在 **Setup → Replay setup**
   用 `Add file…` / `Add folder…` 添加 ASC / BLF / PCAP / PCAPNG 或录制目录；点选 Recording files
   中的文件只是预览（Analyze / Channel map），不决定播放；双击文件会把它加入 **Playback queue**。

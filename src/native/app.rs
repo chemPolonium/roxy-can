@@ -12049,12 +12049,7 @@ mod tests {
                 .map(|signal| signal.key.clone())
                 .unwrap_or_else(|| panic!("sample signal {name}"))
         };
-        for name in [
-            "EngineSpeed",
-            "VehicleSpeed",
-            "BrakePressure",
-            "ThrottlePos",
-        ] {
+        for name in ["EngineSpeed", "ThrottlePos", "VehicleSpeed"] {
             native.session.set_win_signal(
                 crate::workspace::PopupTarget::Values(0),
                 key_for(name),
@@ -12074,13 +12069,7 @@ mod tests {
         }
         native.session.values_windows[0].columns = 1;
 
-        for name in [
-            "EngineSpeed",
-            "ThrottlePos",
-            "VehicleSpeed",
-            "BrakePressure",
-            "CarSpeed",
-        ] {
+        for name in ["EngineSpeed", "ThrottlePos", "VehicleSpeed"] {
             native.session.set_win_signal(
                 crate::workspace::PopupTarget::State(0),
                 key_for(name),
@@ -12122,8 +12111,7 @@ mod tests {
             native.session.advance_clock(now);
             native.session.tick(now);
         }
-        native.session.status =
-            "measuring · Simulation · 2 buses · 8 generator entries".to_string();
+        native.session.status = "measuring · Simulation · 1 bus · 2 generator entries".to_string();
         for index in 0..120 {
             let x = index as f64;
             let total = 205.0 + 16.0 * (x * 0.37).sin() + 7.0 * (x * 0.73).cos();
@@ -19268,7 +19256,7 @@ mod tests {
         let mut native = NativeApp::threaded();
         native.open_project_path(&project);
         assert!(native.session.is_threaded());
-        assert_eq!(native.session.snap.channels.len(), 2);
+        assert_eq!(native.session.snap.channels.len(), 1);
         assert!(!native.session.snap.nodes.is_empty());
         assert!(
             crate::exact::capture_context(&native.session).is_some(),
@@ -19322,9 +19310,13 @@ mod tests {
         wait_native_until(&mut native, 3_000, |native| {
             native.session.snap.measuring && native.session.snap.frame_counter > 0
         });
-        native.session.send(crate::bus::BusCommand::PanelAction {
-            name: "Beacon".to_string(),
-            value: None,
+        native.session.send(crate::bus::BusCommand::PanelSendFrame {
+            channel: 0,
+            id: 0x501,
+            extended: false,
+            data: vec![1],
+            physical: false,
+            signals: Default::default(),
         });
         wait_native_until(&mut native, 2_000, |native| {
             native
@@ -19332,7 +19324,7 @@ mod tests {
                 .snap
                 .trace
                 .iter()
-                .any(|frame| frame.id == 0x640)
+                .any(|frame| frame.id == 0x502 && frame.data[0] == 3)
         });
         native.session.stop();
         wait_native_until(&mut native, 2_000, |native| !native.session.snap.measuring);

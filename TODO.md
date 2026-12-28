@@ -8,6 +8,7 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
 
 - **A2L 扩展**：CURVE/MAP、A2L MEASUREMENT、非线性/查表转换与 TP_BLOB 自动预填连接参数以后再评估。
 - **CCP 安全访问**：如需锁定 ECU，再补 GET_SEED / UNLOCK 与项目级 key 算法；当前只覆盖无保护的基础读写链路。
+- **样例 ECU 标定持久化**：内置样例的 Body ECU 用脚本 `bytes()` 模拟内存，每次 Start 恢复默认 500 ms；跨重启保留标定值（模拟 NVRAM 或从工程初始化）以后再补。
 - **后续协议**：XCP、UDS 基础诊断在 CCP 链路稳定后按实际车辆需求评估。
 
 ## 观测架构后续
