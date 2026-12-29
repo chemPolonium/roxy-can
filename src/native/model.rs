@@ -1931,6 +1931,14 @@ pub struct FrTxSlotChoice {
 }
 
 #[derive(Clone, Debug)]
+pub struct FrEcuView {
+    pub name: String,
+    /// Frames the description binds to this ECU as transmitter, in document
+    /// order. Empty when the description lists the ECU without output ports.
+    pub frames: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct FrBusView {
     pub cluster: String,
     pub attached: bool,
@@ -1939,7 +1947,7 @@ pub struct FrBusView {
     pub tx_slots: Vec<FrTxSlotChoice>,
     /// ECUs declared by the bound FIBEX/ARXML description. Read-only: scripts
     /// do not bind FlexRay ECUs to simulation roles the way CAN DBC nodes do.
-    pub ecus: Vec<String>,
+    pub ecus: Vec<FrEcuView>,
 }
 
 #[derive(Clone, Debug)]
@@ -2148,7 +2156,25 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
                 channel: watch.map(|watch| watch.channel_index).unwrap_or(-1),
                 cycle_us,
                 tx_slots,
-                ecus: fr_db.map(|db| db.ecus.clone()).unwrap_or_default(),
+                ecus: fr_db
+                    .map(|db| {
+                        db.ecus
+                            .iter()
+                            .map(|name| FrEcuView {
+                                name: name.clone(),
+                                frames: db
+                                    .frames
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(index, _)| {
+                                        db.frame_sender(*index) == Some(name.as_str())
+                                    })
+                                    .map(|(_, frame)| frame.name.clone())
+                                    .collect(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             }),
             ethernet: None,
         });
@@ -2636,11 +2662,54 @@ mod tests {
             .into_iter()
             .find(|bus| bus.kind == "flexray" && bus.index == 0)
             .expect("FlexRay bus view");
+        let ecus = view.flexray.expect("FlexRay detail").ecus;
         assert_eq!(
-            view.flexray.expect("FlexRay detail").ecus,
+            ecus.iter().map(|ecu| ecu.name.as_str()).collect::<Vec<_>>(),
             expected,
             "Buses shows every ECU declared by the description"
         );
+    }
+
+    #[test]
+    fn flexray_bus_views_map_fibex_output_ports_to_frames() {
+        let source = std::fs::read(crate::test_assets::path("FlexRayFibexA.xml"))
+            .expect("synthetic FIBEX exists");
+        let mut text = crate::dbc::text_from_bytes(source);
+        let ecu = r#"<fx:ECUS><fx:ECU ID="E1"><ho:SHORT-NAME>SenderEcu</ho:SHORT-NAME>
+<fx:CONNECTORS><fx:CONNECTOR ID="C1"><fx:OUTPUTS>
+<fx:OUTPUT-PORT ID="OP1"><fx:FRAME-TRIGGERING-REF ID-REF="FT0"/></fx:OUTPUT-PORT>
+</fx:OUTPUTS></fx:CONNECTOR></fx:CONNECTORS></fx:ECU></fx:ECUS>"#;
+        let at = text
+            .rfind("</fx:ELEMENTS>")
+            .expect("FIBEX ELEMENTS closing tag");
+        text.insert_str(at, ecu);
+        let path =
+            std::env::temp_dir().join(format!("roxy_fibex_sender_{}.xml", std::process::id()));
+        std::fs::write(&path, text).expect("write temp FIBEX");
+        let path = path.to_string_lossy().into_owned();
+        let mut app = App::headless();
+        app.add_fr_description(0, crate::channel::description_source(&path, None))
+            .expect("modified FIBEX binds");
+        let db = app.fr_db(0).expect("description loaded");
+        let expected_frames: Vec<String> = db
+            .frames
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| db.frame_sender(*index) == Some("SenderEcu"))
+            .map(|(_, frame)| frame.name.clone())
+            .collect();
+        assert!(!expected_frames.is_empty(), "the output port binds a frame");
+        let view = bus_views(&app)
+            .into_iter()
+            .find(|bus| bus.kind == "flexray" && bus.index == 0)
+            .expect("FlexRay bus view");
+        let ecus = view.flexray.expect("FlexRay detail").ecus;
+        let sender = ecus
+            .iter()
+            .find(|ecu| ecu.name == "SenderEcu")
+            .expect("declared ECU is listed");
+        assert_eq!(sender.frames, expected_frames);
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

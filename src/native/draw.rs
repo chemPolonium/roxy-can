@@ -5939,7 +5939,21 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 ));
             }
             for ecu in &fr.ecus {
-                lines.push(BusDetailLine::plain(format!("  {ecu}"), st(p.text)));
+                if ecu.frames.is_empty() {
+                    lines.push(BusDetailLine::plain(format!("  {}", ecu.name), st(p.text)));
+                } else {
+                    push_wrapped_detail(
+                        &mut lines,
+                        &format!(
+                            "{} ({}): {}",
+                            ecu.name,
+                            ecu.frames.len(),
+                            ecu.frames.join(", ")
+                        ),
+                        st(p.text),
+                        detail_width,
+                    );
+                }
             }
         }
 

@@ -210,11 +210,12 @@ pub struct FrDb {
     /// every row of a 50 000-row ring, not the values.
     child_ends: Vec<Vec<u32>>,
     /// `PDU name -> the ECU that transmits it`, from the description's ECU →
-    /// PDU-group bindings whose `COMMUNICATION-DIRECTION` is OUT. Only the
-    /// ARXML path fills it: a FIBEX cluster export carries no ECU-to-PDU
-    /// reference at all (neither bundled one does), and an absent entry means
-    /// "the description does not say", never "nobody sends it".
+    /// PDU-group bindings whose `COMMUNICATION-DIRECTION` is OUT (ARXML).
     pdu_senders: BTreeMap<String, String>,
+    /// `frame name -> the ECU that outputs it`, from a FIBEX ECU connector's
+    /// `OUTPUT-PORT` / `FRAME-TRIGGERING-REF`. Absent means the description
+    /// does not say, never "nobody sends it".
+    frame_senders: BTreeMap<String, String>,
 }
 
 impl FrDb {
@@ -237,6 +238,7 @@ impl FrDb {
             children: Vec::new(),
             child_ends: Vec::new(),
             pdu_senders: BTreeMap::new(),
+            frame_senders: BTreeMap::new(),
         };
         for (i, p) in db.pdus.iter().enumerate() {
             // First declaration wins, as `iter().find` did.
@@ -318,29 +320,44 @@ impl FrDb {
         for (pdu, node) in other.pdu_senders {
             senders.entry(pdu).or_insert(node);
         }
-        *self = Self::assemble(self.params.clone(), ecus, pdus, frames).with_pdu_senders(senders);
+        let mut frame_senders = self.frame_senders.clone();
+        for (frame, node) in other.frame_senders {
+            frame_senders.entry(frame).or_insert(node);
+        }
+        *self = Self::assemble(self.params.clone(), ecus, pdus, frames)
+            .with_pdu_senders(senders)
+            .with_frame_senders(frame_senders);
         Ok(warnings)
     }
 
-    /// Attaches the ECU → transmitted-PDU bindings. Separate from
-    /// [`Self::assemble`] because only one of the two document formats carries
-    /// them: leaving the map empty is the honest answer for the other.
+    /// Attaches the ECU → transmitted-PDU bindings (ARXML PDU groups).
     pub(crate) fn with_pdu_senders(mut self, senders: BTreeMap<String, String>) -> Self {
         self.pdu_senders = senders;
         self
     }
 
-    /// Which ECU transmits this frame, when the description says so. A frame
-    /// carries PDUs, and a PDU belongs to some ECU's outbound group; the first
-    /// of the frame's PDUs that has such an owner answers for the frame. `None`
-    /// means the description binds no sender -- no ECU list at all (a cluster
-    /// export), or PDUs that appear in no outbound group.
+    /// Attaches the ECU → transmitted-frame bindings (FIBEX output ports).
+    pub(crate) fn with_frame_senders(mut self, senders: BTreeMap<String, String>) -> Self {
+        self.frame_senders = senders;
+        self
+    }
+
+    /// Which ECU transmits this frame, when the description says so. A FIBEX
+    /// ECU connector names the frame directly through its `OUTPUT-PORT`; an
+    /// ARXML ECU groups outbound PDUs, and the first of a frame's PDUs with
+    /// such an owner answers for the frame. `None` means the description binds
+    /// no sender, never "nobody sends it".
     pub fn frame_sender(&self, frame_ix: usize) -> Option<&str> {
-        self.frames
-            .get(frame_ix)?
-            .pdus
-            .iter()
-            .find_map(|(name, _)| self.pdu_senders.get(name).map(|s| s.as_str()))
+        let frame = self.frames.get(frame_ix)?;
+        self.frame_senders
+            .get(&frame.name)
+            .map(String::as_str)
+            .or_else(|| {
+                frame
+                    .pdus
+                    .iter()
+                    .find_map(|(name, _)| self.pdu_senders.get(name).map(String::as_str))
+            })
     }
 
     /// A frame's signals in payload order: every signal of every PDU it maps,
@@ -1360,6 +1377,7 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
     //    CHANNEL/FRAME-TRIGGERING (Vector: SLOT-ID inside the timing).
     //    A frame appearing on both channels -> Both.
     let mut triggerings: HashMap<String, FrTriggering> = HashMap::new();
+    let mut triggering_frames: HashMap<String, String> = HashMap::new();
 
     let channel_nodes = index.nodes("CHANNEL");
 
@@ -1371,6 +1389,9 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
             let frame_ref = get_ref(ft, "FRAME-REF").unwrap_or_default();
             if frame_ref.is_empty() {
                 continue;
+            }
+            if let Some(triggering_id) = ft.attribute("ID") {
+                triggering_frames.insert(triggering_id.to_string(), frame_ref.clone());
             }
             let slot_id = text_of(ft, &["SLOT-ID"])
                 .and_then(|t| parse_u32(&t))
@@ -1414,6 +1435,34 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
     };
     let mut ecus: Vec<String> = ecu_nodes.iter().map(short_name).collect();
     ecus.retain(|n| !n.is_empty() && n != "Unnamed");
+
+    // FIBEX binds an ECU to the frames it transmits through its connector's
+    // OUTPUT-PORT references to FRAME-TRIGGERING elements. A frame can carry
+    // several PDUs, so keep the owner by frame name rather than flattening it
+    // into the ARXML PDU-group map.
+    let mut frame_senders: BTreeMap<String, String> = BTreeMap::new();
+    for ecu in ecu_nodes {
+        let ecu_name = short_name(ecu);
+        if ecu_name.is_empty() {
+            continue;
+        }
+        let mut output_ports = Vec::new();
+        collect(ecu, "OUTPUT-PORT", &mut output_ports);
+        for port in &output_ports {
+            let Some(triggering) = get_ref(port, "FRAME-TRIGGERING-REF") else {
+                continue;
+            };
+            let Some(frame_ref) = triggering_frames.get(&triggering) else {
+                continue;
+            };
+            let Some((_, raw)) = frame_raws.iter().find(|(id, _)| id == frame_ref) else {
+                continue;
+            };
+            frame_senders
+                .entry(raw.name.clone())
+                .or_insert_with(|| ecu_name.clone());
+        }
+    }
 
     // 6. Cluster parameters.
     let cluster_nodes = index.nodes("CLUSTER");
@@ -1585,7 +1634,7 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
         });
     }
 
-    Ok(FrDb::assemble(params, ecus, pdus, frames))
+    Ok(FrDb::assemble(params, ecus, pdus, frames).with_frame_senders(frame_senders))
 }
 
 /// Whether a description XML is a FIBEX document rather than AUTOSAR ARXML.
@@ -2642,6 +2691,22 @@ mod tests {
             named > 0 && named < db.frames.len(),
             "partial coverage is the expectation here: got {named}"
         );
+    }
+
+    #[test]
+    fn a_fibex_ecu_output_port_names_the_frame_sender() {
+        let mut text = read_asset(flexray_fibex()).expect("the synthetic FIBEX exists");
+        let ecu = r#"<fx:ECUS><fx:ECU ID="E1"><ho:SHORT-NAME>SenderEcu</ho:SHORT-NAME>
+<fx:CONNECTORS><fx:CONNECTOR ID="C1"><fx:OUTPUTS>
+<fx:OUTPUT-PORT ID="OP1"><fx:FRAME-TRIGGERING-REF ID-REF="FT0"/></fx:OUTPUT-PORT>
+</fx:OUTPUTS></fx:CONNECTOR></fx:CONNECTORS></fx:ECU></fx:ECUS>"#;
+        let at = text
+            .rfind("</fx:ELEMENTS>")
+            .expect("FIBEX ELEMENTS closing tag");
+        text.insert_str(at, ecu);
+        let db = FrDb::parse(&text).expect("FIBEX with an ECU connector parses");
+        assert!(db.ecus.contains(&"SenderEcu".to_string()));
+        assert_eq!(db.frame_sender(0), Some("SenderEcu"));
     }
 
     /// A cluster export with no ECU bindings answers "nobody knows", not

@@ -49,11 +49,13 @@ pub fn import_fr_db(
             }),
         },
     );
+    let mut ecu_ids: std::collections::HashMap<String, EcuId> = std::collections::HashMap::new();
     for name in &db.ecus {
         let id = EcuId(ids.assign(
             ElementKind::Ecu,
             &format!("fibex:{}:ecu:{name}", cluster_id.0),
         ) as u32);
+        ecu_ids.insert(name.clone(), id);
         comm.ecus.insert(
             id,
             Ecu {
@@ -66,7 +68,7 @@ pub fn import_fr_db(
     }
 
     let mut pdu_ids: std::collections::BTreeMap<String, PduId> = std::collections::BTreeMap::new();
-    for frame in &db.frames {
+    for (frame_ix, frame) in db.frames.iter().enumerate() {
         let frame_id = FrameId(ids.assign(
             ElementKind::Frame,
             &format!("fibex:{}:frame:{}", cluster_id.0, frame.name),
@@ -158,6 +160,16 @@ pub fn import_fr_db(
                 pdu_mappings: mappings,
             },
         );
+        if let Some(ecu) = db
+            .frame_sender(frame_ix)
+            .and_then(|name| ecu_ids.get(name).copied())
+        {
+            comm.frame_relations.push(FrameEcuRelation {
+                frame: frame_id,
+                ecu,
+                role: RelationRole::Sender,
+            });
+        }
     }
     let issues = comm.integrity_issues();
     comm.issues.extend(issues);
