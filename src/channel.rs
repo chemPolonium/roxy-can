@@ -64,28 +64,22 @@ pub struct ArxmlScan {
     pub clusters: Vec<(String, String)>,
 }
 
-/// Whether `path` is a FIBEX document. Vector tools also export FIBEX with a
-/// plain `.xml` extension, so the root element decides for those files; `.fibex`
-/// stays the fast unambiguous case.
+/// Whether `path` is a FIBEX document. FIBEX files use the `.xml` extension
+/// as well as AUTOSAR descriptions, so the root element decides; a malformed
+/// or unreadable file is left to the normal scanner for its error message.
 pub(crate) fn is_fibex_file(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    if lower.ends_with(".fibex") {
-        return true;
-    }
-    if !lower.ends_with(".xml") {
-        return false;
-    }
     std::fs::read(path)
         .map(crate::dbc::text_from_bytes)
         .is_ok_and(|text| crate::fr_db::is_fibex_text(&text))
 }
 
-/// One description file bound to a bus: an ARXML cluster or a FIBEX file.
-/// Extensions are the common case; a plain `.xml` is classified by content,
-/// because Vector exports FIBEX under that name too.
+/// One description file bound to a bus: an AUTOSAR cluster or a FIBEX file.
+/// `.arxml` stays the explicit AUTOSAR spelling; `.xml` is classified by its
+/// root element, because FIBEX files use that extension too.
 pub(crate) fn description_source(path: &str, cluster: Option<&str>) -> crate::model::ClusterSource {
     let lower = path.to_ascii_lowercase();
-    let arxml = lower.ends_with(".arxml") || (lower.ends_with(".xml") && !is_fibex_file(path));
+    let fibex = is_fibex_file(path);
+    let arxml = lower.ends_with(".arxml") || (lower.ends_with(".xml") && !fibex);
     if arxml {
         crate::model::ClusterSource::Arxml {
             path: path.to_string(),

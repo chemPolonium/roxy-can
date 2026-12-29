@@ -1589,9 +1589,9 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
 }
 
 /// Whether a description XML is a FIBEX document rather than AUTOSAR ARXML.
-/// Vector exports commonly use the plain `.xml` extension for both formats,
-/// so the root element decides. A malformed XML is not treated as FIBEX here;
-/// the caller's normal parser reports the syntax error.
+/// FIBEX files use the `.xml` extension as well, so the root element decides.
+/// A malformed XML is not treated as FIBEX here; the caller's normal parser
+/// reports the syntax error.
 pub fn is_fibex_text(text: &str) -> bool {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     roxmltree::Document::parse(text).is_ok_and(|doc| {
@@ -3093,7 +3093,7 @@ mod multi_description_tests {
         assert!(!is_fibex_text(&arxml), "an AUTOSAR root is not FIBEX");
         assert!(
             crate::channel::is_fibex_file(fibex_path),
-            "a .xml FIBEX export is recognized by content"
+            "a .xml FIBEX file is recognized by content"
         );
         assert!(
             !crate::channel::is_fibex_file(arxml_path),

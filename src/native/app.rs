@@ -5468,20 +5468,21 @@ impl NativeApp {
     ) {
         while let Some(path) = queue.pop_front() {
             let lower = path.to_ascii_lowercase();
-            let is_fibex = lower.ends_with(".fibex")
-                || (lower.ends_with(".xml") && crate::channel::is_fibex_file(&path));
-            let result = if is_fibex {
-                if kind == "can" {
-                    Err("FIBEX binds to a FlexRay or Ethernet bus, not CAN".to_string())
-                } else {
-                    self.bind_bus_description(kind, bus, &path, None)
-                }
-            } else if lower.ends_with(".dbc") {
+            let is_fibex = !lower.ends_with(".dbc")
+                && !lower.ends_with(".arxml")
+                && crate::channel::is_fibex_file(&path);
+            let result = if lower.ends_with(".dbc") {
                 if kind != "can" {
                     Err("DBC files only bind to a CAN bus".to_string())
                 } else {
                     self.session.add_can_dbc(bus, &path);
                     Ok(())
+                }
+            } else if is_fibex {
+                if kind == "can" {
+                    Err("FIBEX binds to a FlexRay or Ethernet bus, not CAN".to_string())
+                } else {
+                    self.bind_bus_description(kind, bus, &path, None)
                 }
             } else {
                 // ARXML (or .xml): scan clusters for the bus kind.
@@ -5759,8 +5760,8 @@ impl NativeApp {
                         ("ARXML (*.arxml *.xml)".into(), "*.arxml;*.xml".into()),
                     ],
                     _ => vec![(
-                        "ARXML / FIBEX (*.arxml *.xml *.fibex)".into(),
-                        "*.arxml;*.xml;*.fibex".into(),
+                        "ARXML / FIBEX (*.arxml *.xml)".into(),
+                        "*.arxml;*.xml".into(),
                     )],
                 };
                 let filter_refs: Vec<(&str, &str)> = filters
