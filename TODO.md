@@ -24,7 +24,7 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
    的现有边界，不提前拆文件格式。
 4. **Messages 变化字节扩展**：目前只对 CAN 行按上一帧 diff 高亮变化字节；FlexRay（payload 超过 64 字节）、
    Ethernet 载荷显示与可选的高亮保持/淡出以后再按实际需求补。
-**canvat 框架需求**：canvat v0.13.0 已提供 `ThemePalette` 与
+**canvat 框架需求**：canvat v0.14.0 已提供 `ThemePalette` 与
 `Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
 `CodeLanguage` / `SimpleLanguage`，含多光标、软换行、正则搜索/替换）、`TableStyle` 交替行条纹与
 `row_span_rect`/`vertical_lines`、离屏 `Buffer` 渲染与 PNG 导出、像素文字层、统一像素矢量条

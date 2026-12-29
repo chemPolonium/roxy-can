@@ -111,7 +111,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   其中 Trace / Messages / Graphic / Values / State / Messages stats 共享 AND/OR/NOT 高级
   filter 树与可保存的命名筛选库（随工程 workspace 持久化）；表格用 canvat `TableState`
   （虚拟滚动、列宽拖拽、三态排序、canvat 交替行条纹与默认开启的表头边界规则层竖线，数据区默认不画竖线；竖线不占字符格；悬停/拖动列宽边界（左右各半格命中）显示水平调整光标）。Values 的 Range/Bands 进度条、
-  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.13.0 `BarStyle` 像素矢量条；
+  Panel Bar、回放进度轨与 Analyze 读取进度均用 canvat 0.14.0 `BarStyle` 像素矢量条；
   列表与表格滚动条统一走 canvat 矢量 `ScrollbarStyle`（`ThemePalette::scrollbar_style()`）：轨道为当前主题页面背景、滑块为原轨道基色按 0.40 半透明呈现、外圈加主题边框；主面板表格/自绘列表、弹窗列表和选择器统一为滚轮一格滚动 3 行。
 - **Calibration（CCP 标定）**：单例面板，由用户在槽位页眉菜单手动选择，不自动占用槽位、不出现在 Measurement Setup 的新面板列表。面板页眉依次提供 Connect/Disconnect、Read all、Restore all、+ Add、Edit、Delete、Load A2L… 等操作；正文顶部连接栏选择 CAN 总线并填写 CRO / DTO CAN id 与 station address，Connect/Disconnect 需在测量运行且未暂停时使用，收到 ECU 肯定应答（CRM 返回码 0）后显示 `Connected · CCP x.y · <ECU id>`；左侧为 VALUE 参数列表（`+ Add` / `Edit` / `Delete`，定义 Name、Address、类型 U8/I8/U16/I16/U32/I32/F32/F64、字节序、factor/offset、单位、min/max、只读/可写），`Load A2L…` 可导入 A2L 中标量 VALUE CHARACTERISTIC 的地址、类型/字节序、线性转换 factor/offset、单位、限值与只读标记（支持 IDENTICAL、线性 RAT_FUNC/LINEAR 与标量 DIRECT `FNC_VALUES`；CURVE/MAP、非线性转换、BIT_OPERATION/BIT_MASK 等跳过并在控件附近汇总原因；需已断开且未打开定义表单，成功后替换 VALUE 定义并清空旧 baseline/当前值）；右侧显示地址/访问属性/基线/错误与带可见边框的 Raw、Physical 输入框，提供 Read、Write raw、Write phys、Restore：首次读取保存 baseline，写操作后自动读回校验，还原把选中或全部可写参数写回 baseline 并再次读回确认，操作完成后提示行显示肯定应答结果（如 `Wrote … · readback verified`），任何失败原因留在字段或面板控件附近。核心经 `BusCommand` / `Snapshot` 运行 CCP 2.1 master（CONNECT、GET_CCP_VERSION、EXCHANGE_ID、SET_MTA、UPLOAD、SHORT_UP 及被拒时回退 SET_MTA+UPLOAD、DNLOAD、DISCONNECT，超时/重试随总线时钟推进），复用现有 CAN 硬件与虚拟总线并走同一条接收/绘制路径；VALUE 定义、连接配置、baseline 与当前值随工程保存。
 - **Buses 完整窗口**（`Buses`）：列表/工具栏/详情动作/节点/费率下拉/确认全部支持鼠标点击与滚轮；
@@ -169,7 +169,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   断言失败保留首次失败行号/时间与 expected/actual/容差详情，Tests 面板点击跳转，Write 输出明细；
   无头 `--test --test-json` 输出同口径 JSON 报告（CI 冒烟工程 `examples/ci-tests/`），并可用
   `--project <p> --replay <log> --fast --test` 对固定日志做全速回放回归。
-  编辑器使用 canvat 0.13.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字；单字符只按前缀匹配，多字符做前缀/子串/按序子序列模糊排序；鼠标滚轮只滚动补全候选窗口并保持选中项不变）、
+  编辑器使用 canvat 0.14.0 的 `CodeEditorState` 与 roxy-can `.rxcan` 语言适配器（高亮、补全（按光标位置分上下文：`on` 后只补事件关键字，`on message` 后只补当前通道 DBC 报文名，`on can/extended` 后补 `message`，`on fr` 后补 `slot`；表达式内才补函数/局部变量/关键字；单字符只按前缀匹配，多字符做前缀/子串/按序子序列模糊排序；鼠标滚轮只滚动补全候选窗口并保持选中项不变）、
   签名提示、outline 与诊断；`CodeEditorStyle::from_theme` 从当前 `ThemePalette` 派生背景/语法/选区/弹层颜色，随 Roxy / Orange / Dark 主题切换；`on message X {}` 光标停在 `{}` 中间按 Enter 由 `.rxcan` 语言钩子展开为多行缩进块），不另造编辑器本体；支持多光标（`Ctrl+D` 下一个相同词/选区、
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
