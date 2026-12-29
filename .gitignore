@@ -18,3 +18,5 @@ clippy.log
 docs/VN7640_Manual_EN.pdf
 # 本机 cargo 源覆写（镜像滞后时直连官方 index）
 /.cargo/config.toml
+# 给 agent 的本地守则（不入库）
+AGENTS.md
