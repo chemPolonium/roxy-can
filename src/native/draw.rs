@@ -5930,6 +5930,18 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 );
             }
         }
+        if let Some(fr) = &bus.flexray {
+            push_header(&mut lines, format!(" ECUs ({})", fr.ecus.len()));
+            if fr.ecus.is_empty() {
+                lines.push(BusDetailLine::plain(
+                    "  No ECUs declared in the cluster description.",
+                    st(p.dim),
+                ));
+            }
+            for ecu in &fr.ecus {
+                lines.push(BusDetailLine::plain(format!("  {ecu}"), st(p.text)));
+            }
+        }
 
         push_header(&mut lines, " Hardware".to_string());
         if let Some(can) = &bus.can {

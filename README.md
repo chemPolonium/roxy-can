@@ -208,7 +208,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
 - **总线负载与规格**：按总线给出加权负载与帧率、12 s 曲线、错误帧计数；Spec 对照数据库声明
   判定 Unknown / Dlc / Cycle / Missing，支持 Clear；Spec 槽位页眉 **Rules** 在面板内展开 Tolerance %
   与 Grace cycles 内联编辑条（Apply / Cancel，随工程保存）。
-- **FlexRay**：可同时监听多路，每路独立 FIBEX / AUTOSAR ARXML 集群描述（FIBEX 文件使用 `.xml` 后缀，按根元素识别）；同一槽按周期相位或 A/B 通道承载的多帧及同名信号按帧分别订阅和保存；帧与信号按该路描述
+- **FlexRay**：可同时监听多路，每路独立 FIBEX / AUTOSAR ARXML 集群描述（FIBEX 文件使用 `.xml` 后缀，按根元素识别，Buses 详情列出描述声明的 ECU）；同一槽按周期相位或 A/B 通道承载的多帧及同名信号按帧分别订阅和保存；帧与信号按该路描述
   解码，与 CAN 帧在 Trace 按时间混排；生成器、脚本、触发器与 Panel 可发送，硬件 TX 已接，
   单口回环仍待第二节点验证。
 - **车载以太网 / SOME/IP**：加载 AUTOSAR Ethernet 矩阵或 FIBEX，Npcap 实时口收发，离线

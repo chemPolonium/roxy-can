@@ -1937,6 +1937,9 @@ pub struct FrBusView {
     pub channel: i32,
     pub cycle_us: u64,
     pub tx_slots: Vec<FrTxSlotChoice>,
+    /// ECUs declared by the bound FIBEX/ARXML description. Read-only: scripts
+    /// do not bind FlexRay ECUs to simulation roles the way CAN DBC nodes do.
+    pub ecus: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -2145,6 +2148,7 @@ pub fn bus_views(app: &App) -> Vec<BusView> {
                 channel: watch.map(|watch| watch.channel_index).unwrap_or(-1),
                 cycle_us,
                 tx_slots,
+                ecus: fr_db.map(|db| db.ecus.clone()).unwrap_or_default(),
             }),
             ethernet: None,
         });
@@ -2613,6 +2617,30 @@ mod tests {
         app.advance_clock(20_000);
         app.tick(20_000);
         app
+    }
+
+    #[test]
+    fn flexray_bus_views_list_the_declared_ecus() {
+        let mut app = App::headless();
+        app.add_fr_description(
+            0,
+            crate::channel::description_source(
+                crate::test_assets::path("FlexRaySample.arxml"),
+                None,
+            ),
+        )
+        .expect("description binds");
+        let expected = app.fr_db(0).expect("description loaded").ecus.clone();
+        assert!(!expected.is_empty(), "the fixture declares ECUs");
+        let view = bus_views(&app)
+            .into_iter()
+            .find(|bus| bus.kind == "flexray" && bus.index == 0)
+            .expect("FlexRay bus view");
+        assert_eq!(
+            view.flexray.expect("FlexRay detail").ecus,
+            expected,
+            "Buses shows every ECU declared by the description"
+        );
     }
 
     #[test]
