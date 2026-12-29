@@ -38,7 +38,7 @@ pub struct ReferenceRun {
 
 enum TargetKind {
     Can { ch: u8, id: u32, ext: bool },
-    Fr { bus: u8, slot: u16 },
+    Fr { bus: u8, slot: u16, frame: String },
     Eth { bus: u8, frame: String },
 }
 
@@ -89,14 +89,16 @@ fn build_targets(app: &App, keys: &[SigKey]) -> Vec<Target> {
                     last_us: None,
                 });
             }
-            SigKey::Fr { slot, name, .. } => {
+            SigKey::Fr {
+                slot, frame, name, ..
+            } => {
                 let Some(bus) = app.key_bus(key) else {
                     continue;
                 };
                 let Some(cfg) = app.fr_buses.get(&bus) else {
                     continue;
                 };
-                let Some(signal) = cfg.slot_signal(*slot, name) else {
+                let Some(signal) = cfg.frame_signal(frame, name) else {
                     continue;
                 };
                 targets.push(Target {
@@ -104,7 +106,11 @@ fn build_targets(app: &App, keys: &[SigKey]) -> Vec<Target> {
                     name: name.clone(),
                     bus: app.fr_bus_name(bus),
                     unit: signal.unit.clone(),
-                    kind: TargetKind::Fr { bus, slot: *slot },
+                    kind: TargetKind::Fr {
+                        bus,
+                        slot: *slot,
+                        frame: frame.clone(),
+                    },
                     points: Vec::new(),
                     last_us: None,
                 });
@@ -187,13 +193,23 @@ fn handle_can(targets: &mut [Target], frame: &CanFrame, app: &App) {
 }
 
 fn handle_fr(targets: &mut [Target], row: &FrRow, app: &App) {
+    let Some(db) = app.fr_db(row.bus) else {
+        return;
+    };
+    let Some(frame_ix) = db.frame_ix_at(row.slot, row.cycle, row.ab) else {
+        return;
+    };
+    let Some(frame) = db.frame_index(frame_ix) else {
+        return;
+    };
     let matching: Vec<usize> = targets
         .iter()
         .enumerate()
         .filter(|(_, target)| {
             matches!(
                 &target.kind,
-                TargetKind::Fr { bus, slot } if *bus == row.bus && *slot == row.slot
+                TargetKind::Fr { bus, slot, frame: wanted }
+                    if *bus == row.bus && *slot == row.slot && wanted == &frame.name
             )
         })
         .map(|(index, _)| index)
@@ -201,12 +217,6 @@ fn handle_fr(targets: &mut [Target], row: &FrRow, app: &App) {
     if matching.is_empty() {
         return;
     }
-    let Some(db) = app.fr_db(row.bus) else {
-        return;
-    };
-    let Some(frame_ix) = db.frame_ix_at(row.slot, row.cycle, row.ab) else {
-        return;
-    };
     let Some(decoded) = app.model_fr_all_values(row, frame_ix) else {
         return;
     };
@@ -388,7 +398,12 @@ mod tests {
         }
         writer.finish().ok();
 
-        let key = app.fr_key(0, slot, signal.name.clone());
+        let key = app.fr_key(
+            0,
+            slot,
+            db.frames[frame_ix].name.clone(),
+            signal.name.clone(),
+        );
         let run = load(&log.to_string_lossy(), std::slice::from_ref(&key), &app)
             .expect("reference decodes FlexRay");
         assert_eq!(run.signals.len(), 1);

@@ -71,16 +71,14 @@ fn signal_path(app: &App, key: &SigKey) -> Option<String> {
         }
         SigKey::Fr {
             cluster,
-            slot,
+            frame,
             name,
+            ..
         } => {
             let comm = app.fr_comm(bus)?;
-            for frame in comm.frame_by_slot(*cluster, *slot) {
-                if let Some(signal) = comm.signal_by_name(frame, name).into_iter().next() {
-                    return Some(model_signal_path(comm, frame, signal));
-                }
-            }
-            None
+            let frame = comm.frame_by_name(*cluster, frame)?;
+            let signal = comm.signal_by_name(frame, name).into_iter().next()?;
+            Some(model_signal_path(comm, frame, signal))
         }
         SigKey::Eth {
             cluster,
@@ -297,7 +295,7 @@ pub fn build_catalog(app: &App) -> Catalog {
                     .signals_in_frame(frame)
                     .into_iter()
                     .map(|signal| CatalogSignal {
-                        key: app.fr_key(*bus, slot, signal.name.clone()),
+                        key: app.fr_key(*bus, slot, frame.name.clone(), signal.name.clone()),
                         name: signal.name.clone(),
                         unit: signal.unit.clone(),
                         min: signal.min.unwrap_or(0.0),

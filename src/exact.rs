@@ -141,9 +141,9 @@ impl ExactContext {
         SigKey::can_in(cluster, id, ext, name)
     }
 
-    pub(crate) fn fr_key(&self, bus: u8, slot: u16, name: String) -> SigKey {
+    pub(crate) fn fr_key(&self, bus: u8, slot: u16, frame: String, name: String) -> SigKey {
         let cluster = self.fr_clusters.get(&bus).copied().unwrap_or(ClusterId(0));
-        SigKey::fr_in(cluster, slot, name)
+        SigKey::fr_in(cluster, slot, frame, name)
     }
 
     pub(crate) fn eth_key(&self, bus: u8, frame: String, name: String) -> SigKey {
@@ -666,8 +666,9 @@ fn build_plan(ctx: &ExactContext, request: &ExactRequest, stats_range: (u64, u64
             }
             SigKey::Fr {
                 cluster,
-                slot,
+                frame: frame_name,
                 name,
+                ..
             } => {
                 let Some(bus) = ctx.fr_bus_for_cluster(*cluster) else {
                     continue;
@@ -675,7 +676,7 @@ fn build_plan(ctx: &ExactContext, request: &ExactRequest, stats_range: (u64, u64
                 let Some(model) = ctx.fr.get(&bus) else {
                     continue;
                 };
-                let Some(frame_id) = model.plans.frame_for_slot(*cluster, *slot) else {
+                let Some(frame_id) = model.plans.frame_for_name(*cluster, frame_name) else {
                     continue;
                 };
                 let Some(frame) = model.comm.frames.get(&frame_id) else {

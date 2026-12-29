@@ -49,7 +49,7 @@ trace 环只保留最近 `trace_limit` 帧；超过容量时按批丢弃最旧�
 
 ## 两套编号空间，永远不要合并
 
-CAN 的地址是 `(通道, id, 帧类)`，FlexRay 的地址是 `(路/cluster, 槽)`。两个空间各自编号，`(0,5)` 既是 CAN0 的 id 5 也是 FR0 的槽 5，所以**任何把两者拼成一张表的键都必须带协议标签**：聚合、规格、订阅信号键、触发条件、录制过滤、手动勾选的集合都是枚举化的键，而不是共享的数字。
+CAN 的地址是 `(通道, id, 帧类)`，FlexRay 的地址是 `(路/cluster, 槽, 帧)`。两个空间各自编号，`(0,5)` 既是 CAN0 的 id 5 也是 FR0 的槽 5，所以**任何把两者拼成一张表的键都必须带协议标签**：聚合、规格、订阅信号键、触发条件、录制过滤、手动勾选的集合都是枚举化的键，而不是共享的数字。FlexRay 信号键是 `(cluster, slot, frame, name)`（文本 `sig:fr:<cluster>:<slot>:<frame>:<name>`）：静态槽按周期相位或 A/B 通道可以轮流承载多帧，不同帧可以声明同名信号，帧名让订阅、曲线、Panel、Reference 与工程保存彼此分开；`SignalCfg` / `ValueRowCfg` / `MonitorRowCfg` 同时保存 `fr_slot` 与 `fr_frame`。
 
 一条相关的身份规则：**cluster 索引是身份，不是列表位置**。BLF 按帧里的 cluster 编号归属、脚本里写的是 `fr_sig(1, …)`、录制过滤里写的是 `FR1:5`，所以删除一路不会重编号其余各路；空出来的号交给下一次添加。
 
@@ -62,7 +62,7 @@ CAN 的地址是 `(通道, id, 帧类)`，FlexRay 的地址是 `(路/cluster, �
 
 ## 描述文件读取
 
-DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Network → Frame → PDU → Signal`），DBC/FIBEX 由适配器转成同一模型，`SymbolTable` / `FrDb` / 以太网矩阵只保留文件解析、发送元数据与 UI 表格；旧解码/编码方法已仅测试可见。核心按 `DecodePlan`/`PlanCache` 解码与编码；ARXML 文档里的 mux、container、linear transformation 直接进计划。编辑与写回不在这条路径上。需要补解析时参考同目录的 roxy-arxml / roxy-dbc，但只移植读取侧事实（元数据、布局、约束），不搬序列化/往返保真代码。
+DBC 与 ARXML 都只读：解析出的事实先进统一模型（`Cluster → Network → Frame → PDU → Signal`），DBC/FIBEX 由适配器转成同一模型，`SymbolTable` / `FrDb` / 以太网矩阵只保留文件解析、发送元数据与 UI 表格；旧解码/编码方法已仅测试可见。描述文件绑定按内容区分格式：`.arxml` 是 AUTOSAR，`.fibex` 是 FIBEX，`.xml` 读取根元素（`FIBEX` 根按 FIBEX，其余按 ARXML），因为 Vector 工具也会以 `.xml` 导出 FIBEX。核心按 `DecodePlan`/`PlanCache` 解码与编码；ARXML 文档里的 mux、container、linear transformation 直接进计划。编辑与写回不在这条路径上。需要补解析时参考同目录的 roxy-arxml / roxy-dbc，但只移植读取侧事实（元数据、布局、约束），不搬序列化/往返保真代码。
 
 - **DBC**：`CM_` 报文/信号注释、`VFrameFormat`（DLC ≤ 8 的 CAN FD 帧）、`SIG_VALTYPE_`、`SG_MUL_VAL_`、周期属性都进目录；注释与帧类在 DBC explorer 的悬停/标签里显示。
 - **ARXML**：CAN 的 `SW-BASE-TYPE/BASE-TYPE-ENCODING`（`2C`、`IEEE754`）决定符号与浮点，类型名只作缺省回退；FlexRay 的 `COMPU-METHOD` 限值按 factor/offset 换算成物理量程（负 factor 交换上下界），没有可用范围时目录保持 0..0，写 Setpoint 按不夹取处理。

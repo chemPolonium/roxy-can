@@ -2254,9 +2254,10 @@ fn derived_ref_frame_matches(key: &SigKey, qualifier: &str, core: &BusCore) -> b
                 .and_then(|db| db.message_name_of((*id, *ext)))
                 .is_some_and(|name| name == qualifier)
         }
-        SigKey::Fr { slot, .. } => {
+        SigKey::Fr { slot, frame, .. } => {
             qualifier.eq_ignore_ascii_case(&format!("slot{slot}"))
                 || qualifier.parse::<u16>().ok() == Some(*slot)
+                || qualifier.eq_ignore_ascii_case(frame)
         }
         SigKey::Eth { frame, .. } => frame == qualifier,
         SigKey::Derived { name, .. } => name == qualifier,

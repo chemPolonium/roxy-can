@@ -174,7 +174,7 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
 - CAN：Bitrate / FD data phase 的值显示为带 `▾` 的按钮，点击后菜单紧贴按钮下方展开；
   DBC/ARXML 绑定/移除（`+ Add description…` 为按钮，文件选择器支持多选，一次绑定多个 DBC/ARXML/FIBEX；ARXML 多 cluster 逐个选择后自动继续处理剩余文件），节点 Simulated/Offline 开关，
   硬件通道通过 **Adapter** 下拉菜单选择或 Detach，Bus mode 选择。
-- FlexRay：FIBEX/ARXML 描述绑定/移除，端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
+- FlexRay：FIBEX/ARXML 描述绑定/移除（Vector 以 `.xml` 导出的 FIBEX 也按根元素识别；同一槽按周期相位或 A/B 通道承载的多帧及同名信号按帧分别保存），端口通过 **Channel** 下拉菜单选择或 Detach，Bus mode。
 - Ethernet：ARXML/FIBEX 矩阵绑定，live port 通过 **Port** 下拉菜单选择或 Detach，`FRAME-LENGTH`
   开关，Bus mode。
 - 硬件通道选择与 Bitrate / FD data phase 共用同一款带 `▾` 的 canvat `DropdownButton` 风格按钮和下拉菜单

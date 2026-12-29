@@ -430,10 +430,10 @@ impl BusCore {
             return None;
         }
         let (comm, plans) = (&runtime.comm, &runtime.plans);
-        let frame_name = &db.frame_index(frame_ix)?.name;
+        let frame_name = db.frame_index(frame_ix)?.name.clone();
         let cluster = self.fr_cluster_ids.get(&row.bus).copied()?;
         let frame = plans
-            .frame_for_name(cluster, frame_name)
+            .frame_for_name(cluster, &frame_name)
             .and_then(|frame| comm.frames.get(&frame))?;
         let plan = plans.get(frame.id)?;
         let decoded = crate::model::decode_payload(comm, plan, &row.payload);
@@ -442,7 +442,7 @@ impl BusCore {
             let Some(signal) = comm.signals.get(&value.signal) else {
                 continue;
             };
-            let key = self.fr_key(row.bus, row.slot, signal.name.clone());
+            let key = self.fr_key(row.bus, row.slot, frame_name.clone(), signal.name.clone());
             if only_subscribed && !self.subs.contains_key(&key) {
                 continue;
             }

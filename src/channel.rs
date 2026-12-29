@@ -64,10 +64,29 @@ pub struct ArxmlScan {
     pub clusters: Vec<(String, String)>,
 }
 
+/// Whether `path` is a FIBEX document. Vector tools also export FIBEX with a
+/// plain `.xml` extension, so the root element decides for those files; `.fibex`
+/// stays the fast unambiguous case.
+pub(crate) fn is_fibex_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".fibex") {
+        return true;
+    }
+    if !lower.ends_with(".xml") {
+        return false;
+    }
+    std::fs::read(path)
+        .map(crate::dbc::text_from_bytes)
+        .is_ok_and(|text| crate::fr_db::is_fibex_text(&text))
+}
+
 /// One description file bound to a bus: an ARXML cluster or a FIBEX file.
-/// The extension decides, so the same picker serves both.
+/// Extensions are the common case; a plain `.xml` is classified by content,
+/// because Vector exports FIBEX under that name too.
 pub(crate) fn description_source(path: &str, cluster: Option<&str>) -> crate::model::ClusterSource {
-    if path.to_ascii_lowercase().ends_with(".arxml") {
+    let lower = path.to_ascii_lowercase();
+    let arxml = lower.ends_with(".arxml") || (lower.ends_with(".xml") && !is_fibex_file(path));
+    if arxml {
         crate::model::ClusterSource::Arxml {
             path: path.to_string(),
             cluster: cluster.unwrap_or_default().to_string(),
@@ -194,15 +213,15 @@ impl App {
         }
     }
 
-    pub(crate) fn fr_key(&self, bus: u8, slot: u16, name: String) -> SigKey {
+    pub(crate) fn fr_key(&self, bus: u8, slot: u16, frame: String, name: String) -> SigKey {
         match &self.drive {
-            crate::app::CoreDrive::Manual(lane) => lane.core.fr_key(bus, slot, name),
+            crate::app::CoreDrive::Manual(lane) => lane.core.fr_key(bus, slot, frame, name),
             crate::app::CoreDrive::Threaded => {
                 if let Some(context) = self.snap.exact_context.as_ref() {
-                    return context.fr_key(bus, slot, name);
+                    return context.fr_key(bus, slot, frame, name);
                 }
                 let cluster = self.snap.cluster_ids.fr.get(&bus).copied().unwrap_or(0);
-                SigKey::fr_in(crate::model::ClusterId(cluster), slot, name)
+                SigKey::fr_in(crate::model::ClusterId(cluster), slot, frame, name)
             }
         }
     }

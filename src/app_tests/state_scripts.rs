@@ -2103,13 +2103,19 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
     ));
     let (slot, _) = fr_bound_slot(&mut app);
     let db = std::sync::Arc::clone(&app.fr_buses[&0]);
+    let frame = db
+        .frames
+        .iter()
+        .find(|frame| frame.triggering.slot_id == u32::from(slot))
+        .map(|frame| frame.name.clone())
+        .expect("the fixture frame for the bound slot");
     app.fr_buses.insert(1, db);
     app.push_fr_db_to_core();
     let q0 = app.hw.attach_fr_mock(0, 5);
     let q1 = app.hw.attach_fr_mock(1, 6);
     // One reference of each kind, on each 路.
     for bus in [0u8, 1] {
-        let key = app.fr_key(bus, slot, "CarSpeed".to_string());
+        let key = app.fr_key(bus, slot, frame.clone(), "CarSpeed".to_string());
         app.subscribe(key.clone());
         app.graphics[0].signals.push(GfxSignal {
             key,
@@ -2183,8 +2189,8 @@ fn removing_a_flexray_bus_takes_everything_keyed_on_it() {
     // The port each row's picker last chose, mirroring the mock watches.
     app.fr_pick.insert(0, 5);
     app.fr_pick.insert(1, 6);
-    let fr0 = app.fr_key(0, slot, "CarSpeed".to_string());
-    let fr1 = app.fr_key(1, slot, "CarSpeed".to_string());
+    let fr0 = app.fr_key(0, slot, frame.clone(), "CarSpeed".to_string());
+    let fr1 = app.fr_key(1, slot, frame, "CarSpeed".to_string());
 
     app.remove_fr_bus(0);
     app.refresh_snapshot();

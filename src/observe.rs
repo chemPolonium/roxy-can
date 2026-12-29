@@ -642,6 +642,11 @@ pub enum SigKey {
     Fr {
         cluster: ClusterId,
         slot: u16,
+        /// The frame declaration inside the cluster. A FlexRay slot can carry
+        /// several frames by cycle phase or by A/B channel, and two of them
+        /// may declare the same signal name; the frame keeps those readings
+        /// apart.
+        frame: String,
         name: String,
     },
     /// A signal decoded from one ARXML Ethernet frame on an Ethernet bus.
@@ -658,7 +663,7 @@ pub enum SigKey {
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum SigOrd<'a> {
     Can(u32, u32, bool, &'a str),
-    Fr(u32, u16, &'a str),
+    Fr(u32, u16, &'a str, &'a str),
     Eth(u32, &'a str, &'a str),
     Derived(&'a str, &'a str),
 }
@@ -675,8 +680,9 @@ impl SigKey {
             Self::Fr {
                 cluster,
                 slot,
+                frame,
                 name,
-            } => SigOrd::Fr(cluster.0, *slot, name),
+            } => SigOrd::Fr(cluster.0, *slot, frame, name),
             Self::Eth {
                 cluster,
                 frame,
@@ -695,10 +701,16 @@ impl SigKey {
         }
     }
 
-    pub fn fr_in(cluster: ClusterId, slot: u16, name: impl Into<String>) -> Self {
+    pub fn fr_in(
+        cluster: ClusterId,
+        slot: u16,
+        frame: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Self {
         Self::Fr {
             cluster,
             slot,
+            frame: frame.into(),
             name: name.into(),
         }
     }
@@ -750,8 +762,9 @@ impl SigKey {
             Self::Fr {
                 cluster,
                 slot,
+                frame,
                 name,
-            } => format!("sig:fr:{}:{slot}:{name}", cluster.0),
+            } => format!("sig:fr:{}:{slot}:{frame}:{name}", cluster.0),
             Self::Eth {
                 cluster,
                 frame,
@@ -768,7 +781,7 @@ impl SigKey {
             return (!rest.is_empty()).then(|| Self::derived(rest, ""));
         }
         let rest = text.strip_prefix("sig:")?;
-        let mut parts = rest.splitn(5, ':');
+        let mut parts = rest.splitn(6, ':');
         let kind = parts.next()?;
         let cluster = ClusterId(parts.next()?.parse().ok()?);
         match kind {
@@ -779,7 +792,8 @@ impl SigKey {
             }
             "fr" => {
                 let slot = parts.next()?.parse().ok()?;
-                Some(Self::fr_in(cluster, slot, parts.next()?))
+                let frame = parts.next()?;
+                Some(Self::fr_in(cluster, slot, frame, parts.next()?))
             }
             "eth" => {
                 let frame = parts.next()?;
@@ -1105,9 +1119,11 @@ impl App {
                     .and_then(|m| m.signals.iter().find(|s| &s.name == name))?;
                 (sig.min, sig.max)
             }
-            SigKey::Fr { slot, name, .. } => {
+            SigKey::Fr { frame, name, .. } => {
                 let bus = self.key_bus(key)?;
-                let sig = self.fr_db(bus).and_then(|db| db.slot_signal(*slot, name))?;
+                let sig = self
+                    .fr_db(bus)
+                    .and_then(|db| db.frame_signal(frame, name))?;
                 (sig.min, sig.max)
             }
             // The Ethernet matrix declares compu methods but no min..max, and
@@ -1244,6 +1260,17 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::SampleCache;
+
+    #[test]
+    fn flexray_signal_key_round_trips_frame_identity() {
+        use super::{ClusterId, SigKey};
+        let key = SigKey::fr_in(ClusterId(7), 12, "DiagA", "Status");
+        assert_eq!(SigKey::from_text(&key.text()), Some(key));
+        assert_ne!(
+            SigKey::fr_in(ClusterId(7), 12, "DiagA", "Status"),
+            SigKey::fr_in(ClusterId(7), 12, "DiagB", "Status")
+        );
+    }
 
     /// The allocation-free single-point path must accept and place points
     /// exactly like the generic one-point `merge` call it replaced.

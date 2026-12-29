@@ -304,13 +304,13 @@ impl BusCore {
         SigKey::can_in(cluster, id, ext, name)
     }
 
-    pub(crate) fn fr_key(&self, bus: u8, slot: u16, name: String) -> SigKey {
+    pub(crate) fn fr_key(&self, bus: u8, slot: u16, frame: String, name: String) -> SigKey {
         let cluster = self
             .fr_cluster_ids
             .get(&bus)
             .copied()
             .unwrap_or(crate::model::ClusterId(0));
-        SigKey::fr_in(cluster, slot, name)
+        SigKey::fr_in(cluster, slot, frame, name)
     }
 
     pub(crate) fn eth_key(&self, bus: u8, frame: String, name: String) -> SigKey {

@@ -476,9 +476,12 @@ impl BusCore {
                 self.injected.push((ch, id));
                 Ok(())
             }
-            SigKey::Fr { slot, name, .. } => {
+            SigKey::Fr {
+                slot, frame, name, ..
+            } => {
                 let bus = bus?;
-                let (payload, cycle) = self.panel_write_fr_signal(bus, slot, &name, value)?;
+                let (payload, cycle) =
+                    self.panel_write_fr_signal(bus, slot, &frame, &name, value)?;
                 self.panel_fr_frames.push((bus, slot, payload, cycle));
                 Ok(())
             }
@@ -498,25 +501,32 @@ impl BusCore {
         &mut self,
         bus: u8,
         slot: u16,
+        frame_name: &str,
         name: &str,
         phys: f64,
     ) -> Result<(Vec<u8>, u8), String> {
         let Some(db) = self.fr_dbs.get(&bus) else {
             return Err(format!("FR{bus} has no cluster description"));
         };
-        // The description still decides which frame occupies the slot at this
-        // cycle; its place in the frame and the encoding are the model's.
-        let now_cycle = crate::generator::fr_cycle_at(db, self.sim_t_us);
-        let Some(frame_ix) = db
-            .frame_ix_at(slot, now_cycle, 2)
-            .or_else(|| db.frame_ix_of_slot(slot))
-        else {
-            return Err(format!("FR{bus} has no frame in slot {slot}"));
+        // The key names the frame inside the slot, because a slot can carry
+        // several frames by cycle phase or A/B channel.
+        let Some(frame_ix) = db.frame_ix_by_name(frame_name).filter(|&ix| {
+            db.frame_index(ix)
+                .is_some_and(|frame| frame.triggering.slot_id == u32::from(slot))
+        }) else {
+            return Err(format!(
+                "FR{bus} has no frame \"{frame_name}\" in slot {slot}"
+            ));
         };
         let Some(frame) = db.frame_index(frame_ix) else {
             return Err(format!("FR{bus} has no frame in slot {slot}"));
         };
-        let cycle = now_cycle;
+        let now_cycle = crate::generator::fr_cycle_at(db, self.sim_t_us);
+        let cycle = if frame.triggering.is_active_at_cycle(u32::from(now_cycle)) {
+            now_cycle
+        } else {
+            frame.triggering.base_cycle as u8
+        };
         let model = self.fr_models.get(&bus).cloned().and_then(|runtime| {
             let cluster = self.fr_cluster_ids.get(&bus).copied()?;
             Some((runtime.comm.clone(), runtime.plans.clone(), cluster))

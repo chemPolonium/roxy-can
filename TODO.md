@@ -58,7 +58,6 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
 ## 零散
 
 - 系统变量的真正字符串值；Bands 已支持数值区段，数值仍是运行时类型。Variables → Band sets 与 Values 卡片右键 Settings…（BandSet 绑定/小数位）已可用；State 行与 Computed channel 的 BandSet 绑定 UI 仍待补齐（Values 卡片与 Panel Value/Bar/Lamp 已支持）。
-- 同一槽两个占用帧声明同名信号时曲线会合并；守卫测试常驻，真实描述触发后再改持久格式。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
 - CSV 口径细化（State Tracker 等）等明确诉求。
 - **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；增量窗口聚合和编辑器 Recompute 直接扫描未回放日志仍未实现（Graphic 精确窗口已按原始日志重算）。

@@ -1074,12 +1074,6 @@ impl Comm {
             .collect()
     }
 
-    pub fn frame_by_slot(&self, cluster: ClusterId, slot: u16) -> Vec<&Frame> {
-        self.frames_in_cluster(cluster)
-            .filter(|f| f.address.slot() == Some(slot))
-            .collect()
-    }
-
     pub fn pdus_in_frame(&self, frame: &Frame) -> Vec<&Pdu> {
         frame
             .pdu_mappings

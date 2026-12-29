@@ -1492,7 +1492,16 @@ fn panel_setpoints_write_a_flexray_signal() {
             app.tick(*now);
         }
     };
-    let key = app.fr_key(0, 25, "EngSpeed".to_string());
+    let frame = app
+        .fr_db(0)
+        .and_then(|db| {
+            db.frames
+                .iter()
+                .find(|frame| frame.triggering.slot_id == 25)
+                .map(|frame| frame.name.clone())
+        })
+        .expect("slot 25 frame");
+    let key = app.fr_key(0, 25, frame.clone(), "EngSpeed".to_string());
     app.subscribe(key.clone());
     laps(&mut app, 1, &mut now);
 
@@ -1522,7 +1531,7 @@ fn panel_setpoints_write_a_flexray_signal() {
     );
 
     app.send(crate::bus::BusCommand::PanelWriteSignal {
-        key: app.fr_key(0, 25, "NoSuchSignal".to_string()),
+        key: app.fr_key(0, 25, frame, "NoSuchSignal".to_string()),
         value: 1.0,
     });
     laps(&mut app, 1, &mut now);
@@ -1562,8 +1571,17 @@ fn panel_setpoints_write_one_signal_per_command() {
     let fr_cluster = app.snap.cluster_ids.fr.get(&0).copied().expect("FR0");
     let eth_cluster = app.snap.cluster_ids.eth.get(&0).copied().expect("ETH0");
 
+    let frame = app
+        .fr_db(0)
+        .and_then(|db| {
+            db.frames
+                .iter()
+                .find(|frame| frame.triggering.slot_id == 25)
+                .map(|frame| frame.name.clone())
+        })
+        .expect("slot 25 frame");
     app.send(crate::bus::BusCommand::PanelWriteSignal {
-        key: crate::observe::SigKey::from_text(&format!("sig:fr:{fr_cluster}:25:EngSpeed"))
+        key: crate::observe::SigKey::from_text(&format!("sig:fr:{fr_cluster}:25:{frame}:EngSpeed"))
             .expect("FR key"),
         value: 2000.0,
     });

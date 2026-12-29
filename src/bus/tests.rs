@@ -274,7 +274,7 @@ fn fr_signal_subscriptions_use_the_unified_decode_plan() {
     let runtime = core.fr_models.get(&0).expect("FR runtime");
     assert!(Arc::ptr_eq(&runtime.db, core.fr_dbs.get(&0).unwrap()));
 
-    let key = core.fr_key(0, 12, "Speed".to_string());
+    let key = core.fr_key(0, 12, "F12".to_string(), "Speed".to_string());
     core.subscribe_signal(key.clone());
     let mut row = fr_row(1_000, 12);
     row.cycle = 0;
@@ -379,7 +379,7 @@ fn a_channel_disagreement_still_resolves_the_scheduled_frame() {
         fr_db_one_signal_on(12, "Speed", "km/h", crate::fr_db::FrChannel::A),
     );
     core.rebuild_fr_models();
-    let key = core.fr_key(0, 12, "Speed".to_string());
+    let key = core.fr_key(0, 12, "F12".to_string(), "Speed".to_string());
     core.subscribe_signal(key.clone());
 
     let mut row = fr_row(1_000, 12);
@@ -464,6 +464,94 @@ fn the_declared_channel_breaks_a_tie_between_frames_in_one_slot() {
     );
 }
 
+/// Two A/B frames sharing a slot and declaring the same signal name stay two
+/// independent subscriptions. Before the frame joined the key, both frames
+/// wrote the same `(cluster, slot, name)` entry and the last channel won.
+#[test]
+fn same_named_signals_on_ab_frames_fold_into_separate_subscriptions() {
+    use crate::fr_db::{FrChannel, FrDb, FrFrameDb, FrPdu, FrSignal, FrTriggering};
+    let sig = || FrSignal {
+        name: "Status".into(),
+        start_bit: 0,
+        length_bits: 8,
+        big_endian: false,
+        signed: false,
+        factor: 1.0,
+        offset: 0.0,
+        min: 0.0,
+        max: 255.0,
+        unit: String::new(),
+        comment: String::new(),
+        value_descriptions: vec![],
+    };
+    let frame = |name: &str, channel: FrChannel, pdu: &str| FrFrameDb {
+        name: name.into(),
+        length: 8,
+        payload_preamble: false,
+        triggering: FrTriggering {
+            channel,
+            slot_id: 12,
+            base_cycle: 0,
+            cycle_repetition: 1,
+            startup: false,
+        },
+        pdus: vec![(pdu.into(), 0u32)],
+        comment: String::new(),
+    };
+    let db = FrDb::assemble(
+        Default::default(),
+        vec![],
+        vec![
+            FrPdu {
+                name: "PA".into(),
+                length: 8,
+                dynamic: false,
+                comment: String::new(),
+                signals: vec![sig()],
+            },
+            FrPdu {
+                name: "PB".into(),
+                length: 8,
+                dynamic: false,
+                comment: String::new(),
+                signals: vec![sig()],
+            },
+        ],
+        vec![
+            frame("DiagA", FrChannel::A, "PA"),
+            frame("DiagB", FrChannel::B, "PB"),
+        ],
+    );
+    let mut core = BusCore::new(Vec::new());
+    core.fr_dbs.insert(0, Arc::new(db));
+    core.rebuild_fr_models();
+    let key_a = core.fr_key(0, 12, "DiagA".to_string(), "Status".to_string());
+    let key_b = core.fr_key(0, 12, "DiagB".to_string(), "Status".to_string());
+    assert_ne!(key_a, key_b);
+    core.subscribe_signal(key_a.clone());
+    core.subscribe_signal(key_b.clone());
+
+    let mut row_a = fr_row(1_000, 12);
+    row_a.ab = 0;
+    row_a.cycle = 0;
+    row_a.payload = vec![0x11, 0, 0, 0, 0, 0, 0, 0];
+    core.ingest_fr_row(row_a);
+    let mut row_b = fr_row(2_000, 12);
+    row_b.ab = 1;
+    row_b.cycle = 0;
+    row_b.payload = vec![0x22, 0, 0, 0, 0, 0, 0, 0];
+    core.ingest_fr_row(row_b);
+
+    assert_eq!(
+        core.subs.get(&key_a).expect("A subscription").latest,
+        0x11 as f64
+    );
+    assert_eq!(
+        core.subs.get(&key_b).expect("B subscription").latest,
+        0x22 as f64
+    );
+}
+
 /// With a FlexRay description database loaded, an arriving FR frame
 /// decodes into its signals and folds into the subscriptions -- the same
 /// live-value path a CAN frame drives, which is what lets the observers
@@ -473,7 +561,7 @@ fn flexray_frames_fold_signals_into_subscriptions() {
     let mut core = BusCore::new(Vec::new());
     core.fr_dbs.insert(0, fr_db_one_signal(12, "Speed", "km/h"));
     core.rebuild_fr_models();
-    let key = core.fr_key(0, 12, "Speed".to_string());
+    let key = core.fr_key(0, 12, "F12".to_string(), "Speed".to_string());
     core.subscribe_signal(key.clone());
 
     let mut row = fr_row(1_000, 12);
@@ -745,12 +833,12 @@ fn each_flexray_bus_decodes_against_its_own_description() {
     core.fr_dbs.insert(0, fr_db_one_signal(12, "Speed", "km/h"));
     core.fr_dbs.insert(1, fr_db_one_signal(12, "Torque", "Nm"));
     core.rebuild_fr_models();
-    let on0 = core.fr_key(0, 12, "Speed".to_string());
-    let on1 = core.fr_key(1, 12, "Torque".to_string());
+    let on0 = core.fr_key(0, 12, "F12".to_string(), "Speed".to_string());
+    let on1 = core.fr_key(1, 12, "F12".to_string(), "Torque".to_string());
     // The names that belong to the *other* cluster: subscribing them
     // proves no row leaks across buses.
-    let wrong0 = core.fr_key(0, 12, "Torque".to_string());
-    let wrong1 = core.fr_key(1, 12, "Speed".to_string());
+    let wrong0 = core.fr_key(0, 12, "F12".to_string(), "Torque".to_string());
+    let wrong1 = core.fr_key(1, 12, "F12".to_string(), "Speed".to_string());
     for key in [&on0, &on1, &wrong0, &wrong1] {
         core.subscribe_signal(key.clone());
     }

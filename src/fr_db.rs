@@ -482,6 +482,33 @@ impl FrDb {
         self.frames.get(ix)
     }
 
+    /// The index of the frame named `name`, preferring an exact match.
+    pub fn frame_ix_by_name(&self, name: &str) -> Option<usize> {
+        self.frames
+            .iter()
+            .position(|frame| frame.name == name)
+            .or_else(|| {
+                self.frames
+                    .iter()
+                    .position(|frame| frame.name.eq_ignore_ascii_case(name))
+            })
+    }
+
+    /// The frame named `name` in this description.
+    pub fn frame_by_name(&self, name: &str) -> Option<&FrFrameDb> {
+        self.frame_ix_by_name(name)
+            .and_then(|ix| self.frame_index(ix))
+    }
+
+    /// The declaration of signal `name` inside the frame named `frame`.
+    pub fn frame_signal(&self, frame: &str, name: &str) -> Option<&FrSignal> {
+        let frame = self.frame_by_name(frame)?;
+        frame.pdus.iter().find_map(|(pdu_name, _)| {
+            self.pdu_of(pdu_name)
+                .and_then(|pdu| pdu.signals.iter().find(|signal| signal.name == name))
+        })
+    }
+
     /// The frame scheduled in `slot` and active on communication cycle
     /// `cycle`, preferring the channel match -- see [`Self::frame_ix_at`].
     pub fn frame_at(&self, slot: u16, cycle: u8, ab: u8) -> Option<&FrFrameDb> {
@@ -1559,6 +1586,21 @@ pub fn parse_fibex_doc(doc: &roxmltree::Document) -> Result<FrDb, String> {
     }
 
     Ok(FrDb::assemble(params, ecus, pdus, frames))
+}
+
+/// Whether a description XML is a FIBEX document rather than AUTOSAR ARXML.
+/// Vector exports commonly use the plain `.xml` extension for both formats,
+/// so the root element decides. A malformed XML is not treated as FIBEX here;
+/// the caller's normal parser reports the syntax error.
+pub fn is_fibex_text(text: &str) -> bool {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    roxmltree::Document::parse(text).is_ok_and(|doc| {
+        doc.root_element()
+            .tag_name()
+            .name()
+            .to_ascii_uppercase()
+            .contains("FIBEX")
+    })
 }
 
 /// The extra vxlapi-oriented cluster fields, shared by both parsers.
@@ -2665,14 +2707,11 @@ mod tests {
         );
     }
 
-    /// The one case a `(bus, slot, signal)` subscription key cannot express:
-    /// two frames sharing a static slot that declare the **same signal name**,
-    /// which would then plot as one curve and take one of the two ranges. Every
-    /// bundled description avoids it -- 40 slots with 8 slots held by a second
-    /// frame, and no name shared between occupants -- so the persisted key stays
-    /// as it is. This test is the trigger to revisit that: a new cluster
-    /// description that fails it is the one where the frame name has to join the
-    /// key.
+    /// The signal key carries the frame declaration, so same-named signals in
+    /// two frames sharing a slot (different cycle phases or A/B channels) stay
+    /// distinct. The bundled descriptions still avoid the collision; this guard
+    /// checks that the synthetic fixtures do not silently start relying on the
+    /// old `(bus, slot, signal)` identity.
     #[test]
     fn no_two_occupants_of_a_slot_share_a_signal_name() {
         let mut assets = 0usize;
@@ -3042,5 +3081,27 @@ mod multi_description_tests {
             base.params.name, "SupplierA",
             "the first description names it"
         );
+    }
+
+    #[test]
+    fn fibex_xml_detection_uses_the_root_element_not_the_extension() {
+        let fibex_path = crate::test_assets::path("FlexRayFibexA.xml");
+        let arxml_path = crate::test_assets::path("FlexRaySample.arxml");
+        let fibex = crate::dbc::text_from_bytes(std::fs::read(fibex_path).unwrap());
+        let arxml = crate::dbc::text_from_bytes(std::fs::read(arxml_path).unwrap());
+        assert!(is_fibex_text(&fibex), "a FIBEX root is recognized");
+        assert!(!is_fibex_text(&arxml), "an AUTOSAR root is not FIBEX");
+        assert!(
+            crate::channel::is_fibex_file(fibex_path),
+            "a .xml FIBEX export is recognized by content"
+        );
+        assert!(
+            !crate::channel::is_fibex_file(arxml_path),
+            "an ARXML file stays ARXML"
+        );
+        assert!(matches!(
+            crate::channel::description_source(fibex_path, None),
+            crate::model::ClusterSource::Fibex { .. }
+        ));
     }
 }

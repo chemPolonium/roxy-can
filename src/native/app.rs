@@ -5468,7 +5468,9 @@ impl NativeApp {
     ) {
         while let Some(path) = queue.pop_front() {
             let lower = path.to_ascii_lowercase();
-            let result = if lower.ends_with(".fibex") {
+            let is_fibex = lower.ends_with(".fibex")
+                || (lower.ends_with(".xml") && crate::channel::is_fibex_file(&path));
+            let result = if is_fibex {
                 if kind == "can" {
                     Err("FIBEX binds to a FlexRay or Ethernet bus, not CAN".to_string())
                 } else {

@@ -219,6 +219,11 @@ pub struct SignalCfg {
     /// bus. Absent for a CAN signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fr_slot: Option<u16>,
+    /// The FlexRay frame declaration inside that slot. A slot can carry
+    /// several frames by cycle phase or A/B channel, so the frame is part of
+    /// the signal's identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fr_frame: Option<String>,
     /// The ARXML Ethernet frame the signal was decoded from, with `ch`
     /// naming the Ethernet bus. Absent for CAN and FlexRay signals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -319,6 +324,8 @@ pub struct ValueRowCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fr_slot: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fr_frame: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eth_frame: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived: Option<String>,
@@ -360,6 +367,9 @@ pub struct MonitorRowCfg {
     /// See [`SignalCfg::fr_slot`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fr_slot: Option<u16>,
+    /// See [`SignalCfg::fr_frame`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fr_frame: Option<String>,
     /// See [`SignalCfg::eth_frame`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eth_frame: Option<String>,
@@ -767,20 +777,36 @@ pub struct ProjectSettings {
 }
 
 /// The project-file fields a signal key writes: the CAN triple, or the
-/// FlexRay bus in `ch` with its slot in `fr_slot`, or the Ethernet bus in
-/// `ch` with the frame name in `eth_frame`. The bus is resolved from the
-/// key's cluster; these fields keep the bus numbering.
-fn sig_cfg_of(
-    app: &App,
-    key: &SigKey,
-) -> (u8, u32, bool, Option<u16>, Option<String>, Option<String>) {
+/// FlexRay bus in `ch` with its slot and frame, or the Ethernet bus in `ch`
+/// with the frame name. The bus is resolved from the key's cluster; these
+/// fields keep the bus numbering.
+type SignalCfgFields = (
+    u8,
+    u32,
+    bool,
+    Option<u16>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+fn sig_cfg_of(app: &App, key: &SigKey) -> SignalCfgFields {
     match key {
-        SigKey::Can { id, ext, .. } => (app.key_bus(key).unwrap_or(0), *id, *ext, None, None, None),
-        SigKey::Fr { slot, .. } => (
+        SigKey::Can { id, ext, .. } => (
+            app.key_bus(key).unwrap_or(0),
+            *id,
+            *ext,
+            None,
+            None,
+            None,
+            None,
+        ),
+        SigKey::Fr { slot, frame, .. } => (
             app.key_bus(key).unwrap_or(0),
             0,
             false,
             Some(*slot),
+            Some(frame.clone()),
             None,
             None,
         ),
@@ -789,10 +815,11 @@ fn sig_cfg_of(
             0,
             false,
             None,
+            None,
             Some(frame.clone()),
             None,
         ),
-        SigKey::Derived { id, .. } => (0, 0, false, None, None, Some(id.clone())),
+        SigKey::Derived { id, .. } => (0, 0, false, None, None, None, Some(id.clone())),
     }
 }
 
@@ -874,6 +901,7 @@ struct KeyMaps<'a> {
 /// The placement fields shared by a curve/row and a Monitor row.
 struct SignalSlot<'a> {
     fr_slot: Option<u16>,
+    fr_frame: Option<&'a str>,
     eth_frame: Option<&'a str>,
     derived: Option<&'a str>,
     signal: &'a str,
@@ -891,7 +919,12 @@ impl SignalSlot<'_> {
         match self.fr_slot {
             Some(slot) => {
                 let cluster = maps.fr.get(&ch).copied().unwrap_or(0);
-                SigKey::fr_in(crate::model::ClusterId(cluster), slot, self.signal)
+                SigKey::fr_in(
+                    crate::model::ClusterId(cluster),
+                    slot,
+                    self.fr_frame.unwrap_or_default(),
+                    self.signal,
+                )
             }
             None => {
                 let cluster = maps.can.get(ch as usize).copied().unwrap_or(0);
@@ -904,6 +937,7 @@ impl SignalSlot<'_> {
 fn sig_key(maps: &KeyMaps<'_>, s: &SignalCfg) -> SigKey {
     SignalSlot {
         fr_slot: s.fr_slot,
+        fr_frame: s.fr_frame.as_deref(),
         eth_frame: s.eth_frame.as_deref(),
         derived: s.derived.as_deref(),
         signal: &s.signal,
@@ -915,12 +949,13 @@ fn sig_cfgs(app: &App, signals: &[GfxSignal]) -> Vec<SignalCfg> {
     signals
         .iter()
         .map(|s| {
-            let (ch, id, ext, fr_slot, eth_frame, derived) = sig_cfg_of(app, &s.key);
+            let (ch, id, ext, fr_slot, fr_frame, eth_frame, derived) = sig_cfg_of(app, &s.key);
             SignalCfg {
                 ch,
                 id,
                 ext,
                 fr_slot,
+                fr_frame,
                 eth_frame,
                 derived,
                 signal: s.key.name().to_string(),
@@ -1105,13 +1140,14 @@ impl ProjectSettings {
                         .rows
                         .iter()
                         .map(|r| {
-                            let (ch, id, ext, fr_slot, eth_frame, derived) =
+                            let (ch, id, ext, fr_slot, fr_frame, eth_frame, derived) =
                                 sig_cfg_of(app, &r.key);
                             ValueRowCfg {
                                 ch,
                                 id,
                                 ext,
                                 fr_slot,
+                                fr_frame,
                                 eth_frame,
                                 derived,
                                 signal: r.key.name().to_string(),
@@ -1146,13 +1182,14 @@ impl ProjectSettings {
                         .signals
                         .iter()
                         .map(|s| {
-                            let (ch, id, ext, fr_slot, eth_frame, derived) =
+                            let (ch, id, ext, fr_slot, fr_frame, eth_frame, derived) =
                                 sig_cfg_of(app, &s.key);
                             SignalCfg {
                                 ch,
                                 id,
                                 ext,
                                 fr_slot,
+                                fr_frame,
                                 eth_frame,
                                 derived,
                                 signal: s.key.name().to_string(),
@@ -1408,6 +1445,7 @@ impl ProjectSettings {
                 for m in self.monitor_rows {
                     let key = SignalSlot {
                         fr_slot: m.fr_slot,
+                        fr_frame: m.fr_frame.as_deref(),
                         eth_frame: m.eth_frame.as_deref(),
                         derived: m.derived.as_deref(),
                         signal: &m.signal,
@@ -1464,6 +1502,7 @@ impl ProjectSettings {
                         .map(|r| {
                             let key = SignalSlot {
                                 fr_slot: r.fr_slot,
+                                fr_frame: r.fr_frame.as_deref(),
                                 eth_frame: r.eth_frame.as_deref(),
                                 derived: r.derived.as_deref(),
                                 signal: &r.signal,
@@ -1976,7 +2015,12 @@ mod tests {
         let cluster = app.cluster_ids.allocate();
         app.fr_cluster_ids.insert(1, cluster);
         assert_eq!(
-            app.sig_bus_label(&crate::observe::SigKey::fr_in(cluster, 13, "DriveTorque")),
+            app.sig_bus_label(&crate::observe::SigKey::fr_in(
+                cluster,
+                13,
+                "Frame13",
+                "DriveTorque"
+            )),
             "动力总成",
             "the legends a FlexRay signal appears in follow the name"
         );
@@ -2012,6 +2056,44 @@ mod tests {
                         .bus
                         .map_or_else(String::new, |bus| format!("FR{bus}"))
             })
+    }
+
+    /// A FlexRay signal key carries the frame declaration inside its slot;
+    /// saving and reopening must keep two same-slot frames apart.
+    #[test]
+    fn a_flexray_signal_frame_identity_round_trips_through_a_project() {
+        let mut app = App::headless();
+        let path = crate::test_assets::path("FlexRayFibexA.xml");
+        app.add_fr_description(0, crate::channel::description_source(path, None))
+            .expect("the FIBEX binds");
+        let db = app.fr_db(0).expect("description loaded");
+        let (frame_name, slot, signal_name) = (0..db.frames.len())
+            .find_map(|ix| {
+                let frame = db.frame_index(ix)?;
+                let signal = db.edit_signals(ix).into_iter().next()?;
+                Some((
+                    frame.name.clone(),
+                    frame.triggering.slot_id as u16,
+                    signal.name,
+                ))
+            })
+            .expect("a frame with a signal");
+        let key = app.fr_key(0, slot, frame_name.clone(), signal_name);
+        app.graphics[0].signals.push(crate::observe::GfxSignal {
+            key: key.clone(),
+            plot: true,
+            y_mode: crate::observe::YMode::Auto,
+        });
+        let project = ProjectV2::from_app(&app, None);
+        let cfg = &project.settings.graphics[0].signals[0];
+        assert_eq!(cfg.fr_slot, Some(slot));
+        assert_eq!(cfg.fr_frame.as_deref(), Some(frame_name.as_str()));
+        let json = serde_json::to_string(&project).unwrap();
+        let mut restored = App::headless();
+        serde_json::from_str::<ProjectV2>(&json)
+            .unwrap()
+            .apply(&mut restored);
+        assert_eq!(restored.graphics[0].signals[0].key, key);
     }
 
     /// A FlexRay generator entry is a stimulus setup the user built: slot, ECU,
@@ -2249,6 +2331,7 @@ mod tests {
             id: row.id,
             ext: row.ext,
             fr_slot: row.fr_slot,
+            fr_frame: row.fr_frame,
             eth_frame: row.eth_frame,
             derived: row.derived,
             signal: row.signal,

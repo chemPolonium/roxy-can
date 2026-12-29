@@ -141,14 +141,14 @@ impl BusCore {
             // index instead of re-finding the declaration.
             let decoded = db.zip(ix).and_then(|(db, i)| {
                 db.frame_index(i)
-                    .map(|f| (db, i, f.triggering.slot_id as u16))
+                    .map(|f| (db, i, f.triggering.slot_id as u16, f.name.clone()))
             });
-            if let Some((_, frame_ix, slot)) = decoded {
+            if let Some((_, frame_ix, slot, frame)) = decoded {
                 let stride = self.applied_stride_us;
                 let t_us = row.t_us;
                 let values = self.model_fr_values(&row, frame_ix).unwrap_or_default();
                 for d in values {
-                    let key = self.fr_key(row.bus, slot, d.name);
+                    let key = self.fr_key(row.bus, slot, frame.clone(), d.name);
                     let Some(entry) = self.subs.get_mut(&key) else {
                         continue;
                     };
