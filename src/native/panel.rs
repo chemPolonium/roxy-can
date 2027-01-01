@@ -9,7 +9,7 @@ use canvat::{
     text_width,
 };
 
-use super::app::{Hit, MenuAction, NativeApp, Ui};
+use super::app::{Hit, MenuAction, NativeApp, PanelRef, SlotId, Ui};
 use super::model;
 use super::theme::{Palette, primary_style, secondary_style, st};
 use crate::app::App as Session;
@@ -678,6 +678,8 @@ impl NativeApp {
         self.ui.panel_edit = false;
         self.ui.panel_selected = None;
         self.ui.panel_input = None;
+        self.ui.panel_input_slot = None;
+        self.ui.panel_input_page = None;
         self.ui.panel_drag = None;
         self.ui.panel_add_select.close();
         self.ui.panel_add_select.set_selected(None);
@@ -812,6 +814,8 @@ impl NativeApp {
         }
         let value = self.panel_input_value(&key);
         self.ui.panel_input = Some((key, TextInputState::with_text(value)));
+        self.ui.panel_input_slot = None;
+        self.ui.panel_input_page = None;
         self.ui.panel_notice.clear();
     }
 
@@ -1511,9 +1515,45 @@ impl NativeApp {
                 }
                 let before = self.panel_snapshot();
                 let active = self.ui.panel_book.active_id.clone();
+                let Some(deleted) = self
+                    .ui
+                    .panel_book
+                    .pages
+                    .iter()
+                    .position(|page| page.id == active)
+                else {
+                    return;
+                };
                 self.ui.panel_book.pages.retain(|page| page.id != active);
                 self.ui.panel_book.active_id = self.ui.panel_book.pages[0].id.clone();
                 self.ui.panel_selected = None;
+                // Slot Panel views store the page index. Close views of the
+                // deleted page and shift the ones after it down.
+                for column in &mut self.ui.dock.columns {
+                    for slot in &mut column.slots {
+                        let Some(PanelRef { kind, id }) = &mut slot.panel else {
+                            continue;
+                        };
+                        if *kind != super::app::PanelKind::PanelPage {
+                            continue;
+                        }
+                        let index = *id as usize;
+                        if index == deleted {
+                            slot.panel = None;
+                        } else if index > deleted {
+                            *id = id.saturating_sub(1);
+                        }
+                    }
+                }
+                if self.ui.panel_input_page == Some(deleted) {
+                    self.ui.panel_input = None;
+                    self.ui.panel_input_slot = None;
+                    self.ui.panel_input_page = None;
+                } else if let Some(page) = self.ui.panel_input_page.as_mut()
+                    && *page > deleted
+                {
+                    *page -= 1;
+                }
                 save_panel_book(&mut self.session, &self.ui);
                 self.record_panel_change(before);
             }
@@ -2263,11 +2303,29 @@ impl NativeApp {
             .find(|widget| widget_str(widget, "id") == id.as_str())
     }
 
+    fn panel_feedback(&mut self, text: impl Into<String>, slot_mode: bool) {
+        let text = text.into();
+        if slot_mode {
+            self.session.status = text.clone();
+        }
+        self.ui.panel_notice = text;
+    }
+
     fn press_panel_widget(&mut self, id: &str) {
-        let Some(widget) = self
-            .ui
-            .panel_book
-            .active()
+        self.press_panel_widget_on_page(None, None, id);
+    }
+
+    pub(super) fn press_panel_widget_on_page(
+        &mut self,
+        page: Option<usize>,
+        slot: Option<SlotId>,
+        id: &str,
+    ) {
+        let page_ref = match page {
+            Some(index) => self.ui.panel_book.pages.get(index),
+            None => self.ui.panel_book.active(),
+        };
+        let Some(widget) = page_ref
             .and_then(|page| {
                 page.widgets
                     .iter()
@@ -2277,31 +2335,32 @@ impl NativeApp {
         else {
             return;
         };
+        let slot_mode = slot.is_some();
         let kind = widget_str(&widget, "kind").to_string();
         match kind.as_str() {
             "button" => match widget_str(&widget, "action") {
                 "script" => {
                     let name = widget_str(&widget, "script").trim().to_string();
                     if name.is_empty() {
-                        self.ui.panel_notice = "script action needs a handler name".into();
+                        self.panel_feedback("script action needs a handler name", slot_mode);
                         return;
                     }
                     let value = widget.get("argument").and_then(|v| v.as_f64());
                     self.session.send(BusCommand::PanelAction { name, value });
-                    self.ui.panel_notice = "Action sent".into();
+                    self.panel_feedback("Action sent", slot_mode);
                 }
                 "send" => match send_widget_frame(&mut self.session, &widget) {
-                    Ok(()) => self.ui.panel_notice = "Action sent".into(),
-                    Err(error) => self.ui.panel_notice = error,
+                    Ok(()) => self.panel_feedback("Action sent", slot_mode),
+                    Err(error) => self.panel_feedback(error, slot_mode),
                 },
                 _ => {
-                    self.ui.panel_notice = "Button has no action configured".into();
+                    self.panel_feedback("Button has no action configured", slot_mode);
                 }
             },
             "toggle" => {
                 let reference = widget_str(&widget, "sysvar").trim().to_string();
                 let Some((namespace, name)) = parse_sysvar_ref(&reference) else {
-                    self.ui.panel_notice = "toggle needs ns::name sysvar".into();
+                    self.panel_feedback("toggle needs ns::name sysvar", slot_mode);
                     return;
                 };
                 let current = self
@@ -2317,11 +2376,12 @@ impl NativeApp {
                     name: name.to_string(),
                     value: if current { 0.0 } else { 1.0 },
                 });
-                self.ui.panel_notice = if current {
-                    "Switched off".into()
+                let notice = if current {
+                    "Switched off"
                 } else {
-                    "Switched on".into()
+                    "Switched on"
                 };
+                self.panel_feedback(notice, slot_mode);
             }
             "setpoint" => {
                 let current = if widget_str(&widget, "target") == "signal" {
@@ -2335,6 +2395,8 @@ impl NativeApp {
                         })
                         .map(|view| view.value)
                 };
+                self.ui.panel_input_slot = slot;
+                self.ui.panel_input_page = page;
                 self.ui.panel_input = Some((
                     PanelInput::SetpointValue(id.to_string()),
                     TextInputState::with_text(format_value(current, 3).trim_end_matches('0')),
@@ -2350,19 +2412,26 @@ impl NativeApp {
         };
         let id = id.clone();
         let text = input.text().to_string();
+        let slot_mode = self.ui.panel_input_slot.is_some();
+        let page_index = self.ui.panel_input_page;
         let value = match text.trim().parse::<f64>() {
             Ok(value) if value.is_finite() => value,
             _ => {
-                self.ui.panel_notice = "value must be a number".into();
+                self.panel_feedback("value must be a number", slot_mode);
                 return false;
             }
         };
-        let Some(widget) = self.ui.panel_book.active().and_then(|page| {
+        let widget = match page_index {
+            Some(index) => self.ui.panel_book.pages.get(index),
+            None => self.ui.panel_book.active(),
+        }
+        .and_then(|page| {
             page.widgets
                 .iter()
                 .find(|widget| widget_str(widget, "id") == id.as_str())
-                .cloned()
-        }) else {
+        })
+        .cloned();
+        let Some(widget) = widget else {
             return false;
         };
         let notice = if widget_str(&widget, "target") == "signal" {
@@ -2372,7 +2441,7 @@ impl NativeApp {
                 .resolve_key_text(source)
                 .or_else(|| crate::observe::SigKey::from_text(source))
             else {
-                self.ui.panel_notice = "setpoint needs a writable signal source".into();
+                self.panel_feedback("setpoint needs a writable signal source", slot_mode);
                 return false;
             };
             self.session
@@ -2380,7 +2449,7 @@ impl NativeApp {
             "Value written"
         } else {
             let Some((namespace, name)) = parse_sysvar_ref(widget_str(&widget, "sysvar")) else {
-                self.ui.panel_notice = "setpoint needs ns::name sysvar".into();
+                self.panel_feedback("setpoint needs ns::name sysvar", slot_mode);
                 return false;
             };
             self.session.send(BusCommand::SetSysVar {
@@ -2398,7 +2467,9 @@ impl NativeApp {
             });
         }
         self.ui.panel_input = None;
-        self.ui.panel_notice = notice.into();
+        self.ui.panel_input_slot = None;
+        self.ui.panel_input_page = None;
+        self.panel_feedback(notice, slot_mode);
         true
     }
 }
@@ -2998,6 +3069,407 @@ fn draw_p_field(
     hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
 }
 
+struct PanelWidgetMode<'a> {
+    edit: bool,
+    selected: Option<&'a str>,
+    /// `(slot, page index)` when the widgets are drawn inside a Standard
+    /// workspace slot. `None` keeps the editable Panel page behaviour.
+    slot: Option<(SlotId, usize)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_panel_widgets(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    page: &PanelPage,
+    canvas: Rect,
+    p: &Palette,
+    mode: PanelWidgetMode<'_>,
+    hits: &mut Vec<(Rect, Hit)>,
+) {
+    for widget in &page.widgets {
+        let rect = widget_rect(widget, canvas).intersect(canvas);
+        if rect.w < 1 || rect.h < 1 {
+            continue;
+        }
+        let id = widget_str(widget, "id");
+        let kind = widget_str(widget, "kind");
+        let label = widget_str(widget, "label");
+        let selected = mode.selected == Some(id);
+        let base = if selected {
+            Style::new().fg(p.strong).bg(p.selection_row).bold()
+        } else {
+            Style::new().fg(p.text).bg(p.panel_alt)
+        };
+        view.fill_char(rect, ' ', base);
+        view.outline(rect, Line::thin(if selected { p.accent } else { p.border }));
+        let text_style = if selected {
+            Style::new().fg(p.strong).bg(p.selection_row).bold()
+        } else {
+            st(p.text)
+        };
+        match kind {
+            "button" => {
+                let text = if !label.is_empty() {
+                    label.to_string()
+                } else {
+                    match widget_str(widget, "action") {
+                        "send" => "Send".into(),
+                        "script" if !widget_str(widget, "script").is_empty() => {
+                            widget_str(widget, "script").to_string()
+                        }
+                        _ => "Button".into(),
+                    }
+                };
+                let clipped = TableState::clip_text(&text, rect.w.saturating_sub(2));
+                view.print(
+                    rect.x + rect.w.saturating_sub(clipped.len() as u16) / 2,
+                    rect.y + rect.h / 2,
+                    &clipped,
+                    text_style,
+                );
+            }
+            "value" => {
+                let sources = widget_sources(widget);
+                let digits = widget_u16(widget, "digits", 1);
+                let value_bg = if selected {
+                    p.selection_row
+                } else {
+                    p.panel_alt
+                };
+                let multi = sources.len() > 1;
+                let display_sources: Vec<String> = if sources.is_empty() {
+                    vec![String::new()]
+                } else {
+                    sources
+                };
+                if rect.h < 2 {
+                    let source = resolve_source(app, display_sources[0].as_str());
+                    let value_text = format!(
+                        "{} {}",
+                        format_display_value(source.value, digits, source.range),
+                        source.unit
+                    );
+                    let value_color = source
+                        .value
+                        .and_then(|value| band_slot_for_value(app, widget, value))
+                        .map(|slot| palette_color(p, slot as u16))
+                        .unwrap_or(p.accent);
+                    view.print(
+                        rect.x + 1,
+                        rect.y,
+                        &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                        Style::new().fg(value_color).bg(value_bg).bold(),
+                    );
+                } else {
+                    let slots = (rect.h / 2) as usize;
+                    for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
+                        let source = resolve_source(app, source_text);
+                        let y = rect.y + (slot as u16) * 2;
+                        let label_line = if multi {
+                            source_short_label(app, source_text)
+                        } else {
+                            label.to_string()
+                        };
+                        let value_text = format!(
+                            "{} {}",
+                            format_display_value(source.value, digits, source.range),
+                            source.unit
+                        );
+                        let value_color = source
+                            .value
+                            .and_then(|value| band_slot_for_value(app, widget, value))
+                            .map(|slot| palette_color(p, slot as u16))
+                            .unwrap_or(p.accent);
+                        view.print(
+                            rect.x + 1,
+                            y,
+                            &TableState::clip_text(&label_line, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                        view.print(
+                            rect.x + 1,
+                            y + 1,
+                            &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
+                            Style::new().fg(value_color).bg(value_bg).bold(),
+                        );
+                    }
+                }
+            }
+            "lamp" => {
+                let value = resolve_source(app, widget_str(widget, "source")).value;
+                let threshold = widget_f64(widget, "threshold", 0.0);
+                let (lit, color) = if widget_band_set(app, widget).is_some() {
+                    match value.and_then(|value| band_slot_for_value(app, widget, value)) {
+                        Some(slot) => (true, palette_color(p, slot as u16)),
+                        None => (false, palette_color(p, widget_u16(widget, "color", 1))),
+                    }
+                } else {
+                    (
+                        value.is_some_and(|value| value >= threshold),
+                        palette_color(p, widget_u16(widget, "color", 1)),
+                    )
+                };
+                let dot = if lit { "●" } else { "○" };
+                let line = format!(
+                    "{dot} {}",
+                    if label.is_empty() {
+                        widget_str(widget, "source")
+                    } else {
+                        label
+                    }
+                );
+                view.print(
+                    rect.x + 1,
+                    rect.y + rect.h / 2,
+                    &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                    if lit {
+                        Style::new()
+                            .fg(color)
+                            .bg(if selected {
+                                p.selection_row
+                            } else {
+                                p.panel_alt
+                            })
+                            .bold()
+                    } else {
+                        text_style
+                    },
+                );
+            }
+            "bar" => {
+                let sources = widget_sources(widget);
+                let min = widget_f64(widget, "min", 0.0);
+                let max = widget_f64(widget, "max", 100.0);
+                let digits = widget_u16(widget, "digits", 1);
+                let track_w = rect.w.saturating_sub(2);
+                let multi = sources.len() > 1;
+                let display_sources: Vec<String> = if sources.is_empty() {
+                    vec![String::new()]
+                } else {
+                    sources
+                };
+                let slots = if rect.h < 2 { 1 } else { (rect.h / 2) as usize };
+                for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
+                    let source = resolve_source(app, source_text);
+                    let y = rect.y + (slot as u16) * 2;
+                    let ratio = source
+                        .value
+                        .filter(|_| max > min)
+                        .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    if rect.h >= 2 {
+                        let label_text = if multi {
+                            source_short_label(app, source_text)
+                        } else if label.is_empty() {
+                            "Bar".to_string()
+                        } else {
+                            label.to_string()
+                        };
+                        let head = format!(
+                            "{}  {} {}",
+                            label_text,
+                            format_display_value(
+                                source.value,
+                                digits,
+                                (max > min).then_some((min, max))
+                            ),
+                            source.unit
+                        );
+                        view.print(
+                            rect.x + 1,
+                            y,
+                            &TableState::clip_text(&head, rect.w.saturating_sub(2)),
+                            text_style,
+                        );
+                    }
+                    if track_w > 0 {
+                        let bar_color = source
+                            .value
+                            .and_then(|value| band_slot_for_value(app, widget, value))
+                            .map(|slot| palette_color(p, slot as u16))
+                            .unwrap_or(p.accent);
+                        let track_y = if rect.h >= 2 { y + 1 } else { y };
+                        BarStyle::new(Fill::new(p.border_soft), Fill::new(bar_color))
+                            .inset(0.28)
+                            .draw_progress(
+                                view,
+                                Rect::new(rect.x + 1, track_y, track_w, 1),
+                                BarOrientation::Horizontal,
+                                ratio as f32,
+                            );
+                    }
+                }
+            }
+            "toggle" => {
+                let reference = widget_str(widget, "sysvar");
+                let on = parse_sysvar_ref(reference)
+                    .and_then(|(namespace, name)| {
+                        app.snap
+                            .sysvars
+                            .iter()
+                            .find(|view| view.def.namespace == namespace && view.def.name == name)
+                    })
+                    .map(|view| view.value != 0.0)
+                    .unwrap_or(false);
+                let line = format!(
+                    "{}  {}",
+                    if label.is_empty() {
+                        if reference.is_empty() {
+                            "Toggle"
+                        } else {
+                            reference
+                        }
+                    } else {
+                        label
+                    },
+                    if on { "ON" } else { "OFF" }
+                );
+                view.print(
+                    rect.x + 1,
+                    rect.y + rect.h / 2,
+                    &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                    if on {
+                        Style::new()
+                            .fg(p.accent)
+                            .bg(if selected {
+                                p.selection_row
+                            } else {
+                                p.panel_alt
+                            })
+                            .bold()
+                    } else {
+                        text_style
+                    },
+                );
+            }
+            "setpoint" => {
+                let is_signal = widget_str(widget, "target") == "signal";
+                let value = if is_signal {
+                    resolve_source(app, widget_str(widget, "source")).value
+                } else {
+                    parse_sysvar_ref(widget_str(widget, "sysvar"))
+                        .and_then(|(namespace, name)| {
+                            app.snap.sysvars.iter().find(|view| {
+                                view.def.namespace == namespace && view.def.name == name
+                            })
+                        })
+                        .map(|view| view.value)
+                };
+                let editing_slot = mode.slot.is_some_and(|(slot, page_index)| {
+                    ui.panel_input_slot == Some(slot)
+                        && ui.panel_input_page == Some(page_index)
+                        && ui.panel_input.as_ref().is_some_and(|(key, _)| {
+                            matches!(key, PanelInput::SetpointValue(input_id) if input_id == id)
+                        })
+                });
+                if editing_slot {
+                    let ticks = ui.ticks;
+                    if let Some((_, input)) = ui.panel_input.as_mut() {
+                        let field = Rect::new(
+                            rect.x + 1,
+                            rect.y + rect.h / 2,
+                            rect.w.saturating_sub(2).max(1),
+                            1,
+                        );
+                        let options = TextInputOptions::default()
+                            .styles(
+                                Style::new().fg(p.text),
+                                Style::new().fg(p.strong).bg(p.accent_bg),
+                                Style::new().fg(p.dim),
+                                primary_style(p),
+                            )
+                            .background(Style::new().fg(p.text).bg(p.panel_alt));
+                        input.render(view, field, ticks, &options);
+                    }
+                } else {
+                    let digits = widget_u16(widget, "digits", 1);
+                    let line = format!(
+                        "{}  {}",
+                        if label.is_empty() { "Setpoint" } else { label },
+                        format_value(value, digits)
+                    );
+                    view.print(
+                        rect.x + 1,
+                        rect.y + rect.h / 2,
+                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
+                        text_style,
+                    );
+                }
+            }
+            _ => {}
+        }
+        if mode.edit {
+            hits.push((
+                rect,
+                Hit::Panel(PanelShellAction::SelectWidget(id.to_string())),
+            ));
+            if selected && rect.w > 0 && rect.h > 0 {
+                let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
+                view.print(handle.x, handle.y, "█", super::theme::resize_grip_style(p));
+            }
+        } else if matches!(kind, "button" | "toggle" | "setpoint") {
+            if let Some((slot, page_index)) = mode.slot {
+                hits.push((
+                    rect,
+                    Hit::SlotPanelWidget {
+                        slot,
+                        page: page_index,
+                        id: id.to_string(),
+                    },
+                ));
+            } else {
+                hits.push((
+                    rect,
+                    Hit::Panel(PanelShellAction::WidgetPress(id.to_string())),
+                ));
+            }
+        }
+    }
+}
+
+/// Draws one Panel page inside a Standard workspace slot. No edit chrome, no
+/// inspector, no scaling or scrolling: the page origin is the slot content's
+/// top-left and anything outside the slot is clipped.
+pub(super) fn draw_panel_page_slot(
+    app: &Session,
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    slot: SlotId,
+    page_index: u32,
+    content: Rect,
+    p: &Palette,
+) {
+    if content.is_empty() {
+        return;
+    }
+    let Some(page) = ui.panel_book.pages.get(page_index as usize).cloned() else {
+        let text = " Panel page is missing ";
+        let y = content.y + content.h / 2;
+        let x = content.x + content.w.saturating_sub(text_width(text) as u16) / 2;
+        view.print(x, y, &TableState::clip_text(text, content.w), st(p.muted));
+        return;
+    };
+    view.fill_bg(content, p.panel);
+    let mut hits = Vec::new();
+    draw_panel_widgets(
+        app,
+        ui,
+        view,
+        &page,
+        content,
+        p,
+        PanelWidgetMode {
+            edit: false,
+            selected: None,
+            slot: Some((slot, page_index as usize)),
+        },
+        &mut hits,
+    );
+    ui.hits.extend(hits);
+}
+
 pub(super) fn draw_panel_shell(
     app: &Session,
     ui: &mut Ui,
@@ -3204,305 +3676,22 @@ pub(super) fn draw_panel_shell(
                 st(p.dim),
             );
         }
-        for widget in &page.widgets {
-            let rect = widget_rect(widget, canvas).intersect(canvas);
-            if rect.w < 1 || rect.h < 1 {
-                continue;
-            }
-            let id = widget_str(widget, "id");
-            let kind = widget_str(widget, "kind");
-            let label = widget_str(widget, "label");
-            let selected = ui.panel_selected.as_deref() == Some(id);
-            let base = if selected {
-                Style::new().fg(p.strong).bg(p.selection_row).bold()
-            } else {
-                Style::new().fg(p.text).bg(p.panel_alt)
-            };
-            view.fill_char(rect, ' ', base);
-            view.outline(rect, Line::thin(if selected { p.accent } else { p.border }));
-            let text_style = if selected {
-                Style::new().fg(p.strong).bg(p.selection_row).bold()
-            } else {
-                st(p.text)
-            };
-            match kind {
-                "button" => {
-                    let text = if !label.is_empty() {
-                        label.to_string()
-                    } else {
-                        match widget_str(widget, "action") {
-                            "send" => "Send".into(),
-                            "script" if !widget_str(widget, "script").is_empty() => {
-                                widget_str(widget, "script").to_string()
-                            }
-                            _ => "Button".into(),
-                        }
-                    };
-                    let clipped = TableState::clip_text(&text, rect.w.saturating_sub(2));
-                    view.print(
-                        rect.x + rect.w.saturating_sub(clipped.len() as u16) / 2,
-                        rect.y + rect.h / 2,
-                        &clipped,
-                        text_style,
-                    );
-                }
-                "value" => {
-                    let sources = widget_sources(widget);
-                    let digits = widget_u16(widget, "digits", 1);
-                    let value_bg = if selected {
-                        p.selection_row
-                    } else {
-                        p.panel_alt
-                    };
-                    let multi = sources.len() > 1;
-                    let display_sources: Vec<String> = if sources.is_empty() {
-                        vec![String::new()]
-                    } else {
-                        sources
-                    };
-                    if rect.h < 2 {
-                        let source = resolve_source(app, display_sources[0].as_str());
-                        let value_text = format!(
-                            "{} {}",
-                            format_display_value(source.value, digits, source.range),
-                            source.unit
-                        );
-                        let value_color = source
-                            .value
-                            .and_then(|value| band_slot_for_value(app, widget, value))
-                            .map(|slot| palette_color(p, slot as u16))
-                            .unwrap_or(p.accent);
-                        view.print(
-                            rect.x + 1,
-                            rect.y,
-                            &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                            Style::new().fg(value_color).bg(value_bg).bold(),
-                        );
-                    } else {
-                        let slots = (rect.h / 2) as usize;
-                        for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
-                            let source = resolve_source(app, source_text);
-                            let y = rect.y + (slot as u16) * 2;
-                            let label_line = if multi {
-                                source_short_label(app, source_text)
-                            } else {
-                                label.to_string()
-                            };
-                            let value_text = format!(
-                                "{} {}",
-                                format_display_value(source.value, digits, source.range),
-                                source.unit
-                            );
-                            let value_color = source
-                                .value
-                                .and_then(|value| band_slot_for_value(app, widget, value))
-                                .map(|slot| palette_color(p, slot as u16))
-                                .unwrap_or(p.accent);
-                            view.print(
-                                rect.x + 1,
-                                y,
-                                &TableState::clip_text(&label_line, rect.w.saturating_sub(2)),
-                                text_style,
-                            );
-                            view.print(
-                                rect.x + 1,
-                                y + 1,
-                                &TableState::clip_text(&value_text, rect.w.saturating_sub(2)),
-                                Style::new().fg(value_color).bg(value_bg).bold(),
-                            );
-                        }
-                    }
-                }
-                "lamp" => {
-                    let value = resolve_source(app, widget_str(widget, "source")).value;
-                    let threshold = widget_f64(widget, "threshold", 0.0);
-                    let (lit, color) = if widget_band_set(app, widget).is_some() {
-                        match value.and_then(|value| band_slot_for_value(app, widget, value)) {
-                            Some(slot) => (true, palette_color(p, slot as u16)),
-                            None => (false, palette_color(p, widget_u16(widget, "color", 1))),
-                        }
-                    } else {
-                        (
-                            value.is_some_and(|value| value >= threshold),
-                            palette_color(p, widget_u16(widget, "color", 1)),
-                        )
-                    };
-                    let dot = if lit { "●" } else { "○" };
-                    let line = format!(
-                        "{dot} {}",
-                        if label.is_empty() {
-                            widget_str(widget, "source")
-                        } else {
-                            label
-                        }
-                    );
-                    view.print(
-                        rect.x + 1,
-                        rect.y + rect.h / 2,
-                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
-                        if lit {
-                            Style::new()
-                                .fg(color)
-                                .bg(if selected {
-                                    p.selection_row
-                                } else {
-                                    p.panel_alt
-                                })
-                                .bold()
-                        } else {
-                            text_style
-                        },
-                    );
-                }
-                "bar" => {
-                    let sources = widget_sources(widget);
-                    let min = widget_f64(widget, "min", 0.0);
-                    let max = widget_f64(widget, "max", 100.0);
-                    let digits = widget_u16(widget, "digits", 1);
-                    let track_w = rect.w.saturating_sub(2);
-                    let multi = sources.len() > 1;
-                    let display_sources: Vec<String> = if sources.is_empty() {
-                        vec![String::new()]
-                    } else {
-                        sources
-                    };
-                    let slots = if rect.h < 2 { 1 } else { (rect.h / 2) as usize };
-                    for (slot, source_text) in display_sources.iter().take(slots).enumerate() {
-                        let source = resolve_source(app, source_text);
-                        let y = rect.y + (slot as u16) * 2;
-                        let ratio = source
-                            .value
-                            .filter(|_| max > min)
-                            .map(|value| ((value - min) / (max - min)).clamp(0.0, 1.0))
-                            .unwrap_or(0.0);
-                        if rect.h >= 2 {
-                            let label_text = if multi {
-                                source_short_label(app, source_text)
-                            } else if label.is_empty() {
-                                "Bar".to_string()
-                            } else {
-                                label.to_string()
-                            };
-                            let head = format!(
-                                "{}  {} {}",
-                                label_text,
-                                format_display_value(
-                                    source.value,
-                                    digits,
-                                    (max > min).then_some((min, max))
-                                ),
-                                source.unit
-                            );
-                            view.print(
-                                rect.x + 1,
-                                y,
-                                &TableState::clip_text(&head, rect.w.saturating_sub(2)),
-                                text_style,
-                            );
-                        }
-                        if track_w > 0 {
-                            let bar_color = source
-                                .value
-                                .and_then(|value| band_slot_for_value(app, widget, value))
-                                .map(|slot| palette_color(p, slot as u16))
-                                .unwrap_or(p.accent);
-                            let track_y = if rect.h >= 2 { y + 1 } else { y };
-                            BarStyle::new(Fill::new(p.border_soft), Fill::new(bar_color))
-                                .inset(0.28)
-                                .draw_progress(
-                                    view,
-                                    Rect::new(rect.x + 1, track_y, track_w, 1),
-                                    BarOrientation::Horizontal,
-                                    ratio as f32,
-                                );
-                        }
-                    }
-                }
-                "toggle" => {
-                    let reference = widget_str(widget, "sysvar");
-                    let on = parse_sysvar_ref(reference)
-                        .and_then(|(namespace, name)| {
-                            app.snap.sysvars.iter().find(|view| {
-                                view.def.namespace == namespace && view.def.name == name
-                            })
-                        })
-                        .map(|view| view.value != 0.0)
-                        .unwrap_or(false);
-                    let line = format!(
-                        "{}  {}",
-                        if label.is_empty() {
-                            if reference.is_empty() {
-                                "Toggle"
-                            } else {
-                                reference
-                            }
-                        } else {
-                            label
-                        },
-                        if on { "ON" } else { "OFF" }
-                    );
-                    view.print(
-                        rect.x + 1,
-                        rect.y + rect.h / 2,
-                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
-                        if on {
-                            Style::new()
-                                .fg(p.accent)
-                                .bg(if selected {
-                                    p.selection_row
-                                } else {
-                                    p.panel_alt
-                                })
-                                .bold()
-                        } else {
-                            text_style
-                        },
-                    );
-                }
-                "setpoint" => {
-                    let is_signal = widget_str(widget, "target") == "signal";
-                    let value = if is_signal {
-                        resolve_source(app, widget_str(widget, "source")).value
-                    } else {
-                        parse_sysvar_ref(widget_str(widget, "sysvar"))
-                            .and_then(|(namespace, name)| {
-                                app.snap.sysvars.iter().find(|view| {
-                                    view.def.namespace == namespace && view.def.name == name
-                                })
-                            })
-                            .map(|view| view.value)
-                    };
-                    let digits = widget_u16(widget, "digits", 1);
-                    let line = format!(
-                        "{}  {}",
-                        if label.is_empty() { "Setpoint" } else { label },
-                        format_value(value, digits)
-                    );
-                    view.print(
-                        rect.x + 1,
-                        rect.y + rect.h / 2,
-                        &TableState::clip_text(&line, rect.w.saturating_sub(2)),
-                        text_style,
-                    );
-                }
-                _ => {}
-            }
-            if ui.panel_edit {
-                hits.push((
-                    rect,
-                    Hit::Panel(PanelShellAction::SelectWidget(id.to_string())),
-                ));
-                if selected && rect.w > 0 && rect.h > 0 {
-                    let handle = Rect::new(rect.right() - 1, rect.bottom() - 1, 1, 1);
-                    view.print(handle.x, handle.y, "█", super::theme::resize_grip_style(p));
-                }
-            } else if matches!(kind, "button" | "toggle" | "setpoint") {
-                hits.push((
-                    rect,
-                    Hit::Panel(PanelShellAction::WidgetPress(id.to_string())),
-                ));
-            }
-        }
+        let edit = ui.panel_edit;
+        let selected = ui.panel_selected.clone();
+        draw_panel_widgets(
+            app,
+            ui,
+            view,
+            &page,
+            canvas,
+            p,
+            PanelWidgetMode {
+                edit,
+                selected: selected.as_deref(),
+                slot: None,
+            },
+            &mut hits,
+        );
 
         // Edit inspector.
         if has_inspector {
@@ -4523,6 +4712,238 @@ mod tests {
         let parsed = parse_signal_values("EngineSpeed=1200; Other=-1.5").unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed["Other"], -1.5);
+    }
+
+    fn slot_panel_test_app(
+        pages: Vec<PanelPage>,
+        panel_page: Option<u32>,
+    ) -> (NativeApp, Option<SlotId>) {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.panel_book = PanelBook {
+            active_id: pages[0].id.clone(),
+            pages,
+        };
+        native.ui.shell_mode = ShellMode::Standard;
+        native.ui.panel_edit = false;
+        native.ui.panel_selected = None;
+        native.ui.panel_canvas = None;
+        native.ui.dock = match panel_page {
+            Some(index) => super::super::app::DockLayout::single(Some(PanelRef {
+                kind: super::super::app::PanelKind::PanelPage,
+                id: index,
+            })),
+            None => super::super::app::DockLayout::single(None),
+        };
+        let slot = native
+            .ui
+            .dock
+            .columns
+            .iter()
+            .flat_map(|column| column.slots.iter())
+            .next()
+            .map(|slot| slot.id);
+        (native, slot)
+    }
+
+    fn panel_test_page(id: &str, name: &str, widgets: Vec<serde_json::Value>) -> PanelPage {
+        PanelPage {
+            id: id.into(),
+            name: name.into(),
+            width: 80,
+            height: 24,
+            widgets: widgets
+                .into_iter()
+                .map(|widget| widget.as_object().unwrap().clone())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn slot_panel_draws_selected_page_read_only_at_top_left() {
+        let pages = vec![
+            panel_test_page(
+                "page1",
+                "First",
+                vec![serde_json::json!({
+                    "id":"button1","kind":"button","label":"Other",
+                    "action":"none","x":0,"y":0,"w":12,"h":1
+                })],
+            ),
+            panel_test_page(
+                "page2",
+                "Second",
+                vec![serde_json::json!({
+                    "id":"toggle1","kind":"toggle","label":"Lamp",
+                    "sysvar":"Demo::Flag","x":2,"y":3,"w":14,"h":1
+                })],
+            ),
+        ];
+        let (mut native, slot) = slot_panel_test_app(pages, Some(1));
+        let slot = slot.expect("slot");
+        native.session.send(crate::bus::BusCommand::DefineSysVar(
+            crate::bus::SysVarDef {
+                namespace: "Demo".into(),
+                name: "Flag".into(),
+                init: 0.0,
+                min: Some(0.0),
+                max: Some(1.0),
+                unit: String::new(),
+                comment: String::new(),
+                label_sets: Vec::new(),
+                band_set_id: None,
+                labels: Vec::new(),
+            },
+        ));
+        native.session.refresh_snapshot();
+        let mut buffer = canvat::Buffer::new(100, 40);
+        {
+            let mut view = buffer.view();
+            crate::native::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let mut out = String::new();
+        for y in 0..40u16 {
+            for x in 0..100u16 {
+                let ch = buffer.cell(x, y).ch;
+                if ch != '\0' {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+        assert!(out.contains("Panel · Second"), "{out}");
+        assert!(out.contains("Lamp"), "{out}");
+        assert!(!out.contains("Other"), "inactive page is not drawn: {out}");
+        assert!(
+            native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                Hit::SlotPanelWidget { slot: hit_slot, page: 1, id }
+                    if *hit_slot == slot && id == "toggle1"
+            )),
+            "slot widget registers an operate hit"
+        );
+        assert!(
+            !native
+                .ui
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, Hit::Panel(PanelShellAction::SelectWidget(_)))),
+            "slot display registers no edit-selection hit"
+        );
+        assert!(native.ui.panel_canvas.is_none());
+        native.press_panel_widget_on_page(Some(1), Some(slot), "toggle1");
+        native.session.refresh_snapshot();
+        assert_eq!(
+            native
+                .session
+                .snap
+                .sysvars
+                .iter()
+                .find(|view| view.def.namespace == "Demo" && view.def.name == "Flag")
+                .map(|view| view.value),
+            Some(1.0),
+            "slot toggle operates the selected page's widget"
+        );
+    }
+
+    #[test]
+    fn slot_panel_setpoint_uses_slot_page_and_commits_in_standard_mode() {
+        let pages = vec![
+            panel_test_page("page1", "First", Vec::new()),
+            panel_test_page(
+                "page2",
+                "Second",
+                vec![serde_json::json!({
+                    "id":"sp1","kind":"setpoint","label":"Target",
+                    "target":"sysvar","sysvar":"Demo::Target","source":"",
+                    "digits":1,"step":1,"x":1,"y":1,"w":20,"h":1,"panelAction":""
+                })],
+            ),
+        ];
+        let (mut native, slot) = slot_panel_test_app(pages, Some(1));
+        let slot = slot.expect("slot");
+        native.session.send(crate::bus::BusCommand::DefineSysVar(
+            crate::bus::SysVarDef {
+                namespace: "Demo".into(),
+                name: "Target".into(),
+                init: 10.0,
+                min: Some(0.0),
+                max: Some(100.0),
+                unit: String::new(),
+                comment: String::new(),
+                label_sets: Vec::new(),
+                band_set_id: None,
+                labels: Vec::new(),
+            },
+        ));
+        native.session.refresh_snapshot();
+        native.press_panel_widget_on_page(Some(1), Some(slot), "sp1");
+        assert_eq!(native.ui.panel_input_slot, Some(slot));
+        assert_eq!(native.ui.panel_input_page, Some(1));
+        if let Some((_, input)) = native.ui.panel_input.as_mut() {
+            input.set_text("42");
+        }
+        assert!(native.commit_panel_input());
+        native.session.refresh_snapshot();
+        assert_eq!(
+            native
+                .session
+                .snap
+                .sysvars
+                .iter()
+                .find(|view| view.def.namespace == "Demo" && view.def.name == "Target")
+                .map(|view| view.value),
+            Some(42.0),
+            "setpoint commits through its slot page, not the active page"
+        );
+        assert!(native.ui.panel_input.is_none());
+        assert!(native.ui.panel_input_slot.is_none());
+        assert!(native.ui.panel_input_page.is_none());
+        assert!(native.session.status.contains("Value updated"));
+    }
+
+    #[test]
+    fn deleting_slot_panel_page_remaps_slot_page_indexes() {
+        let pages = vec![
+            panel_test_page("page1", "First", Vec::new()),
+            panel_test_page("page2", "Second", Vec::new()),
+            panel_test_page("page3", "Third", Vec::new()),
+        ];
+        let (mut native, _) = slot_panel_test_app(pages, None);
+        use super::super::app::{ColumnMode, DockColumn, DockLayout, DockSlot, PanelKind};
+        let slot = |id| DockSlot {
+            id: SlotId(id),
+            panel: Some(PanelRef {
+                kind: PanelKind::PanelPage,
+                id: id as u32,
+            }),
+            weight: 18,
+        };
+        native.ui.dock = DockLayout {
+            mode: ColumnMode::Single,
+            columns: [
+                DockColumn {
+                    slots: vec![slot(1), slot(2)],
+                },
+                DockColumn::default(),
+            ],
+            left_width: 84,
+            next_slot: 3,
+        };
+        native.ui.panel_book.active_id = "page2".into();
+        native.execute_panel_action(PanelShellAction::PageDelete);
+        assert_eq!(native.ui.panel_book.pages.len(), 2);
+        let slots = &native.ui.dock.columns[0].slots;
+        assert_eq!(slots[0].panel, None, "view of the deleted page is closed");
+        assert_eq!(
+            slots[1].panel,
+            Some(PanelRef {
+                kind: PanelKind::PanelPage,
+                id: 1
+            }),
+            "later pages shift down with the page vector"
+        );
     }
 
     #[test]

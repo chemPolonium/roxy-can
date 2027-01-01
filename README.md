@@ -174,6 +174,7 @@ Bus & replay / Measurement / Automation 等）；Mode、回放倍速、播放时
   `Ctrl+Alt+Up/Down` 上下加光标、`Alt+Click` 切换光标）、软换行（`Wrap` 按钮切换，默认开启）、
   正则搜索/替换（`Ctrl+F` / `Ctrl+H` 打开搜索栏，`Alt+R` 或搜索栏 `.*` 切换正则，支持捕获组
   `$1` 展开并就地显示非法正则原因）；调试支持 Step Into / Step Over / Step Out。
+- **Panel 槽位视图**：Standard workspace 的槽位页眉菜单额外列出每个已有 Panel 页（`Panel · 页名`），每个槽位独立选择页面并随工程保存页索引；槽位内以内容区左上角为原点 1:1 只读展示该页（不缩放、不滚动、超出槽位直接裁剪），不显示编辑页签/Inspector/选择框，但保留 Operate 交互（Button / Toggle / Setpoint；Setpoint 输入由该槽位拥有的页面上下文提交）。没有编辑 Panel 槽位的入口，编辑仍只在 Panel page 进行。
 - **Panel 页面**（`View → Workspace → Panel page` 进入，同一组单选项切回 Standard workspace）：
   仍保留第 0 行菜单、播放工具条/统计与回放条，Panel 自己的顶栏从工具条下方开始；
   固定字符网格画布，默认 80×24 字符格，坐标和控件尺寸全部以字符格为准（例如 W=5、H=1

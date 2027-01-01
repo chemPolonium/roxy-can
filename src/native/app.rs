@@ -58,6 +58,7 @@ pub(super) enum PanelKind {
     Write,
     Recorder,
     Calibration,
+    PanelPage,
 }
 
 impl PanelKind {
@@ -92,6 +93,7 @@ impl PanelKind {
             PanelKind::Write => "Write",
             PanelKind::Recorder => "Recorder",
             PanelKind::Calibration => "Calibration",
+            PanelKind::PanelPage => "Panel",
         }
     }
 
@@ -104,6 +106,7 @@ impl PanelKind {
                 | PanelKind::Values
                 | PanelKind::State
                 | PanelKind::Recorder
+                | PanelKind::PanelPage
         )
     }
 }
@@ -296,7 +299,10 @@ impl DockLayout {
 
     pub(super) fn set_panel(&mut self, slot_id: SlotId, panel: PanelRef) {
         let current = self.slot(slot_id).and_then(|slot| slot.panel);
-        if let Some(other_id) = self.any_slot_with_panel(panel)
+        // A Panel page can be shown in more than one slot at once; its id is
+        // the page index, not a single-instance window that has to move.
+        if panel.kind != PanelKind::PanelPage
+            && let Some(other_id) = self.any_slot_with_panel(panel)
             && other_id != slot_id
             && current != Some(panel)
             && let Some(other) = self.slot_mut(other_id)
@@ -995,13 +1001,36 @@ pub(super) enum Hit {
     ToolbarMenu(ToolbarMenu, Rect),
     Toolbar(MenuAction),
     SlotHeader(SlotId),
-    PanelAction { key: PanelKey, action: PanelAction },
-    PanelFilter { key: PanelKey },
-    Search { key: PanelKey },
-    Row { key: PanelKey, index: usize },
-    WriteArea { key: PanelKey },
-    WriteLine { key: PanelKey, text: String },
-    ChartLegend { key: PanelKey, index: usize },
+    PanelAction {
+        key: PanelKey,
+        action: PanelAction,
+    },
+    PanelFilter {
+        key: PanelKey,
+    },
+    SlotPanelWidget {
+        slot: SlotId,
+        page: usize,
+        id: String,
+    },
+    Search {
+        key: PanelKey,
+    },
+    Row {
+        key: PanelKey,
+        index: usize,
+    },
+    WriteArea {
+        key: PanelKey,
+    },
+    WriteLine {
+        key: PanelKey,
+        text: String,
+    },
+    ChartLegend {
+        key: PanelKey,
+        index: usize,
+    },
     ModalAction(ModalAction),
     ValueRow(ValueRowAction),
     Bus(BusHit),
@@ -2065,6 +2094,11 @@ pub(super) struct Ui {
     pub(super) panel_selected: Option<String>,
     pub(super) panel_notice: String,
     pub(super) panel_input: Option<(PanelInput, TextInputState)>,
+    /// When a slot displays a Panel page read-only, the setpoint input it owns
+    /// remembers that slot and page so two slots showing the same page do not
+    /// both paint the active field.
+    pub(super) panel_input_slot: Option<SlotId>,
+    pub(super) panel_input_page: Option<usize>,
     pub(super) panel_scroll: canvat::ScrollState,
     pub(super) panel_drag: Option<PanelDrag>,
     pub(super) panel_canvas: Option<Rect>,
@@ -2148,6 +2182,8 @@ impl Ui {
             panel_selected: None,
             panel_notice: String::new(),
             panel_input: None,
+            panel_input_slot: None,
+            panel_input_page: None,
             panel_scroll: canvat::ScrollState::new(),
             panel_drag: None,
             panel_canvas: None,
@@ -2207,6 +2243,9 @@ impl Ui {
         self.panel_redo.clear();
         self.panel_clipboard = None;
         self.panel_tabs.clear();
+        self.panel_input = None;
+        self.panel_input_slot = None;
+        self.panel_input_page = None;
     }
 
     pub(super) fn close_menu(&mut self) {
@@ -2492,7 +2531,8 @@ impl NativeApp {
             self.ui.dock_drag = None;
             self.ui.dock_width_grip = None;
         }
-        load_workspace_state(&self.session, &mut self.ui);
+        let pages = self.ui.panel_book.pages.clone();
+        load_workspace_state(&self.session, &mut self.ui, &pages);
         load_graphic_state(&self.session, &mut self.ui);
         load_filter_state(&self.session, &mut self.ui);
         super::calibration::load_calibration_state(&mut self.session, &mut self.ui);
@@ -3142,6 +3182,18 @@ impl NativeApp {
                     Some(MenuAction::SlotSet { slot, panel }),
                 );
             }
+        }
+        for (index, page) in self.ui.panel_book.pages.iter().enumerate() {
+            let panel = PanelRef {
+                kind: PanelKind::PanelPage,
+                id: index as u32,
+            };
+            let active = current == Some(panel);
+            let label = format!("{}Panel · {}", if active { "● " } else { "  " }, page.name);
+            push(
+                MenuItem::action(label),
+                Some(MenuAction::SlotSet { slot, panel }),
+            );
         }
         let mut dropdown = DropdownButton::new(items);
         let bounds = Rect::new(0, 0, width, height);
@@ -7865,6 +7917,9 @@ impl NativeApp {
         if self.ui.shell_mode == ShellMode::Panel {
             return self.ui.panel_input.as_mut().map(|(_, input)| input);
         }
+        if self.ui.shell_mode == ShellMode::Standard && self.ui.panel_input_slot.is_some() {
+            return self.ui.panel_input.as_mut().map(|(_, input)| input);
+        }
         if self.ui.shell_mode == ShellMode::Standard
             && let Some((_, input)) = self.ui.calibration.input.as_mut()
         {
@@ -7984,7 +8039,7 @@ impl NativeApp {
             editor.error.clear();
             return;
         }
-        if self.ui.shell_mode == ShellMode::Panel {
+        if self.ui.shell_mode == ShellMode::Panel || self.ui.panel_input_slot.is_some() {
             self.ui.panel_notice.clear();
             return;
         }
@@ -8082,6 +8137,29 @@ impl NativeApp {
             return;
         }
         if self.handle_calibration_key(ev) {
+            return;
+        }
+        if self.ui.shell_mode == ShellMode::Standard
+            && self.ui.panel_input_slot.is_some()
+            && self.ui.panel_input.is_some()
+        {
+            match ev.key {
+                Key::Esc => {
+                    self.ui.panel_input = None;
+                    self.ui.panel_input_slot = None;
+                    self.ui.panel_input_page = None;
+                    self.ui.panel_notice.clear();
+                    return;
+                }
+                Key::Enter => {
+                    let _ = self.commit_panel_input();
+                    return;
+                }
+                _ => {}
+            }
+            if let Some((_, input)) = self.ui.panel_input.as_mut() {
+                input.handle_key(ev, self.ui.ticks);
+            }
             return;
         }
         if let Some((key, input)) = self.ui.active_input.as_mut() {
@@ -8605,6 +8683,15 @@ impl NativeApp {
             {
                 self.commit_calibration_input();
             }
+            if self.ui.panel_input_slot.is_some()
+                && self.ui.panel_input.as_ref().is_some_and(|(_, input)| {
+                    input
+                        .last_rect()
+                        .is_none_or(|rect| !rect.contains(m.x, m.y))
+                })
+            {
+                let _ = self.commit_panel_input();
+            }
             self.blur_active_input();
         }
         if matches!(m.kind, MouseKind::Move)
@@ -9014,6 +9101,11 @@ impl NativeApp {
             Hit::PanelFilter { key } => {
                 if button == MouseButton::Left {
                     self.open_filter_modal(key);
+                }
+            }
+            Hit::SlotPanelWidget { slot, page, id } => {
+                if button == MouseButton::Left {
+                    self.press_panel_widget_on_page(Some(page), Some(slot), &id);
                 }
             }
             Hit::ReplayBar(action) => match action {
@@ -11266,7 +11358,7 @@ const WORKSPACE_STATE_KEY: &str = "nativeWorkspace";
 const GRAPHIC_STATE_KEY: &str = "nativeGraphic";
 const FILTER_STATE_KEY: &str = "nativeFilters";
 
-fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
+fn load_workspace_state(session: &crate::app::App, ui: &mut Ui, pages: &[super::panel::PanelPage]) {
     let Some(state) = session
         .project_workspace
         .as_ref()
@@ -11281,7 +11373,7 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui) {
         for column in &mut dock.columns {
             for slot in &mut column.slots {
                 if let Some(panel) = slot.panel {
-                    slot.panel = Some(resolve_workspace_panel(session, panel));
+                    slot.panel = Some(resolve_workspace_panel(session, pages, panel));
                 }
             }
         }
@@ -11328,7 +11420,20 @@ fn dock_is_valid(dock: &DockLayout) -> bool {
     dock.next_slot > max_id
 }
 
-fn resolve_workspace_panel(app: &crate::app::App, saved: PanelRef) -> PanelRef {
+fn resolve_workspace_panel(
+    app: &crate::app::App,
+    pages: &[super::panel::PanelPage],
+    saved: PanelRef,
+) -> PanelRef {
+    if saved.kind == PanelKind::PanelPage {
+        if pages.is_empty() {
+            return PanelRef::singleton(saved.kind);
+        }
+        return PanelRef {
+            kind: PanelKind::PanelPage,
+            id: saved.id.min(pages.len().saturating_sub(1) as u32),
+        };
+    }
     if saved.kind.is_multi() {
         if instance_index(app, saved.kind, saved.id).is_some() {
             saved
@@ -11702,6 +11807,7 @@ pub(super) fn panel_instances(app: &crate::app::App, kind: PanelKind) -> Vec<(u3
         | PanelKind::SomeIp
         | PanelKind::Write
         | PanelKind::Calibration => vec![(0, kind.label().to_string())],
+        PanelKind::PanelPage => Vec::new(),
     }
 }
 
@@ -11777,6 +11883,7 @@ pub(super) fn panel_title(app: &crate::app::App, pref: PanelRef) -> String {
             .iter()
             .find(|recorder| recorder.id == pref.id)
             .map(|recorder| recorder.name.clone()),
+        PanelKind::PanelPage => None,
         _ => Some(pref.kind.label().to_string()),
     }
     .unwrap_or_else(|| format!("{} (missing)", pref.kind.label()))
@@ -11797,6 +11904,7 @@ pub(super) fn instance_index(app: &crate::app::App, kind: PanelKind, id: u32) ->
         | PanelKind::SomeIp
         | PanelKind::Write
         | PanelKind::Calibration => Some(0),
+        PanelKind::PanelPage => None,
     }
 }
 
@@ -16755,12 +16863,17 @@ mod tests {
         let values = first_ref(&native.session, PanelKind::Values);
         let bus = PanelRef::singleton(PanelKind::Bus);
         let recorder_ref = first_ref(&native.session, PanelKind::Recorder);
+        let panel_page_ref = PanelRef {
+            kind: PanelKind::PanelPage,
+            id: 1,
+        };
         let mut dock = DockLayout::blank();
         dock.mode = ColumnMode::Double;
         dock.left_width = 55;
         let left = [
             dock.make_slot(Some(trace_ref), 10),
             dock.make_slot(Some(graphic), 12),
+            dock.make_slot(Some(panel_page_ref), 7),
         ];
         let right = [
             dock.make_slot(Some(values), 8),
@@ -16790,10 +16903,15 @@ mod tests {
         reopened.open_project_path(&project);
         assert_eq!(reopened.ui.dock.mode, ColumnMode::Double);
         assert_eq!(reopened.ui.dock.left_width, 55);
-        assert_eq!(reopened.ui.dock.columns[0].slots.len(), 2);
+        assert_eq!(reopened.ui.dock.columns[0].slots.len(), 3);
         assert_eq!(reopened.ui.dock.columns[1].slots.len(), 3);
         assert_eq!(reopened.ui.dock.columns[0].slots[0].panel, Some(trace_ref));
         assert_eq!(reopened.ui.dock.columns[0].slots[1].panel, Some(graphic));
+        assert_eq!(
+            reopened.ui.dock.columns[0].slots[2].panel,
+            Some(panel_page_ref),
+            "slot Panel view keeps its selected page index across project load"
+        );
         assert_eq!(reopened.ui.dock.columns[1].slots[0].panel, Some(values));
         assert_eq!(reopened.ui.dock.columns[1].slots[1].panel, Some(bus));
         assert_eq!(
@@ -16803,6 +16921,7 @@ mod tests {
         );
         assert_eq!(reopened.ui.dock.columns[0].slots[0].weight, 10);
         assert_eq!(reopened.ui.dock.columns[0].slots[1].weight, 12);
+        assert_eq!(reopened.ui.dock.columns[0].slots[2].weight, 7);
         assert_eq!(reopened.ui.dock.columns[1].slots[2].weight, 11);
         assert_eq!(reopened.ui.panel_book.active_id, "page2");
         let _ = std::fs::remove_dir_all(&dir);
@@ -16824,7 +16943,8 @@ mod tests {
         }));
         let mut ui = Ui::new();
         ui.dock = DockLayout::new(&native.session);
-        load_workspace_state(&native.session, &mut ui);
+        let pages = ui.panel_book.pages.clone();
+        load_workspace_state(&native.session, &mut ui, &pages);
         assert_eq!(ui.dock.mode, ColumnMode::Double);
         assert_eq!(ui.dock.columns[0].slots.len(), 1);
         assert_eq!(ui.dock.columns[1].slots.len(), 2);

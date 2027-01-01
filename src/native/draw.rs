@@ -1123,7 +1123,15 @@ fn draw_panel(
         kind: pref.kind,
         id: pref.id,
     };
-    let mut title = panel_title(app, pref);
+    let mut title = if pref.kind == PanelKind::PanelPage {
+        ui.panel_book
+            .pages
+            .get(pref.id as usize)
+            .map(|page| format!("Panel · {}", page.name))
+            .unwrap_or_else(|| "Panel (missing)".to_string())
+    } else {
+        panel_title(app, pref)
+    };
     if pref.kind == PanelKind::Trace {
         let (can_dropped, _) = app.snap.trace.head_loss();
         let dropped = can_dropped.saturating_add(app.snap.fr_trace.dropped());
@@ -1196,8 +1204,10 @@ fn draw_panel(
     if body.is_empty() || body.w == 0 || body.h == 0 {
         return;
     }
-    if !matches!(pref.kind, PanelKind::Recorder | PanelKind::Calibration)
-        && super::measurement::window_is_disconnected(ui, key)
+    if !matches!(
+        pref.kind,
+        PanelKind::Recorder | PanelKind::Calibration | PanelKind::PanelPage
+    ) && super::measurement::window_is_disconnected(ui, key)
     {
         let message = " Disconnected — reconnect in Setup → Measurement setup ";
         let y = body.y + body.h / 2;
@@ -1251,6 +1261,9 @@ fn draw_panel(
         PanelKind::Recorder => draw_recorder_panel(app, ui, view, key, content, p),
         PanelKind::Calibration => {
             super::calibration::draw_calibration_panel(app, ui, view, key, content, p)
+        }
+        PanelKind::PanelPage => {
+            super::panel::draw_panel_page_slot(app, ui, view, slot, pref.id, content, p)
         }
     }
 }

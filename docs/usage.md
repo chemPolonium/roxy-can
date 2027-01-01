@@ -343,6 +343,10 @@ Mode、回放倍速与播放时长是各自独立的工具条下拉。勾选项�
   Pause、Stop、Restart；下方显示 Tests、检查摘要、节点日志与栈/变量信息。切换脚本或关闭窗口会解除调试暂停。
 - 右上角帮助按钮打开快捷键与语义说明。`Expand` 展开为内嵌大面板时保留顶部标题/菜单行，`Collapse` / `Esc` 位于其下，不与窗口控制按钮重叠。语言完整说明见 `docs/script_language.md`。
 
+## Panel 槽位视图
+
+Standard workspace 的槽位页眉菜单在常规面板之外列出每个已有 Panel 页，条目为 `Panel · <页名>`。每个槽位独立选择页面，页面以索引保存在该槽位的 `PanelRef` 中，删除 Panel 页时指向该页的槽位关闭、后续页索引前移，重开工程仍保持选择。槽位内不显示 Panel 的页签栏、Edit 控件、Inspector、选择框或拖拽手柄；页面内容区左上角即 Panel 画布原点，按字符格 1:1 显示，不缩放；槽位大于页面时其余区域为空，槽位小于页面时直接按槽位裁剪，不提供滚动。Button / Toggle / Setpoint 仍可 Operate（Setpoint 在当前槽位的输入框内输入，Enter 提交、Esc 取消），编辑 Panel 仍只能切换到 **View → Workspace → Panel page**。
+
 ## Panel 操作页
 
 工作区切换只在 **View → Workspace** 中：**Standard workspace** / **Panel page** 两个单选项显示
