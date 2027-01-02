@@ -75,6 +75,10 @@ pub(super) struct ReplayModal {
     pub recordings_rect: Option<Rect>,
     pub queue_rect: Option<Rect>,
     pub channels_rect: Option<Rect>,
+    pub sources_lane: Option<Rect>,
+    pub recordings_lane: Option<Rect>,
+    pub queue_lane: Option<Rect>,
+    pub channels_lane: Option<Rect>,
 }
 
 impl ReplayModal {
@@ -89,6 +93,10 @@ impl ReplayModal {
             recordings_rect: None,
             queue_rect: None,
             channels_rect: None,
+            sources_lane: None,
+            recordings_lane: None,
+            queue_lane: None,
+            channels_lane: None,
         }
     }
 }
@@ -370,6 +378,60 @@ impl NativeApp {
     }
 
     pub(super) fn handle_replay_mouse(&mut self, m: MouseEvent) {
+        if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
+            let dragging = [
+                (state.sources_lane, state.sources_scroll.is_dragging()),
+                (state.recordings_lane, state.recordings_scroll.is_dragging()),
+                (state.queue_lane, state.queue_scroll.is_dragging()),
+                (state.channels_lane, state.channels_scroll.is_dragging()),
+            ];
+            if dragging.iter().any(|(_, active)| *active) {
+                if let Some(lane) = dragging[0].0
+                    && dragging[0].1
+                {
+                    state.sources_scroll.handle_scrollbar_mouse(lane, m);
+                } else if let Some(lane) = dragging[1].0
+                    && dragging[1].1
+                {
+                    state.recordings_scroll.handle_scrollbar_mouse(lane, m);
+                } else if let Some(lane) = dragging[2].0
+                    && dragging[2].1
+                {
+                    state.queue_scroll.handle_scrollbar_mouse(lane, m);
+                } else if let Some(lane) = dragging[3].0
+                    && dragging[3].1
+                {
+                    state.channels_scroll.handle_scrollbar_mouse(lane, m);
+                }
+                return;
+            }
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                if let Some(lane) = state.sources_lane
+                    && lane.contains(m.x, m.y)
+                {
+                    state.sources_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+                if let Some(lane) = state.recordings_lane
+                    && lane.contains(m.x, m.y)
+                {
+                    state.recordings_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+                if let Some(lane) = state.queue_lane
+                    && lane.contains(m.x, m.y)
+                {
+                    state.queue_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+                if let Some(lane) = state.channels_lane
+                    && lane.contains(m.x, m.y)
+                {
+                    state.channels_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+            }
+        }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                 if let Some(rect) = state.sources_rect
@@ -752,6 +814,10 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         state.recordings_rect = None;
         state.queue_rect = None;
         state.channels_rect = None;
+        state.sources_lane = None;
+        state.recordings_lane = None;
+        state.queue_lane = None;
+        state.channels_lane = None;
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
         view.print(
             rect.x + 1,
@@ -926,16 +992,16 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 );
             }
             if state.sources_scroll.can_scroll() {
-                state.sources_scroll.draw_scrollbar(
-                    view,
-                    Rect::new(
-                        body.right().saturating_sub(4),
-                        sources_area.y,
-                        1,
-                        source_rows,
-                    ),
-                    &p.scrollbar_style(),
+                let lane = Rect::new(
+                    body.right().saturating_sub(4),
+                    sources_area.y,
+                    1,
+                    source_rows,
                 );
+                state
+                    .sources_scroll
+                    .draw_scrollbar(view, lane, &p.scrollbar_style());
+                state.sources_lane = Some(lane);
             }
         }
         y += source_rows + 1;
@@ -1060,11 +1126,11 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 hits.push((row_rect, Hit::Replay(ReplayAction::Pick(file.path.clone()))));
             }
             if state.recordings_scroll.can_scroll() {
-                state.recordings_scroll.draw_scrollbar(
-                    view,
-                    Rect::new(rows_area.right() - 1, rows_area.y, 1, rows_area.h),
-                    &p.scrollbar_style(),
-                );
+                let lane = Rect::new(rows_area.right() - 1, rows_area.y, 1, rows_area.h);
+                state
+                    .recordings_scroll
+                    .draw_scrollbar(view, lane, &p.scrollbar_style());
+                state.recordings_lane = Some(lane);
             }
         }
         y = rec.bottom();
@@ -1207,11 +1273,11 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 }
             }
             if state.queue_scroll.can_scroll() {
-                state.queue_scroll.draw_scrollbar(
-                    view,
-                    Rect::new(queue_area.right() - 1, queue_area.y, 1, queue_area.h),
-                    &p.scrollbar_style(),
-                );
+                let lane = Rect::new(queue_area.right() - 1, queue_area.y, 1, queue_area.h);
+                state
+                    .queue_scroll
+                    .draw_scrollbar(view, lane, &p.scrollbar_style());
+                state.queue_lane = Some(lane);
             }
         }
         y += queue_rows;
@@ -1388,11 +1454,11 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 );
             }
             if state.channels_scroll.can_scroll() {
-                state.channels_scroll.draw_scrollbar(
-                    view,
-                    Rect::new(list.right() - 1, list.y, 1, list.h),
-                    &p.scrollbar_style(),
-                );
+                let lane = Rect::new(list.right() - 1, list.y, 1, list.h);
+                state
+                    .channels_scroll
+                    .draw_scrollbar(view, lane, &p.scrollbar_style());
+                state.channels_lane = Some(lane);
             }
         }
         let footer_y = rect.bottom().saturating_sub(1);

@@ -1796,9 +1796,43 @@ impl NativeApp {
     }
 
     pub(super) fn handle_triggers_mouse(&mut self, m: MouseEvent) {
+        let list = self.ui.modal_list;
+        let detail = self.ui.modal_detail;
+        let list_lane =
+            list.map(|list| Rect::new(list.right() - 1, list.y + 1, 1, list.h.saturating_sub(1)));
+        let form_lane =
+            detail.map(|form| Rect::new(form.right() - 1, form.y + 1, 1, form.h.saturating_sub(1)));
+        if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
+            if state.list_scroll.is_dragging() {
+                if let Some(lane) = list_lane {
+                    state.list_scroll.handle_scrollbar_mouse(lane, m);
+                }
+                return;
+            }
+            if state.form_scroll.is_dragging() {
+                if let Some(lane) = form_lane {
+                    state.form_scroll.handle_scrollbar_mouse(lane, m);
+                }
+                return;
+            }
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                if let Some(lane) = list_lane
+                    && lane.contains(m.x, m.y)
+                    && state.list_scroll.can_scroll()
+                {
+                    state.list_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+                if let Some(lane) = form_lane
+                    && lane.contains(m.x, m.y)
+                    && state.form_scroll.can_scroll()
+                {
+                    state.form_scroll.handle_scrollbar_mouse(lane, m);
+                    return;
+                }
+            }
+        }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
-            let list = self.ui.modal_list;
-            let detail = self.ui.modal_detail;
             if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
                 if state.draft.is_some() {
                     if let Some(rect) = detail {

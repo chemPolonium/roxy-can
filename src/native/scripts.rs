@@ -1123,6 +1123,31 @@ impl NativeApp {
         if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
             sync_scripts_modal(&self.session, state);
         }
+        let list = self.ui.modal_list;
+        let list_lane = list
+            .filter(|list| list.w > 0)
+            .map(|list| Rect::new(list.right() - 1, list.y, 1, list.h));
+        let list_dragging = matches!(
+            &self.ui.modal,
+            Some(Modal::Scripts(state)) if state.list_scroll.is_dragging()
+        );
+        if list_dragging {
+            if let Some(lane) = list_lane
+                && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
+            {
+                state.list_scroll.handle_scrollbar_mouse(lane, m);
+            }
+            return;
+        }
+        if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+            && let Some(lane) = list_lane
+            && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
+            && lane.contains(m.x, m.y)
+            && state.list_scroll.can_scroll()
+        {
+            state.list_scroll.handle_scrollbar_mouse(lane, m);
+            return;
+        }
         let confirm =
             matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.confirm_remove.is_some());
         let help = matches!(&self.ui.modal, Some(Modal::Scripts(state)) if state.help_open);

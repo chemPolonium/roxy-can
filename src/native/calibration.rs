@@ -1200,11 +1200,9 @@ fn draw_value_list(
         ));
     }
     if scrollable {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(rect.right().saturating_sub(1), rect.y, 1, rect.h),
-            &p.scrollbar_style(),
-        );
+        let lane = Rect::new(rect.right().saturating_sub(1), rect.y, 1, rect.h);
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.scroll_rects.insert(key, lane);
     }
 }
 

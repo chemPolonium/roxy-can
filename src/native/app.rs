@@ -1846,6 +1846,32 @@ impl Picker {
     }
 
     fn handle_mouse(&mut self, rect: Rect, event: MouseEvent) -> Option<usize> {
+        let lane = Rect::new(rect.right().saturating_sub(1), rect.y, 1, rect.h);
+        let was_dragging = self.scroll.is_dragging();
+        let on_lane = self.scroll.can_scroll() && rect.w > 0 && lane.contains(event.x, event.y);
+        if was_dragging || on_lane {
+            let changed = self.scroll.handle_scrollbar_mouse(lane, event);
+            if changed {
+                let visible = self.scroll.visible_range();
+                if !visible.is_empty() && !visible.contains(&self.selected) {
+                    self.selected = visible.start.min(self.filtered.len().saturating_sub(1));
+                }
+            }
+            if was_dragging
+                || self.scroll.is_dragging()
+                || matches!(
+                    event.kind,
+                    MouseKind::Down(MouseButton::Left)
+                        | MouseKind::Drag(MouseButton::Left)
+                        | MouseKind::Up(MouseButton::Left)
+                )
+            {
+                return None;
+            }
+            if on_lane && !matches!(event.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                return None;
+            }
+        }
         if !rect.contains(event.x, event.y) {
             return None;
         }
@@ -2331,6 +2357,8 @@ pub(super) struct Ui {
     pub(super) tables: HashMap<PanelKey, TableState>,
     pub(super) table_areas: HashMap<PanelKey, Rect>,
     pub(super) scrolls: HashMap<PanelKey, canvat::ScrollState>,
+    /// Scrollbar lane rects drawn by standard panels this frame.
+    pub(super) scroll_rects: HashMap<PanelKey, Rect>,
     pub(super) auto_follow: HashMap<PanelKey, bool>,
     pub(super) queries: HashMap<PanelKey, String>,
     pub(super) active_input: Option<(PanelKey, TextInputState)>,
@@ -2341,6 +2369,9 @@ pub(super) struct Ui {
     pub(super) chart_areas: HashMap<PanelKey, ChartArea>,
     pub(super) chart_views: HashMap<u32, ChartView>,
     pub(super) chart_drag: Option<ChartDrag>,
+    /// Persistent stacked-lane scroll state and lane rects per chart id.
+    pub(super) chart_lane_scrolls: HashMap<u32, canvat::ScrollState>,
+    pub(super) chart_lane_scroll_rects: HashMap<u32, Rect>,
     /// Background exact-window queries for Graphic panels (full-resolution
     /// points, cursor values and A/B stats from the original log).
     pub(super) exact: super::exact::ExactGraphicState,
@@ -2424,6 +2455,7 @@ impl Ui {
             tables: HashMap::new(),
             table_areas: HashMap::new(),
             scrolls: HashMap::new(),
+            scroll_rects: HashMap::new(),
             auto_follow: HashMap::new(),
             queries: HashMap::new(),
             active_input: None,
@@ -2432,6 +2464,8 @@ impl Ui {
             chart_areas: HashMap::new(),
             chart_views: HashMap::new(),
             chart_drag: None,
+            chart_lane_scrolls: HashMap::new(),
+            chart_lane_scroll_rects: HashMap::new(),
             exact: super::exact::ExactGraphicState::default(),
             maximized_slot: None,
             panel_filters: HashMap::new(),
@@ -4831,6 +4865,28 @@ impl NativeApp {
         transfer: TransferPickerLayout,
     ) {
         let left_down = matches!(m.kind, MouseKind::Down(MouseButton::Left));
+        let left_lane = Rect::new(
+            transfer.left_list.right().saturating_sub(1),
+            transfer.left_list.y,
+            1,
+            transfer.left_list.h,
+        );
+        let right_lane = Rect::new(
+            transfer.right_list.right().saturating_sub(1),
+            transfer.right_list.y,
+            1,
+            transfer.right_list.h,
+        );
+        if let Some(picker) = self.ui.picker.as_mut() {
+            if picker.scroll.is_dragging() {
+                picker.scroll.handle_scrollbar_mouse(left_lane, m);
+                return;
+            }
+            if picker.right_scroll.is_dragging() {
+                picker.right_scroll.handle_scrollbar_mouse(right_lane, m);
+                return;
+            }
+        }
         if left_down && transfer.left_filter.contains(m.x, m.y) {
             let ticks = self.ui.ticks;
             if let Some(picker) = self.ui.picker.as_mut() {
@@ -4901,6 +4957,14 @@ impl NativeApp {
             return;
         }
         if transfer.right_list.contains(m.x, m.y) {
+            if !matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
+                && right_lane.contains(m.x, m.y)
+                && let Some(picker) = self.ui.picker.as_mut()
+                && picker.right_scroll.can_scroll()
+            {
+                picker.right_scroll.handle_scrollbar_mouse(right_lane, m);
+                return;
+            }
             match m.kind {
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
                     let delta = if matches!(m.kind, MouseKind::ScrollUp) {
@@ -8939,6 +9003,9 @@ impl NativeApp {
             self.handle_panel_mouse(m);
             return;
         }
+        if self.handle_scroll_drag_mouse(m) {
+            return;
+        }
         if matches!(m.kind, MouseKind::Down(_)) {
             if self
                 .ui
@@ -9227,17 +9294,12 @@ impl NativeApp {
                 | MouseKind::ScrollLeft
                 | MouseKind::ScrollRight
         ) {
-            let slot = self.slot_at(m.x, m.y);
-            if let Some(slot) = slot
-                && let Some(pref) = self.ui.dock.slot(slot).and_then(|entry| entry.panel)
+            if let Some(key) = self.panel_key_at(m.x, m.y)
+                && let Some(scroll) = self.ui.scrolls.get_mut(&key)
+                && scroll.handle_wheel(m)
+                && key.kind == PanelKind::Write
             {
-                let key = panel_key(&self.session, pref);
-                if let Some(scroll) = self.ui.scrolls.get_mut(&key)
-                    && scroll.handle_wheel(m)
-                    && key.kind == PanelKind::Write
-                {
-                    self.ui.auto_follow.insert(key, false);
-                }
+                self.ui.auto_follow.insert(key, false);
             }
             return;
         }
@@ -10995,43 +11057,97 @@ impl NativeApp {
             self.handle_replay_mouse(m);
             return;
         }
-        if matches!(self.ui.modal, Some(Modal::Filter(_)))
-            && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-            && let Some(Modal::Filter(modal)) = self.ui.modal.as_mut()
-        {
-            modal.scroll.handle_wheel(m);
+        if matches!(self.ui.modal, Some(Modal::Filter(_))) {
+            let tree = self.ui.modal_list;
+            if let Some(Modal::Filter(modal)) = self.ui.modal.as_mut() {
+                if modal.scroll.is_dragging() {
+                    if let Some(rect) = tree
+                        && rect.w > 0
+                    {
+                        let lane = Rect::new(rect.right() - 1, rect.y, 1, rect.h);
+                        modal.scroll.handle_scrollbar_mouse(lane, m);
+                    }
+                    return;
+                }
+                if matches!(m.kind, MouseKind::Down(MouseButton::Left))
+                    && let Some(rect) = tree
+                    && rect.w > 0
+                {
+                    let lane = Rect::new(rect.right() - 1, rect.y, 1, rect.h);
+                    if lane.contains(m.x, m.y) && modal.scroll.can_scroll() {
+                        modal.scroll.handle_scrollbar_mouse(lane, m);
+                        return;
+                    }
+                }
+                if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    modal.scroll.handle_wheel(m);
+                    return;
+                }
+            }
         }
         if matches!(self.ui.modal, Some(Modal::Buses(_))) {
             self.handle_buses_mouse(m);
             return;
         }
-        // Generator section/table/detail wheel scrolling.
-        if matches!(self.ui.modal, Some(Modal::Generator(_)))
-            && matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-        {
-            let over_list = self
-                .ui
-                .modal_list
-                .is_some_and(|list| list.contains(m.x, m.y));
-            let over_table = matches!(
-                &self.ui.modal,
-                Some(Modal::Generator(state)) if state.table_rect.is_some_and(|rect| rect.contains(m.x, m.y))
-            );
-            let over_detail = self
-                .ui
-                .modal_detail
-                .is_some_and(|detail| detail.contains(m.x, m.y));
-            if over_list || over_table || over_detail {
-                if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
-                    if over_list {
-                        state.scroll.handle_wheel(m);
-                    } else if over_table {
-                        state.entry_scroll.handle_wheel(m);
-                    } else {
-                        state.detail_scroll.handle_wheel(m);
+        // Generator section/table/detail scrolling and scrollbar dragging.
+        if matches!(self.ui.modal, Some(Modal::Generator(_))) {
+            let list = self.ui.modal_list;
+            let table = match &self.ui.modal {
+                Some(Modal::Generator(state)) => state.table_rect,
+                _ => None,
+            };
+            let detail = self.ui.modal_detail;
+            if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
+                if state.scroll.is_dragging() {
+                    if let Some(rect) = list {
+                        state.scroll.handle_mouse(rect, m);
+                    }
+                    return;
+                }
+                if state.entry_scroll.is_dragging() {
+                    if let Some(rect) = table {
+                        state.entry_scroll.handle_mouse(rect, m);
+                    }
+                    return;
+                }
+                if state.detail_scroll.is_dragging() {
+                    if let Some(rect) = detail {
+                        state.detail_scroll.handle_mouse(rect, m);
+                    }
+                    return;
+                }
+                if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    if let Some(rect) = list
+                        && rect.contains(m.x, m.y)
+                    {
+                        state.scroll.handle_mouse(rect, m);
+                    } else if let Some(rect) = table
+                        && rect.contains(m.x, m.y)
+                    {
+                        state.entry_scroll.handle_mouse(rect, m);
+                    } else if let Some(rect) = detail
+                        && rect.contains(m.x, m.y)
+                    {
+                        state.detail_scroll.handle_mouse(rect, m);
+                    }
+                    return;
+                }
+                if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                    for (rect, scroll) in [
+                        (list, &mut state.scroll),
+                        (table, &mut state.entry_scroll),
+                        (detail, &mut state.detail_scroll),
+                    ] {
+                        let Some(rect) = rect.filter(|rect| rect.w > 0) else {
+                            continue;
+                        };
+                        let lane = Rect::new(rect.right() - 1, rect.y, 1, rect.h);
+                        if lane.contains(m.x, m.y) && scroll.can_scroll() {
+                            scroll.handle_scrollbar_mouse(lane, m);
+                            return;
+                        }
                     }
                 }
-                return;
             }
         }
         if let MouseKind::Down(button) = m.kind {
@@ -11268,6 +11384,8 @@ impl NativeApp {
     }
 
     fn handle_buses_mouse(&mut self, m: MouseEvent) {
+        let list = self.ui.modal_list;
+        let detail = self.ui.modal_detail;
         let confirming = matches!(
             &self.ui.modal,
             Some(Modal::Buses(state)) if state.confirm_remove.is_some()
@@ -11287,32 +11405,54 @@ impl NativeApp {
             }
             return;
         }
-        if matches!(
-            m.kind,
-            MouseKind::ScrollUp
-                | MouseKind::ScrollDown
-                | MouseKind::ScrollLeft
-                | MouseKind::ScrollRight
-        ) {
-            let over_list = self
-                .ui
-                .modal_list
-                .is_some_and(|list| list.contains(m.x, m.y));
-            let over_detail = self
-                .ui
-                .modal_detail
-                .is_some_and(|detail| detail.contains(m.x, m.y));
-            if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown)
-                && (over_list || over_detail)
-                && let Some(Modal::Buses(state)) = self.ui.modal.as_mut()
-            {
-                if over_list {
-                    state.scroll.handle_wheel(m);
-                } else {
-                    state.detail_scroll.handle_wheel(m);
+        if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
+            if state.scroll.is_dragging() {
+                if let Some(rect) = list {
+                    state.scroll.handle_mouse(rect, m);
+                }
+                return;
+            }
+            if state.detail_scroll.is_dragging() {
+                if let Some(rect) = detail {
+                    state.detail_scroll.handle_mouse(rect, m);
+                }
+                return;
+            }
+            if matches!(
+                m.kind,
+                MouseKind::ScrollUp
+                    | MouseKind::ScrollDown
+                    | MouseKind::ScrollLeft
+                    | MouseKind::ScrollRight
+            ) {
+                if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+                    if let Some(rect) = list
+                        && rect.contains(m.x, m.y)
+                    {
+                        state.scroll.handle_mouse(rect, m);
+                    } else if let Some(rect) = detail
+                        && rect.contains(m.x, m.y)
+                    {
+                        state.detail_scroll.handle_mouse(rect, m);
+                    }
+                }
+                return;
+            }
+            if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
+                for (rect, scroll) in [
+                    (list, &mut state.scroll),
+                    (detail, &mut state.detail_scroll),
+                ] {
+                    let Some(rect) = rect.filter(|rect| rect.w > 0) else {
+                        continue;
+                    };
+                    let lane = Rect::new(rect.right() - 1, rect.y, 1, rect.h);
+                    if lane.contains(m.x, m.y) && scroll.can_scroll() {
+                        scroll.handle_scrollbar_mouse(lane, m);
+                        return;
+                    }
                 }
             }
-            return;
         }
         if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
             let hit = self.take_modal_hit(m);
@@ -11327,6 +11467,113 @@ impl NativeApp {
             .dock_geometry
             .as_ref()
             .and_then(|geometry| geometry.slot_at(x, y))
+    }
+
+    fn panel_key_at(&self, x: u16, y: u16) -> Option<PanelKey> {
+        let slot = self.slot_at(x, y)?;
+        let pref = self.ui.dock.slot(slot)?.panel?;
+        Some(panel_key(&self.session, pref))
+    }
+
+    /// Handle custom-panel vertical scrollbar click/drag plus the active drag
+    /// capture for standard panels and Graphic stacked-lane scrollbars.
+    fn handle_scroll_drag_mouse(&mut self, m: MouseEvent) -> bool {
+        if let Some((key, lane)) = self.ui.scroll_rects.iter().find_map(|(key, lane)| {
+            self.ui
+                .scrolls
+                .get(key)
+                .is_some_and(|scroll| scroll.is_dragging())
+                .then_some((*key, *lane))
+        }) {
+            let changed = self
+                .ui
+                .scrolls
+                .get_mut(&key)
+                .is_some_and(|scroll| scroll.handle_scrollbar_mouse(lane, m));
+            if key.kind == PanelKind::Write && changed {
+                self.ui.auto_follow.insert(key, false);
+            }
+            return true;
+        }
+        if let Some((id, lane)) = self
+            .ui
+            .chart_lane_scroll_rects
+            .iter()
+            .find_map(|(id, lane)| {
+                self.ui
+                    .chart_lane_scrolls
+                    .get(id)
+                    .is_some_and(|scroll| scroll.is_dragging())
+                    .then_some((*id, *lane))
+            })
+        {
+            if let Some(scroll) = self.ui.chart_lane_scrolls.get_mut(&id) {
+                let _ = scroll.handle_scrollbar_mouse(lane, m);
+                let offset = scroll.offset();
+                if let Some(view) = self.ui.chart_views.get_mut(&id) {
+                    view.lane_scroll = offset;
+                }
+            }
+            return true;
+        }
+        if matches!(
+            m.kind,
+            MouseKind::ScrollUp
+                | MouseKind::ScrollDown
+                | MouseKind::ScrollLeft
+                | MouseKind::ScrollRight
+                | MouseKind::Move
+        ) {
+            return false;
+        }
+        if let Some(key) = self.panel_key_at(m.x, m.y)
+            && let Some(lane) = self.ui.scroll_rects.get(&key).copied()
+            && lane.contains(m.x, m.y)
+        {
+            let scroll = self.ui.scrolls.entry(key).or_default();
+            let changed = scroll.handle_scrollbar_mouse(lane, m);
+            let dragging = scroll.is_dragging();
+            if key.kind == PanelKind::Write && (changed || dragging) {
+                self.ui.auto_follow.insert(key, false);
+            }
+            if dragging
+                || matches!(
+                    m.kind,
+                    MouseKind::Down(MouseButton::Left)
+                        | MouseKind::Drag(MouseButton::Left)
+                        | MouseKind::Up(MouseButton::Left)
+                )
+            {
+                return true;
+            }
+        }
+        if let Some((id, lane)) = self
+            .ui
+            .chart_lane_scroll_rects
+            .iter()
+            .find_map(|(id, lane)| lane.contains(m.x, m.y).then_some((*id, *lane)))
+        {
+            let scroll = self.ui.chart_lane_scrolls.entry(id).or_default();
+            let changed = scroll.handle_scrollbar_mouse(lane, m);
+            let dragging = scroll.is_dragging();
+            if changed || dragging {
+                let offset = scroll.offset();
+                if let Some(view) = self.ui.chart_views.get_mut(&id) {
+                    view.lane_scroll = offset;
+                }
+            }
+            if dragging
+                || matches!(
+                    m.kind,
+                    MouseKind::Down(MouseButton::Left)
+                        | MouseKind::Drag(MouseButton::Left)
+                        | MouseKind::Up(MouseButton::Left)
+                )
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn messages_rows_for(&self, key: PanelKey, query: &str) -> Vec<model::MessageRow> {
@@ -17604,6 +17851,174 @@ mod tests {
         native.ui.panel_scroll.set_viewport(5);
         native.handle_panel_mouse(mouse(50, 5, MouseKind::ScrollDown));
         assert_eq!(native.ui.panel_scroll.offset(), 3);
+    }
+
+    #[test]
+    fn custom_scrollbars_drag_in_standard_panel_picker_and_modal() {
+        let mouse = |x: u16, y: u16, kind: MouseKind| MouseEvent {
+            x,
+            y,
+            x_frac: 0,
+            y_frac: 0,
+            kind,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        };
+
+        // Standard workspace panel scrollbar (Write also disables auto-follow).
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.dock = DockLayout::single(Some(PanelRef::singleton(PanelKind::Write)));
+        let mut buffer = canvat::Buffer::new(120, 36);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let geometry = native.ui.dock_geometry.clone().expect("dock geometry");
+        let slot_rect = geometry.slots[0].rect;
+        let body = Rect::new(
+            slot_rect.x,
+            slot_rect.y + 1,
+            slot_rect.w,
+            slot_rect.h.saturating_sub(1),
+        );
+        assert!(body.w > 4 && body.h > 6);
+        let lane = Rect::new(body.right() - 1, body.y, 1, body.h);
+        let key = PanelKey {
+            kind: PanelKind::Write,
+            id: 0,
+        };
+        native.ui.scroll_rects.insert(key, lane);
+        native.ui.auto_follow.insert(key, true);
+        {
+            let scroll = native.ui.scrolls.entry(key).or_default();
+            scroll.set_len(40);
+            scroll.set_viewport(body.h.min(4));
+            scroll.scroll_to(0);
+        }
+        assert!(native.handle_scroll_drag_mouse(mouse(
+            lane.x,
+            lane.y + lane.h / 2,
+            MouseKind::Down(MouseButton::Left)
+        )));
+        assert!(
+            native
+                .ui
+                .scrolls
+                .get(&key)
+                .is_some_and(|scroll| scroll.is_dragging())
+        );
+        assert_eq!(native.ui.auto_follow.get(&key), Some(&false));
+        assert!(native.handle_scroll_drag_mouse(mouse(
+            lane.x,
+            lane.bottom() + 10,
+            MouseKind::Drag(MouseButton::Left)
+        )));
+        let scroll = native.ui.scrolls.get(&key).unwrap();
+        assert_eq!(scroll.offset(), scroll.max_offset());
+        assert!(native.handle_scroll_drag_mouse(mouse(
+            lane.x,
+            lane.bottom() + 10,
+            MouseKind::Up(MouseButton::Left)
+        )));
+        assert!(
+            !native
+                .ui
+                .scrolls
+                .get(&key)
+                .is_some_and(|scroll| scroll.is_dragging())
+        );
+
+        // Picker list scrollbar.
+        native.open_picker(PickTarget::Values(0));
+        let list = Rect::new(10, 5, 20, 6);
+        if let Some(picker) = native.ui.picker.as_mut() {
+            picker.layout = Some(PickerLayout {
+                rect: Rect::new(8, 3, 30, 14),
+                close: Rect::new(32, 3, 5, 1),
+                list,
+                transfer: None,
+            });
+            picker.scroll.set_len(30);
+            picker.scroll.set_viewport(list.h);
+            picker.scroll.scroll_to(0);
+        }
+        native.handle_picker_mouse(mouse(
+            list.right() - 1,
+            list.y + list.h / 2,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        assert!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.scroll.is_dragging())
+        );
+        native.handle_picker_mouse(mouse(
+            list.right() - 1,
+            list.bottom() + 10,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let picker = native.ui.picker.as_ref().unwrap();
+        assert_eq!(picker.scroll.offset(), picker.scroll.max_offset());
+        native.handle_picker_mouse(mouse(
+            list.right() - 1,
+            list.bottom() + 10,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(
+            !native
+                .ui
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.scroll.is_dragging())
+        );
+        native.ui.picker = None;
+
+        // Modal scrollbar (Replay setup sources).
+        native.ui.modal = Some(Modal::ReplaySetup(Box::new(ReplayModal::new())));
+        let modal_lane = Rect::new(16, 5, 1, 8);
+        if let Some(Modal::ReplaySetup(state)) = native.ui.modal.as_mut() {
+            state.sources_rect = Some(Rect::new(0, 5, 20, 8));
+            state.sources_lane = Some(modal_lane);
+            state.sources_scroll.set_len(30);
+            state.sources_scroll.set_viewport(8);
+            state.sources_scroll.scroll_to(0);
+        }
+        native.handle_replay_mouse(mouse(
+            modal_lane.x,
+            modal_lane.y + modal_lane.h / 2,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if state.sources_scroll.is_dragging()
+        ));
+        native.handle_replay_mouse(mouse(
+            modal_lane.x,
+            modal_lane.bottom() + 10,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state))
+                if state.sources_scroll.offset() == state.sources_scroll.max_offset()
+        ));
+        native.handle_replay_mouse(mouse(
+            modal_lane.x,
+            modal_lane.bottom() + 10,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if !state.sources_scroll.is_dragging()
+        ));
     }
 
     #[test]

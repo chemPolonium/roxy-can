@@ -85,6 +85,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     ui.hits.clear();
     ui.table_areas.clear();
     ui.chart_areas.clear();
+    ui.scroll_rects.clear();
+    ui.chart_lane_scroll_rects.clear();
     ui.overlay_hit_start = 0;
     ui.modal_list = None;
     ui.modal_detail = None;
@@ -2676,12 +2678,12 @@ fn draw_values_panel(
             draw_value_card(ui, view, key, *card_index, card, card_rect, p);
         }
     }
-    if can_scroll && let Some(scroll) = ui.scrolls.get(&key) {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(area.right() - 1, area.y, 1, area.h),
-            &p.scrollbar_style(),
-        );
+    if can_scroll {
+        let lane = Rect::new(area.right() - 1, area.y, 1, area.h);
+        if let Some(scroll) = ui.scrolls.get(&key) {
+            scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        }
+        ui.scroll_rects.insert(key, lane);
     }
 }
 
@@ -3000,11 +3002,9 @@ fn draw_state_panel(
         }
     }
     if scroll.can_scroll() {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(area.right() - 1, area.y, 1, area.h),
-            &p.scrollbar_style(),
-        );
+        let lane = Rect::new(area.right() - 1, area.y, 1, area.h);
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.scroll_rects.insert(key, lane);
     }
 }
 
@@ -4020,14 +4020,15 @@ fn draw_graphic_panel(
     if let Some(lanes) = &stacked_lanes
         && max_lane_scroll > 0
     {
-        let mut scroll = canvat::ScrollState::with_len(visible.len());
+        let lane = Rect::new(body.right().saturating_sub(1), plot.y, 1, chart_h);
+        let scroll = ui.chart_lane_scrolls.entry(cfg.id).or_default();
+        scroll.set_len(visible.len());
         scroll.set_viewport(lanes.viewport_lanes as u16);
-        scroll.scroll_to(first_lane);
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(body.right().saturating_sub(1), plot.y, 1, chart_h),
-            &p.scrollbar_style(),
-        );
+        if !scroll.is_dragging() {
+            scroll.scroll_to(first_lane);
+        }
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.chart_lane_scroll_rects.insert(cfg.id, lane);
     }
 
     if analysis_h > 0 {
@@ -4288,11 +4289,9 @@ fn draw_cursor_analysis(
         );
     }
     if can_scroll {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(body.right() - 1, body.y, 1, body.h),
-            &p.scrollbar_style(),
-        );
+        let lane = Rect::new(body.right() - 1, body.y, 1, body.h);
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.scroll_rects.insert(key, lane);
     }
 }
 
@@ -4635,11 +4634,9 @@ fn draw_write_panel(
         ));
     }
     if scroll.can_scroll() && viewport_h > 0 {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(area.right() - 1, area.y, 1, area.h),
-            &p.scrollbar_style(),
-        );
+        let lane = Rect::new(area.right() - 1, area.y, 1, area.h);
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.scroll_rects.insert(key, lane);
     }
 }
 
@@ -4670,11 +4667,9 @@ fn draw_scrollable_lines(
         view.print(area.x, y, &TableState::clip_text(text, area.w), *style);
     }
     if scroll.can_scroll() {
-        scroll.draw_scrollbar(
-            view,
-            Rect::new(area.right() - 1, area.y, 1, area.h),
-            &p.scrollbar_style(),
-        );
+        let lane = Rect::new(area.right() - 1, area.y, 1, area.h);
+        scroll.draw_scrollbar(view, lane, &p.scrollbar_style());
+        ui.scroll_rects.insert(key, lane);
     }
 }
 
@@ -9058,6 +9053,14 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             Rect::new(right_x + right_w, tree_y, 1, tree_h),
             &p.scrollbar_style(),
         );
+    }
+    if tree_h > 0 {
+        ui.modal_list = Some(Rect::new(
+            right_x,
+            tree_y,
+            right_w.saturating_add(1),
+            tree_h,
+        ));
     }
     ui.modal = Some(Modal::Filter(Box::new(modal)));
 }
