@@ -14,12 +14,12 @@ use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    BusHit, BusHwChoice, BusModal, CalibrationAction, ChartArea, ColumnAction, DockDrag, GenAction,
-    GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
-    PanelKind, PanelRef, PickTarget, Picker, PickerLayout, SlotId, SourceField, ToolbarMenu,
-    TraceCache, TransferPickerLayout, Ui, ValueRowAction, center_dialog_rect, compute_dock,
-    fmt_num, instance_index, message_display_rows, ms_text, panel_queries, panel_title,
-    picker_entry_source,
+    BusHit, BusHwChoice, BusModal, CalibrationAction, ChartArea, ColumnAction, DOCK_GRIP_WIDTH,
+    DockDrag, GenAction, GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal, ModalAction,
+    PanelAction, PanelKey, PanelKind, PanelRef, PickTarget, Picker, PickerLayout, SlotId,
+    SourceField, ToolbarMenu, TraceCache, TransferPickerLayout, Ui, ValueRowAction,
+    center_dialog_rect, compute_dock, fmt_num, instance_index, message_display_rows, ms_text,
+    panel_queries, panel_title, picker_entry_source,
 };
 use super::chart::{
     MAX_CHART_WINDOW_S, MIN_CHART_WINDOW_S, NiceAxis, axis_tick_label, cursor_label, nice_axis,
@@ -267,7 +267,7 @@ fn draw_column_header(
         rect.w,
         Line::thin(p.border_soft),
     );
-    let right_limit = rect.right().saturating_sub(1);
+    let right_limit = rect.right().saturating_sub(DOCK_GRIP_WIDTH);
     let mut x = rect.x.saturating_add(1);
     let label = format!("列 {}", column + 1);
     let label_w = text_width(&label) as u16;
@@ -344,7 +344,7 @@ fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) 
     } else {
         theme::resize_grip_style(p)
     };
-    view.print(grip.x, grip.y, "█", style);
+    view.print(grip.x, grip.y, "■", style);
 }
 
 fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
@@ -365,16 +365,17 @@ fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
     let track_x = start_geometry
         .grip_rect(*slot)
         .map_or(pointer.0, |grip| grip.x);
-    let x = if *cross_column { pointer.0 } else { track_x }
-        .clamp(workspace.x, workspace.right().saturating_sub(1));
+    let x = if *cross_column { pointer.0 } else { track_x }.clamp(
+        workspace.x,
+        workspace
+            .right()
+            .saturating_sub(DOCK_GRIP_WIDTH)
+            .max(workspace.x),
+    );
     let y = pointer
         .1
         .clamp(workspace.y, workspace.bottom().saturating_sub(1));
-    view.fill_char(
-        Rect::new(x, y, 1, 1),
-        '█',
-        Style::new().fg(p.background).bg(p.accent).bold(),
-    );
+    view.print(x, y, "■", Style::new().fg(p.background).bg(p.accent).bold());
 }
 
 fn show_replay_bar(app: &Session) -> bool {
@@ -1170,21 +1171,24 @@ fn draw_panel(
     }
     let hovered = ui.hovered_slot_header == Some(slot);
     let close_w = (text_width("关闭") + 2) as u16;
-    let close_rect = (slot_rect.w >= close_w + 2).then(|| {
+    let close_rect = (slot_rect.w > close_w + DOCK_GRIP_WIDTH).then(|| {
         Rect::new(
-            slot_rect.right().saturating_sub(1 + close_w),
+            slot_rect.right().saturating_sub(DOCK_GRIP_WIDTH + close_w),
             slot_rect.y,
             close_w,
             1,
         )
     });
-    let content_right = close_rect.map_or(slot_rect.right().saturating_sub(1), |rect| rect.x);
+    let content_right = close_rect
+        .map_or(slot_rect.right().saturating_sub(DOCK_GRIP_WIDTH), |rect| {
+            rect.x
+        });
     let close_enabled = ui.dock.can_close_slot(slot);
     let Some(pref) = pref else {
         let title_text = " 空槽位 ▾ ";
         let clip_w = content_right
             .saturating_sub(slot_rect.x)
-            .min(slot_rect.w.saturating_sub(1))
+            .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH))
             .max(1);
         let style = if hovered {
             panel_header_hover_style(p)
@@ -1239,11 +1243,11 @@ fn draw_panel(
     let title_text = format!(" {title} ▾ ");
     let title_w = text_width(&title_text)
         .min(content_right.saturating_sub(slot_rect.x))
-        .min(slot_rect.w.saturating_sub(1));
+        .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH));
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     // Header actions sit immediately after the panel name + menu arrow on the
-    // left; the close button and the slot's 1x1 grip own the right edge.
+    // left; the close button and the slot's 2-cell grip own the right edge.
     let max_end = content_right;
     let mut cursor = slot_rect.x.saturating_add(title_w);
     let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
@@ -1274,7 +1278,9 @@ fn draw_panel(
         Rect::new(
             slot_rect.x,
             slot_rect.y,
-            title_w.max(1).min(slot_rect.w.saturating_sub(1).max(1)),
+            title_w
+                .max(1)
+                .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH).max(1)),
             1,
         ),
         Hit::SlotHeader(slot),

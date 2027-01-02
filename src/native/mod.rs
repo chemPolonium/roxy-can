@@ -487,12 +487,14 @@ mod tests {
         assert!(!geometry.slots.is_empty());
         for slot in &geometry.slots {
             let grip = geometry.grip_rect(slot.id).expect("slot grip");
+            assert_eq!((grip.w, grip.h), (2, 1));
             assert_eq!(
                 buffer.cell(grip.x, grip.y).ch,
-                '█',
-                "slot {:?} draws the single block grip",
+                '■',
+                "slot {:?} draws the 2-cell block grip",
                 slot.id
             );
+            assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '\0');
             assert!(
                 buffer.vectors().iter().all(|layer| layer.rect() != grip),
                 "grip is a plain character, not a vector layer"
@@ -500,7 +502,9 @@ mod tests {
         }
         for column in 0..geometry.columns.len() {
             let grip = geometry.column_grip_rect(column).expect("column grip");
-            assert_eq!(buffer.cell(grip.x, grip.y).ch, '█');
+            assert_eq!((grip.w, grip.h), (2, 1));
+            assert_eq!(buffer.cell(grip.x, grip.y).ch, '■');
+            assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '\0');
         }
         let out = text(&buffer, 140, 40);
         assert!(

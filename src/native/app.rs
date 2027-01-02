@@ -169,7 +169,8 @@ pub(super) struct DockSlot {
 }
 
 pub(super) const DEFAULT_COLUMN_WEIGHT: u32 = 1000;
-pub(super) const MIN_COLUMN_WIDTH: u16 = 28;
+pub(super) const MIN_COLUMN_WIDTH: u16 = 29;
+pub(super) const DOCK_GRIP_WIDTH: u16 = 2;
 fn default_column_weight() -> u32 {
     DEFAULT_COLUMN_WEIGHT
 }
@@ -542,7 +543,16 @@ impl DockGeometry {
 
     pub(super) fn grip_rect(&self, id: SlotId) -> Option<Rect> {
         let rect = self.slot_rect(id)?;
-        (rect.w > 0 && rect.h > 0).then(|| Rect::new(rect.right().saturating_sub(1), rect.y, 1, 1))
+        if rect.w == 0 || rect.h == 0 {
+            return None;
+        }
+        let width = rect.w.min(DOCK_GRIP_WIDTH);
+        Some(Rect::new(
+            rect.right().saturating_sub(width),
+            rect.y,
+            width,
+            1,
+        ))
     }
 
     pub(super) fn column_of(&self, x: u16) -> Option<usize> {
@@ -571,12 +581,26 @@ impl DockGeometry {
 
     pub(super) fn column_grip_rect(&self, column: usize) -> Option<Rect> {
         let rect = *self.columns.get(column)?;
-        (rect.w > 0 && rect.h > 0).then(|| Rect::new(rect.right().saturating_sub(1), rect.y, 1, 1))
+        if rect.w == 0 || rect.h == 0 {
+            return None;
+        }
+        let width = rect.w.min(DOCK_GRIP_WIDTH);
+        Some(Rect::new(
+            rect.right().saturating_sub(width),
+            rect.y,
+            width,
+            1,
+        ))
     }
 
     pub(super) fn column_grip_at(&self, x: u16, y: u16) -> Option<usize> {
         self.columns.iter().position(|rect| {
-            rect.w > 0 && rect.h > 0 && x == rect.right().saturating_sub(1) && y == rect.y
+            if rect.w == 0 || rect.h == 0 || y != rect.y {
+                return false;
+            }
+            let width = rect.w.min(DOCK_GRIP_WIDTH);
+            let start = rect.right().saturating_sub(width);
+            x >= start && x < rect.right()
         })
     }
 
@@ -17619,8 +17643,8 @@ mod tests {
         assert_eq!(geometry.column_slots(1)[1].rect.h, 22);
         for slot in &geometry.slots {
             let grip = geometry.grip_rect(slot.id).expect("slot grip");
-            assert_eq!((grip.w, grip.h), (1, 1));
-            assert_eq!((grip.x, grip.y), (slot.rect.right() - 1, slot.rect.y));
+            assert_eq!((grip.w, grip.h), (2, 1));
+            assert_eq!((grip.x, grip.y), (slot.rect.right() - 2, slot.rect.y));
         }
 
         // Zero weights are legal: no minimum slot height is enforced.
@@ -17684,7 +17708,8 @@ mod tests {
         }
         let max_geometry = native.ui.dock_geometry.clone().expect("maximized geometry");
         let max_grip = max_geometry.grip_rect(ids[0]).expect("maximized grip");
-        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '█');
+        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '■');
+        assert_eq!(buffer.cell(max_grip.x + 1, max_grip.y).ch, '\0');
         let mut restore_click =
             dock_mouse_event(max_grip.x, max_grip.y, MouseKind::Down(MouseButton::Left));
         restore_click.clicks = 2;
