@@ -449,15 +449,16 @@ fn seed_sample_workspace(app: &mut App) {
     app.project_workspace = Some(serde_json::json!({
         "nativeWorkspace": {
             "dock": {
-                "mode": "double",
                 "columns": [
                     {
+                        "weight": 1200,
                         "slots": [
                             { "id": 1, "panel": { "kind": "calibration", "id": 0 }, "weight": 24 },
                             { "id": 2, "panel": { "kind": "graphic", "id": 1 }, "weight": 16 }
                         ]
                     },
                     {
+                        "weight": 800,
                         "slots": [
                             { "id": 3, "panel": { "kind": "trace", "id": 1 }, "weight": 17 },
                             { "id": 4, "panel": { "kind": "messages", "id": 1 }, "weight": 15 },
@@ -465,7 +466,6 @@ fn seed_sample_workspace(app: &mut App) {
                         ]
                     }
                 ],
-                "left_width": 84,
                 "next_slot": 6
             },
             "panelPage": "page1"
@@ -604,6 +604,8 @@ mod tests {
             dock["columns"][0]["slots"][0]["panel"]["kind"],
             "calibration"
         );
+        assert_eq!(dock["columns"][0]["weight"], 1200);
+        assert_eq!(dock["columns"][1]["weight"], 800);
         let mut kinds: Vec<&str> = dock["columns"]
             .as_array()
             .expect("dock columns")

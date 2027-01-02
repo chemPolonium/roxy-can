@@ -4900,7 +4900,7 @@ mod tests {
             panel_test_page("page3", "Third", Vec::new()),
         ];
         let (mut native, _) = slot_panel_test_app(pages, None);
-        use super::super::app::{ColumnMode, DockColumn, DockLayout, DockSlot, PanelKind};
+        use super::super::app::{DockColumn, DockLayout, DockSlot, PanelKind};
         let slot = |id| DockSlot {
             id: SlotId(id),
             panel: Some(PanelRef {
@@ -4910,14 +4910,10 @@ mod tests {
             weight: 18,
         };
         native.ui.dock = DockLayout {
-            mode: ColumnMode::Single,
-            columns: [
-                DockColumn {
-                    slots: vec![slot(1), slot(2)],
-                },
-                DockColumn::default(),
-            ],
-            left_width: 84,
+            columns: vec![DockColumn {
+                slots: vec![slot(1), slot(2)],
+                weight: super::super::app::DEFAULT_COLUMN_WEIGHT,
+            }],
             next_slot: 3,
         };
         native.ui.panel_book.active_id = "page2".into();

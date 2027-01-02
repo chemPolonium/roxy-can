@@ -151,31 +151,6 @@ pub(super) struct PanelKey {
     pub(super) id: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum ColumnMode {
-    Single,
-    Double,
-}
-
-impl ColumnMode {
-    pub(super) const ALL: [ColumnMode; 2] = [ColumnMode::Single, ColumnMode::Double];
-
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            ColumnMode::Single => "单列",
-            ColumnMode::Double => "双列",
-        }
-    }
-
-    pub(super) fn column_count(self) -> usize {
-        match self {
-            ColumnMode::Single => 1,
-            ColumnMode::Double => 2,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(super) struct SlotId(pub u64);
 
@@ -189,9 +164,27 @@ pub(super) struct DockSlot {
     pub weight: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub(super) const DEFAULT_COLUMN_WEIGHT: u32 = 1000;
+pub(super) const MIN_COLUMN_WIDTH: u16 = 20;
+fn default_column_weight() -> u32 {
+    DEFAULT_COLUMN_WEIGHT
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct DockColumn {
     pub slots: Vec<DockSlot>,
+    /// Preferred width weight; column dividers adjust adjacent weights.
+    #[serde(default = "default_column_weight")]
+    pub weight: u32,
+}
+
+impl Default for DockColumn {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            weight: DEFAULT_COLUMN_WEIGHT,
+        }
+    }
 }
 
 const DEFAULT_SLOT_WEIGHT: u16 = 18;
@@ -199,18 +192,23 @@ const NEW_EMPTY_WEIGHT: u16 = 4;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct DockLayout {
-    pub mode: ColumnMode,
-    pub columns: [DockColumn; 2],
-    pub left_width: u16,
+    pub columns: Vec<DockColumn>,
     pub next_slot: u64,
 }
 
 impl DockLayout {
-    fn new(app: &crate::app::App) -> Self {
+    pub(super) fn new(app: &crate::app::App) -> Self {
         let mut layout = Self {
-            mode: ColumnMode::Double,
-            columns: [DockColumn::default(), DockColumn::default()],
-            left_width: 84,
+            columns: vec![
+                DockColumn {
+                    weight: 1200,
+                    ..DockColumn::default()
+                },
+                DockColumn {
+                    weight: 800,
+                    ..DockColumn::default()
+                },
+            ],
             next_slot: 1,
         };
         let left = layout.make_slot(
@@ -229,18 +227,27 @@ impl DockLayout {
 
     fn blank() -> Self {
         Self {
-            mode: ColumnMode::Double,
-            columns: [DockColumn::default(), DockColumn::default()],
-            left_width: 84,
+            columns: vec![
+                DockColumn {
+                    weight: 1200,
+                    ..DockColumn::default()
+                },
+                DockColumn {
+                    weight: 800,
+                    ..DockColumn::default()
+                },
+            ],
             next_slot: 1,
         }
     }
 
-    /// Test/helper constructor: one visible single-column slot.
+    /// Test/helper constructor: one visible column with a single slot.
     #[cfg(test)]
     pub(super) fn single(panel: Option<PanelRef>) -> Self {
-        let mut dock = Self::blank();
-        dock.mode = ColumnMode::Single;
+        let mut dock = Self {
+            columns: vec![DockColumn::default()],
+            next_slot: 1,
+        };
         let slot = dock.make_slot(panel, DEFAULT_SLOT_WEIGHT);
         dock.columns[0].slots.push(slot);
         dock
@@ -263,11 +270,95 @@ impl DockLayout {
         DockSlot { id, panel, weight }
     }
 
-    pub(super) fn ensure_nonempty(&mut self, column: usize) {
-        if column < 2 && self.columns[column].slots.is_empty() {
-            let slot = self.make_slot(None, DEFAULT_SLOT_WEIGHT);
-            self.columns[column].slots.push(slot);
+    fn make_column(&mut self) -> DockColumn {
+        let slot = self.make_slot(None, DEFAULT_SLOT_WEIGHT);
+        DockColumn {
+            slots: vec![slot],
+            weight: DEFAULT_COLUMN_WEIGHT,
         }
+    }
+
+    pub(super) fn add_column_after(&mut self, column: usize) -> usize {
+        let insert_at = column.saturating_add(1).min(self.columns.len());
+        let new_column = self.make_column();
+        self.columns.insert(insert_at, new_column);
+        self.equalize_columns();
+        insert_at
+    }
+
+    pub(super) fn remove_column(&mut self, index: usize) -> bool {
+        if self.columns.len() <= 1 || index >= self.columns.len() {
+            return false;
+        }
+        self.columns.remove(index);
+        true
+    }
+
+    pub(super) fn equalize_columns(&mut self) {
+        for column in &mut self.columns {
+            column.weight = DEFAULT_COLUMN_WEIGHT;
+        }
+    }
+
+    pub(super) fn column_weights(&self) -> Vec<u32> {
+        self.columns.iter().map(|column| column.weight).collect()
+    }
+
+    pub(super) fn restore_column_weights(&mut self, weights: &[u32]) {
+        for (column, weight) in self.columns.iter_mut().zip(weights.iter().copied()) {
+            column.weight = weight.max(1);
+        }
+    }
+
+    /// Resize the divider between column `index` and `index + 1` by
+    /// `delta_cells` (positive moves the divider right). Restores
+    /// `start_weights` first so callers can apply an absolute drag delta.
+    pub(super) fn resize_column_divider(
+        &mut self,
+        index: usize,
+        start_weights: &[u32],
+        delta_cells: i32,
+        workspace_width: u16,
+    ) -> bool {
+        if index + 1 >= self.columns.len() || workspace_width == 0 {
+            return false;
+        }
+        if start_weights.len() == self.columns.len() {
+            self.restore_column_weights(start_weights);
+        }
+        let total_weight: f64 = self
+            .columns
+            .iter()
+            .map(|column| f64::from(column.weight.max(1)))
+            .sum();
+        if total_weight <= 0.0 {
+            return false;
+        }
+        let per_cell = total_weight / f64::from(workspace_width);
+        let min_cells = f64::from(MIN_COLUMN_WIDTH.min(workspace_width / 2).max(1));
+        let min_weight = per_cell * min_cells;
+        let left = f64::from(self.columns[index].weight.max(1));
+        let right = f64::from(self.columns[index + 1].weight.max(1));
+        let pair = left + right;
+        let target_left = (left + f64::from(delta_cells) * per_cell)
+            .clamp(min_weight, (pair - min_weight).max(min_weight));
+        let min_right = (pair - target_left).max(1.0);
+        self.columns[index].weight = target_left.round().max(1.0) as u32;
+        self.columns[index + 1].weight = min_right.round().max(1.0) as u32;
+        true
+    }
+
+    pub(super) fn move_column(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.columns.len() {
+            return false;
+        }
+        let to = to.min(self.columns.len().saturating_sub(1));
+        if from == to {
+            return false;
+        }
+        let column = self.columns.remove(from);
+        self.columns.insert(to, column);
+        true
     }
 
     pub(super) fn slot(&self, id: SlotId) -> Option<&DockSlot> {
@@ -294,11 +385,11 @@ impl DockLayout {
     }
 
     pub(super) fn visible_columns(&self) -> usize {
-        self.mode.column_count()
+        self.columns.len()
     }
 
     pub(super) fn visible_slot_ids(&self) -> Vec<SlotId> {
-        self.columns[..self.visible_columns()]
+        self.columns
             .iter()
             .flat_map(|column| column.slots.iter().map(|slot| slot.id))
             .collect()
@@ -369,17 +460,7 @@ impl DockLayout {
 
     pub(super) fn slot_display_label(&self, id: SlotId) -> Option<String> {
         let (column, index) = self.find_slot(id)?;
-        if column >= self.visible_columns() {
-            return None;
-        }
-        let count = self.columns[column].slots.len();
-        Some(if self.mode == ColumnMode::Double {
-            format!("列 {} · 槽位 {}", column + 1, index + 1)
-        } else if count <= 1 {
-            "当前槽位".to_string()
-        } else {
-            format!("槽位 {}", index + 1)
-        })
+        Some(format!("列 {} · 槽位 {}", column + 1, index + 1))
     }
 
     /// Replace every slot holding `removed` with a replacement panel chosen by
@@ -446,6 +527,35 @@ impl DockGeometry {
             .position(|rect| x >= rect.x && x < rect.right())
     }
 
+    pub(super) fn column_header_rect(&self, column: usize) -> Option<Rect> {
+        let rect = *self.columns.get(column)?;
+        (rect.w > 0 && rect.h > 0).then(|| Rect::new(rect.x, rect.y, rect.w, 1))
+    }
+
+    pub(super) fn column_body_rect(&self, column: usize) -> Option<Rect> {
+        let rect = *self.columns.get(column)?;
+        let header = u16::from(rect.h > 0);
+        (rect.h > header).then(|| {
+            Rect::new(
+                rect.x,
+                rect.y.saturating_add(header),
+                rect.w,
+                rect.h.saturating_sub(header),
+            )
+        })
+    }
+
+    pub(super) fn column_grip_rect(&self, column: usize) -> Option<Rect> {
+        let rect = *self.columns.get(column)?;
+        (rect.w > 0 && rect.h > 0).then(|| Rect::new(rect.right().saturating_sub(1), rect.y, 1, 1))
+    }
+
+    pub(super) fn column_grip_at(&self, x: u16, y: u16) -> Option<usize> {
+        self.columns.iter().position(|rect| {
+            rect.w > 0 && rect.h > 0 && x == rect.right().saturating_sub(1) && y == rect.y
+        })
+    }
+
     pub(super) fn column_slots(&self, column: usize) -> Vec<DockSlotGeometry> {
         self.slots
             .iter()
@@ -506,43 +616,94 @@ fn set_column_heights(dock: &mut DockLayout, column: usize, heights: &[u16]) -> 
     true
 }
 
+fn split_column_widths(weights: &[u32], width: u16) -> Vec<u16> {
+    let count = weights.len();
+    if count == 0 {
+        return Vec::new();
+    }
+    if width == 0 {
+        return vec![0; count];
+    }
+    let total: u64 = weights
+        .iter()
+        .map(|weight| u64::from((*weight).max(1)))
+        .sum();
+    if total == 0 {
+        let base = width / count as u16;
+        let extra = width % count as u16;
+        return (0..count)
+            .map(|index| base + u16::from((index as u16) < extra))
+            .collect();
+    }
+    let mut widths = vec![0u16; count];
+    let mut remainders = Vec::with_capacity(count);
+    let mut used = 0u32;
+    for (index, weight) in weights.iter().copied().enumerate() {
+        let weight = u64::from(weight.max(1));
+        let numerator = u64::from(width) * weight;
+        let value = (numerator / total) as u16;
+        widths[index] = value;
+        used += u32::from(value);
+        remainders.push((index, numerator % total));
+    }
+    let mut leftover = u32::from(width).saturating_sub(used);
+    remainders.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    for (index, _) in remainders {
+        if leftover == 0 {
+            break;
+        }
+        widths[index] = widths[index].saturating_add(1);
+        leftover -= 1;
+    }
+    if width >= count as u16 {
+        for i in 0..count {
+            if widths[i] == 0
+                && let Some((j, _)) = widths
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, value)| **value > 1)
+                    .max_by_key(|(_, value)| **value)
+            {
+                widths[j] -= 1;
+                widths[i] += 1;
+            }
+        }
+    }
+    widths
+}
+
 pub(super) fn compute_dock(dock: &DockLayout, area: Rect) -> DockGeometry {
     let mut columns = Vec::new();
-    let mut slots = Vec::new();
-    let column_count = dock.visible_columns();
-    if column_count == 1 {
-        columns.push(area);
-    } else if area.w > 0 {
-        let left_w = if area.w <= 1 {
-            area.w
-        } else {
-            dock.left_width.clamp(1, area.w.saturating_sub(1))
-        };
-        columns.push(Rect::new(area.x, area.y, left_w, area.h));
-        columns.push(Rect::new(
-            area.x.saturating_add(left_w),
-            area.y,
-            area.w.saturating_sub(left_w),
-            area.h,
-        ));
+    let weights: Vec<u32> = dock.columns.iter().map(|column| column.weight).collect();
+    let widths = split_column_widths(&weights, area.w);
+    let mut x = area.x;
+    for width in widths.iter().copied() {
+        columns.push(Rect::new(x, area.y, width, area.h));
+        x = x.saturating_add(width);
     }
-    for (column_index, col_rect) in columns.iter().copied().enumerate() {
-        let column = &dock.columns[column_index];
+    let mut geometry = DockGeometry {
+        columns,
+        slots: Vec::new(),
+    };
+    for (column_index, column) in dock.columns.iter().enumerate() {
+        let Some(body) = geometry.column_body_rect(column_index) else {
+            continue;
+        };
         let weights: Vec<u16> = column.slots.iter().map(|slot| slot.weight).collect();
-        let heights = split_slot_heights(&weights, col_rect.h);
-        let mut y = col_rect.y;
+        let heights = split_slot_heights(&weights, body.h);
+        let mut y = body.y;
         for (index, slot) in column.slots.iter().enumerate() {
             let h = heights.get(index).copied().unwrap_or(0);
-            slots.push(DockSlotGeometry {
+            geometry.slots.push(DockSlotGeometry {
                 id: slot.id,
                 column: column_index,
                 index,
-                rect: Rect::new(col_rect.x, y, col_rect.w, h),
+                rect: Rect::new(body.x, y, body.w, h),
             });
             y = y.saturating_add(h);
         }
     }
-    DockGeometry { columns, slots }
+    geometry
 }
 
 #[derive(Clone, Debug)]
@@ -552,12 +713,18 @@ pub(super) enum DockAction {
     CloseSlot(SlotId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColumnAction {
+    AddAfter(usize),
+    Equalize,
+    Close(usize),
+}
+
+pub(super) const DRAG_BUTTON_LEFT: u8 = 1;
+pub(super) const DRAG_BUTTON_RIGHT: u8 = 2;
+
 #[derive(Clone, Debug)]
 pub(super) enum DockDrag {
-    Width {
-        start_x: u16,
-        start_width: u16,
-    },
     Grip {
         slot: SlotId,
         column: usize,
@@ -569,6 +736,34 @@ pub(super) enum DockDrag {
         valid: bool,
         cross_column: bool,
     },
+    ColumnResize {
+        index: usize,
+        direction: i32,
+        start_x: u16,
+        start_weights: Vec<u32>,
+        workspace_width: u16,
+        buttons: u8,
+    },
+    ColumnMove {
+        column: usize,
+        preview_column: usize,
+        start_layout: DockLayout,
+        start_geometry: DockGeometry,
+        buttons: u8,
+    },
+    ColumnBalance {
+        buttons: u8,
+    },
+}
+
+fn button_bit(kind: MouseKind) -> u8 {
+    match kind {
+        MouseKind::Down(MouseButton::Left) | MouseKind::Up(MouseButton::Left) => DRAG_BUTTON_LEFT,
+        MouseKind::Down(MouseButton::Right) | MouseKind::Up(MouseButton::Right) => {
+            DRAG_BUTTON_RIGHT
+        }
+        _ => 0,
+    }
 }
 
 /// Compute a cross-column insertion preview from the drag-start snapshot.
@@ -707,8 +902,7 @@ fn apply_grip_drag_preview(drag: &mut DockDrag, dock: &mut DockLayout, pointer: 
     *cross_column = false;
     *valid = true;
 
-    if dock.visible_columns() == 2
-        && let Some(target_column) = start_geometry.column_of(pointer.0)
+    if let Some(target_column) = start_geometry.column_of(pointer.0)
         && target_column != *column
     {
         *cross_column = true;
@@ -793,7 +987,7 @@ pub(super) enum MenuAction {
     ReplaySpeed(f64, bool),
     ReplayPlayFor(u64),
     ToggleRecord,
-    SetLayout(ColumnMode),
+    Column(ColumnAction),
     Dock(DockAction),
     Calibration(CalibrationAction),
     ToggleTheme,
@@ -1022,6 +1216,7 @@ pub(super) enum Hit {
     ToolbarMenu(ToolbarMenu, Rect),
     Toolbar(MenuAction),
     SlotHeader(SlotId),
+    ColumnCommand(ColumnAction),
     PanelAction {
         key: PanelKey,
         action: PanelAction,
@@ -2047,7 +2242,6 @@ pub(super) enum PendingAction {
 pub(super) struct Ui {
     pub(super) dock: DockLayout,
     pub(super) dock_drag: Option<DockDrag>,
-    pub(super) dock_width_grip: Option<Rect>,
     pub(super) calibration: super::calibration::CalibrationUi,
     pub(super) tables: HashMap<PanelKey, TableState>,
     pub(super) table_areas: HashMap<PanelKey, Rect>,
@@ -2141,7 +2335,6 @@ impl Ui {
         Self {
             dock: DockLayout::blank(),
             dock_drag: None,
-            dock_width_grip: None,
             calibration: super::calibration::CalibrationUi::default(),
             tables: HashMap::new(),
             table_areas: HashMap::new(),
@@ -2259,7 +2452,6 @@ impl Ui {
         self.focused_table = None;
         self.active_table = None;
         self.dock_drag = None;
-        self.dock_width_grip = None;
         self.panel_undo.clear();
         self.panel_redo.clear();
         self.panel_clipboard = None;
@@ -2550,7 +2742,6 @@ impl NativeApp {
         if reset_layout_panels {
             self.ui.dock = DockLayout::new(&self.session);
             self.ui.dock_drag = None;
-            self.ui.dock_width_grip = None;
         }
         let pages = self.ui.panel_book.pages.clone();
         load_workspace_state(&self.session, &mut self.ui, &pages);
@@ -3076,17 +3267,16 @@ impl NativeApp {
                 push(MenuItem::action("退出"), Some(MenuAction::Quit));
             }
             1 => {
-                for mode in ColumnMode::ALL {
-                    let active = self.ui.dock.mode == mode;
-                    push(
-                        MenuItem::action(format!(
-                            "{}{}",
-                            if active { "● " } else { "  " },
-                            mode.label()
-                        )),
-                        Some(MenuAction::SetLayout(mode)),
-                    );
-                }
+                let last = self.ui.dock.columns.len().saturating_sub(1);
+                push(MenuItem::section("列"), None);
+                push(
+                    MenuItem::action("+ 添加列"),
+                    Some(MenuAction::Column(ColumnAction::AddAfter(last))),
+                );
+                push(
+                    MenuItem::action("均分列宽"),
+                    Some(MenuAction::Column(ColumnAction::Equalize)),
+                );
             }
             2 => {
                 push(MenuItem::section("总线与回放"), None);
@@ -3389,7 +3579,7 @@ impl NativeApp {
                 }
             }
             MenuAction::ToggleRecord => self.toggle_record(),
-            MenuAction::SetLayout(mode) => self.set_dock_mode(mode),
+            MenuAction::Column(action) => self.execute_column_action(action),
             MenuAction::Dock(action) => self.execute_dock_action(action),
             MenuAction::Calibration(action) => self.execute_calibration_action(action),
             MenuAction::ToggleTheme => {
@@ -8098,6 +8288,12 @@ impl NativeApp {
             self.apply_dropdown_outcome(ctx, outcome);
             return;
         }
+        if self.ui.dock_drag.is_some() && ev.key == Key::Esc && !ev.ctrl && !ev.alt {
+            if self.cancel_dock_drag() {
+                ctx.reset_cursor();
+            }
+            return;
+        }
         if self.handle_text_clipboard_key(ctx, ev) {
             return;
         }
@@ -9050,6 +9246,11 @@ impl NativeApp {
             Hit::Calibration(action) => {
                 if button == MouseButton::Left {
                     self.execute_calibration_action(action);
+                }
+            }
+            Hit::ColumnCommand(action) => {
+                if button == MouseButton::Left {
+                    self.execute_column_action(action);
                 }
             }
             Hit::SlotHeader(slot) => {
@@ -10201,19 +10402,35 @@ impl NativeApp {
         self.open_context_menu_at_size(width, height, Rect::new(m.x, m.y, 1, 1), items, actions);
     }
 
-    pub(super) fn set_dock_mode(&mut self, mode: ColumnMode) {
-        self.ui.dock.mode = mode;
-        if mode == ColumnMode::Double {
-            self.ui.dock.ensure_nonempty(1);
-        }
-        if let Some(max) = self.ui.maximized_slot {
-            let visible = self
-                .ui
-                .dock
-                .find_slot(max)
-                .is_some_and(|(column, _)| column < self.ui.dock.visible_columns());
-            if !visible {
-                self.ui.maximized_slot = None;
+    pub(super) fn execute_column_action(&mut self, action: ColumnAction) {
+        match action {
+            ColumnAction::AddAfter(index) => {
+                let width = self.ui.workspace.w;
+                let too_narrow = width > 0
+                    && (self.ui.dock.columns.len() + 1)
+                        .saturating_mul(usize::from(MIN_COLUMN_WIDTH))
+                        > usize::from(width);
+                if too_narrow {
+                    self.session.status = "窗口宽度不足，无法添加更多列".to_string();
+                } else {
+                    let inserted = self.ui.dock.add_column_after(index);
+                    self.ui.maximized_slot = None;
+                    self.session.status = format!("已添加第 {} 列", inserted + 1);
+                }
+            }
+            ColumnAction::Equalize => {
+                self.ui.dock.equalize_columns();
+                self.session.status = "已均分列宽".to_string();
+            }
+            ColumnAction::Close(index) => {
+                if self.ui.dock.remove_column(index) {
+                    if let Some(max) = self.ui.maximized_slot
+                        && self.ui.dock.slot(max).is_none()
+                    {
+                        self.ui.maximized_slot = None;
+                    }
+                    self.session.status = format!("已关闭第 {} 列", index + 1);
+                }
             }
         }
         self.ui.dock_drag = None;
@@ -10238,6 +10455,22 @@ impl NativeApp {
         self.ui.dock_drag = None;
     }
 
+    pub(super) fn cancel_dock_drag(&mut self) -> bool {
+        let Some(drag) = self.ui.dock_drag.take() else {
+            return false;
+        };
+        match drag {
+            DockDrag::Grip { start_layout, .. } | DockDrag::ColumnMove { start_layout, .. } => {
+                self.ui.dock = start_layout;
+            }
+            DockDrag::ColumnResize { start_weights, .. } => {
+                self.ui.dock.restore_column_weights(&start_weights);
+            }
+            DockDrag::ColumnBalance { .. } => {}
+        }
+        true
+    }
+
     fn handle_dock_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
         self.handle_dock_mouse_impl(m, Some(ctx))
     }
@@ -10250,69 +10483,52 @@ impl NativeApp {
     fn handle_dock_mouse_impl(&mut self, m: MouseEvent, ctx: Option<&mut Context>) -> bool {
         let mut ctx = ctx;
         if self.ui.dock_drag.is_some() {
+            return self.handle_active_dock_drag(m, &mut ctx);
+        }
+        if self.ui.maximized_slot.is_some() {
+            return false;
+        }
+        let Some(geometry) = self.ui.dock_geometry.clone() else {
+            return false;
+        };
+        if let Some(column) = geometry.column_grip_at(m.x, m.y) {
             match m.kind {
-                MouseKind::Move
-                | MouseKind::Drag(MouseButton::Left)
-                | MouseKind::Up(MouseButton::Left) => {
-                    let pointer = (m.x, m.y);
-                    let mut drag = self.ui.dock_drag.take().expect("active dock drag");
-                    match &mut drag {
-                        DockDrag::Grip { .. } => {
-                            apply_grip_drag_preview(&mut drag, &mut self.ui.dock, pointer);
-                        }
-                        DockDrag::Width {
-                            start_x,
-                            start_width,
-                        } => {
-                            if self.ui.dock.visible_columns() == 2 {
-                                let area = self.ui.workspace;
-                                if area.w > 1 {
-                                    let dx = i32::from(pointer.0) - i32::from(*start_x);
-                                    let width = (i32::from(*start_width) + dx)
-                                        .clamp(1, i32::from(area.w.saturating_sub(1)))
-                                        as u16;
-                                    self.ui.dock.left_width = width;
-                                }
-                            }
-                        }
-                    }
-                    if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
-                        if let DockDrag::Grip {
-                            start_layout,
-                            valid,
-                            ..
-                        } = &drag
-                            && !*valid
-                        {
-                            self.ui.dock = start_layout.clone();
-                        }
+                MouseKind::Down(MouseButton::Left) => {
+                    if self.ui.dock.columns.len() > 1 {
+                        let last = self.ui.dock.columns.len().saturating_sub(1);
+                        let index = column.min(last.saturating_sub(1));
+                        let direction = if column == last { -1 } else { 1 };
+                        self.ui.dock_drag = Some(DockDrag::ColumnResize {
+                            index,
+                            direction,
+                            start_x: m.x,
+                            start_weights: self.ui.dock.column_weights(),
+                            workspace_width: self.ui.workspace.w,
+                            buttons: DRAG_BUTTON_LEFT,
+                        });
                         if let Some(ctx) = ctx.as_deref_mut() {
-                            ctx.reset_cursor();
+                            ctx.set_cursor(PointerShape::ResizeHorizontal);
                         }
-                    } else {
-                        self.ui.dock_drag = Some(drag);
                     }
                     return true;
                 }
-                MouseKind::Down(MouseButton::Left) => return true,
-                _ => {}
-            }
-        }
-        if let Some(grip) = self.ui.dock_width_grip
-            && grip.contains(m.x, m.y)
-        {
-            match m.kind {
-                MouseKind::Down(MouseButton::Left) => {
-                    if self.ui.dock.visible_columns() == 2 {
-                        self.ui.dock_drag = Some(DockDrag::Width {
-                            start_x: m.x,
-                            start_width: self.ui.dock.left_width,
+                MouseKind::Down(MouseButton::Right) => {
+                    if self.ui.dock.columns.len() > 1 {
+                        self.ui.dock_drag = Some(DockDrag::ColumnMove {
+                            column,
+                            preview_column: column,
+                            start_layout: self.ui.dock.clone(),
+                            start_geometry: geometry.clone(),
+                            buttons: DRAG_BUTTON_RIGHT,
                         });
+                        if let Some(ctx) = ctx.as_deref_mut() {
+                            ctx.set_cursor(PointerShape::ResizeAll);
+                        }
                     }
                     return true;
                 }
                 MouseKind::Move => {
-                    if self.ui.dock.visible_columns() == 2
+                    if self.ui.dock.columns.len() > 1
                         && let Some(ctx) = ctx.as_deref_mut()
                     {
                         ctx.set_cursor(PointerShape::ResizeHorizontal);
@@ -10322,13 +10538,8 @@ impl NativeApp {
                 MouseKind::Up(_) => return true,
                 _ => {}
             }
-        }
-        if self.ui.maximized_slot.is_some() {
             return false;
         }
-        let Some(geometry) = self.ui.dock_geometry.clone() else {
-            return false;
-        };
         for slot in &geometry.slots {
             let Some(grip) = geometry.grip_rect(slot.id) else {
                 continue;
@@ -10373,6 +10584,157 @@ impl NativeApp {
             }
         }
         false
+    }
+
+    fn handle_active_dock_drag(&mut self, m: MouseEvent, ctx: &mut Option<&mut Context>) -> bool {
+        let mut drag = self.ui.dock_drag.take().expect("active dock drag");
+        match &mut drag {
+            DockDrag::Grip { .. } => {
+                match m.kind {
+                    MouseKind::Move
+                    | MouseKind::Drag(MouseButton::Left)
+                    | MouseKind::Up(MouseButton::Left) => {
+                        let pointer = (m.x, m.y);
+                        apply_grip_drag_preview(&mut drag, &mut self.ui.dock, pointer);
+                        if matches!(m.kind, MouseKind::Up(MouseButton::Left)) {
+                            if let DockDrag::Grip {
+                                start_layout,
+                                valid,
+                                ..
+                            } = &drag
+                                && !*valid
+                            {
+                                self.ui.dock = start_layout.clone();
+                            }
+                            if let Some(ctx) = ctx.as_deref_mut() {
+                                ctx.reset_cursor();
+                            }
+                        } else {
+                            self.ui.dock_drag = Some(drag);
+                        }
+                    }
+                    MouseKind::Down(MouseButton::Left) => {}
+                    _ => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                }
+                true
+            }
+            DockDrag::ColumnResize {
+                index,
+                direction,
+                start_x,
+                start_weights,
+                workspace_width,
+                buttons,
+            } => {
+                match m.kind {
+                    MouseKind::Move | MouseKind::Drag(MouseButton::Left) => {
+                        let delta =
+                            (i32::from(m.x) - i32::from(*start_x)).saturating_mul(*direction);
+                        self.ui.dock.resize_column_divider(
+                            *index,
+                            start_weights,
+                            delta,
+                            *workspace_width,
+                        );
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    MouseKind::Down(MouseButton::Right) => {
+                        *buttons |= DRAG_BUTTON_RIGHT;
+                        self.ui.dock.restore_column_weights(start_weights);
+                        let balance = *buttons;
+                        self.ui.dock_drag = Some(DockDrag::ColumnBalance { buttons: balance });
+                    }
+                    MouseKind::Up(MouseButton::Left) | MouseKind::Up(MouseButton::Right) => {
+                        *buttons &= !button_bit(m.kind);
+                        if *buttons == 0 {
+                            if let Some(ctx) = ctx.as_deref_mut() {
+                                ctx.reset_cursor();
+                            }
+                        } else {
+                            self.ui.dock_drag = Some(drag);
+                        }
+                    }
+                    MouseKind::Down(MouseButton::Left) => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    _ => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                }
+                true
+            }
+            DockDrag::ColumnMove {
+                column,
+                preview_column,
+                start_layout,
+                start_geometry,
+                buttons,
+            } => {
+                match m.kind {
+                    MouseKind::Move | MouseKind::Drag(MouseButton::Right) => {
+                        let snapshot = start_layout.clone();
+                        let geometry = start_geometry.clone();
+                        self.ui.dock = snapshot;
+                        let target = geometry
+                            .columns
+                            .iter()
+                            .position(|rect| m.x < rect.right())
+                            .unwrap_or_else(|| geometry.columns.len().saturating_sub(1));
+                        self.ui.dock.move_column(*column, target);
+                        *preview_column = target.min(geometry.columns.len().saturating_sub(1));
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    MouseKind::Down(MouseButton::Left) => {
+                        *buttons |= DRAG_BUTTON_LEFT;
+                        self.ui.dock = start_layout.clone();
+                        let balance = *buttons;
+                        self.ui.dock_drag = Some(DockDrag::ColumnBalance { buttons: balance });
+                    }
+                    MouseKind::Up(MouseButton::Left) | MouseKind::Up(MouseButton::Right) => {
+                        *buttons &= !button_bit(m.kind);
+                        if *buttons == 0 {
+                            if let Some(ctx) = ctx.as_deref_mut() {
+                                ctx.reset_cursor();
+                            }
+                        } else {
+                            self.ui.dock_drag = Some(drag);
+                        }
+                    }
+                    MouseKind::Down(MouseButton::Right) => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    _ => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                }
+                true
+            }
+            DockDrag::ColumnBalance { buttons } => {
+                match m.kind {
+                    MouseKind::Down(MouseButton::Left) | MouseKind::Down(MouseButton::Right) => {
+                        *buttons |= button_bit(m.kind);
+                        self.ui.dock_drag = Some(drag);
+                    }
+                    MouseKind::Up(MouseButton::Left) | MouseKind::Up(MouseButton::Right) => {
+                        *buttons &= !button_bit(m.kind);
+                        if *buttons == 0 {
+                            self.ui.dock.equalize_columns();
+                            if let Some(ctx) = ctx.as_deref_mut() {
+                                ctx.reset_cursor();
+                            }
+                        } else {
+                            self.ui.dock_drag = Some(drag);
+                        }
+                    }
+                    _ => {
+                        self.ui.dock_drag = Some(drag);
+                    }
+                }
+                true
+            }
+        }
     }
 
     fn handle_picker_mouse(&mut self, m: MouseEvent) {
@@ -11327,7 +11689,8 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui, pages: &[super::
         return;
     };
     if let Some(saved) = state.get("dock")
-        && let Ok(mut dock) = serde_json::from_value::<DockLayout>(saved.clone())
+        && let Ok(mut dock) =
+            serde_json::from_value::<DockLayout>(migrate_dock_value(saved.clone()))
         && dock_is_valid(&dock)
     {
         for column in &mut dock.columns {
@@ -11337,7 +11700,10 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui, pages: &[super::
                 }
             }
         }
-        for column in 0..dock.visible_columns() {
+        for column in 0..dock.columns.len() {
+            if dock.columns[column].weight == 0 {
+                dock.columns[column].weight = DEFAULT_COLUMN_WEIGHT;
+            }
             if dock.columns[column].slots.is_empty() {
                 let id = SlotId(dock.next_slot);
                 dock.next_slot = dock.next_slot.saturating_add(1);
@@ -11363,8 +11729,56 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui, pages: &[super::
     }
 }
 
+fn migrate_dock_value(mut saved: serde_json::Value) -> serde_json::Value {
+    let Some(object) = saved.as_object_mut() else {
+        return saved;
+    };
+    let legacy_single = object
+        .get("mode")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|mode| mode == "single");
+    let legacy_left = object.get("left_width").and_then(serde_json::Value::as_u64);
+    if let Some(columns) = object
+        .get_mut("columns")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        if legacy_single && columns.len() > 1 {
+            columns.truncate(1);
+        }
+        let missing_weight = columns.iter().any(|column| {
+            column
+                .get("weight")
+                .and_then(serde_json::Value::as_u64)
+                .is_none()
+        });
+        if missing_weight {
+            let count = columns.len();
+            for (index, column) in columns.iter_mut().enumerate() {
+                let Some(entry) = column.as_object_mut() else {
+                    continue;
+                };
+                let weight = if let Some(left) = legacy_left
+                    && count == 2
+                {
+                    if index == 0 {
+                        left.max(1)
+                    } else {
+                        u64::from(140u16.saturating_sub(left as u16)).max(1)
+                    }
+                } else {
+                    u64::from(DEFAULT_COLUMN_WEIGHT)
+                };
+                entry.insert("weight".to_string(), serde_json::json!(weight));
+            }
+        }
+    }
+    object.remove("mode");
+    object.remove("left_width");
+    saved
+}
+
 fn dock_is_valid(dock: &DockLayout) -> bool {
-    if dock.next_slot == 0 {
+    if dock.next_slot == 0 || dock.columns.is_empty() {
         return false;
     }
     let mut seen = std::collections::HashSet::new();
@@ -12261,23 +12675,28 @@ mod tests {
         let dims = save_screenshot(&mut native, 160, 40, "screenshot.png");
         println!("screenshot.png {}x{}", dims.0, dims.1);
 
-        // 2. Analysis layout: Rate / Bus load | State / Messages stats.
+        // 2. Analysis layout: Rate / Bus load | State | Messages stats.
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 80;
+        dock.columns.truncate(1);
+        dock.columns[0].weight = 1200;
         let left = [
             dock.make_slot(Some(rate), DEFAULT_SLOT_WEIGHT),
             dock.make_slot(Some(bus), DEFAULT_SLOT_WEIGHT),
         ];
-        let right = [
-            dock.make_slot(Some(state), DEFAULT_SLOT_WEIGHT),
-            dock.make_slot(Some(stats), DEFAULT_SLOT_WEIGHT),
-        ];
+        let middle = [dock.make_slot(Some(state), DEFAULT_SLOT_WEIGHT)];
+        let right = [dock.make_slot(Some(stats), DEFAULT_SLOT_WEIGHT)];
         dock.columns[0].slots.extend(left);
-        dock.columns[1].slots.extend(right);
+        dock.columns.push(DockColumn {
+            slots: middle.to_vec(),
+            weight: 900,
+        });
+        dock.columns.push(DockColumn {
+            slots: right.to_vec(),
+            weight: 1300,
+        });
         native.ui.dock = dock;
         native.ui.maximized_slot = None;
-        let dims = save_screenshot(&mut native, 160, 40, "screenshot-layouts.png");
+        let dims = save_screenshot(&mut native, 210, 40, "screenshot-layouts.png");
         println!("screenshot-layouts.png {}x{}", dims.0, dims.1);
 
         // 3. Single column Graphic maximized with A/B analysis.
@@ -12314,8 +12733,8 @@ mod tests {
 
         // 4. Calibration connected to the scripted ECU, with Trace alongside.
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 100;
+        dock.columns[0].weight = 1250;
+        dock.columns[1].weight = 750;
         let left = [dock.make_slot(Some(calibration), DEFAULT_SLOT_WEIGHT)];
         let right = [dock.make_slot(Some(trace), DEFAULT_SLOT_WEIGHT)];
         dock.columns[0].slots.extend(left);
@@ -16048,13 +16467,8 @@ mod tests {
 
         let (layout, _) = native.build_top_menu(1);
         let layout_labels: Vec<&str> = layout.iter().filter_map(|item| item.label()).collect();
-        assert_eq!(
-            layout_labels
-                .iter()
-                .filter(|label| label.contains("单列") || label.contains("双列"))
-                .count(),
-            2
-        );
+        assert!(layout_labels.iter().any(|label| label.contains("添加列")));
+        assert!(layout_labels.iter().any(|label| label.contains("均分列宽")));
         assert!(
             !layout_labels
                 .iter()
@@ -16667,7 +17081,7 @@ mod tests {
                 .dropdown
                 .items()
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label.contains("双列")))
+                .any(|item| item.label().is_some_and(|label| label.contains("添加列")))
         );
         assert_eq!(
             native
@@ -16729,7 +17143,7 @@ mod tests {
     #[test]
     fn shell_opens_with_double_column_defaults() {
         let app = NativeApp::new();
-        assert_eq!(app.ui.dock.mode, ColumnMode::Double);
+        assert_eq!(app.ui.dock.columns.len(), 2);
         let left = &app.ui.dock.columns[0].slots;
         let right = &app.ui.dock.columns[1].slots;
         assert_eq!(left.len(), 1);
@@ -16779,7 +17193,7 @@ mod tests {
         assert!(!native.session.is_dirty());
         assert!(!native.session.trace_windows.is_empty());
         assert!(!native.session.msg_windows.is_empty());
-        assert_eq!(native.ui.dock.mode, ColumnMode::Double);
+        assert_eq!(native.ui.dock.columns.len(), 2);
         assert_eq!(
             native.ui.dock.columns[0].slots[0]
                 .panel
@@ -16818,8 +17232,8 @@ mod tests {
             id: 1,
         };
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 55;
+        dock.columns[0].weight = 55;
+        dock.columns[1].weight = 85;
         let left = [
             dock.make_slot(Some(trace_ref), 10),
             dock.make_slot(Some(graphic), 12),
@@ -16830,8 +17244,14 @@ mod tests {
             dock.make_slot(Some(bus), 9),
             dock.make_slot(Some(recorder_ref), 11),
         ];
+        let state = first_ref(&native.session, PanelKind::State);
+        let extra = dock.make_slot(Some(state), 13);
         dock.columns[0].slots.extend(left);
         dock.columns[1].slots.extend(right);
+        dock.columns.push(DockColumn {
+            slots: vec![extra],
+            weight: 77,
+        });
         native.ui.dock = dock;
         native
             .ui
@@ -16851,8 +17271,12 @@ mod tests {
 
         let mut reopened = NativeApp::new();
         reopened.open_project_path(&project);
-        assert_eq!(reopened.ui.dock.mode, ColumnMode::Double);
-        assert_eq!(reopened.ui.dock.left_width, 55);
+        assert_eq!(reopened.ui.dock.columns.len(), 3);
+        assert_eq!(reopened.ui.dock.columns[0].weight, 55);
+        assert_eq!(reopened.ui.dock.columns[1].weight, 85);
+        assert_eq!(reopened.ui.dock.columns[2].weight, 77);
+        assert_eq!(reopened.ui.dock.columns[2].slots.len(), 1);
+        assert_eq!(reopened.ui.dock.columns[2].slots[0].panel, Some(state));
         assert_eq!(reopened.ui.dock.columns[0].slots.len(), 3);
         assert_eq!(reopened.ui.dock.columns[1].slots.len(), 3);
         assert_eq!(reopened.ui.dock.columns[0].slots[0].panel, Some(trace_ref));
@@ -16895,9 +17319,54 @@ mod tests {
         ui.dock = DockLayout::new(&native.session);
         let pages = ui.panel_book.pages.clone();
         load_workspace_state(&native.session, &mut ui, &pages);
-        assert_eq!(ui.dock.mode, ColumnMode::Double);
+        assert_eq!(ui.dock.columns.len(), 2);
         assert_eq!(ui.dock.columns[0].slots.len(), 1);
         assert_eq!(ui.dock.columns[1].slots.len(), 2);
+    }
+
+    #[test]
+    fn legacy_dock_json_migrates_to_weighted_columns() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.session.project_workspace = Some(serde_json::json!({
+            "nativeWorkspace": {
+                "dock": {
+                    "mode": "double",
+                    "columns": [{"slots": []}, {"slots": []}],
+                    "left_width": 55,
+                    "next_slot": 1
+                }
+            }
+        }));
+        let mut ui = Ui::new();
+        ui.dock = DockLayout::new(&native.session);
+        let pages = ui.panel_book.pages.clone();
+        load_workspace_state(&native.session, &mut ui, &pages);
+        assert_eq!(ui.dock.columns.len(), 2);
+        assert_eq!(ui.dock.columns[0].weight, 55);
+        assert_eq!(ui.dock.columns[1].weight, 85);
+        assert_eq!(ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(ui.dock.columns[1].slots.len(), 1);
+        assert_eq!(ui.dock.visible_slot_ids().len(), 2);
+
+        native.session.project_workspace = Some(serde_json::json!({
+            "nativeWorkspace": {
+                "dock": {
+                    "mode": "single",
+                    "columns": [{"slots": []}, {"slots": []}],
+                    "left_width": 40,
+                    "next_slot": 1
+                }
+            }
+        }));
+        let mut ui = Ui::new();
+        ui.dock = DockLayout::new(&native.session);
+        let pages = ui.panel_book.pages.clone();
+        load_workspace_state(&native.session, &mut ui, &pages);
+        assert_eq!(ui.dock.columns.len(), 1);
+        assert_eq!(ui.dock.columns[0].weight, super::DEFAULT_COLUMN_WEIGHT);
+        assert_eq!(ui.dock.columns[0].slots.len(), 1);
     }
 
     #[test]
@@ -17023,8 +17492,8 @@ mod tests {
     fn dock_geometry_tiles_the_workspace_and_scales_slot_weights() {
         let area = Rect::new(0, 0, 100, 30);
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 60;
+        dock.columns[0].weight = 60;
+        dock.columns[1].weight = 40;
         let a = dock.make_slot(Some(PanelRef::singleton(PanelKind::Trace)), 10);
         let b = dock.make_slot(Some(PanelRef::singleton(PanelKind::Graphic)), 20);
         let c = dock.make_slot(Some(PanelRef::singleton(PanelKind::Rate)), 1);
@@ -17036,9 +17505,13 @@ mod tests {
         assert_eq!(geometry.columns[0], Rect::new(0, 0, 60, 30));
         assert_eq!(geometry.columns[1], Rect::new(60, 0, 40, 30));
         assert_eq!(geometry.slots.len(), 4);
+        assert_eq!(
+            geometry.slots.iter().map(|slot| slot.rect.h).sum::<u16>(),
+            58
+        );
         assert_eq!(geometry.column_slots(0)[0].rect.h, 10);
-        assert_eq!(geometry.column_slots(0)[1].rect.h, 20);
-        assert_eq!(geometry.column_slots(1)[0].rect.h, 8);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 19);
+        assert_eq!(geometry.column_slots(1)[0].rect.h, 7);
         assert_eq!(geometry.column_slots(1)[1].rect.h, 22);
         for slot in &geometry.slots {
             let grip = geometry.grip_rect(slot.id).expect("slot grip");
@@ -17052,11 +17525,11 @@ mod tests {
         zero.columns[0].slots[1].weight = 30;
         let geometry = compute_dock(&zero, area);
         assert_eq!(geometry.column_slots(0)[0].rect.h, 0);
-        assert_eq!(geometry.column_slots(0)[1].rect.y, 0);
-        assert_eq!(geometry.column_slots(0)[1].rect.h, 30);
+        assert_eq!(geometry.column_slots(0)[1].rect.y, 1);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 29);
 
-        // Single column hides the right column and fills the full width.
-        dock.mode = ColumnMode::Single;
+        // Removing the second column leaves the first filling the full width.
+        assert!(dock.remove_column(1));
         let geometry = compute_dock(&dock, area);
         assert_eq!(geometry.columns.len(), 1);
         assert_eq!(geometry.slots.len(), 2);
@@ -17105,7 +17578,7 @@ mod tests {
 
     fn dock_with_single_column(panels: &[PanelKind], weight: u16) -> (DockLayout, Vec<SlotId>) {
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Single;
+        dock.columns.truncate(1);
         let mut ids = Vec::new();
         for kind in panels {
             let slot = dock.make_slot(Some(PanelRef::singleton(*kind)), weight);
@@ -17121,8 +17594,8 @@ mod tests {
         right_weights: Option<&[u16]>,
     ) -> (DockLayout, Vec<SlotId>, Vec<SlotId>) {
         let mut dock = DockLayout::blank();
-        dock.mode = ColumnMode::Double;
-        dock.left_width = 60;
+        dock.columns[0].weight = 60;
+        dock.columns[1].weight = 40;
         let mut left_ids = Vec::new();
         for kind in left {
             let slot = dock.make_slot(Some(PanelRef::singleton(*kind)), 30);
@@ -17154,7 +17627,7 @@ mod tests {
 
     #[test]
     fn slot_grip_vertical_resize_changes_previous_slot_and_compensates_self() {
-        let area = Rect::new(0, 3, 120, 30);
+        let area = Rect::new(0, 3, 120, 31);
         let (dock, ids) =
             dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic, PanelKind::Rate], 10);
         let mut native = dock_test_native(dock, area);
@@ -17224,7 +17697,7 @@ mod tests {
         ));
         native.handle_dock_mouse_test(dock_mouse_event(
             grip_b.x,
-            area.y + 1,
+            area.y + 2,
             MouseKind::Drag(MouseButton::Left),
         ));
         let resized = compute_dock(&native.ui.dock, area);
@@ -17363,7 +17836,7 @@ mod tests {
 
     #[test]
     fn cross_column_drag_splits_target_by_drop_y_and_moves_source_slot() {
-        let area = Rect::new(0, 3, 120, 30);
+        let area = Rect::new(0, 3, 120, 31);
         let right_x = 90;
 
         // Drop inside C -> [A, B, C, X], A/B heights unchanged.
@@ -17606,7 +18079,7 @@ mod tests {
     }
 
     #[test]
-    fn width_grip_resizes_columns_and_single_column_hides_it() {
+    fn column_header_grip_resizes_reorders_and_commands_add_remove() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -17615,8 +18088,9 @@ mod tests {
             let mut view = buffer.view();
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
-        let grip = native.ui.dock_width_grip.expect("double column width grip");
-        let before = native.ui.dock.left_width;
+        let geometry = native.ui.dock_geometry.clone().expect("dock geometry");
+        let grip = geometry.column_grip_rect(0).expect("column width grip");
+        let before = compute_dock(&native.ui.dock, Rect::new(0, 0, 120, 30)).columns[0].w;
         native.handle_dock_mouse_test(dock_mouse_event(
             grip.x,
             grip.y,
@@ -17627,7 +18101,8 @@ mod tests {
             grip.y,
             MouseKind::Drag(MouseButton::Left),
         ));
-        assert_eq!(native.ui.dock.left_width, before - 10);
+        let resized = compute_dock(&native.ui.dock, Rect::new(0, 0, 120, 30)).columns[0].w;
+        assert_eq!(resized, before - 10);
         native.handle_dock_mouse_test(dock_mouse_event(
             grip.x.saturating_sub(10),
             grip.y,
@@ -17635,17 +18110,170 @@ mod tests {
         ));
         assert!(native.ui.dock_drag.is_none());
 
-        native.set_dock_mode(ColumnMode::Single);
-        assert_eq!(native.ui.dock.mode, ColumnMode::Single);
-        let mut buffer = canvat::Buffer::new(120, 40);
-        {
-            let mut view = buffer.view();
-            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
-        }
-        assert!(native.ui.dock_width_grip.is_none());
-        native.set_dock_mode(ColumnMode::Double);
-        assert_eq!(native.ui.dock.mode, ColumnMode::Double);
-        assert!(!native.ui.dock.columns[1].slots.is_empty());
+        native.execute_column_action(ColumnAction::AddAfter(1));
+        assert_eq!(native.ui.dock.columns.len(), 3);
+        native.execute_column_action(ColumnAction::Equalize);
+        assert!(
+            native
+                .ui
+                .dock
+                .columns
+                .iter()
+                .all(|column| column.weight == super::DEFAULT_COLUMN_WEIGHT)
+        );
+        native.execute_column_action(ColumnAction::Close(2));
+        assert_eq!(native.ui.dock.columns.len(), 2);
+        let _ = buffer.vectors();
+    }
+
+    #[test]
+    fn column_grip_resizes_last_balances_reorders_and_guards_add() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, _, _) = dock_with_two_columns(&[PanelKind::Trace], &[PanelKind::Graphic], None);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let last_grip = geometry.column_grip_rect(1).expect("last column grip");
+        let before = geometry.columns[0].w;
+        native.handle_dock_mouse_test(dock_mouse_event(
+            last_grip.x,
+            last_grip.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            last_grip.x.saturating_sub(10),
+            last_grip.y,
+            MouseKind::Drag(MouseButton::Left),
+        ));
+        let resized = compute_dock(&native.ui.dock, area);
+        assert!(
+            resized.columns[0].w > before,
+            "dragging last grip left grows previous"
+        );
+        assert_eq!(resized.columns[0].w + resized.columns[1].w, area.w);
+        native.handle_dock_mouse_test(dock_mouse_event(
+            last_grip.x.saturating_sub(10),
+            last_grip.y,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(native.ui.dock_drag.is_none());
+
+        let mut dock = DockLayout::single(Some(PanelRef::singleton(PanelKind::Trace)));
+        let inserted = dock.add_column_after(0);
+        assert_eq!(inserted, 1);
+        dock.columns[inserted].slots[0].panel = Some(PanelRef::singleton(PanelKind::Graphic));
+        let last = dock.add_column_after(inserted);
+        assert_eq!(last, 2);
+        dock.columns[last].slots[0].panel = Some(PanelRef::singleton(PanelKind::Rate));
+        let kinds = |dock: &DockLayout| -> Vec<Option<PanelKind>> {
+            dock.columns
+                .iter()
+                .map(|column| column.slots[0].panel.map(|pref| pref.kind))
+                .collect()
+        };
+        let original = kinds(&dock);
+        assert_eq!(
+            original,
+            vec![
+                Some(PanelKind::Trace),
+                Some(PanelKind::Graphic),
+                Some(PanelKind::Rate)
+            ]
+        );
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip = geometry.column_grip_rect(0).expect("first column grip");
+        let target_x = geometry.columns[2].x.saturating_add(5);
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            target_x,
+            grip.y,
+            MouseKind::Drag(MouseButton::Right),
+        ));
+        assert_eq!(
+            kinds(&native.ui.dock),
+            vec![
+                Some(PanelKind::Graphic),
+                Some(PanelKind::Rate),
+                Some(PanelKind::Trace)
+            ]
+        );
+        native.handle_dock_mouse_test(dock_mouse_event(
+            target_x,
+            grip.y,
+            MouseKind::Up(MouseButton::Right),
+        ));
+        assert!(native.ui.dock_drag.is_none());
+        let order_after_reorder = kinds(&native.ui.dock);
+        let geometry = compute_dock(&native.ui.dock, area);
+        native.ui.dock_geometry = Some(geometry.clone());
+        let grip = geometry.column_grip_rect(0).expect("cancel grip");
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            geometry.columns[2].x.saturating_add(5),
+            grip.y,
+            MouseKind::Drag(MouseButton::Right),
+        ));
+        assert_ne!(kinds(&native.ui.dock), order_after_reorder);
+        assert!(native.cancel_dock_drag());
+        assert_eq!(kinds(&native.ui.dock), order_after_reorder);
+        assert!(native.ui.dock_drag.is_none());
+
+        native.ui.dock.columns[0].weight = 400;
+        native.ui.dock.columns[1].weight = 1000;
+        native.ui.dock.columns[2].weight = 1600;
+        let geometry = compute_dock(&native.ui.dock, area);
+        native.ui.dock_geometry = Some(geometry.clone());
+        let grip = geometry.column_grip_rect(1).expect("balance grip");
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Right),
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Left),
+        ));
+        assert!(matches!(
+            native.ui.dock_drag,
+            Some(DockDrag::ColumnBalance { .. })
+        ));
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Up(MouseButton::Right),
+        ));
+        assert!(native.ui.dock_drag.is_some());
+        native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Up(MouseButton::Left),
+        ));
+        assert!(native.ui.dock_drag.is_none());
+        assert!(
+            native
+                .ui
+                .dock
+                .columns
+                .iter()
+                .all(|column| column.weight == super::DEFAULT_COLUMN_WEIGHT)
+        );
+
+        let mut narrow = dock_test_native(
+            DockLayout::single(Some(PanelRef::singleton(PanelKind::Trace))),
+            Rect::new(0, 3, 30, 30),
+        );
+        narrow.execute_column_action(ColumnAction::AddAfter(0));
+        assert_eq!(narrow.ui.dock.columns.len(), 1);
+        assert!(narrow.session.status.contains("宽度不足"));
     }
 
     #[test]

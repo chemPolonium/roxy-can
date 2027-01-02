@@ -2871,8 +2871,8 @@ fn draw_pages_inspector(
             }
             y += 2;
             let visibility = match &slot {
-                Some(slot) => format!("当前布局显示: {slot}（{}）", dock.mode.label()),
-                None => format!("当前布局隐藏（{}）", dock.mode.label()),
+                Some(slot) => format!("当前布局显示: {slot}"),
+                None => "当前布局隐藏".to_string(),
             };
             view.print(
                 detail.x,

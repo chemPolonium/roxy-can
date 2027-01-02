@@ -14,8 +14,8 @@ use crate::app::App as Session;
 use crate::observe::ValueBar;
 
 use super::app::{
-    BusHit, BusHwChoice, BusModal, CalibrationAction, ChartArea, DockDrag, GenAction, GenInput,
-    GenModal, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
+    BusHit, BusHwChoice, BusModal, CalibrationAction, ChartArea, ColumnAction, DockDrag, GenAction,
+    GenInput, GenModal, Hit, MenuAction, MessageDisplay, Modal, ModalAction, PanelAction, PanelKey,
     PanelKind, PanelRef, PickTarget, Picker, PickerLayout, SlotId, SourceField, ToolbarMenu,
     TraceCache, TransferPickerLayout, Ui, ValueRowAction, center_dialog_rect, compute_dock,
     fmt_num, instance_index, message_display_rows, ms_text, panel_queries, panel_title,
@@ -101,8 +101,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let replay_track = replay_bar && replay_timeline(app).is_some();
     // Row 0 is the top menu; row 1 combines toolbar buttons and live stats;
     // the replay controls (and their inline progress track) use row 2.
-    // The status/info strip now sits below those header rows and above the
-    // workspace; in double-column mode its dedicated grip resizes the columns.
+    // The status/info strip sits below those header rows and above the
+    // workspace; column headers and their grips manage the multi-column layout.
     let rows_top = 2 + u16::from(replay_bar);
     let status_y = rows_top;
     let workspace_y = rows_top + 1;
@@ -119,7 +119,6 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     }
     draw_status_bar(app, ui, view, status_y, w, &p);
     ui.workspace = workspace;
-    ui.dock_width_grip = None;
     if ui.shell_mode == super::panel::ShellMode::Panel {
         super::panel::draw_panel_shell(app, ui, view, workspace, &p);
         if ui.picker.is_some() {
@@ -157,8 +156,34 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
             let panel = ui.dock.slot(slot.id).and_then(|entry| entry.panel);
             draw_panel(app, ui, view, slot.id, panel, slot.rect, &p);
         }
-        if let Some(right) = geometry.columns.get(1) {
-            view.vline(right.x, workspace.y, workspace.h, Line::thin(p.border));
+        let column_count = ui.dock.columns.len();
+        for (index, column_rect) in geometry.columns.iter().copied().enumerate() {
+            if index > 0 {
+                view.vline(
+                    column_rect.x,
+                    workspace.y,
+                    workspace.h,
+                    Line::thin(p.border),
+                );
+            }
+            let active_grip = match &ui.dock_drag {
+                Some(DockDrag::ColumnResize {
+                    index: resize_index,
+                    ..
+                }) => {
+                    let last = column_count.saturating_sub(1);
+                    *resize_index == index || (index == last && *resize_index + 1 == last)
+                }
+                Some(DockDrag::ColumnMove { preview_column, .. }) => *preview_column == index,
+                Some(DockDrag::ColumnBalance { .. }) => true,
+                _ => false,
+            };
+            if let Some(header) = geometry.column_header_rect(index) {
+                draw_column_header(ui, view, index, header, column_count, &p);
+            }
+            if let Some(grip) = geometry.column_grip_rect(index) {
+                draw_dock_grip(view, grip, active_grip, &p);
+            }
         }
         for slot in &geometry.slots {
             if let Some(grip) = geometry.grip_rect(slot.id) {
@@ -167,16 +192,6 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
                     Some(DockDrag::Grip { slot: dragging, .. }) if *dragging == slot.id
                 );
                 draw_dock_grip(view, grip, active, &p);
-            }
-        }
-        if geometry.columns.len() == 2 {
-            let split_x = geometry.columns[1].x;
-            let grip = Rect::new(split_x.saturating_sub(1), status_y, 1, 1);
-            if grip.x < w {
-                let active = matches!(ui.dock_drag, Some(DockDrag::Width { .. }));
-                draw_dock_grip(view, grip, active, &p);
-                redraw_width_grip_text(app, view, status_y, w, grip.x, &p);
-                ui.dock_width_grip = Some(grip);
             }
         }
         draw_dock_ghost(ui, view, &p);
@@ -196,8 +211,8 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     }
 }
 
-/// Status bar content and style shared by the normal draw and the width-grip
-/// cell redraw so text underneath the 1x1 square stays readable.
+/// Status bar content and style. Shared by the renderer so error/warning
+/// semantics stay consistent with the rest of the native UI.
 fn status_bar_content(app: &Session, w: u16, p: &Palette) -> (String, Style) {
     let text = if app.status.is_empty() {
         "就绪".to_string()
@@ -227,50 +242,70 @@ fn status_bar_content(app: &Session, w: u16, p: &Palette) -> (String, Style) {
     (TableState::clip_text(&text, w.saturating_sub(2)), st(color))
 }
 
-/// Keep the character behind the column-width grip visible: the grip cell
-/// becomes an accent-colored highlight with the underlying glyph re-drawn in
-/// contrasting text.
-fn redraw_width_grip_text(
-    app: &Session,
+fn draw_column_header(
+    ui: &mut Ui,
     view: &mut View<'_>,
-    y: u16,
-    w: u16,
-    grip_x: u16,
+    column: usize,
+    rect: Rect,
+    column_count: usize,
     p: &Palette,
 ) {
-    if grip_x < 1 {
+    if rect.is_empty() {
         return;
     }
-    let (text, _) = status_bar_content(app, w, p);
-    let target = grip_x - 1;
-    let mut column = 0u16;
-    let mut glyph = None;
-    for ch in text.chars() {
-        let width = canvat::char_width(ch);
-        if width == 0 {
+    view.fill_bg(rect, p.panel_alt);
+    view.hline(
+        rect.x,
+        rect.y.saturating_add(1),
+        rect.w,
+        Line::thin(p.border_soft),
+    );
+    let right_limit = rect.right().saturating_sub(1);
+    let mut x = rect.x.saturating_add(1);
+    let label = format!("列 {}", column + 1);
+    let label_w = text_width(&label) as u16;
+    let commands = [
+        ("+列", ColumnAction::AddAfter(column), true),
+        ("均分", ColumnAction::Equalize, true),
+        ("关闭", ColumnAction::Close(column), column_count > 1),
+    ];
+    let commands_width: u16 = commands
+        .iter()
+        .map(|(text, _, _)| text_width(text))
+        .sum::<u16>()
+        .saturating_add(2);
+    let available = right_limit.saturating_sub(x);
+    let show_label = available >= label_w.saturating_add(1).saturating_add(commands_width);
+    if show_label {
+        view.print(
+            x,
+            rect.y,
+            &label,
+            Style::new().fg(p.strong).bg(p.panel_alt).bold(),
+        );
+        x = x.saturating_add(label_w).saturating_add(1);
+    }
+    let narrow_close_only = !show_label && available < commands_width;
+    for (text, action, enabled) in commands {
+        if narrow_close_only && !matches!(action, ColumnAction::Close(_)) {
             continue;
         }
-        if column == target {
-            glyph = Some(ch);
+        let width = text_width(text) as u16;
+        if x.saturating_add(width) > right_limit {
             break;
         }
-        if column > target {
-            break;
+        let style = if enabled {
+            Style::new().fg(p.accent).bg(p.panel_alt)
+        } else {
+            st(p.dim).bg(p.panel_alt)
+        };
+        view.print(x, rect.y, text, style);
+        if enabled {
+            ui.hits
+                .push((Rect::new(x, rect.y, width, 1), Hit::ColumnCommand(action)));
         }
-        column = column.saturating_add(width);
+        x = x.saturating_add(width).saturating_add(1);
     }
-    let Some(ch) = glyph else {
-        return;
-    };
-    if ch == ' ' {
-        return;
-    }
-    view.print(
-        grip_x,
-        y,
-        &ch.to_string(),
-        Style::new().fg(p.background).bg(p.accent).bold(),
-    );
 }
 
 fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) {

@@ -474,7 +474,7 @@ mod tests {
     }
 
     #[test]
-    fn dock_grips_render_at_top_right_corners_and_status_row() {
+    fn column_and_slot_grips_render_at_top_right_corners() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();
         native.ensure_windows();
@@ -498,27 +498,39 @@ mod tests {
                 "grip is a plain character, not a vector layer"
             );
         }
-        let width_grip = native.ui.dock_width_grip.expect("double column width grip");
-        assert_eq!(buffer.cell(width_grip.x, width_grip.y).ch, '█');
+        for column in 0..geometry.columns.len() {
+            let grip = geometry.column_grip_rect(column).expect("column grip");
+            assert_eq!(buffer.cell(grip.x, grip.y).ch, '█');
+        }
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("列 1") && out.contains("+列") && out.contains("均分"));
+        let column_actions: Vec<super::app::ColumnAction> = native
+            .ui
+            .hits
+            .iter()
+            .filter_map(|(_, hit)| match hit {
+                super::app::Hit::ColumnCommand(action) => Some(*action),
+                _ => None,
+            })
+            .collect();
+        assert!(column_actions.contains(&super::app::ColumnAction::AddAfter(0)));
+        assert!(column_actions.contains(&super::app::ColumnAction::Equalize));
+        assert!(column_actions.contains(&super::app::ColumnAction::Close(0)));
 
-        // Status text under the column-width grip stays visible as an
-        // accent-highlighted character instead of being covered by the block.
-        native.session.status = "roxy-can-sample.rxproj ".repeat(8);
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
         let buffer = render(&mut native, 140, 40);
-        let cell = buffer.cell(width_grip.x, width_grip.y);
-        let expected = native
-            .session
-            .status
-            .chars()
-            .nth(usize::from(width_grip.x - 1))
-            .unwrap();
-        assert_eq!(cell.ch, expected, "text behind the width grip is redrawn");
-        assert_eq!(cell.style.bg, super::theme::palette().accent);
-        assert_eq!(cell.style.fg, super::theme::palette().background);
-
-        native.ui.dock.mode = super::app::ColumnMode::Single;
-        let _ = render(&mut native, 140, 40);
-        assert!(native.ui.dock_width_grip.is_none());
+        let out = text(&buffer, 140, 40);
+        assert!(out.contains("关闭"), "disabled close label stays visible");
+        assert!(
+            !native.ui.hits.iter().any(|(_, hit)| matches!(
+                hit,
+                super::app::Hit::ColumnCommand(super::app::ColumnAction::Close(_))
+            )),
+            "last column cannot be closed"
+        );
     }
 
     #[test]
@@ -794,11 +806,14 @@ mod tests {
     #[test]
     fn layouts_and_overlays_draw_at_1024x768() {
         let mut native = NativeApp::new();
-        for mode in super::app::ColumnMode::ALL {
-            native.ui.dock.mode = mode;
-            if mode == super::app::ColumnMode::Double {
-                native.ui.dock.ensure_nonempty(1);
+        for columns in 1..=3usize {
+            let mut dock = super::app::DockLayout::new(&native.session);
+            while dock.columns.len() < columns {
+                let last = dock.columns.len().saturating_sub(1);
+                dock.add_column_after(last);
             }
+            dock.columns.truncate(columns);
+            native.ui.dock = dock;
             let buffer = render(&mut native, 112, 40);
             let out = text(&buffer, 112, 40);
             assert!(out.contains(" ▾ "), "{out}");
@@ -2628,16 +2643,19 @@ mod tests {
         }
         let sizes = [(140u16, 40u16), (112, 32)];
         for (w, h) in sizes {
-            for mode in super::app::ColumnMode::ALL {
-                native.ui.dock.mode = mode;
-                if mode == super::app::ColumnMode::Double {
-                    native.ui.dock.ensure_nonempty(1);
+            for columns in 1..=3usize {
+                let mut dock = super::app::DockLayout::new(&native.session);
+                while dock.columns.len() < columns {
+                    let last = dock.columns.len().saturating_sub(1);
+                    dock.add_column_after(last);
                 }
+                dock.columns.truncate(columns);
+                native.ui.dock = dock;
                 let buffer = render(&mut native, w, h);
                 let out = text(&buffer, w, h);
                 assert!(
                     out.contains("工程") && out.contains("模式：仿真"),
-                    "dark {w}x{h} {mode:?}: {out}"
+                    "dark {w}x{h} columns={columns}: {out}"
                 );
             }
         }
@@ -2649,17 +2667,17 @@ mod tests {
         )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(0, 3).style.bg,
+            buffer.cell(0, 4).style.bg,
             p.header,
             "dark Graphic title bar uses the neutral theme header surface"
         );
         assert_eq!(
-            buffer.cell(0, 3).style.fg,
+            buffer.cell(0, 4).style.fg,
             p.text,
             "dark panel header menu uses regular body text at rest"
         );
         assert!(
-            !buffer.cell(0, 3).style.mods.contains(canvat::Mods::BOLD),
+            !buffer.cell(0, 4).style.mods.contains(canvat::Mods::BOLD),
             "dark panel header menu is not bold until hovered"
         );
         native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
@@ -2668,12 +2686,12 @@ mod tests {
         )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(1, 5).style.bg,
+            buffer.cell(1, 6).style.bg,
             p.header,
             "dark Values card header keeps its distinct strip"
         );
         assert_eq!(
-            buffer.cell(1, 6).style.bg,
+            buffer.cell(1, 7).style.bg,
             p.panel_alt,
             "dark Values card body stays on panel_alt"
         );
@@ -2932,12 +2950,12 @@ mod tests {
                 panel_hit(PanelAction::GraphicStackMenu),
             ]
         };
+        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let before = header_rects(&mut native);
         native.session.graphics[0].stacked = true;
         native.session.graphics[0].time_window_s = 3600.0;
         let id = native.session.graphics[0].id;
         native.ui.chart_views.entry(id).or_default().end_s = Some(1.0);
-        native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let after = header_rects(&mut native);
         assert_eq!(
             before, after,
