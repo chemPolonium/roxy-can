@@ -584,6 +584,69 @@ mod tests {
     }
 
     #[test]
+    fn slot_close_button_follows_header_actions_and_uses_button_hover_style() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
+            &native.session,
+            PanelKind::Graphic,
+        )));
+        let buffer = render(&mut native, 140, 40);
+        let geometry = native.ui.dock_geometry.clone().expect("dock geometry");
+        let slot = geometry.slots[0];
+        let grip = geometry.grip_rect(slot.id).expect("slot grip");
+        let close_rect = native
+            .ui
+            .hits
+            .iter()
+            .find_map(|(rect, hit)| match hit {
+                super::app::Hit::SlotClose(id) if *id == slot.id => Some(*rect),
+                _ => None,
+            })
+            .expect("slot close hit rect");
+        for (rect, hit) in &native.ui.hits {
+            if matches!(hit, super::app::Hit::PanelAction { .. }) {
+                assert!(
+                    rect.right() <= close_rect.x,
+                    "close button follows every header action: {rect:?} vs {close_rect:?}"
+                );
+            }
+        }
+        assert!(close_rect.x > slot.rect.x, "close button follows the title");
+        assert!(
+            close_rect.right() < grip.x,
+            "on a wide header close sits with the left-side actions, not against the right grip: {close_rect:?} / {grip:?}"
+        );
+        let p = super::theme::palette();
+        let normal = buffer.cell(close_rect.x + 1, close_rect.y);
+        assert_eq!(normal.ch, '关');
+        assert_eq!(normal.style.fg, p.text);
+        assert_eq!(normal.style.bg, p.header);
+        assert!(!normal.style.mods.contains(canvat::Mods::BOLD));
+
+        native.update_slot_header_hover(canvat::MouseEvent {
+            x: close_rect.x,
+            y: close_rect.y,
+            x_frac: 0,
+            y_frac: 0,
+            kind: canvat::MouseKind::Move,
+            clicks: 0,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            wheel_x: 0,
+            wheel_y: 0,
+        });
+        assert_eq!(native.ui.hovered_slot_close, Some(slot.id));
+        let hovered = render(&mut native, 140, 40);
+        let cell = hovered.cell(close_rect.x + 1, close_rect.y);
+        assert_eq!(cell.style.fg, p.strong);
+        assert_eq!(cell.style.bg, p.header);
+        assert!(cell.style.mods.contains(canvat::Mods::BOLD));
+    }
+
+    #[test]
     fn lone_empty_slot_close_is_disabled_and_status_sits_at_bottom() {
         let mut native = NativeApp::new();
         native.session = crate::app::App::headless();

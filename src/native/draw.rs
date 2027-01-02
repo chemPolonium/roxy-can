@@ -324,15 +324,18 @@ fn draw_slot_close(
     slot: SlotId,
     rect: Option<Rect>,
     enabled: bool,
+    hovered: bool,
     p: &Palette,
 ) {
     let Some(rect) = rect else {
         return;
     };
-    let style = if enabled {
-        panel_header_style(p)
-    } else {
+    let style = if !enabled {
         Style::new().fg(p.muted).bg(p.header)
+    } else if hovered {
+        panel_header_hover_style(p)
+    } else {
+        panel_header_style(p)
     };
     view.print_aligned(rect.x, rect.y, rect.w, "关闭", Align::Center, style);
     if enabled {
@@ -1176,26 +1179,19 @@ fn draw_panel(
         );
     }
     let hovered = ui.hovered_slot_header == Some(slot);
+    let content_right = slot_rect.right().saturating_sub(DOCK_GRIP_WIDTH);
     let close_w = (text_width("关闭") + 2) as u16;
-    let close_rect = (slot_rect.w > close_w + DOCK_GRIP_WIDTH).then(|| {
-        Rect::new(
-            slot_rect.right().saturating_sub(DOCK_GRIP_WIDTH + close_w),
-            slot_rect.y,
-            close_w,
-            1,
-        )
-    });
-    let content_right = close_rect
-        .map_or(slot_rect.right().saturating_sub(DOCK_GRIP_WIDTH), |rect| {
-            rect.x
-        });
+    let has_close = slot_rect.w > close_w + DOCK_GRIP_WIDTH;
+    let close_reserve = if has_close { close_w } else { 0 };
     let close_enabled = ui.dock.can_close_slot(slot);
+    let close_hovered = ui.hovered_slot_close == Some(slot);
     let Some(pref) = pref else {
         let title_text = " 空槽位 ▾ ";
-        let clip_w = content_right
+        let max_title_w = content_right
             .saturating_sub(slot_rect.x)
-            .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH))
+            .saturating_sub(close_reserve)
             .max(1);
+        let title_w = (text_width(title_text) as u16).min(max_title_w);
         let style = if hovered {
             panel_header_hover_style(p)
         } else {
@@ -1204,14 +1200,16 @@ fn draw_panel(
         view.print(
             slot_rect.x,
             slot_rect.y,
-            &TableState::clip_text(title_text, clip_w),
+            &TableState::clip_text(title_text, title_w),
             style,
         );
         ui.hits.push((
-            Rect::new(slot_rect.x, slot_rect.y, clip_w, 1),
+            Rect::new(slot_rect.x, slot_rect.y, title_w.max(1), 1),
             Hit::SlotHeader(slot),
         ));
-        draw_slot_close(ui, view, slot, close_rect, close_enabled, p);
+        let close_rect = has_close
+            .then(|| Rect::new(slot_rect.x.saturating_add(title_w), slot_rect.y, close_w, 1));
+        draw_slot_close(ui, view, slot, close_rect, close_enabled, close_hovered, p);
         let body = Rect::new(
             slot_rect.x,
             slot_rect.y.saturating_add(1),
@@ -1249,12 +1247,18 @@ fn draw_panel(
     let title_text = format!(" {title} ▾ ");
     let title_w = text_width(&title_text)
         .min(content_right.saturating_sub(slot_rect.x))
-        .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH));
+        .min(slot_rect.w.saturating_sub(DOCK_GRIP_WIDTH))
+        .min(
+            content_right
+                .saturating_sub(slot_rect.x)
+                .saturating_sub(close_reserve),
+        );
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     // Header actions sit immediately after the panel name + menu arrow on the
-    // left; the close button and the slot's 2-cell grip own the right edge.
-    let max_end = content_right;
+    // left; the close button follows them, then the slot's grip owns the right
+    // edge.
+    let max_end = content_right.saturating_sub(close_reserve);
     let mut cursor = slot_rect.x.saturating_add(title_w);
     let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
     for (label, action, width, enabled) in defs {
@@ -1273,6 +1277,7 @@ fn draw_panel(
         ));
         cursor = end;
     }
+    let close_rect = has_close.then(|| Rect::new(cursor, slot_rect.y, close_w, 1));
     let title_clip = TableState::clip_text(&title_text, title_w);
     let title_style = if hovered {
         panel_header_hover_style(p)
@@ -1305,7 +1310,7 @@ fn draw_panel(
             ui.hits.push((rect, Hit::PanelAction { key, action }));
         }
     }
-    draw_slot_close(ui, view, slot, close_rect, close_enabled, p);
+    draw_slot_close(ui, view, slot, close_rect, close_enabled, close_hovered, p);
 
     let body = Rect::new(
         slot_rect.x,

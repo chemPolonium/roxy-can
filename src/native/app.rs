@@ -2400,6 +2400,7 @@ pub(super) struct Ui {
     pub(super) last_hit_rect: Option<Rect>,
     pub(super) hovered_slot_header: Option<SlotId>,
     pub(super) hovered_panel_action: Option<(PanelKey, PanelAction)>,
+    pub(super) hovered_slot_close: Option<SlotId>,
     /// Left button press captured for the current `handle_mouse` dispatch so a
     /// newly focused text field can position the caret at the click point.
     pub(super) pending_text_click: Option<MouseEvent>,
@@ -2492,6 +2493,7 @@ impl Ui {
             last_hit_rect: None,
             hovered_slot_header: None,
             hovered_panel_action: None,
+            hovered_slot_close: None,
             pending_text_click: None,
             picker: None,
             modal: None,
@@ -2570,6 +2572,7 @@ impl Ui {
         self.last_hit_rect = None;
         self.hovered_slot_header = None;
         self.hovered_panel_action = None;
+        self.hovered_slot_close = None;
         self.pending_text_click = None;
         self.picker = None;
         self.modal = None;
@@ -8953,6 +8956,7 @@ impl NativeApp {
         }
         let mut hovered_header = None;
         let mut hovered_action = None;
+        let mut hovered_close = None;
         if self.ui.shell_mode == ShellMode::Standard
             && self.ui.menu.is_none()
             && self.ui.picker.is_none()
@@ -8967,11 +8971,13 @@ impl NativeApp {
             match hit {
                 Hit::SlotHeader(slot) => hovered_header = Some(*slot),
                 Hit::PanelAction { key, action } => hovered_action = Some((*key, *action)),
+                Hit::SlotClose(slot) => hovered_close = Some(*slot),
                 _ => {}
             }
         }
         self.ui.hovered_slot_header = hovered_header;
         self.ui.hovered_panel_action = hovered_action;
+        self.ui.hovered_slot_close = hovered_close;
     }
 
     fn dispatch_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
@@ -12012,6 +12018,7 @@ impl CanvatApp for NativeApp {
                 self.ui.dock_drag = None;
                 self.ui.hovered_slot_header = None;
                 self.ui.hovered_panel_action = None;
+                self.ui.hovered_slot_close = None;
                 ctx.reset_cursor();
                 self.ui.close_menu();
             }
