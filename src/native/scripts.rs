@@ -1333,9 +1333,9 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let new_label = if state.new_open {
             "关闭表单"
         } else {
-            "+ 新建脚本"
+            "新脚本"
         };
-        let new_w = (text_width("+ 新建脚本").max(text_width("关闭表单")) + 2) as u16;
+        let new_w = (text_width("新脚本").max(text_width("关闭表单")) + 2) as u16;
         let new_x = rect.x + 1 + title_w;
         if rect.w >= 72 && full_x > new_x + new_w + 12 {
             draw_script_button(
@@ -1502,7 +1502,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             let visible = state.list_scroll.visible_range();
             if nodes.is_empty() {
                 view.print(list.x + 1, list.y, "暂无脚本。", st(p.dim));
-                view.print(list.x + 1, list.y + 1, "点击 + 新建脚本。", st(p.dim));
+                view.print(list.x + 1, list.y + 1, "点击 新脚本。", st(p.dim));
             }
             for (visible_index, node) in nodes
                 .iter()
@@ -1592,7 +1592,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 right_x + 1,
                 top_y,
-                " 暂无脚本。点击 + 新建脚本并绑定到 DBC 节点。",
+                " 暂无脚本。点击 新脚本并绑定到 DBC 节点。",
                 st(p.dim),
             );
             break 'modal (hits, modal_list_rect, modal_editor_rect);

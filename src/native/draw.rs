@@ -265,7 +265,8 @@ fn draw_column_header(
     let label = format!("列 {}", column + 1);
     let label_w = text_width(&label) as u16;
     let commands = [
-        ("+列", ColumnAction::AddAfter(column), true),
+        ("新列", ColumnAction::AddAfter(column), true),
+        ("新槽位", ColumnAction::AddSlot(column), true),
         ("均分", ColumnAction::Equalize, true),
         ("关闭", ColumnAction::Close(column), column_count > 1),
     ];
@@ -273,7 +274,7 @@ fn draw_column_header(
         .iter()
         .map(|(text, _, _)| text_width(text))
         .sum::<u16>()
-        .saturating_add(2);
+        .saturating_add(commands.len().saturating_sub(1) as u16);
     let available = right_limit.saturating_sub(x);
     let show_label = available >= label_w.saturating_add(1).saturating_add(commands_width);
     if show_label {
@@ -909,7 +910,7 @@ fn header_button_defs(
                 .unwrap_or(1);
             let cols_label = format!("{} 列 ▾", if cols >= 2 { 2 } else { 1 });
             let mut defs = vec![
-                fixed("+ 添加", PanelAction::ValuesAdd, &["+ 添加"]),
+                fixed("新信号", PanelAction::ValuesAdd, &["新信号"]),
                 (
                     cols_label,
                     PanelAction::ValuesColumnsMenu,
@@ -942,7 +943,7 @@ fn header_button_defs(
             };
             let _ = ui;
             let mut defs = vec![
-                fixed("+ 添加", PanelAction::StateAdd, &["+ 添加"]),
+                fixed("新信号", PanelAction::StateAdd, &["新信号"]),
                 (
                     format!("{label} ▾"),
                     PanelAction::StateWindowMenu,
@@ -982,14 +983,14 @@ fn header_button_defs(
                     has_signals,
                 ),
                 fixed("PNG", PanelAction::GraphicExportPng, &["PNG"]),
-                fixed("+ 游标", PanelAction::GraphicAddCursor, &["+ 游标"]),
+                fixed("新游标", PanelAction::GraphicAddCursor, &["新游标"]),
                 fixed("适配", PanelAction::GraphicFit, &["适配"]),
                 fixed(
                     if held { "实时" } else { "保持" },
                     PanelAction::GraphicToggleLive,
                     &["实时", "保持"],
                 ),
-                fixed("+ 添加", PanelAction::GraphicAdd, &["+ 添加"]),
+                fixed("信号选择", PanelAction::GraphicAdd, &["信号选择"]),
                 fixed(
                     if maximized { "还原" } else { "最大化" },
                     PanelAction::GraphicToggleMax,
@@ -1051,9 +1052,9 @@ fn header_button_defs(
                     &["恢复全部"],
                 ),
                 fixed(
-                    "+ 添加",
+                    "新 VALUE",
                     PanelAction::Calibration(CalibrationAction::StartAdd),
-                    &["+ 添加"],
+                    &["新 VALUE"],
                 ),
                 fixed(
                     "编辑",
@@ -2550,7 +2551,7 @@ fn draw_values_panel(
                 view,
                 area,
                 "暂无信号",
-                "点击 + 添加 以查看实时值、原始值和物理值。",
+                "点击 新信号 以查看实时值、原始值和物理值。",
                 p,
             );
         }
@@ -2847,7 +2848,7 @@ fn draw_state_panel(
                 view,
                 area,
                 "暂无信号",
-                "点击 + 添加 以用状态色带查看信号历史。",
+                "点击 新信号 以用状态色带查看信号历史。",
                 p,
             );
         }
@@ -3032,7 +3033,7 @@ fn draw_graphic_panel(
             view,
             area,
             "暂无信号",
-            "点击 + 添加 以绘制实时信号曲线。",
+            "点击 信号选择 以绘制实时信号曲线。",
             p,
         );
         return;
@@ -3107,7 +3108,7 @@ fn draw_graphic_panel(
         } else {
             (
                 "没有可见信号",
-                "右键点击图例行以添加/移除信号，或使用 + 添加。",
+                "右键点击图例行以添加/移除信号，或使用 信号选择。",
             )
         };
         draw_empty(view, full_body, title, hint, p);
@@ -5344,7 +5345,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
         "  报文列表    原始帧、快速查询（id: name: data: dir: bus: kind:）、行菜单",
         "  报文        按 ID 计数、周期、载荷；双击或展开显示信号",
         "  速率        帧率与各总线速率/负载，最近 12 s",
-        "  信号曲线    双栏信号选择器（+ 添加）、A/B 游标、图例菜单",
+        "  信号曲线    双栏信号选择器（信号选择）、A/B 游标、图例菜单",
         "  数值        实时数值卡片，大号数字、原始/最小/最大和可选条",
         "  状态        滑动窗口内的状态色带；窗口下拉可选 5 s .. 30 min",
         "  报文统计 / 总线负载 / 规格检查 / SOME/IP / 输出日志",
@@ -5657,9 +5658,9 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         "探测硬件"
     };
     let toolbar_buttons: [(&str, BusHit, Option<Role>); 4] = [
-        ("+ CAN", BusHit::AddCan, Some(Role::BusCan)),
-        ("+ FR", BusHit::AddFr, Some(Role::BusFlexRay)),
-        ("+ ETH", BusHit::AddEth, Some(Role::BusEthernet)),
+        ("新 CAN", BusHit::AddCan, Some(Role::BusCan)),
+        ("新 FR", BusHit::AddFr, Some(Role::BusFlexRay)),
+        ("新 ETH", BusHit::AddEth, Some(Role::BusEthernet)),
         (probe_label, BusHit::RefreshHardware, None),
     ];
     let mut bx = rect.x + 1;
@@ -5725,7 +5726,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             list,
             "暂无总线",
-            "请使用上方的 + CAN / + FR / + ETH。",
+            "请使用上方的 新 CAN / 新 FR / 新 ETH。",
             p,
         );
     } else {
@@ -5951,7 +5952,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
             lines.push(BusDetailLine::plain("  取消", st(p.muted)).action(BusHit::CancelPending));
         }
-        lines.push(BusDetailLine::plain("+ 添加描述…", st(p.text)).button(BusHit::AddDescription));
+        lines.push(BusDetailLine::plain("新描述…", st(p.text)).button(BusHit::AddDescription));
 
         if let Some(can) = &bus.can {
             push_header(&mut lines, " 节点（点击切换仿真）".to_string());
@@ -7919,7 +7920,7 @@ fn build_gen_can_lines(
                     }
                     lines.push(GenLine {
                         spans: vec![GenSpan::button(
-                            "+ 添加来源…",
+                            "新来源…",
                             accent_btn,
                             GenAction::OpenAddSource { ch, id: entry.id },
                         )],
@@ -8235,7 +8236,7 @@ fn build_gen_fr_lines(
                     }
                     lines.push(GenLine {
                         spans: vec![GenSpan::button(
-                            "+ 添加来源…",
+                            "新来源…",
                             accent_btn,
                             GenAction::FrOpenAddSource {
                                 bus,
@@ -8760,9 +8761,9 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             ));
             x += not_w + 1;
             for (label, action) in [
-                ("+规则", Some(FilterAction::AddRule(row.path.clone()))),
+                ("新规则", Some(FilterAction::AddRule(row.path.clone()))),
                 (
-                    "+分组",
+                    "新分组",
                     (row.path.len() < super::filter::MAX_GROUP_DEPTH)
                         .then(|| FilterAction::AddGroup(row.path.clone())),
                 ),

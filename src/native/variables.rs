@@ -1414,7 +1414,7 @@ fn draw_values_tab(
         hits,
         view,
         Rect::new(body.x, y, 11, 1),
-        "+ 变量",
+        "新变量",
         primary,
         VariablesAction::SysNew,
     );
@@ -1648,7 +1648,7 @@ fn draw_values_tab(
         view.print(
             list.x,
             list.y + 2,
-            "点击 + 变量 定义一个；脚本可通过 sys_get(\"ns::name\") 读取。",
+            "点击 新变量 定义一个；脚本可通过 sys_get(\"ns::name\") 读取。",
             st(p.dim),
         );
     }
@@ -1672,7 +1672,7 @@ fn draw_bands_tab(
         hits,
         view,
         Rect::new(body.x, y, 11, 1),
-        "+ 色段集",
+        "新色段集",
         primary,
         VariablesAction::BandNew,
     );

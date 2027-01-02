@@ -503,7 +503,12 @@ mod tests {
             assert_eq!(buffer.cell(grip.x, grip.y).ch, '█');
         }
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("列 1") && out.contains("+列") && out.contains("均分"));
+        assert!(
+            out.contains("列 1")
+                && out.contains("新列")
+                && out.contains("新槽位")
+                && out.contains("均分")
+        );
         let column_actions: Vec<super::app::ColumnAction> = native
             .ui
             .hits
@@ -514,6 +519,7 @@ mod tests {
             })
             .collect();
         assert!(column_actions.contains(&super::app::ColumnAction::AddAfter(0)));
+        assert!(column_actions.contains(&super::app::ColumnAction::AddSlot(0)));
         assert!(column_actions.contains(&super::app::ColumnAction::Equalize));
         assert!(column_actions.contains(&super::app::ColumnAction::Close(0)));
 
@@ -843,7 +849,7 @@ mod tests {
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("总线"), "{out}");
-        assert!(out.contains("添加描述"), "{out}");
+        assert!(out.contains("新描述"), "{out}");
         assert!(out.contains("波特率"), "{out}");
         assert!(out.contains("描述"), "{out}");
         assert!(out.contains("硬件"), "{out}");
@@ -920,7 +926,7 @@ mod tests {
             assert!(out.contains("BRS"), "{out}");
             assert!(out.contains("来源"), "{out}");
             assert!(out.contains("静态值"), "{out}");
-            assert!(out.contains("添加来源"), "{out}");
+            assert!(out.contains("新来源"), "{out}");
             assert!(out.contains("阶跃"), "{out}");
             assert!(out.contains("序列"), "{out}");
             assert!(
@@ -1161,7 +1167,7 @@ mod tests {
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("+ 色段集"), "{out}");
+        assert!(out.contains("新色段集"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::BandNew);
         native
             .execute_variables_action(super::variables::VariablesAction::BandSetColor(0, Some(2)));
@@ -1289,8 +1295,8 @@ mod tests {
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
         assert!(out.contains("测量设置"), "{out}");
-        assert!(out.contains("+ 过滤器"), "{out}");
-        assert!(out.contains("+ 录制器"), "{out}");
+        assert!(out.contains("新过滤器"), "{out}");
+        assert!(out.contains("新录制器"), "{out}");
         assert!(out.contains("仿真 / 回放"), "{out}");
         assert!(out.contains("过滤器 1"), "{out}");
         assert!(out.contains("报文列表 1"), "{out}");
@@ -2793,7 +2799,7 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(out.contains("过滤器 — 信号"), "{out}");
-        assert!(out.contains("+规则"), "{out}");
+        assert!(out.contains("新规则"), "{out}");
         assert!(out.contains("已保存过滤器"), "{out}");
     }
 
@@ -3084,7 +3090,7 @@ mod tests {
             "Panel page toolbar keeps symbol playback controls: {toolbar}"
         );
         assert!(out.contains("总览"), "{out}");
-        assert!(out.contains("+ 页面"), "{out}");
+        assert!(out.contains("新页面"), "{out}");
         assert!(out.contains("编辑"), "{out}");
         assert!(!out.contains("Panel  ·"), "{out}");
         assert!(
@@ -3097,7 +3103,7 @@ mod tests {
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("+ 添加"), "{out}");
+        assert!(out.contains("新控件 ▾"), "{out}");
         assert!(out.contains("撤销") && out.contains("重做"), "{out}");
         assert!(
             !native.ui.hits.iter().any(|(_, hit)| matches!(

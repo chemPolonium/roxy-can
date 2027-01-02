@@ -2201,7 +2201,7 @@ fn draw_pages_tab(
         &mut x,
         body.right(),
         body.y,
-        "+ 过滤器",
+        "新过滤器",
         primary,
         MeasureAction::FilterAdd,
         true,
@@ -2212,7 +2212,7 @@ fn draw_pages_tab(
         &mut x,
         body.right(),
         body.y,
-        "+ 子过滤器",
+        "新子过滤器",
         btn,
         MeasureAction::FilterAddChild,
         selected_filter.is_some(),
@@ -2284,7 +2284,7 @@ fn draw_pages_tab(
             PanelKind::State,
             PanelKind::Recorder,
         ] {
-            let label = format!("+ {}", kind.label());
+            let label = format!("新{}", kind.label());
             draw_m_auto_button(
                 hits,
                 view,
@@ -2785,7 +2785,7 @@ fn draw_pages_inspector(
                     hits,
                     view,
                     Rect::new(detail.x, y, 14, 1),
-                    "+ 子过滤器",
+                    "新子过滤器",
                     primary,
                     MeasureAction::FilterAddChild,
                     true,

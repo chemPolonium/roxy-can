@@ -165,7 +165,7 @@ pub(super) struct DockSlot {
 }
 
 pub(super) const DEFAULT_COLUMN_WEIGHT: u32 = 1000;
-pub(super) const MIN_COLUMN_WIDTH: u16 = 20;
+pub(super) const MIN_COLUMN_WIDTH: u16 = 28;
 fn default_column_weight() -> u32 {
     DEFAULT_COLUMN_WEIGHT
 }
@@ -284,6 +284,16 @@ impl DockLayout {
         self.columns.insert(insert_at, new_column);
         self.equalize_columns();
         insert_at
+    }
+
+    pub(super) fn add_slot(&mut self, column: usize) -> Option<SlotId> {
+        if column >= self.columns.len() {
+            return None;
+        }
+        let slot = self.make_slot(None, NEW_EMPTY_WEIGHT);
+        let id = slot.id;
+        self.columns[column].slots.push(slot);
+        Some(id)
     }
 
     pub(super) fn remove_column(&mut self, index: usize) -> bool {
@@ -716,6 +726,7 @@ pub(super) enum DockAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ColumnAction {
     AddAfter(usize),
+    AddSlot(usize),
     Equalize,
     Close(usize),
 }
@@ -3270,7 +3281,7 @@ impl NativeApp {
                 let last = self.ui.dock.columns.len().saturating_sub(1);
                 push(MenuItem::section("列"), None);
                 push(
-                    MenuItem::action("+ 添加列"),
+                    MenuItem::action("新列"),
                     Some(MenuAction::Column(ColumnAction::AddAfter(last))),
                 );
                 push(
@@ -10418,6 +10429,11 @@ impl NativeApp {
                     self.session.status = format!("已添加第 {} 列", inserted + 1);
                 }
             }
+            ColumnAction::AddSlot(column) => {
+                if self.ui.dock.add_slot(column).is_some() {
+                    self.session.status = format!("已在第 {} 列新增槽位", column + 1);
+                }
+            }
             ColumnAction::Equalize => {
                 self.ui.dock.equalize_columns();
                 self.session.status = "已均分列宽".to_string();
@@ -16467,7 +16483,7 @@ mod tests {
 
         let (layout, _) = native.build_top_menu(1);
         let layout_labels: Vec<&str> = layout.iter().filter_map(|item| item.label()).collect();
-        assert!(layout_labels.iter().any(|label| label.contains("添加列")));
+        assert!(layout_labels.iter().any(|label| label.contains("新列")));
         assert!(layout_labels.iter().any(|label| label.contains("均分列宽")));
         assert!(
             !layout_labels
@@ -17081,7 +17097,7 @@ mod tests {
                 .dropdown
                 .items()
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label.contains("添加列")))
+                .any(|item| item.label().is_some_and(|label| label.contains("新列")))
         );
         assert_eq!(
             native
@@ -18110,6 +18126,16 @@ mod tests {
         ));
         assert!(native.ui.dock_drag.is_none());
 
+        let column_slots = native.ui.dock.columns[0].slots.len();
+        native.execute_column_action(ColumnAction::AddSlot(0));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), column_slots + 1);
+        assert_eq!(
+            native.ui.dock.columns[0]
+                .slots
+                .last()
+                .map(|slot| slot.panel),
+            Some(None)
+        );
         native.execute_column_action(ColumnAction::AddAfter(1));
         assert_eq!(native.ui.dock.columns.len(), 3);
         native.execute_column_action(ColumnAction::Equalize);

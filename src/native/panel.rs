@@ -3549,7 +3549,7 @@ pub(super) fn draw_panel_shell(
             ui.panel_tabs.push((rect, entry.id));
             tx += w + 1;
         }
-        let add_page = "+ 页面";
+        let add_page = "新页面";
         let add_page_w = (text_width(add_page) + 2) as u16;
         if tx + add_page_w <= tabs_end {
             draw_p_action_button(
@@ -3592,7 +3592,7 @@ pub(super) fn draw_panel_shell(
             place(&mut bx, "撤销", PanelShellAction::Undo, btn, can_undo);
             place(&mut bx, "重做", PanelShellAction::Redo, btn, can_redo);
             bx += 1;
-            let label = "+ 添加 ▾";
+            let label = "新控件 ▾";
             let w = (text_width(label) + 2) as u16;
             if bx + w <= area.right() {
                 let rect = Rect::new(bx, page_y, w, 1);
@@ -3658,7 +3658,7 @@ pub(super) fn draw_panel_shell(
         view.outline(canvas, Line::thin(p.border_soft));
         if page.widgets.is_empty() {
             let text = if ui.panel_edit {
-                " 空页面 — 在上方选择控件类型并按“添加”。"
+                " 空页面 — 在上方选择控件类型并按“新控件”。"
             } else {
                 " 空面板页 — 切换到编辑以添加控件。"
             };
@@ -4271,7 +4271,7 @@ mod tests {
         };
         let out = render(&mut native, 112, 40);
         assert!(
-            out.contains("总览") && out.contains("页面 2") && out.contains("+ 页面"),
+            out.contains("总览") && out.contains("页面 2") && out.contains("新页面"),
             "{out}"
         );
         assert!(!out.contains("Prev") && !out.contains("Next"), "{out}");

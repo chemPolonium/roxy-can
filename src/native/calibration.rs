@@ -1151,7 +1151,7 @@ fn draw_value_list(
             view.print(
                 x,
                 rect.y + 1,
-                &TableState::clip_text("点击页眉中的 + 添加 创建", w),
+                &TableState::clip_text("点击页眉中的 新 VALUE 创建", w),
                 st(p.dim),
             );
         }
@@ -1799,7 +1799,7 @@ pub(super) fn draw_calibration_panel(
         view.print(
             detail.x,
             detail.y,
-            &TableState::clip_text("选择一条 VALUE 或使用页眉中的 + 添加", detail.w),
+            &TableState::clip_text("选择一条 VALUE 或使用页眉中的 新 VALUE", detail.w),
             st(p.muted),
         );
     }
@@ -1853,7 +1853,7 @@ mod tests {
             assert!(out.contains("建立连接"), "{out}");
             assert!(out.contains("读取全部"), "{out}");
             assert!(out.contains("恢复全部"), "{out}");
-            assert!(out.contains("+ 添加"), "{out}");
+            assert!(out.contains("新 VALUE"), "{out}");
             assert!(out.contains("编辑"), "{out}");
             assert!(out.contains("删除"), "{out}");
             assert!(out.contains("加载 A2L"), "{out}");

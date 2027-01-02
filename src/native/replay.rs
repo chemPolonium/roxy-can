@@ -1085,8 +1085,8 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let mut qrx = body.right().saturating_sub(1);
         for (label, action) in [
             ("清空", ReplayAction::QueueClear),
-            ("+ 全部", ReplayAction::QueueAddAll),
-            ("+ 文件", ReplayAction::QueueAddFile),
+            ("全部入队", ReplayAction::QueueAddAll),
+            ("文件入队", ReplayAction::QueueAddFile),
         ] {
             let w = (text_width(label) + 2) as u16;
             if qrx < w {
@@ -1123,7 +1123,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 queue_area.x,
                 queue_area.y,
                 &TableState::clip_text(
-                    " 队列中没有录制文件 — 双击文件，或选中后按 + 文件，或按 + 全部。",
+                    " 队列中没有录制文件 — 双击文件，或选中后按 文件入队，或按 全部入队。",
                     queue_area.w.saturating_sub(1),
                 ),
                 st(p.dim),
