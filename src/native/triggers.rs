@@ -1832,6 +1832,21 @@ impl NativeApp {
                 }
             }
         }
+        if matches!(m.kind, MouseKind::Move) {
+            if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
+                if let Some(lane) = list_lane {
+                    state.list_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.list_scroll.clear_scrollbar_hover();
+                }
+                if let Some(lane) = form_lane {
+                    state.form_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.form_scroll.clear_scrollbar_hover();
+                }
+            }
+            return;
+        }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
                 if state.draft.is_some() {

@@ -405,6 +405,29 @@ impl NativeApp {
                 }
                 return;
             }
+            if matches!(m.kind, MouseKind::Move) {
+                if let Some(lane) = state.sources_lane {
+                    state.sources_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.sources_scroll.clear_scrollbar_hover();
+                }
+                if let Some(lane) = state.recordings_lane {
+                    state.recordings_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.recordings_scroll.clear_scrollbar_hover();
+                }
+                if let Some(lane) = state.queue_lane {
+                    state.queue_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.queue_scroll.clear_scrollbar_hover();
+                }
+                if let Some(lane) = state.channels_lane {
+                    state.channels_scroll.handle_scrollbar_mouse(lane, m);
+                } else {
+                    state.channels_scroll.clear_scrollbar_hover();
+                }
+                return;
+            }
             if matches!(m.kind, MouseKind::Down(MouseButton::Left)) {
                 if let Some(lane) = state.sources_lane
                     && lane.contains(m.x, m.y)

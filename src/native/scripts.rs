@@ -1127,6 +1127,15 @@ impl NativeApp {
         let list_lane = list
             .filter(|list| list.w > 0)
             .map(|list| Rect::new(list.right() - 1, list.y, 1, list.h));
+        if matches!(m.kind, MouseKind::Move)
+            && let Some(Modal::Scripts(state)) = self.ui.modal.as_mut()
+        {
+            if let Some(lane) = list_lane {
+                state.list_scroll.handle_scrollbar_mouse(lane, m);
+            } else {
+                state.list_scroll.clear_scrollbar_hover();
+            }
+        }
         let list_dragging = matches!(
             &self.ui.modal,
             Some(Modal::Scripts(state)) if state.list_scroll.is_dragging()

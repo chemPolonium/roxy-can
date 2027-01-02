@@ -1873,6 +1873,16 @@ impl NativeApp {
 
     pub(super) fn handle_measurement_mouse(&mut self, m: MouseEvent) {
         let list = self.ui.modal_list;
+        if matches!(m.kind, MouseKind::Move) {
+            if let Some(list) = list
+                && let Some(Modal::Measurement(state)) = self.ui.modal.as_mut()
+            {
+                state.tree.handle_mouse(list, m);
+            } else if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
+                state.tree.clear_scrollbar_hover();
+            }
+            return;
+        }
         if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
             if let Some(list) = list
                 && list.contains(m.x, m.y)

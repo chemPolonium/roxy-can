@@ -1849,7 +1849,13 @@ impl Picker {
         let lane = Rect::new(rect.right().saturating_sub(1), rect.y, 1, rect.h);
         let was_dragging = self.scroll.is_dragging();
         let on_lane = self.scroll.can_scroll() && rect.w > 0 && lane.contains(event.x, event.y);
-        if was_dragging || on_lane {
+        if matches!(event.kind, MouseKind::Move) {
+            self.scroll.handle_scrollbar_mouse(lane, event);
+            if on_lane {
+                return None;
+            }
+        }
+        if event.kind != MouseKind::Move && (was_dragging || on_lane) {
             let changed = self.scroll.handle_scrollbar_mouse(lane, event);
             if changed {
                 let visible = self.scroll.visible_range();
@@ -4885,6 +4891,10 @@ impl NativeApp {
             if picker.right_scroll.is_dragging() {
                 picker.right_scroll.handle_scrollbar_mouse(right_lane, m);
                 return;
+            }
+            if matches!(m.kind, MouseKind::Move) {
+                picker.scroll.handle_scrollbar_mouse(left_lane, m);
+                picker.right_scroll.handle_scrollbar_mouse(right_lane, m);
             }
         }
         if left_down && transfer.left_filter.contains(m.x, m.y) {
@@ -8966,6 +8976,9 @@ impl NativeApp {
 
     fn dispatch_mouse(&mut self, ctx: &mut Context, m: MouseEvent) {
         if matches!(m.kind, MouseKind::Move) {
+            for table in self.ui.tables.values_mut() {
+                table.clear_scrollbar_hover();
+            }
             self.update_slot_header_hover(m);
             ctx.reset_cursor();
             // Forward every move to the open dropdown so leaving it clears
@@ -11079,6 +11092,15 @@ impl NativeApp {
                         return;
                     }
                 }
+                if matches!(m.kind, MouseKind::Move) {
+                    if let Some(rect) = tree.filter(|rect| rect.w > 0) {
+                        let lane = Rect::new(rect.right() - 1, rect.y, 1, rect.h);
+                        modal.scroll.handle_scrollbar_mouse(lane, m);
+                    } else {
+                        modal.scroll.clear_scrollbar_hover();
+                    }
+                    return;
+                }
                 if matches!(m.kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
                     modal.scroll.handle_wheel(m);
                     return;
@@ -11113,6 +11135,24 @@ impl NativeApp {
                 if state.detail_scroll.is_dragging() {
                     if let Some(rect) = detail {
                         state.detail_scroll.handle_mouse(rect, m);
+                    }
+                    return;
+                }
+                if matches!(m.kind, MouseKind::Move) {
+                    if let Some(rect) = list {
+                        state.scroll.handle_mouse(rect, m);
+                    } else {
+                        state.scroll.clear_scrollbar_hover();
+                    }
+                    if let Some(rect) = table {
+                        state.entry_scroll.handle_mouse(rect, m);
+                    } else {
+                        state.entry_scroll.clear_scrollbar_hover();
+                    }
+                    if let Some(rect) = detail {
+                        state.detail_scroll.handle_mouse(rect, m);
+                    } else {
+                        state.detail_scroll.clear_scrollbar_hover();
                     }
                     return;
                 }
@@ -11418,6 +11458,19 @@ impl NativeApp {
                 }
                 return;
             }
+            if matches!(m.kind, MouseKind::Move) {
+                if let Some(rect) = list {
+                    state.scroll.handle_mouse(rect, m);
+                } else {
+                    state.scroll.clear_scrollbar_hover();
+                }
+                if let Some(rect) = detail {
+                    state.detail_scroll.handle_mouse(rect, m);
+                } else {
+                    state.detail_scroll.clear_scrollbar_hover();
+                }
+                return;
+            }
             if matches!(
                 m.kind,
                 MouseKind::ScrollUp
@@ -11516,13 +11569,31 @@ impl NativeApp {
             }
             return true;
         }
+        if matches!(m.kind, MouseKind::Move) {
+            let lanes = self.ui.scroll_rects.clone();
+            for (key, scroll) in self.ui.scrolls.iter_mut() {
+                if let Some(lane) = lanes.get(key) {
+                    scroll.handle_scrollbar_mouse(*lane, m);
+                } else {
+                    scroll.clear_scrollbar_hover();
+                }
+            }
+            let chart_lanes = self.ui.chart_lane_scroll_rects.clone();
+            for (id, scroll) in self.ui.chart_lane_scrolls.iter_mut() {
+                if let Some(lane) = chart_lanes.get(id) {
+                    scroll.handle_scrollbar_mouse(*lane, m);
+                } else {
+                    scroll.clear_scrollbar_hover();
+                }
+            }
+            return false;
+        }
         if matches!(
             m.kind,
             MouseKind::ScrollUp
                 | MouseKind::ScrollDown
                 | MouseKind::ScrollLeft
                 | MouseKind::ScrollRight
-                | MouseKind::Move
         ) {
             return false;
         }
@@ -17901,6 +17972,26 @@ mod tests {
             scroll.set_viewport(body.h.min(4));
             scroll.scroll_to(0);
         }
+        assert!(!native.handle_scroll_drag_mouse(mouse(lane.x, lane.y + 1, MouseKind::Move)));
+        assert!(
+            native
+                .ui
+                .scrolls
+                .get(&key)
+                .is_some_and(|scroll| scroll.is_scrollbar_hovered())
+        );
+        assert!(!native.handle_scroll_drag_mouse(mouse(
+            lane.x.saturating_sub(2),
+            lane.y + 1,
+            MouseKind::Move
+        )));
+        assert!(
+            !native
+                .ui
+                .scrolls
+                .get(&key)
+                .is_some_and(|scroll| scroll.is_scrollbar_hovered())
+        );
         assert!(native.handle_scroll_drag_mouse(mouse(
             lane.x,
             lane.y + lane.h / 2,
@@ -17948,6 +18039,22 @@ mod tests {
             picker.scroll.set_viewport(list.h);
             picker.scroll.scroll_to(0);
         }
+        native.handle_picker_mouse(mouse(list.right() - 1, list.y + 1, MouseKind::Move));
+        assert!(
+            native
+                .ui
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.scroll.is_scrollbar_hovered())
+        );
+        native.handle_picker_mouse(mouse(list.x + 1, list.y + 1, MouseKind::Move));
+        assert!(
+            !native
+                .ui
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.scroll.is_scrollbar_hovered())
+        );
         native.handle_picker_mouse(mouse(
             list.right() - 1,
             list.y + list.h / 2,
@@ -17991,6 +18098,20 @@ mod tests {
             state.sources_scroll.set_viewport(8);
             state.sources_scroll.scroll_to(0);
         }
+        native.handle_replay_mouse(mouse(modal_lane.x, modal_lane.y + 1, MouseKind::Move));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if state.sources_scroll.is_scrollbar_hovered()
+        ));
+        native.handle_replay_mouse(mouse(
+            modal_lane.x.saturating_sub(2),
+            modal_lane.y + 1,
+            MouseKind::Move,
+        ));
+        assert!(matches!(
+            &native.ui.modal,
+            Some(Modal::ReplaySetup(state)) if !state.sources_scroll.is_scrollbar_hovered()
+        ));
         native.handle_replay_mouse(mouse(
             modal_lane.x,
             modal_lane.y + modal_lane.h / 2,
