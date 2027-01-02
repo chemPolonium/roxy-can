@@ -446,15 +446,6 @@ impl DockLayout {
         }
     }
 
-    fn add_empty_relative(&mut self, slot_id: SlotId, above: bool) -> Option<SlotId> {
-        let (column, index) = self.find_slot(slot_id)?;
-        let empty = self.make_slot(None, NEW_EMPTY_WEIGHT);
-        let id = empty.id;
-        let insert_at = if above { index } else { index + 1 };
-        self.columns[column].slots.insert(insert_at, empty);
-        Some(id)
-    }
-
     pub(super) fn can_close_slot(&self, slot_id: SlotId) -> bool {
         let Some((column, _)) = self.find_slot(slot_id) else {
             return false;
@@ -777,13 +768,6 @@ pub(super) fn compute_dock(dock: &DockLayout, area: Rect) -> DockGeometry {
     geometry
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum DockAction {
-    AddEmptyAbove(SlotId),
-    AddEmptyBelow(SlotId),
-    CloseSlot(SlotId),
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ColumnAction {
     AddAfter(usize),
@@ -1066,7 +1050,6 @@ pub(super) enum MenuAction {
     ReplayPlayFor(u64),
     ToggleRecord,
     Column(ColumnAction),
-    Dock(DockAction),
     Calibration(CalibrationAction),
     ToggleTheme,
     SetShellMode(ShellMode),
@@ -3659,7 +3642,6 @@ impl NativeApp {
             }
             MenuAction::ToggleRecord => self.toggle_record(),
             MenuAction::Column(action) => self.execute_column_action(action),
-            MenuAction::Dock(action) => self.execute_dock_action(action),
             MenuAction::Calibration(action) => self.execute_calibration_action(action),
             MenuAction::ToggleTheme => {
                 theme::toggle_theme();
@@ -9332,7 +9314,7 @@ impl NativeApp {
             }
             Hit::SlotClose(slot) => {
                 if button == MouseButton::Left {
-                    self.execute_dock_action(DockAction::CloseSlot(slot));
+                    self.close_dock_slot(slot);
                 }
             }
             Hit::ColumnCommand(action) => {
@@ -10465,31 +10447,6 @@ impl NativeApp {
         }
     }
 
-    fn open_dock_grip_menu(&mut self, ctx: &mut Context, slot: SlotId, m: MouseEvent) {
-        self.open_dock_grip_menu_size(ctx.width, ctx.height, slot, m);
-    }
-
-    fn open_dock_grip_menu_size(&mut self, width: u16, height: u16, slot: SlotId, m: MouseEvent) {
-        let can_close = self.ui.dock.can_close_slot(slot);
-        let items = vec![
-            MenuItem::action("在上方添加空面板"),
-            MenuItem::action("在下方添加空面板"),
-            MenuItem::separator(),
-            if can_close {
-                MenuItem::action("关闭")
-            } else {
-                MenuItem::action("关闭").disabled()
-            },
-        ];
-        let actions = vec![
-            Some(MenuAction::Dock(DockAction::AddEmptyAbove(slot))),
-            Some(MenuAction::Dock(DockAction::AddEmptyBelow(slot))),
-            None,
-            can_close.then_some(MenuAction::Dock(DockAction::CloseSlot(slot))),
-        ];
-        self.open_context_menu_at_size(width, height, Rect::new(m.x, m.y, 1, 1), items, actions);
-    }
-
     pub(super) fn execute_column_action(&mut self, action: ColumnAction) {
         match action {
             ColumnAction::AddAfter(index) => {
@@ -10531,19 +10488,9 @@ impl NativeApp {
         self.ui.active_input = None;
     }
 
-    pub(super) fn execute_dock_action(&mut self, action: DockAction) {
-        match action {
-            DockAction::AddEmptyAbove(slot) => {
-                self.ui.dock.add_empty_relative(slot, true);
-            }
-            DockAction::AddEmptyBelow(slot) => {
-                self.ui.dock.add_empty_relative(slot, false);
-            }
-            DockAction::CloseSlot(slot) => {
-                if self.ui.dock.close_slot(slot) && self.ui.maximized_slot == Some(slot) {
-                    self.ui.maximized_slot = None;
-                }
-            }
+    fn close_dock_slot(&mut self, slot: SlotId) {
+        if self.ui.dock.close_slot(slot) && self.ui.maximized_slot == Some(slot) {
+            self.ui.maximized_slot = None;
         }
         self.ui.dock_drag = None;
     }
@@ -10567,6 +10514,18 @@ impl NativeApp {
     fn toggle_slot_collapsed(&mut self, slot: SlotId) {
         if let Some(entry) = self.ui.dock.slot_mut(slot) {
             entry.collapsed = !entry.collapsed;
+        }
+        self.ui.dock_drag = None;
+    }
+
+    fn minimize_slot(&mut self, slot: SlotId) {
+        if self.ui.maximized_slot == Some(slot) {
+            self.ui.maximized_slot = None;
+            if let Some(entry) = self.ui.dock.slot_mut(slot) {
+                entry.collapsed = true;
+            }
+        } else {
+            self.toggle_slot_collapsed(slot);
         }
         self.ui.dock_drag = None;
     }
@@ -10655,8 +10614,11 @@ impl NativeApp {
                         return true;
                     }
                     MouseKind::Down(MouseButton::Middle) => {
-                        self.ui.maximized_slot = None;
-                        self.toggle_slot_collapsed(slot.id);
+                        self.close_dock_slot(slot.id);
+                        return true;
+                    }
+                    MouseKind::Down(MouseButton::Right) => {
+                        self.minimize_slot(slot.id);
                         return true;
                     }
                     MouseKind::Down(_) | MouseKind::Up(_) | MouseKind::Drag(_) => return true,
@@ -10670,7 +10632,11 @@ impl NativeApp {
                     return true;
                 }
                 MouseKind::Down(MouseButton::Middle) => {
-                    self.toggle_slot_collapsed(slot.id);
+                    self.close_dock_slot(slot.id);
+                    return true;
+                }
+                MouseKind::Down(MouseButton::Right) => {
+                    self.minimize_slot(slot.id);
                     return true;
                 }
                 MouseKind::Down(MouseButton::Left) => {
@@ -10686,16 +10652,6 @@ impl NativeApp {
                         valid: true,
                         cross_column: false,
                     });
-                    return true;
-                }
-                MouseKind::Down(MouseButton::Right) => {
-                    if let Some(ctx) = ctx.as_deref_mut() {
-                        self.open_dock_grip_menu(ctx, slot.id, m);
-                    } else {
-                        let width = self.ui.view_width.max(120);
-                        let height = self.ui.view_height.max(40);
-                        self.open_dock_grip_menu_size(width, height, slot.id, m);
-                    }
                     return true;
                 }
                 MouseKind::Move => {
@@ -17689,7 +17645,7 @@ mod tests {
     }
 
     #[test]
-    fn slot_grip_double_click_maximizes_and_middle_click_collapses() {
+    fn slot_grip_double_click_maximizes_and_right_click_minimizes() {
         let area = Rect::new(0, 3, 120, 31);
         let (dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
         let mut native = dock_test_native(dock, area);
@@ -17711,6 +17667,7 @@ mod tests {
         assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, ' ');
         assert_eq!(buffer.cell(max_grip.x + 1, max_grip.y).ch, '■');
         assert_eq!(buffer.cell(max_grip.x + 2, max_grip.y).ch, ' ');
+
         let mut restore_click =
             dock_mouse_event(max_grip.x, max_grip.y, MouseKind::Down(MouseButton::Left));
         restore_click.clicks = 2;
@@ -17723,7 +17680,7 @@ mod tests {
         assert!(native.handle_dock_mouse_test(dock_mouse_event(
             grip.x,
             grip.y,
-            MouseKind::Down(MouseButton::Middle),
+            MouseKind::Down(MouseButton::Right),
         )));
         assert!(
             native
@@ -17731,6 +17688,10 @@ mod tests {
                 .dock
                 .slot(ids[1])
                 .is_some_and(|slot| slot.collapsed)
+        );
+        assert!(
+            native.ui.menu.is_none(),
+            "right click no longer opens a menu"
         );
         let collapsed = compute_dock(&native.ui.dock, native.ui.workspace);
         assert_eq!(collapsed.slot_rect(ids[1]).expect("collapsed rect").h, 1);
@@ -17740,7 +17701,7 @@ mod tests {
         assert!(native.handle_dock_mouse_test(dock_mouse_event(
             grip.x,
             grip.y,
-            MouseKind::Down(MouseButton::Middle),
+            MouseKind::Down(MouseButton::Right),
         )));
         assert!(
             native
@@ -17751,6 +17712,60 @@ mod tests {
         );
         let expanded = compute_dock(&native.ui.dock, native.ui.workspace);
         assert!(expanded.slot_rect(ids[1]).expect("expanded rect").h > 1);
+
+        // Double-click maximizes again; right-click on the maximized grip
+        // restores the dock and minimizes that slot.
+        native.ui.dock_geometry = Some(expanded.clone());
+        let grip = expanded.grip_rect(ids[0]).expect("first slot grip");
+        let mut maximize = dock_mouse_event(grip.x, grip.y, MouseKind::Down(MouseButton::Left));
+        maximize.clicks = 2;
+        assert!(native.handle_dock_mouse_test(maximize));
+        assert_eq!(native.ui.maximized_slot, Some(ids[0]));
+        let max_geometry = compute_dock(&native.ui.dock, native.ui.workspace);
+        native.ui.dock_geometry = Some(max_geometry.clone());
+        let max_grip = max_geometry.grip_rect(ids[0]).expect("maximized grip");
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            max_grip.x,
+            max_grip.y,
+            MouseKind::Down(MouseButton::Right),
+        )));
+        assert_eq!(native.ui.maximized_slot, None);
+        assert!(
+            native
+                .ui
+                .dock
+                .slot(ids[0])
+                .is_some_and(|slot| slot.collapsed)
+        );
+    }
+
+    #[test]
+    fn slot_grip_middle_click_closes_slot() {
+        let area = Rect::new(0, 3, 120, 30);
+        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip = geometry.grip_rect(ids[1]).expect("second slot grip");
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x + 1,
+            grip.y,
+            MouseKind::Down(MouseButton::Middle),
+        )));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(native.ui.dock.columns[0].slots[0].id, ids[0]);
+        assert!(native.ui.menu.is_none());
+
+        let geometry = compute_dock(&native.ui.dock, native.ui.workspace);
+        native.ui.dock_geometry = Some(geometry.clone());
+        let grip = geometry.grip_rect(ids[0]).expect("last slot grip");
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Middle),
+        )));
+        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
+        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
+        assert!(native.ui.dock_drag.is_none());
     }
 
     #[test]
@@ -17770,7 +17785,7 @@ mod tests {
     fn empty_slot_is_not_in_panel_chooser() {
         let mut dock = DockLayout::single(None);
         let id = dock.first_visible_slot().unwrap();
-        let added = dock.add_empty_relative(id, true).unwrap();
+        let added = dock.add_slot(0).unwrap();
         assert_ne!(added, id);
         assert_eq!(dock.columns[0].slots.len(), 2);
         assert_eq!(dock.columns[0].slots[0].panel, None);
@@ -18174,85 +18189,6 @@ mod tests {
             MouseKind::Up(MouseButton::Left),
         ));
         assert_eq!(native.ui.dock, start);
-    }
-
-    #[test]
-    fn grip_context_menu_adds_empty_open_or_close_and_disables_last_empty_close() {
-        let area = Rect::new(0, 3, 120, 30);
-        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
-        let mut native = dock_test_native(dock, area);
-        let geometry = compute_dock(&native.ui.dock, area);
-        let grip = geometry.grip_rect(ids[0]).unwrap();
-        assert!(native.handle_dock_mouse_test(dock_mouse_event(
-            grip.x,
-            grip.y,
-            MouseKind::Down(MouseButton::Right)
-        )));
-        let menu = native.ui.menu.as_ref().expect("grip menu open");
-        assert_eq!(menu.actions.len(), 4);
-        assert!(matches!(
-            menu.actions[0],
-            Some(MenuAction::Dock(DockAction::AddEmptyAbove(slot))) if slot == ids[0]
-        ));
-        assert!(matches!(
-            menu.actions[1],
-            Some(MenuAction::Dock(DockAction::AddEmptyBelow(slot))) if slot == ids[0]
-        ));
-        assert!(menu.actions[2].is_none());
-        assert!(matches!(
-            menu.actions[3],
-            Some(MenuAction::Dock(DockAction::CloseSlot(slot))) if slot == ids[0]
-        ));
-        native.ui.close_menu();
-
-        native.execute_dock_action(DockAction::AddEmptyAbove(ids[0]));
-        assert_eq!(native.ui.dock.columns[0].slots.len(), 3);
-        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
-        assert_eq!(native.ui.dock.columns[0].slots[1].id, ids[0]);
-        let added = native.ui.dock.columns[0].slots[0].id;
-        native.execute_dock_action(DockAction::AddEmptyBelow(ids[0]));
-        assert_eq!(native.ui.dock.columns[0].slots[2].panel, None);
-        native.execute_dock_action(DockAction::CloseSlot(added));
-        assert_eq!(native.ui.dock.columns[0].slots.len(), 3);
-        assert!(
-            !native.ui.dock.columns[0]
-                .slots
-                .iter()
-                .any(|slot| slot.id == added)
-        );
-
-        // Last remaining slot closes to Empty; its close item is disabled.
-        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace], 10);
-        let mut native = dock_test_native(dock, area);
-        let geometry = compute_dock(&native.ui.dock, area);
-        let grip = geometry.grip_rect(ids[0]).unwrap();
-        native.handle_dock_mouse_test(dock_mouse_event(
-            grip.x,
-            grip.y,
-            MouseKind::Down(MouseButton::Right),
-        ));
-        let menu = native.ui.menu.as_ref().expect("grip menu open");
-        assert!(menu.dropdown.items()[3].is_action_enabled());
-        native.ui.close_menu();
-        native.execute_dock_action(DockAction::CloseSlot(ids[0]));
-        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
-        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
-        let geometry = compute_dock(&native.ui.dock, area);
-        let empty_id = native.ui.dock.columns[0].slots[0].id;
-        assert!(geometry.grip_rect(empty_id).is_some());
-        let grip = geometry.grip_rect(empty_id).unwrap();
-        native.handle_dock_mouse_test(dock_mouse_event(
-            grip.x,
-            grip.y,
-            MouseKind::Down(MouseButton::Right),
-        ));
-        let menu = native.ui.menu.as_ref().expect("grip menu open");
-        assert!(!menu.dropdown.items()[3].is_action_enabled());
-        assert!(menu.actions[3].is_none());
-        native.ui.close_menu();
-        native.execute_dock_action(DockAction::CloseSlot(empty_id));
-        assert_eq!(native.ui.dock.columns[0].slots.len(), 1);
-        assert_eq!(native.ui.dock.columns[0].slots[0].panel, None);
     }
 
     #[test]
