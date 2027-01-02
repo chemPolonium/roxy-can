@@ -1075,7 +1075,7 @@ impl BusCore {
                 if self.extra_recorders.len() < 8 {
                     self.recorder_counter += 1;
                     let name = if name.trim().is_empty() {
-                        format!("Record {}", self.recorder_counter)
+                        format!("录制 {}", self.recorder_counter)
                     } else {
                         name.chars().take(80).collect()
                     };
@@ -1144,7 +1144,7 @@ impl BusCore {
                         let mut recorder = crate::recorder::Recorder::module(
                             spec.id,
                             if spec.name.trim().is_empty() {
-                                "Recorder"
+                                "录制器"
                             } else {
                                 &spec.name
                             },

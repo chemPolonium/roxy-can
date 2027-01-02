@@ -168,7 +168,7 @@ fn signal_bus(app: &App, key: &SigKey) -> String {
                 .iter()
                 .find(|variable| variable.def.name == *name)
                 .map(|variable| variable.def.namespace.clone())
-                .unwrap_or_else(|| "SysVar".to_string())
+                .unwrap_or_else(|| "系统变量".to_string())
         }
         SigKey::Can { .. } => app
             .key_bus(key)
@@ -182,7 +182,7 @@ fn signal_bus(app: &App, key: &SigKey) -> String {
             .key_bus(key)
             .map(|bus| app.eth_bus_label(bus))
             .unwrap_or_default(),
-        SigKey::Derived { .. } => "Derived".to_string(),
+        SigKey::Derived { .. } => "派生".to_string(),
     }
 }
 
@@ -309,7 +309,7 @@ pub fn build_catalog(app: &App) -> Catalog {
                     id: u32::from(slot),
                     fd: false,
                     name: frame.name.clone(),
-                    addr: format!("slot {slot}"),
+                    addr: format!("时隙 {slot}"),
                     ecu: comm.frame_sender(frame).unwrap_or("").to_string(),
                     comment: String::new(),
                     signals,
@@ -944,7 +944,7 @@ pub fn build_trace_rows(app: &App, query: &str, limit: usize) -> Vec<TraceRow> {
                 bus: r.bus,
                 bus_name: app.fr_bus_name(r.bus),
                 kind: "fr",
-                addr: format!("slot {}", r.slot),
+                addr: format!("时隙 {}", r.slot),
                 id: u32::from(r.slot),
                 extended: false,
                 name: app.fr_row_name(r).unwrap_or("").to_string(),
@@ -1138,13 +1138,13 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
         rows.push(MessageRow {
             key,
             kind: "fr",
-            addr: format!("slot {}", m.slot),
+            addr: format!("时隙 {}", m.slot),
             bus: m.bus,
             bus_name: app.fr_bus_name(m.bus),
             id: u32::from(m.slot),
             extended: false,
             name: if name.is_empty() {
-                format!("slot {}", m.slot)
+                format!("时隙 {}", m.slot)
             } else {
                 name
             },
@@ -1243,7 +1243,7 @@ pub fn messages(app: &App, query: &str) -> Vec<MessageRow> {
 
 fn e2e_text(e2e: &crate::bus::E2eView) -> String {
     format!(
-        "E2E p{} ctr {} gaps {} jumps {} crc {}/{} fail {}",
+        "E2E 配置{} 计数 {} 间隔 {} 跳变 {} CRC {}/{} 失败 {}",
         e2e.profile,
         e2e.counter
             .map(|c| c.to_string())
@@ -1251,7 +1251,7 @@ fn e2e_text(e2e: &crate::bus::E2eView) -> String {
         e2e.gaps,
         e2e.jumps,
         e2e.crc_ok
-            .map(|ok| if ok { "ok" } else { "bad" }.to_string())
+            .map(|ok| if ok { "正常" } else { "异常" }.to_string())
             .unwrap_or_else(|| "-".to_string()),
         e2e.crc_checked,
         e2e.crc_fail
@@ -1326,7 +1326,7 @@ pub fn stats_rows(app: &App) -> Vec<StatsRow> {
         let name = App::fr_frame_name(agg);
         rows.push(StatsRow {
             label: format!(
-                "slot {}  {}",
+                "时隙 {}  {}",
                 agg.slot,
                 if name.is_empty() { "-" } else { name }
             ),
@@ -1408,7 +1408,7 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
     let mut rows = Vec::new();
     let (min, max, avg) = load.load_stats();
     rows.push(BusStatRowView {
-        label: "Busload [%]".to_string(),
+        label: "总线负载 [%]".to_string(),
         current: pct(load.load()),
         min: opt_pct(min),
         max: opt_pct(max),
@@ -1416,14 +1416,14 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
     });
     let (last, min, max, avg) = load.send_dist_us();
     rows.push(BusStatRowView {
-        label: "Min. Send Dist. [ms]".to_string(),
+        label: "最小发送间隔 [ms]".to_string(),
         current: opt_ms(last),
         min: opt_ms(min),
         max: opt_ms(max),
         avg: avg.map(ms).unwrap_or_else(|| "-".to_string()),
     });
     rows.push(BusStatRowView {
-        label: "Bursts [total]".to_string(),
+        label: "突发次数 [总计]".to_string(),
         current: load.bursts_total().to_string(),
         min: "-".into(),
         max: "-".into(),
@@ -1431,7 +1431,7 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
     });
     let (last, min, max, avg) = load.burst_time_us();
     rows.push(BusStatRowView {
-        label: "Burst Time [ms]".to_string(),
+        label: "突发时长 [ms]".to_string(),
         current: ms(last as f64),
         min: opt_ms(min),
         max: opt_ms(max),
@@ -1439,7 +1439,7 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
     });
     let (cur, min, max, avg) = load.frames_per_burst();
     rows.push(BusStatRowView {
-        label: "Frames per Burst".to_string(),
+        label: "每突发帧数".to_string(),
         current: cur.to_string(),
         min: min
             .map(|v| v.to_string())
@@ -1452,10 +1452,10 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
             .unwrap_or_else(|| "-".to_string()),
     });
     for (label, class) in [
-        ("Std. Data", FrameClass::StdData),
-        ("Ext. Data", FrameClass::ExtData),
-        ("Std. Remote", FrameClass::StdRemote),
-        ("Ext. Remote", FrameClass::ExtRemote),
+        ("标准数据帧", FrameClass::StdData),
+        ("扩展数据帧", FrameClass::ExtData),
+        ("标准远程帧", FrameClass::StdRemote),
+        ("扩展远程帧", FrameClass::ExtRemote),
     ] {
         let (min, max, avg) = load.rate_stats(class);
         rows.push(BusStatRowView {
@@ -1466,7 +1466,7 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
             avg: opt_num(avg),
         });
         rows.push(BusStatRowView {
-            label: format!("{label} [total]"),
+            label: format!("{label} [总计]"),
             current: load.class_total(class).to_string(),
             min: "-".into(),
             max: "-".into(),
@@ -1475,14 +1475,14 @@ fn bus_stat_rows(load: &crate::load::BusLoad) -> Vec<BusStatRowView> {
     }
     let (min, max, avg) = load.rate_stats(FrameClass::Error);
     rows.push(BusStatRowView {
-        label: "Errorframes [n/s]".to_string(),
+        label: "错误帧 [n/s]".to_string(),
         current: num(load.class_rate(FrameClass::Error)),
         min: opt_num(min),
         max: opt_num(max),
         avg: opt_num(avg),
     });
     rows.push(BusStatRowView {
-        label: "Errorframes [total]".to_string(),
+        label: "错误帧 [总计]".to_string(),
         current: load.errors.to_string(),
         min: "-".into(),
         max: "-".into(),
@@ -1734,18 +1734,18 @@ pub fn someip_rows(app: &App) -> Vec<SomeIpRow> {
                         .iter()
                         .map(|entry| {
                             let kind = match entry.kind {
-                                0x01 => "offer",
-                                0x06 => "subscribe",
-                                0x07 => "ack",
-                                _ => "entry",
+                                0x01 => "提供",
+                                0x06 => "订阅",
+                                0x07 => "确认",
+                                _ => "条目",
                             };
                             match entry.eventgroup {
                                 Some(group) => format!(
-                                    "{kind} 0x{:04X} inst {} eg {}",
+                                    "{kind} 0x{:04X} 实例 {} 事件组 {}",
                                     entry.service, entry.instance, group
                                 ),
                                 None => format!(
-                                    "{kind} 0x{:04X} inst {} ttl {}",
+                                    "{kind} 0x{:04X} 实例 {} TTL {}",
                                     entry.service, entry.instance, entry.ttl
                                 ),
                             }
@@ -1772,12 +1772,12 @@ pub fn someip_rows(app: &App) -> Vec<SomeIpRow> {
 
 pub fn someip_kind_label(kind: u8) -> &'static str {
     match kind {
-        0x00 => "Request",
-        0x01 => "RequestNoReturn",
-        0x02 => "Notification",
-        0x80 => "Response",
-        0x81 => "Error",
-        _ => "Other",
+        0x00 => "请求",
+        0x01 => "请求无返回",
+        0x02 => "通知",
+        0x80 => "响应",
+        0x81 => "错误",
+        _ => "其他",
     }
 }
 
@@ -2283,8 +2283,8 @@ pub fn gen_sections(app: &App) -> Vec<GenSection> {
     sections.push(GenSection {
         kind: "blocks",
         index: 0,
-        label: "Replay blocks".to_string(),
-        name: "Replay blocks".to_string(),
+        label: "回放块".to_string(),
+        name: "回放块".to_string(),
         entries: app.snap.blocks.len(),
         active: app.snap.blocks.iter().filter(|block| block.enabled).count(),
     });
@@ -2325,12 +2325,12 @@ pub fn parse_replay_ids(text: &str) -> Result<Vec<(u32, bool)>, String> {
             .or_else(|| raw.strip_prefix("0X"))
             .unwrap_or(raw);
         if hex.is_empty() || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
-            return Err(format!("invalid id \"{token}\" (use 100 or 3F4x)"));
+            return Err(format!("无效 ID \"{token}\"（请用 100 或 3F4x）"));
         }
-        let value = u32::from_str_radix(hex, 16)
-            .map_err(|_| format!("id {token} is outside 0..0x1FFFFFFF"))?;
+        let value =
+            u32::from_str_radix(hex, 16).map_err(|_| format!("ID {token} 超出 0..0x1FFFFFFF"))?;
         if value > 0x1fff_ffff {
-            return Err(format!("id {token} is outside 0..0x1FFFFFFF"));
+            return Err(format!("ID {token} 超出 0..0x1FFFFFFF"));
         }
         let extended = extended_suffix || value > 0x7ff;
         if seen.insert((value, extended)) {
@@ -2378,12 +2378,12 @@ pub fn probe_hardware() -> HardwareView {
         [
             kvaser
                 .join()
-                .unwrap_or_else(|_| failed_probe("kvaser", "probe worker panicked")),
+                .unwrap_or_else(|_| failed_probe("kvaser", "探测工作线程崩溃")),
             vector
                 .join()
-                .unwrap_or_else(|_| failed_probe("vector", "probe worker panicked")),
+                .unwrap_or_else(|_| failed_probe("vector", "探测工作线程崩溃")),
             eth.join()
-                .unwrap_or_else(|_| failed_probe("eth", "probe worker panicked")),
+                .unwrap_or_else(|_| failed_probe("eth", "探测工作线程崩溃")),
         ]
     });
     merge_probe_results(kvaser, vector, eth)
@@ -2440,7 +2440,7 @@ fn probe_vector() -> HardwareView {
                     index: channel.index,
                     name: channel.name.clone(),
                     detail: (fr_counts.get(&channel.name).copied().unwrap_or(0) > 1)
-                        .then(|| format!("dev {}", channel.hw_index)),
+                        .then(|| format!("设备 {}", channel.hw_index)),
                 })
                 .collect();
             let list: Vec<_> = list
@@ -2456,9 +2456,9 @@ fn probe_vector() -> HardwareView {
                 .map(|channel| {
                     let detail = (counts.get(&channel.name).copied().unwrap_or(0) > 1).then(|| {
                         if channel.serial_number != 0 {
-                            format!("S/N {}", channel.serial_number)
+                            format!("序列号 {}", channel.serial_number)
                         } else {
-                            format!("dev {}", channel.hw_index)
+                            format!("设备 {}", channel.hw_index)
                         }
                     });
                     HwChannelView {
@@ -2565,7 +2565,7 @@ fn run_probe_child(target: &str) -> Result<HardwareView, String> {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     let exe = std::env::current_exe()
-        .map_err(|error| format!("cannot locate roxy-can executable: {error}"))?;
+        .map_err(|error| format!("无法定位 roxy-can 可执行文件：{error}"))?;
     let mut command = Command::new(exe);
     command
         .arg(format!("--internal-hw-probe={target}"))
@@ -2579,7 +2579,7 @@ fn run_probe_child(target: &str) -> Result<HardwareView, String> {
     }
     let mut child = command
         .spawn()
-        .map_err(|error| format!("cannot start probe process: {error}"))?;
+        .map_err(|error| format!("无法启动探测进程：{error}"))?;
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -2588,13 +2588,13 @@ fn run_probe_child(target: &str) -> Result<HardwareView, String> {
                 if start.elapsed() > Duration::from_secs(5) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err("probe process timed out (driver hung)".to_string());
+                    return Err("探测进程超时（驱动无响应）".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(error) => {
                 let _ = child.kill();
-                return Err(format!("probe wait failed: {error}"));
+                return Err(format!("探测等待失败：{error}"));
             }
         }
     };
@@ -2606,10 +2606,10 @@ fn run_probe_child(target: &str) -> Result<HardwareView, String> {
         let code = status
             .code()
             .map(|code| format!("{:#010X}", code as u32))
-            .unwrap_or_else(|| "unknown".to_string());
-        return Err(format!("probe process crashed (exit code {code})"));
+            .unwrap_or_else(|| "未知".to_string());
+        return Err(format!("探测进程崩溃（退出码 {code}）"));
     }
-    serde_json::from_str(&text).map_err(|error| format!("probe returned invalid output: {error}"))
+    serde_json::from_str(&text).map_err(|error| format!("探测返回无效输出：{error}"))
 }
 
 #[cfg(test)]
@@ -2927,12 +2927,12 @@ mod tests {
         assert!(
             parse_replay_ids("zz")
                 .expect_err("garbage")
-                .contains("invalid id")
+                .contains("无效 ID")
         );
         assert!(
             parse_replay_ids("20000000")
                 .expect_err("out of range")
-                .contains("outside")
+                .contains("超出")
         );
     }
 

@@ -24,6 +24,64 @@ pub(super) fn panel_scope(kind: PanelKind) -> Option<FilterScope> {
     }
 }
 
+pub(super) fn scope_label(scope: FilterScope) -> &'static str {
+    match scope {
+        FilterScope::Signal => "信号",
+        FilterScope::Message => "报文",
+        FilterScope::Stats => "报文统计",
+        FilterScope::Trace => "报文列表",
+    }
+}
+
+pub(super) fn logic_label(logic: FilterLogic) -> &'static str {
+    match logic {
+        FilterLogic::And => "且",
+        FilterLogic::Or => "或",
+    }
+}
+
+pub(super) fn op_label(op: FilterOp) -> &'static str {
+    match op {
+        FilterOp::Contains => "包含",
+        FilterOp::NotContains => "不包含",
+        FilterOp::Equals => "等于",
+        FilterOp::NotEquals => "不等于",
+        FilterOp::Gte => "≥",
+        FilterOp::Lte => "≤",
+        FilterOp::Gt => ">",
+        FilterOp::Lt => "<",
+    }
+}
+
+pub(super) fn field_label(scope: FilterScope, key: &str) -> &'static str {
+    match (scope, key) {
+        (FilterScope::Signal, "signal") => "信号",
+        (FilterScope::Signal, "label") => "标签",
+        (FilterScope::Signal, "bus") => "总线",
+        (FilterScope::Signal, "frame") => "帧",
+        (FilterScope::Signal, "path") => "帧 / PDU",
+        (FilterScope::Signal, "unit") => "单位",
+        (FilterScope::Message, "name") => "名称",
+        (FilterScope::Message, "id") => "ID",
+        (FilterScope::Message, "kind") => "类型",
+        (FilterScope::Message, "data") => "数据",
+        (FilterScope::Stats, "label") => "标签",
+        (FilterScope::Stats, "bus") => "总线",
+        (FilterScope::Stats, "count") => "次数",
+        (FilterScope::Stats, "avgMs") => "平均周期 (ms)",
+        (FilterScope::Stats, "jitterMs") => "抖动 (ms)",
+        (FilterScope::Stats, "len") => "长度",
+        (FilterScope::Trace, "direction") => "方向 (Rx/Tx)",
+        (FilterScope::Trace, "name") => "名称",
+        (FilterScope::Trace, "id") => "ID",
+        (FilterScope::Trace, "data") => "数据",
+        (FilterScope::Trace, "kind") => "类型",
+        (FilterScope::Trace, "decoded") => "已解码 (是/否)",
+        (FilterScope::Trace, "time") => "时间 (s)",
+        _ => "字段",
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Display-panel adapters
 // ---------------------------------------------------------------------------

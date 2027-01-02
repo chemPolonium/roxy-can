@@ -22,15 +22,6 @@ pub(crate) enum FilterLogic {
     Or,
 }
 
-impl FilterLogic {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            FilterLogic::And => "AND",
-            FilterLogic::Or => "OR",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum FilterOp {
@@ -47,10 +38,10 @@ pub(crate) enum FilterOp {
 impl FilterOp {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            FilterOp::Contains => "contains",
-            FilterOp::NotContains => "does not contain",
-            FilterOp::Equals => "equals",
-            FilterOp::NotEquals => "is not",
+            FilterOp::Contains => "包含",
+            FilterOp::NotContains => "不包含",
+            FilterOp::Equals => "等于",
+            FilterOp::NotEquals => "不等于",
             FilterOp::Gte => "≥",
             FilterOp::Lte => "≤",
             FilterOp::Gt => ">",
@@ -304,38 +295,38 @@ impl FilterFieldSpec {
 }
 
 const SIGNAL_FIELDS: [FilterFieldSpec; 6] = [
-    FilterFieldSpec::text("signal", "Signal"),
-    FilterFieldSpec::text("label", "Label"),
-    FilterFieldSpec::text("bus", "Bus"),
-    FilterFieldSpec::text("frame", "Frame"),
-    FilterFieldSpec::text("path", "Frame / PDU"),
-    FilterFieldSpec::text("unit", "Unit"),
+    FilterFieldSpec::text("signal", "信号"),
+    FilterFieldSpec::text("label", "标签"),
+    FilterFieldSpec::text("bus", "总线"),
+    FilterFieldSpec::text("frame", "帧"),
+    FilterFieldSpec::text("path", "帧 / PDU"),
+    FilterFieldSpec::text("unit", "单位"),
 ];
 
 const MESSAGE_FIELDS: [FilterFieldSpec; 4] = [
-    FilterFieldSpec::text("name", "Name"),
+    FilterFieldSpec::text("name", "名称"),
     FilterFieldSpec::text("id", "ID"),
-    FilterFieldSpec::text("kind", "Kind"),
-    FilterFieldSpec::text("data", "Data"),
+    FilterFieldSpec::text("kind", "类型"),
+    FilterFieldSpec::text("data", "数据"),
 ];
 
 const STATS_FIELDS: [FilterFieldSpec; 6] = [
-    FilterFieldSpec::text("label", "Label"),
-    FilterFieldSpec::text("bus", "Bus"),
-    FilterFieldSpec::num("count", "Count"),
-    FilterFieldSpec::num("avgMs", "Avg cycle (ms)"),
-    FilterFieldSpec::num("jitterMs", "Jitter (ms)"),
-    FilterFieldSpec::num("len", "Length"),
+    FilterFieldSpec::text("label", "标签"),
+    FilterFieldSpec::text("bus", "总线"),
+    FilterFieldSpec::num("count", "次数"),
+    FilterFieldSpec::num("avgMs", "平均周期 (ms)"),
+    FilterFieldSpec::num("jitterMs", "抖动 (ms)"),
+    FilterFieldSpec::num("len", "长度"),
 ];
 
 const TRACE_FIELDS: [FilterFieldSpec; 7] = [
-    FilterFieldSpec::text("direction", "Direction (Rx/Tx)"),
-    FilterFieldSpec::text("name", "Name"),
+    FilterFieldSpec::text("direction", "方向 (Rx/Tx)"),
+    FilterFieldSpec::text("name", "名称"),
     FilterFieldSpec::text("id", "ID"),
-    FilterFieldSpec::text("data", "Data"),
-    FilterFieldSpec::text("kind", "Kind"),
-    FilterFieldSpec::text("decoded", "Decoded (yes/no)"),
-    FilterFieldSpec::num("time", "Time (s)"),
+    FilterFieldSpec::text("data", "数据"),
+    FilterFieldSpec::text("kind", "类型"),
+    FilterFieldSpec::text("decoded", "已解码 (是/否)"),
+    FilterFieldSpec::num("time", "时间 (s)"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,15 +339,6 @@ pub(crate) enum FilterScope {
 }
 
 impl FilterScope {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            FilterScope::Signal => "Signal",
-            FilterScope::Message => "Message",
-            FilterScope::Stats => "Message stats",
-            FilterScope::Trace => "Trace",
-        }
-    }
-
     pub(crate) fn fields(self) -> &'static [FilterFieldSpec] {
         match self {
             FilterScope::Signal => &SIGNAL_FIELDS,
@@ -575,9 +557,9 @@ pub(crate) enum FilterFamily {
 impl FilterFamily {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            FilterFamily::Frame => "Frame",
-            FilterFamily::Signal => "Signal",
-            FilterFamily::Metric => "Metric",
+            FilterFamily::Frame => "帧",
+            FilterFamily::Signal => "信号",
+            FilterFamily::Metric => "指标",
         }
     }
 }
@@ -602,14 +584,14 @@ fn validate_filter_node(
         FilterNode::Rule { field, op, value } => {
             let Some(spec) = scope.field(field) else {
                 issues.push(format!(
-                    "{} filter: unknown field \"{field}\"",
+                    "{} 过滤器：未知字段 \"{field}\"",
                     scope.family().label()
                 ));
                 return;
             };
             if !op_allowed(*op, spec.numeric) {
                 issues.push(format!(
-                    "{} filter: operator \"{}\" is not valid for {}",
+                    "{} 过滤器：操作符 \"{}\" 不适用于 {}",
                     scope.family().label(),
                     op.label(),
                     spec.label
@@ -623,7 +605,7 @@ fn validate_filter_node(
                 let parsed = value.trim().parse::<f64>();
                 if !parsed.is_ok_and(|number| number.is_finite()) {
                     issues.push(format!(
-                        "{} filter: {} requires a number, got \"{}\"",
+                        "{} 过滤器：{} 需要数值，得到 \"{}\"",
                         scope.family().label(),
                         spec.label,
                         value.trim()
@@ -634,14 +616,14 @@ fn validate_filter_node(
         FilterNode::Group { children, .. } => {
             if depth > MAX_GROUP_DEPTH {
                 issues.push(format!(
-                    "{} filter: groups nest deeper than {MAX_GROUP_DEPTH}",
+                    "{} 过滤器：分组嵌套超过 {MAX_GROUP_DEPTH} 层",
                     scope.family().label()
                 ));
                 return;
             }
             if children.len() > MAX_CHILDREN {
                 issues.push(format!(
-                    "{} filter: group has more than {MAX_CHILDREN} conditions",
+                    "{} 过滤器：分组条件超过 {MAX_CHILDREN} 个",
                     scope.family().label()
                 ));
             }
@@ -659,7 +641,7 @@ impl FilterGroup {
         let mut issues = Vec::new();
         if self.children.len() > MAX_CHILDREN {
             issues.push(format!(
-                "{} filter: group has more than {MAX_CHILDREN} conditions",
+                "{} 过滤器：分组条件超过 {MAX_CHILDREN} 个",
                 scope.family().label()
             ));
         }
@@ -761,14 +743,14 @@ fn parse_eth_filter(token: &str, rest: &str) -> Result<crate::recorder::EthFilte
     let segments: Vec<&str> = rest.split(':').collect();
     if segments.len() < 2 {
         return Err(format!(
-            "invalid Ethernet filter \"{token}\" (expected ETH0:0800[:vlan=100:src=...:dst=...:len=64])"
+            "无效 Ethernet 过滤器 \"{token}\"（期望 ETH0:0800[:vlan=100:src=...:dst=...:len=64]）"
         ));
     }
     let bus = segments[0]
         .parse::<u8>()
-        .map_err(|_| format!("invalid Ethernet bus in \"{token}\" (expected ETH0:0800)"))?;
+        .map_err(|_| format!("无效 Ethernet 总线 \"{token}\"（期望 ETH0:0800）"))?;
     let ethertype = parse_eth_ethertype(segments[1]).ok_or_else(|| {
-        format!("invalid Ethernet ethertype in \"{token}\" (expected hex like 0800 or *)")
+        format!("无效 Ethernet EtherType \"{token}\"（期望 0800 之类的十六进制或 *）")
     })?;
     let mut entry = EthFilterEntry {
         bus,
@@ -780,31 +762,30 @@ fn parse_eth_filter(token: &str, rest: &str) -> Result<crate::recorder::EthFilte
     };
     for segment in &segments[2..] {
         if segment.is_empty() {
-            return Err(format!("empty Ethernet field in \"{token}\""));
+            return Err(format!("\"{token}\" 中的 Ethernet 字段为空"));
         }
         let Some((key, value)) = segment.split_once('=') else {
             return Err(format!(
-                "invalid Ethernet field \"{segment}\" in \"{token}\" (expected vlan=/src=/dst=/len=)"
+                "无效 Ethernet 字段 \"{segment}\"（位于 \"{token}\"，期望 vlan=/src=/dst=/len=）"
             ));
         };
         match key {
             "vlan" if entry.vlan.is_none() => {
-                entry.vlan =
-                    Some(parse_eth_vlan(value).ok_or_else(|| {
-                        format!("invalid Ethernet VLAN \"{value}\" in \"{token}\"")
-                    })?);
+                entry.vlan = Some(parse_eth_vlan(value).ok_or_else(|| {
+                    format!("无效 Ethernet VLAN \"{value}\"（位于 \"{token}\"）")
+                })?);
             }
             "src" if entry.src.is_none() => {
                 entry.src = Some(parse_eth_mac(value).ok_or_else(|| {
                     format!(
-                        "invalid Ethernet source MAC \"{value}\" in \"{token}\" (expected 12 hex digits)"
+                        "无效 Ethernet 源 MAC \"{value}\"（位于 \"{token}\"，期望 12 位十六进制）"
                     )
                 })?);
             }
             "dst" if entry.dst.is_none() => {
                 entry.dst = Some(parse_eth_mac(value).ok_or_else(|| {
                     format!(
-                        "invalid Ethernet destination MAC \"{value}\" in \"{token}\" (expected 12 hex digits)"
+                        "无效 Ethernet 目标 MAC \"{value}\"（位于 \"{token}\"，期望 12 位十六进制）"
                     )
                 })?);
             }
@@ -814,16 +795,18 @@ fn parse_eth_filter(token: &str, rest: &str) -> Result<crate::recorder::EthFilte
                     .ok()
                     .filter(|len| *len <= 65_535)
                     .ok_or_else(|| {
-                        format!("invalid Ethernet payload length \"{value}\" in \"{token}\"")
+                        format!("无效 Ethernet 载荷长度 \"{value}\"（位于 \"{token}\"）")
                     })?;
                 entry.len = Some(len);
             }
             "vlan" | "src" | "dst" | "len" => {
-                return Err(format!("duplicate Ethernet field \"{key}\" in \"{token}\""));
+                return Err(format!(
+                    "重复的 Ethernet 字段 \"{key}\"（位于 \"{token}\"）"
+                ));
             }
             _ => {
                 return Err(format!(
-                    "unknown Ethernet field \"{key}\" in \"{token}\" (known: vlan src dst len)"
+                    "未知 Ethernet 字段 \"{key}\"（位于 \"{token}\"，已知：vlan src dst len）"
                 ));
             }
         }
@@ -847,7 +830,7 @@ pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
             let Some((bus, slot)) = rest.split_once(':') else {
                 parsed
                     .issues
-                    .push(format!("invalid FR slot \"{token}\" (expected FR0:13)"));
+                    .push(format!("无效 FR 时隙 \"{token}\"（期望 FR0:13）"));
                 continue;
             };
             match (bus.parse::<u8>(), slot.parse::<u16>()) {
@@ -857,7 +840,7 @@ pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
                     .push(FrameFilterToken::Fr { bus, slot }),
                 _ => parsed
                     .issues
-                    .push(format!("invalid FR slot \"{token}\" (expected FR0:13)")),
+                    .push(format!("无效 FR 时隙 \"{token}\"（期望 FR0:13）")),
             }
             continue;
         }
@@ -870,19 +853,21 @@ pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
         }
         if let Some(rest) = lower.strip_prefix("can") {
             let Some((channel, id)) = rest.split_once(':') else {
-                parsed.issues.push(format!(
-                    "invalid CAN filter \"{token}\" (expected CAN1:3F4x)"
-                ));
+                parsed
+                    .issues
+                    .push(format!("无效 CAN 过滤器 \"{token}\"（期望 CAN1:3F4x）"));
                 continue;
             };
             let Ok(channel) = channel.parse::<u8>() else {
                 parsed
                     .issues
-                    .push(format!("invalid CAN channel in \"{token}\""));
+                    .push(format!("无效 CAN 通道（位于 \"{token}\"）"));
                 continue;
             };
             let Some((id, ext)) = parse_filter_id(id) else {
-                parsed.issues.push(format!("invalid CAN id in \"{token}\""));
+                parsed
+                    .issues
+                    .push(format!("无效 CAN ID（位于 \"{token}\"）"));
                 continue;
             };
             parsed.filter.tokens.push(FrameFilterToken::Can {
@@ -900,7 +885,7 @@ pub(crate) fn parse_frame_filter_text(text: &str) -> ParsedFrameFilter {
             });
         } else {
             parsed.issues.push(format!(
-                "invalid filter token \"{token}\" (expected CAN id / CAN1:ID / FR0:13)"
+                "无效过滤器 token \"{token}\"（期望 CAN id / CAN1:ID / FR0:13）"
             ));
         }
     }
@@ -1203,7 +1188,7 @@ pub(crate) fn validate_quick_query(scope: FilterScope, query: &str) -> Vec<Strin
         }
     }
     if quoted {
-        issues.push("quick query has an unterminated quote".to_string());
+        issues.push("快速查询引号未闭合".to_string());
     }
     if !current.is_empty() {
         tokens.push(current);
@@ -1228,7 +1213,7 @@ pub(crate) fn validate_quick_query(scope: FilterScope, query: &str) -> Vec<Strin
                     || !digits.chars().all(|ch| ch.is_ascii_hexdigit())
                     || u32::from_str_radix(digits, 16).is_err()
                 {
-                    issues.push(format!("quick query id: expects a hex id, got \"{value}\""));
+                    issues.push(format!("快速查询 id: 需要十六进制 id，得到 \"{value}\""));
                 }
             }
             "bus" => {
@@ -1236,9 +1221,7 @@ pub(crate) fn validate_quick_query(scope: FilterScope, query: &str) -> Vec<Strin
                     && value.chars().all(|ch| ch.is_ascii_digit())
                     && value.parse::<u16>().is_err()
                 {
-                    issues.push(format!(
-                        "quick query bus: value \"{value}\" is out of range"
-                    ));
+                    issues.push(format!("快速查询 bus: 值 \"{value}\" 超出范围"));
                 }
             }
             "dir" => {
@@ -1246,14 +1229,12 @@ pub(crate) fn validate_quick_query(scope: FilterScope, query: &str) -> Vec<Strin
                     && !value.eq_ignore_ascii_case("rx")
                     && !value.eq_ignore_ascii_case("tx")
                 {
-                    issues.push(format!(
-                        "quick query dir: expects Rx or Tx, got \"{value}\""
-                    ));
+                    issues.push(format!("快速查询 dir: 需要 Rx 或 Tx，得到 \"{value}\""));
                 }
             }
             "name" | "addr" | "data" | "kind" => {}
             _ => issues.push(format!(
-                "quick query: unknown field \"{field}\" (known: id name data dir bus addr kind)"
+                "快速查询：未知字段 \"{field}\"（已知：id name data dir bus addr kind）"
             )),
         }
     }
@@ -1344,7 +1325,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     scope.clone(),
-                    format!("duplicate filter id \"{}\"", filter.id),
+                    format!("重复的过滤器 id \"{}\"", filter.id),
                 );
             }
             let mut chain_seen = std::collections::HashSet::from([filter.id.clone()]);
@@ -1355,7 +1336,7 @@ impl ObservationPlan {
                         &mut plan.issues,
                         ObservationSeverity::Error,
                         scope.clone(),
-                        format!("parent filter \"{parent}\" not found"),
+                        format!("找不到父过滤器 \"{parent}\""),
                     );
                     invalid_filters.insert(filter.id.clone());
                     break;
@@ -1365,7 +1346,7 @@ impl ObservationPlan {
                         &mut plan.issues,
                         ObservationSeverity::Error,
                         scope.clone(),
-                        "filter nesting contains a cycle".to_string(),
+                        "过滤器嵌套存在循环".to_string(),
                     );
                     invalid_filters.insert(filter.id.clone());
                     break;
@@ -1396,7 +1377,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     consumer.label.clone(),
-                    format!("assigned filter \"{filter_id}\" not found"),
+                    format!("找不到分配的过滤器 \"{filter_id}\""),
                 );
                 continue;
             }
@@ -1421,7 +1402,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Warning,
                     filter_scope_label(filter),
-                    "no panels or recorders use this filter".to_string(),
+                    "没有面板或录制器使用此过滤器".to_string(),
                 );
             }
             plan.filters.push(CompiledFilter {
@@ -1472,7 +1453,7 @@ impl ObservationPlan {
         let mut derived_names = std::collections::HashMap::<String, String>::new();
         for (index, def) in config.derived.iter().enumerate() {
             let scope = format!(
-                "Computed \"{}\"",
+                "派生通道 \"{}\"",
                 if def.name.trim().is_empty() {
                     &def.id
                 } else {
@@ -1484,7 +1465,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     scope.clone(),
-                    format!("duplicate id \"{}\"", def.id),
+                    format!("重复 id \"{}\"", def.id),
                 );
             }
             derived_names.insert(def.name.clone(), def.id.clone());
@@ -1502,7 +1483,7 @@ impl ObservationPlan {
                         &mut plan.issues,
                         ObservationSeverity::Error,
                         scope.clone(),
-                        format!("pinned reference \"{}\" is invalid", source.key),
+                        format!("固定的引用 \"{}\" 无效", source.key),
                     );
                 }
             }
@@ -1567,8 +1548,8 @@ impl ObservationPlan {
                     push_issue(
                         issues,
                         ObservationSeverity::Error,
-                        format!("Computed \"{name}\""),
-                        format!("dependency cycle: {cycle} → {id}"),
+                        format!("派生通道 \"{name}\""),
+                        format!("依赖循环：{cycle} → {id}"),
                     );
                 }
                 return;
@@ -1602,7 +1583,7 @@ impl ObservationPlan {
         let recorder_set: std::collections::HashSet<u32> =
             config.recorder_ids.iter().copied().collect();
         for (index, trigger) in config.triggers.iter().enumerate() {
-            let scope = format!("Trigger {}", index + 1);
+            let scope = format!("触发器 {}", index + 1);
             if let crate::trigger::TriggerCond::DerivedSignal { id, .. } = &trigger.cond
                 && !derived_id_set.contains(id)
             {
@@ -1610,7 +1591,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     scope.clone(),
-                    format!("derived channel \"{id}\" not found"),
+                    format!("找不到派生通道 \"{id}\""),
                 );
             }
             if let crate::trigger::TriggerAction::SetSysVar { key, .. } = &trigger.action
@@ -1620,7 +1601,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     scope.clone(),
-                    format!("system variable \"{key}\" is not defined"),
+                    format!("未定义系统变量 \"{key}\""),
                 );
             }
             if trigger.recorder != 0 && !recorder_set.contains(&trigger.recorder) {
@@ -1628,7 +1609,7 @@ impl ObservationPlan {
                     &mut plan.issues,
                     ObservationSeverity::Error,
                     scope.clone(),
-                    format!("recorder module {} not found", trigger.recorder),
+                    format!("找不到录制器模块 {}", trigger.recorder),
                 );
             }
             match &trigger.action {
@@ -1640,7 +1621,7 @@ impl ObservationPlan {
                         ObservationSeverity::Warning,
                         scope.clone(),
                         format!(
-                            "generator entry CAN{}:0x{id:X} not found (send is a no-op)",
+                            "找不到发生器条目 CAN{}:0x{id:X}（发送不会产生效果）",
                             ch + 1
                         ),
                     );
@@ -1652,7 +1633,7 @@ impl ObservationPlan {
                         &mut plan.issues,
                         ObservationSeverity::Warning,
                         scope.clone(),
-                        format!("generator entry FR{bus} slot {slot} not found (send is a no-op)"),
+                        format!("找不到发生器条目 FR{bus} 时隙 {slot}（发送不会产生效果）"),
                     );
                 }
                 _ => {}
@@ -1664,9 +1645,9 @@ impl ObservationPlan {
 
 fn filter_scope_label(filter: &ObservationFilter) -> String {
     if filter.name.trim().is_empty() {
-        format!("Filter \"{}\"", filter.id)
+        format!("过滤器 \"{}\"", filter.id)
     } else {
-        format!("Filter \"{}\"", filter.name)
+        format!("过滤器 \"{}\"", filter.name)
     }
 }
 
@@ -1925,37 +1906,19 @@ mod tests {
             .map(ObservationIssue::text)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(!text.contains("duplicate"), "{text}");
-        assert!(
-            text.contains("parent filter \"missing\" not found"),
-            "{text}"
-        );
-        assert!(text.contains("invalid filter token"), "{text}");
-        assert!(
-            text.contains("no panels or recorders use this filter"),
-            "{text}"
-        );
-        assert!(
-            text.contains("assigned filter \"missing\" not found"),
-            "{text}"
-        );
-        assert!(text.contains("unknown field \"nope\""), "{text}");
+        assert!(!text.contains("重复"), "{text}");
+        assert!(text.contains("找不到父过滤器 \"missing\""), "{text}");
+        assert!(text.contains("无效过滤器 token"), "{text}");
+        assert!(text.contains("没有面板或录制器使用此过滤器"), "{text}");
+        assert!(text.contains("找不到分配的过滤器 \"missing\""), "{text}");
+        assert!(text.contains("未知字段 \"nope\""), "{text}");
         assert!(text.contains("bad-token"), "{text}");
-        assert!(text.contains("dependency cycle"), "{text}");
-        assert!(text.contains("Computed \"bad\""), "{text}");
-        assert!(
-            text.contains("derived channel \"missing\" not found"),
-            "{text}"
-        );
-        assert!(
-            text.contains("system variable \"ns::missing\" is not defined"),
-            "{text}"
-        );
-        assert!(text.contains("recorder module 9 not found"), "{text}");
-        assert!(
-            text.contains("generator entry CAN1:0x300 not found"),
-            "{text}"
-        );
+        assert!(text.contains("依赖循环"), "{text}");
+        assert!(text.contains("派生通道 \"bad\""), "{text}");
+        assert!(text.contains("找不到派生通道 \"missing\""), "{text}");
+        assert!(text.contains("未定义系统变量 \"ns::missing\""), "{text}");
+        assert!(text.contains("找不到录制器模块 9"), "{text}");
+        assert!(text.contains("找不到发生器条目 CAN1:0x300"), "{text}");
         assert!(plan.errors() >= 8, "{}", plan.errors());
         assert!(plan.warnings() >= 2, "{}", plan.warnings());
         assert_eq!(plan.consumer_count, 3);

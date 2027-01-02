@@ -99,7 +99,7 @@ impl CalibrationValueType {
     pub fn decode_raw(self, bytes: &[u8], order: ByteOrder) -> Result<f64, String> {
         if bytes.len() != self.size() {
             return Err(format!(
-                "{} needs {} byte(s), got {}",
+                "{} 需要 {} 字节，实际 {} 字节",
                 self.label(),
                 self.size(),
                 bytes.len()
@@ -124,58 +124,53 @@ impl CalibrationValueType {
         if raw.is_finite() {
             Ok(raw)
         } else {
-            Err(format!("{} raw value is not finite", self.label()))
+            Err(format!("{} 原始值不是有限数", self.label()))
         }
     }
 
     pub fn encode_raw(self, raw: f64, order: ByteOrder) -> Result<Vec<u8>, String> {
         if !raw.is_finite() {
-            return Err("raw value must be a finite number".to_string());
+            return Err("原始值必须是有限数字".to_string());
         }
         let mut out = if self.is_integer() {
             let rounded = raw.round();
             if (raw - rounded).abs() > 1e-9 {
-                return Err(format!(
-                    "raw value for {} must be a whole number",
-                    self.label()
-                ));
+                return Err(format!("{} 的原始值必须是整数", self.label()));
             }
             match self {
                 Self::U8 => {
                     if !(0.0..=255.0).contains(&rounded) {
-                        return Err("raw value out of range for U8 (0..255)".to_string());
+                        return Err("U8 原始值超出范围 (0..255)".to_string());
                     }
                     vec![rounded as u8]
                 }
                 Self::I8 => {
                     if !(-128.0..=127.0).contains(&rounded) {
-                        return Err("raw value out of range for I8 (-128..127)".to_string());
+                        return Err("I8 原始值超出范围 (-128..127)".to_string());
                     }
                     vec![(rounded as i8) as u8]
                 }
                 Self::U16 => {
                     if !(0.0..=65535.0).contains(&rounded) {
-                        return Err("raw value out of range for U16 (0..65535)".to_string());
+                        return Err("U16 原始值超出范围 (0..65535)".to_string());
                     }
                     (rounded as u16).to_le_bytes().to_vec()
                 }
                 Self::I16 => {
                     if !(-32768.0..=32767.0).contains(&rounded) {
-                        return Err("raw value out of range for I16 (-32768..32767)".to_string());
+                        return Err("I16 原始值超出范围 (-32768..32767)".to_string());
                     }
                     (rounded as i16).to_le_bytes().to_vec()
                 }
                 Self::U32 => {
                     if !(0.0..=4_294_967_295.0).contains(&rounded) {
-                        return Err("raw value out of range for U32 (0..4294967295)".to_string());
+                        return Err("U32 原始值超出范围 (0..4294967295)".to_string());
                     }
                     (rounded as u32).to_le_bytes().to_vec()
                 }
                 Self::I32 => {
                     if !(-2_147_483_648.0..=2_147_483_647.0).contains(&rounded) {
-                        return Err(
-                            "raw value out of range for I32 (-2147483648..2147483647)".to_string()
-                        );
+                        return Err("I32 原始值超出范围 (-2147483648..2147483647)".to_string());
                     }
                     (rounded as i32).to_le_bytes().to_vec()
                 }
@@ -255,31 +250,28 @@ impl CalibrationValueDef {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.name.trim().is_empty() {
-            return Err("value name cannot be empty".to_string());
+            return Err("数值名称不能为空".to_string());
         }
         if !self.factor.is_finite() || self.factor == 0.0 {
-            return Err(format!(
-                "{}: factor must be a finite non-zero number",
-                self.name
-            ));
+            return Err(format!("{}：系数必须是非零有限数字", self.name));
         }
         if !self.offset.is_finite() {
-            return Err(format!("{}: offset must be a finite number", self.name));
+            return Err(format!("{}：偏移必须是有限数字", self.name));
         }
         if let Some(min) = self.min
             && !min.is_finite()
         {
-            return Err(format!("{}: minimum must be finite", self.name));
+            return Err(format!("{}：最小值必须是有限数字", self.name));
         }
         if let Some(max) = self.max
             && !max.is_finite()
         {
-            return Err(format!("{}: maximum must be finite", self.name));
+            return Err(format!("{}：最大值必须是有限数字", self.name));
         }
         if let (Some(min), Some(max)) = (self.min, self.max)
             && min > max
         {
-            return Err(format!("{}: minimum exceeds maximum", self.name));
+            return Err(format!("{}：最小值大于最大值", self.name));
         }
         Ok(())
     }
@@ -290,13 +282,13 @@ impl CalibrationValueDef {
 
     pub fn raw_from_physical(&self, physical: f64) -> Result<f64, String> {
         if !physical.is_finite() {
-            return Err("physical value must be a finite number".to_string());
+            return Err("物理值必须是有限数字".to_string());
         }
         if let Some(min) = self.min
             && physical < min
         {
             return Err(format!(
-                "{}: physical value {} is below minimum {}",
+                "{}：物理值 {} 小于最小值 {}",
                 self.name,
                 format_number(physical),
                 format_number(min)
@@ -306,7 +298,7 @@ impl CalibrationValueDef {
             && physical > max
         {
             return Err(format!(
-                "{}: physical value {} is above maximum {}",
+                "{}：物理值 {} 大于最大值 {}",
                 self.name,
                 format_number(physical),
                 format_number(max)
@@ -368,23 +360,23 @@ impl Default for CalibrationConfig {
 impl CalibrationConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.cro_id > 0x1fff_ffff || self.dto_id > 0x1fff_ffff {
-            return Err("CCP CAN ids stop at 0x1FFFFFFF".to_string());
+            return Err("CCP CAN ID 最大为 0x1FFFFFFF".to_string());
         }
         if self.cro_id == self.dto_id {
-            return Err("CRO and DTO ids must differ".to_string());
+            return Err("CRO 和 DTO ID 不能相同".to_string());
         }
         if !(1..=60_000).contains(&self.timeout_ms) {
-            return Err("timeout must be 1..60000 ms".to_string());
+            return Err("超时必须在 1..60000 ms 内".to_string());
         }
         let mut ids = std::collections::HashSet::new();
         let mut names = std::collections::HashSet::new();
         for value in &self.values {
             if !ids.insert(value.id) {
-                return Err(format!("duplicate VALUE id {}", value.id));
+                return Err(format!("重复的数值 ID {}", value.id));
             }
             let lower = value.name.trim().to_ascii_lowercase();
             if !names.insert(lower.clone()) {
-                return Err(format!("duplicate VALUE name \"{}\"", value.name.trim()));
+                return Err(format!("重复的数值名称 \"{}\"", value.name.trim()));
             }
             value.validate()?;
         }
@@ -431,9 +423,9 @@ pub struct CalibrationView {
 impl CalibrationView {
     pub fn connection_label(&self) -> String {
         if self.connecting {
-            "Connecting…".to_string()
+            "正在连接…".to_string()
         } else if self.status.is_empty() {
-            "Disconnected".to_string()
+            "已断开".to_string()
         } else {
             self.status.clone()
         }
@@ -541,7 +533,7 @@ impl CcpRuntime {
             ecu_id: String::new(),
             error: String::new(),
             config_error: String::new(),
-            status: "Disconnected".to_string(),
+            status: "已断开".to_string(),
             operation_result: String::new(),
             operation_rev: 0,
             ctr: 0,
@@ -603,7 +595,7 @@ impl CcpRuntime {
         self.connecting = false;
         self.version = None;
         self.ecu_id.clear();
-        self.status = "Disconnected".to_string();
+        self.status = "已断开".to_string();
         self.operation_result.clear();
     }
 
@@ -647,10 +639,7 @@ impl CcpRuntime {
     pub fn connect(&mut self, can_count: usize) -> Result<(), String> {
         self.require_valid_config()?;
         if self.config.bus as usize >= can_count {
-            return Err(format!(
-                "CAN channel {} does not exist",
-                self.config.bus + 1
-            ));
+            return Err(format!("CAN 通道 {} 不存在", self.config.bus + 1));
         }
         self.abort_connection();
         self.error.clear();
@@ -658,7 +647,7 @@ impl CcpRuntime {
             state.error.clear();
         }
         self.connecting = true;
-        self.status = "Connecting…".to_string();
+        self.status = "正在连接…".to_string();
         self.push_job(Job {
             kind: JobKind::Connect,
             steps: VecDeque::from([Step {
@@ -714,7 +703,7 @@ impl CcpRuntime {
         self.connecting = false;
         self.version = None;
         self.ecu_id.clear();
-        self.status = "Disconnected".to_string();
+        self.status = "已断开".to_string();
         self.error.clear();
         if was_connected {
             let _ = self.push_job(Job {
@@ -745,13 +734,13 @@ impl CcpRuntime {
         let ids: Vec<u32> = match id {
             Some(id) => {
                 if self.value_index(id).is_none() {
-                    return Err(format!("VALUE id {id} not found"));
+                    return Err(format!("找不到数值 ID {id}"));
                 }
                 vec![id]
             }
             None => {
                 if self.config.values.is_empty() {
-                    return Err("add a VALUE definition first".to_string());
+                    return Err("请先添加数值定义".to_string());
                 }
                 self.config.values.iter().map(|def| def.id).collect()
             }
@@ -759,12 +748,12 @@ impl CcpRuntime {
         for id in ids {
             let def = self
                 .def_of(id)
-                .ok_or_else(|| format!("VALUE id {id} not found"))?;
+                .ok_or_else(|| format!("找不到数值 ID {id}"))?;
             let size = def.size();
             let (steps, allow_short_up) = self.read_steps(&def, id);
             let index = self
                 .value_index(id)
-                .ok_or_else(|| format!("VALUE id {id} not found"))?;
+                .ok_or_else(|| format!("找不到数值 ID {id}"))?;
             self.states[index].error.clear();
             self.push_job(Job {
                 kind: JobKind::Read { value_id: id },
@@ -782,9 +771,9 @@ impl CcpRuntime {
     pub fn write_raw(&mut self, id: u32, raw: f64) -> Result<(), String> {
         let def = self
             .def_of(id)
-            .ok_or_else(|| format!("VALUE id {id} not found"))?;
+            .ok_or_else(|| format!("找不到数值 ID {id}"))?;
         if def.read_only {
-            return Err(format!("{} is read-only", def.name));
+            return Err(format!("{} 为只读", def.name));
         }
         let data = def.encode_raw(raw)?;
         self.enqueue_write(id, data)
@@ -793,9 +782,9 @@ impl CcpRuntime {
     pub fn write_physical(&mut self, id: u32, physical: f64) -> Result<(), String> {
         let def = self
             .def_of(id)
-            .ok_or_else(|| format!("VALUE id {id} not found"))?;
+            .ok_or_else(|| format!("找不到数值 ID {id}"))?;
         if def.read_only {
-            return Err(format!("{} is read-only", def.name));
+            return Err(format!("{} 为只读", def.name));
         }
         let data = def.encode_physical(physical)?;
         self.enqueue_write(id, data)
@@ -820,30 +809,30 @@ impl CcpRuntime {
             for &id in ids {
                 let def = self
                     .def_of(id)
-                    .ok_or_else(|| format!("VALUE id {id} not found"))?;
+                    .ok_or_else(|| format!("找不到数值 ID {id}"))?;
                 if def.read_only {
-                    return Err(format!("{} is read-only", def.name));
+                    return Err(format!("{} 为只读", def.name));
                 }
                 let index = self.value_index(id).unwrap();
                 if self.states[index].baseline.is_none() {
-                    return Err(format!("{} has no saved baseline; read it first", def.name));
+                    return Err(format!("{} 没有保存的基线；请先读取", def.name));
                 }
                 out.push(id);
             }
             out
         };
         if targets.is_empty() {
-            return Err("no saved baselines to restore".to_string());
+            return Err("没有可还原的基线".to_string());
         }
         for id in targets {
             let def = self.def_of(id).unwrap();
             let baseline = self.states[self.value_index(id).unwrap()]
                 .baseline
                 .clone()
-                .ok_or_else(|| format!("{} has no saved baseline", def.name))?;
+                .ok_or_else(|| format!("{} 没有保存的基线", def.name))?;
             if baseline.len() != def.size() {
                 return Err(format!(
-                    "{}: saved baseline has {} byte(s), expected {}",
+                    "{}：保存的基线为 {} 字节，期望 {} 字节",
                     def.name,
                     baseline.len(),
                     def.size()
@@ -859,10 +848,10 @@ impl CcpRuntime {
         self.require_connected()?;
         let def = self
             .def_of(id)
-            .ok_or_else(|| format!("VALUE id {id} not found"))?;
+            .ok_or_else(|| format!("找不到数值 ID {id}"))?;
         if data.len() != def.size() {
             return Err(format!(
-                "{} needs {} byte(s), got {}",
+                "{} 需要 {} 字节，实际 {} 字节",
                 def.name,
                 def.size(),
                 data.len()
@@ -902,7 +891,7 @@ impl CcpRuntime {
     fn require_connected(&mut self) -> Result<(), String> {
         self.require_valid_config()?;
         if !self.connected {
-            return Err("connect to the ECU first".to_string());
+            return Err("请先与 ECU 建立连接".to_string());
         }
         Ok(())
     }
@@ -917,7 +906,7 @@ impl CcpRuntime {
 
     fn push_job(&mut self, job: Job) -> Result<(), String> {
         if self.jobs.len() >= MAX_QUEUED_JOBS {
-            return Err("calibration command queue is full".to_string());
+            return Err("标定命令队列已满".to_string());
         }
         self.jobs.push_back(job);
         Ok(())
@@ -980,7 +969,7 @@ impl CcpRuntime {
             let address = def
                 .address
                 .checked_add(offset as u32)
-                .ok_or_else(|| format!("{}: address overflow", def.name))?;
+                .ok_or_else(|| format!("{}：地址溢出", def.name))?;
             steps.push_back(set_mta_step(address));
             let mut params = [0u8; 6];
             params[0] = len as u8;
@@ -1020,7 +1009,7 @@ impl CcpRuntime {
         if timed_out && let Some(active) = self.active.take() {
             let Active { job, step, .. } = active;
             let msg = format!(
-                "timeout waiting for DTO 0x{:X} after {} attempt(s) ({})",
+                "等待 DTO 0x{:X} 超时（已尝试 {} 次，{}）",
                 self.config.dto_id,
                 u32::from(self.config.retries) + 1,
                 command_name(step.code)
@@ -1129,7 +1118,7 @@ impl CcpRuntime {
                     return;
                 }
                 let msg = format!(
-                    "ECU rejected {}: {} (0x{code:02X})",
+                    "ECU 拒绝了 {}：{}（0x{code:02X}）",
                     command_name(step.code),
                     error_name(code)
                 );
@@ -1155,7 +1144,7 @@ impl CcpRuntime {
                     } => {
                         if data.len() < len {
                             let msg = format!(
-                                "short UPLOAD response: expected {len} byte(s), got {}",
+                                "UPLOAD 响应过短：期望 {len} 字节，实际 {} 字节",
                                 data.len()
                             );
                             self.fail_job(job, step, msg);
@@ -1239,8 +1228,8 @@ impl CcpRuntime {
                 self.connecting = false;
                 self.version = None;
                 self.ecu_id.clear();
-                self.status = "Disconnected".to_string();
-                self.report_operation("Disconnected");
+                self.status = "已断开".to_string();
+                self.report_operation("已断开");
             }
             JobKind::Read { value_id } => {
                 let Some(index) = self.value_index(value_id) else {
@@ -1249,7 +1238,7 @@ impl CcpRuntime {
                 let def = self.config.values[index].clone();
                 if job.read.len() != def.size() {
                     self.states[index].error = format!(
-                        "{}: read {} byte(s), expected {}",
+                        "{}：读取 {} 字节，期望 {} 字节",
                         def.name,
                         job.read.len(),
                         def.size()
@@ -1266,7 +1255,7 @@ impl CcpRuntime {
                     state.error.clear();
                 }
                 self.report_operation(format!(
-                    "Read {} = {}",
+                    "读取 {} = {}",
                     def.name,
                     value_display(&def, &job.read)
                 ));
@@ -1278,14 +1267,14 @@ impl CcpRuntime {
                 let def = self.config.values[index].clone();
                 let error = if job.read.len() != expected.len() {
                     Some(format!(
-                        "{}: readback returned {} byte(s), expected {}",
+                        "{}：读回 {} 字节，期望 {} 字节",
                         def.name,
                         job.read.len(),
                         expected.len()
                     ))
                 } else if job.read != expected {
                     Some(format!(
-                        "{}: readback mismatch: expected {}, got {}",
+                        "{}：读回不一致：期望 {}，实际 {}",
                         def.name,
                         hex_bytes(&expected),
                         hex_bytes(&job.read)
@@ -1307,7 +1296,7 @@ impl CcpRuntime {
                     state.error.clear();
                 }
                 self.report_operation(format!(
-                    "Wrote {} = {} · readback verified",
+                    "已写入 {} = {} · 读回校验通过",
                     def.name,
                     value_display(&def, &job.read)
                 ));
@@ -1321,7 +1310,7 @@ impl CcpRuntime {
                 // Identification is informational; keep the session usable.
             }
             JobKind::GetVersion => {
-                self.error = format!("GET_CCP_VERSION failed: {msg}");
+                self.error = format!("GET_CCP_VERSION 失败：{msg}");
                 self.report_operation(String::new());
             }
             JobKind::Connect => {
@@ -1329,8 +1318,8 @@ impl CcpRuntime {
                 self.connecting = false;
                 self.version = None;
                 self.ecu_id.clear();
-                self.status = "Disconnected".to_string();
-                self.error = format!("Connect failed: {msg}");
+                self.status = "已断开".to_string();
+                self.error = format!("连接失败：{msg}");
                 self.jobs.clear();
                 self.ready.clear();
                 self.report_operation(String::new());
@@ -1338,7 +1327,7 @@ impl CcpRuntime {
             JobKind::Disconnect => {}
             JobKind::Read { value_id } | JobKind::Write { value_id, .. } => {
                 if let Some(index) = self.value_index(value_id) {
-                    self.states[index].error = format!("{}: {msg}", command_name(step.code));
+                    self.states[index].error = format!("{}：{msg}", command_name(step.code));
                 }
                 self.report_operation(String::new());
             }
@@ -1347,8 +1336,8 @@ impl CcpRuntime {
 
     fn connection_status(&self) -> String {
         let mut status = match self.version {
-            Some((major, minor)) => format!("Connected · CCP {major}.{minor}"),
-            None => "Connected".to_string(),
+            Some((major, minor)) => format!("已连接 · CCP {major}.{minor}"),
+            None => "已连接".to_string(),
         };
         if !self.ecu_id.is_empty() {
             status.push_str(" · ");
@@ -1455,14 +1444,14 @@ fn command_name(code: u8) -> &'static str {
 
 fn error_name(code: u8) -> &'static str {
     match code {
-        0x00 => "acknowledge / no error",
-        0x01 => "general reject",
-        0x10 => "ECU internal fault",
-        0x11 => "ECU busy",
-        0x12 => "access denied (seed & key required or wrong key)",
-        0x13 => "access locked",
-        0x30 => "resource temporarily not accessible",
-        _ => "unknown error",
+        0x00 => "肯定应答 / 无错误",
+        0x01 => "一般拒绝",
+        0x10 => "ECU 内部故障",
+        0x11 => "ECU 忙",
+        0x12 => "访问被拒绝（需要种子与密钥或密钥错误）",
+        0x13 => "访问已锁定",
+        0x30 => "资源暂时不可访问",
+        _ => "未知错误",
     }
 }
 
@@ -1481,12 +1470,12 @@ fn value_display(def: &CalibrationValueDef, bytes: &[u8]) -> String {
         Ok(physical) => {
             let unit = def.unit.trim();
             if unit.is_empty() {
-                format!("{} (raw {})", format_number(physical), raw)
+                format!("{}（原始值 {}）", format_number(physical), raw)
             } else {
-                format!("{} {} (raw {})", format_number(physical), unit, raw)
+                format!("{} {}（原始值 {}）", format_number(physical), unit, raw)
             }
         }
-        Err(_) => format!("raw {raw}"),
+        Err(_) => format!("原始值 {raw}"),
     }
 }
 
@@ -1870,7 +1859,7 @@ mod tests {
             assert_eq!(view.version, Some((2, 1)));
             assert_eq!(view.ecu_id, "ECU1");
             assert_eq!(
-                view.operation_result, "Connected · CCP 2.1 · ECU1",
+                view.operation_result, "已连接 · CCP 2.1 · ECU1",
                 "positive CCP responses confirm the connected session"
             );
 
@@ -1882,7 +1871,7 @@ mod tests {
             assert_eq!(view.values[1].physical, Some(5.0));
             assert!(!view.values[0].modified);
             assert!(
-                view.operation_result.contains("Read Flags = 5"),
+                view.operation_result.contains("读取 Flags = 5"),
                 "{}",
                 view.operation_result
             );
@@ -1900,7 +1889,7 @@ mod tests {
             assert!(view.values[0].error.is_empty());
             assert!(
                 view.operation_result
-                    .contains("Wrote EngineSpeed = 100 rpm (raw 560) · readback verified"),
+                    .contains("已写入 EngineSpeed = 100 rpm（原始值 560） · 读回校验通过"),
                 "{}",
                 view.operation_result
             );
@@ -1968,7 +1957,7 @@ mod tests {
         let view = runtime.view();
         assert!(!view.connecting);
         assert!(!view.connected);
-        assert!(view.error.contains("timeout"), "{}", view.error);
+        assert!(view.error.contains("超时"), "{}", view.error);
         assert!(view.error.contains("CONNECT"), "{}", view.error);
         assert!(
             view.operation_result.is_empty(),
@@ -1989,11 +1978,11 @@ mod tests {
         assert!(runtime.read_all().is_ok());
         drive(&mut runtime, &mut ecu, &mut now);
         let error = runtime.write_physical(1, 1.0).unwrap_err();
-        assert!(error.contains("read-only"), "{error}");
+        assert!(error.contains("只读"), "{error}");
         let mut bad = test_config(vec![]);
         bad.cro_id = bad.dto_id;
         runtime.set_config(bad, BTreeMap::new(), BTreeMap::new());
-        assert!(runtime.connect(1).unwrap_err().contains("differ"));
+        assert!(runtime.connect(1).unwrap_err().contains("不能相同"));
     }
 
     #[test]
@@ -2014,7 +2003,7 @@ mod tests {
         runtime.on_can_frame(&dto, 1);
         assert!(!runtime.view().connected);
         assert!(
-            runtime.view().error.contains("resource temporarily"),
+            runtime.view().error.contains("资源暂时"),
             "{}",
             runtime.view().error
         );
@@ -2031,7 +2020,7 @@ mod tests {
         runtime.on_can_frame(&dto, 1);
         assert!(!runtime.view().connected);
         assert!(
-            runtime.view().error.contains("access denied"),
+            runtime.view().error.contains("访问被拒绝"),
             "{}",
             runtime.view().error
         );

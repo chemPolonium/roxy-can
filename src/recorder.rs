@@ -308,7 +308,7 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn new() -> Self {
-        Self::module(1, "Record 1")
+        Self::module(1, "录制 1")
     }
 
     pub fn module(id: u32, name: &str) -> Self {

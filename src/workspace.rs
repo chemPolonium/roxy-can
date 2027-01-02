@@ -381,7 +381,7 @@ impl App {
         self.trace_counter += 1;
         self.trace_windows.push(TraceWin {
             id: self.trace_counter as u32,
-            name: format!("Trace {}", self.trace_counter),
+            name: format!("报文列表 {}", self.trace_counter),
             opened: true,
             scope: SigScope::All,
             manual: HashSet::new(),
@@ -401,7 +401,7 @@ impl App {
         self.msg_counter += 1;
         self.msg_windows.push(MsgWin {
             id: self.msg_counter as u32,
-            name: format!("Messages {}", self.msg_counter),
+            name: format!("报文 {}", self.msg_counter),
             opened: true,
             scope: SigScope::All,
             manual: HashSet::new(),
@@ -419,7 +419,7 @@ impl App {
     pub fn new_stats_window(&mut self) {
         self.stats_counter += 1;
         self.stats_windows.push(StatsWin {
-            name: format!("Message Statistics {}", self.stats_counter),
+            name: format!("报文统计 {}", self.stats_counter),
             opened: true,
             scope: SigScope::All,
             manual: HashSet::new(),
@@ -436,7 +436,7 @@ impl App {
         self.graphics_counter += 1;
         self.graphics.push(GraphicsWindow {
             id: self.graphics_counter as u32,
-            name: format!("Graphic {}", self.graphics_counter),
+            name: format!("信号曲线 {}", self.graphics_counter),
             signals: Vec::new(),
             time_window_s: 10.0,
             stacked: false,
@@ -459,7 +459,7 @@ impl App {
         self.values_counter += 1;
         self.values_windows.push(ValuesWindow {
             id: self.values_counter as u32,
-            name: format!("Values {}", self.values_counter),
+            name: format!("数值 {}", self.values_counter),
             rows: Vec::new(),
             columns: 1,
             opened: true,
@@ -474,7 +474,7 @@ impl App {
         self.state_counter += 1;
         self.state_trackers.push(crate::observe::StateWin {
             id: self.state_counter as u32,
-            name: format!("State {}", self.state_counter),
+            name: format!("状态 {}", self.state_counter),
             opened: true,
             signals: Vec::new(),
             time_window_s: 20.0,

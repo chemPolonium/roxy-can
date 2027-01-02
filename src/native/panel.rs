@@ -26,12 +26,12 @@ const PANEL_FILE_VERSION: u64 = 1;
 
 /// Widget size units are character cells: min width/height and default size.
 const WIDGET_KINDS: [(&str, &str, u16, u16, u16, u16); 6] = [
-    ("button", "Button", 5, 1, 12, 1),
-    ("value", "Value", 5, 2, 18, 2),
-    ("bar", "Bar", 5, 2, 20, 2),
-    ("lamp", "Lamp", 5, 1, 12, 1),
-    ("toggle", "Toggle", 5, 1, 14, 1),
-    ("setpoint", "Setpoint", 5, 1, 16, 1),
+    ("button", "按钮", 5, 1, 12, 1),
+    ("value", "数值", 5, 2, 18, 2),
+    ("bar", "进度条", 5, 2, 20, 2),
+    ("lamp", "指示灯", 5, 1, 12, 1),
+    ("toggle", "开关", 5, 1, 14, 1),
+    ("setpoint", "设定值", 5, 1, 16, 1),
 ];
 
 pub(super) fn widget_kind_labels() -> Vec<&'static str> {
@@ -76,7 +76,7 @@ impl PanelPage {
     fn default_page() -> Self {
         Self {
             id: "page1".to_string(),
-            name: "Overview".to_string(),
+            name: "总览".to_string(),
             width: PAGE_WIDTH,
             height: PAGE_HEIGHT,
             widgets: Vec::new(),
@@ -311,50 +311,48 @@ fn set_widget_str(
 }
 
 fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage, String> {
-    let object = raw
-        .as_object()
-        .ok_or_else(|| "Not a Panel file".to_string())?;
+    let object = raw.as_object().ok_or_else(|| "不是面板文件".to_string())?;
     let page_value = if object.contains_key("format") {
         if object.get("format").and_then(|v| v.as_str()) != Some(PANEL_FILE_FORMAT) {
-            return Err("Not a Panel file".into());
+            return Err("不是面板文件".into());
         }
         if object.get("version").and_then(|v| v.as_u64()) != Some(PANEL_FILE_VERSION) {
             return Err(format!(
-                "Unsupported Panel file version {}",
+                "不支持的面板文件版本 {}",
                 object.get("version").and_then(|v| v.as_u64()).unwrap_or(0)
             ));
         }
         object
             .get("page")
-            .ok_or_else(|| "No page in this file".to_string())?
+            .ok_or_else(|| "文件中没有面板页".to_string())?
     } else if object.contains_key("widgets") {
         // Legacy v1 page document: adopt it as the current file shape.
         raw
     } else {
-        return Err("Not a Panel file".into());
+        return Err("不是面板文件".into());
     };
     let page = page_value
         .as_object()
-        .ok_or_else(|| "No page in this file".to_string())?;
+        .ok_or_else(|| "文件中没有面板页".to_string())?;
     let width = page
         .get("width")
         .and_then(|v| v.as_f64())
         .filter(|v| v.fract() == 0.0)
         .map(|v| v as i64)
-        .ok_or_else(|| "No page in this file".to_string())?;
+        .ok_or_else(|| "文件中没有面板页".to_string())?;
     let height = page
         .get("height")
         .and_then(|v| v.as_f64())
         .filter(|v| v.fract() == 0.0)
         .map(|v| v as i64)
-        .ok_or_else(|| "No page in this file".to_string())?;
+        .ok_or_else(|| "文件中没有面板页".to_string())?;
     if width < i64::from(PAGE_MIN_W)
         || width > i64::from(PAGE_MAX_W)
         || height < i64::from(PAGE_MIN_H)
         || height > i64::from(PAGE_MAX_H)
     {
         return Err(format!(
-            "Canvas must be {PAGE_MIN_W}–{PAGE_MAX_W} wide and {PAGE_MIN_H}–{PAGE_MAX_H} tall in character cells"
+            "画布宽必须为 {PAGE_MIN_W}–{PAGE_MAX_W}、高必须为 {PAGE_MIN_H}–{PAGE_MAX_H} 个字符格"
         ));
     }
     let width = width as u16;
@@ -362,20 +360,20 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
     let widgets_raw = page
         .get("widgets")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| "No controls in this file".to_string())?;
+        .ok_or_else(|| "文件中没有控件".to_string())?;
     if widgets_raw.len() > 100 {
-        return Err("Too many controls (100 max)".into());
+        return Err("控件过多（最多 100 个）".into());
     }
     let mut widgets = Vec::new();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for (widget_index, raw_widget) in widgets_raw.iter().enumerate() {
-        let where_text = format!("Control {}", widget_index + 1);
+        let where_text = format!("控件 {}", widget_index + 1);
         let widget = raw_widget
             .as_object()
-            .ok_or_else(|| format!("{where_text}: not an object"))?;
+            .ok_or_else(|| format!("{where_text}：不是对象"))?;
         let kind = widget.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let Some((kind_code, _, min_w, min_h, _, _)) = kind_spec(kind) else {
-            return Err(format!("{where_text}: unknown type \"{}\"", kind));
+            return Err(format!("{where_text}：未知类型 \"{}\"", kind));
         };
         let nums = ["x", "y", "w", "h"].map(|key| {
             widget
@@ -385,7 +383,7 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
                 .map(|v| v.round())
         });
         if nums.iter().any(Option::is_none) {
-            return Err(format!("{where_text}: position and size must be numbers"));
+            return Err(format!("{where_text}：位置和尺寸必须是数值"));
         }
         let x = nums[0].unwrap() as i64;
         let y = nums[1].unwrap() as i64;
@@ -393,23 +391,21 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
         let h = nums[3].unwrap() as i64;
         if w < i64::from(min_w) || h < i64::from(min_h) {
             return Err(format!(
-                "{where_text}: {} needs at least {min_w} × {min_h} cells",
+                "{where_text}：{}至少需要 {min_w} × {min_h} 格",
                 kind_spec(kind_code).unwrap().1
             ));
         }
         if x < 0 || y < 0 || x + w > i64::from(width) || y + h > i64::from(height) {
-            return Err(format!(
-                "{where_text}: outside the {width} × {height} character canvas"
-            ));
+            return Err(format!("{where_text}：超出 {width} × {height} 字符画布"));
         }
         if kind_code == "button" {
             let action = widget.get("action").and_then(|v| v.as_str()).unwrap_or("");
             if !matches!(action, "none" | "script" | "send") {
-                return Err(format!("{where_text}: unknown action"));
+                return Err(format!("{where_text}：未知动作"));
             }
             if action == "send" {
                 validate_frame(widget.get("frame"))
-                    .map_err(|error| format!("{where_text}: {error}"))?;
+                    .map_err(|error| format!("{where_text}：{error}"))?;
             }
         }
         let rect = (x as u16, y as u16, w as u16, h as u16);
@@ -427,7 +423,7 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
         {
             if rect.0 < ox + ow && ox < rect.0 + rect.2 && rect.1 < oy + oh && oy < rect.1 + rect.3
             {
-                return Err(format!("{where_text}: overlaps another control"));
+                return Err(format!("{where_text}：与另一个控件重叠"));
             }
         }
         let count = counts.entry(kind_code.to_string()).or_insert(0);
@@ -443,7 +439,7 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(|name| name.chars().take(40).collect::<String>())
-        .unwrap_or_else(|| "Imported page".to_string());
+        .unwrap_or_else(|| "导入的页面".to_string());
     let id = page
         .get("id")
         .and_then(|v| v.as_str())
@@ -461,11 +457,11 @@ fn parse_import_page(raw: &serde_json::Value, index: usize) -> Result<PanelPage,
 
 fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
     let Some(frame) = frame.and_then(|v| v.as_object()) else {
-        return Err("Send message needs a valid bus, ID and hex data".into());
+        return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
     };
     let protocol = frame.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
     if !matches!(protocol, "can" | "fr" | "eth" | "someip") {
-        return Err("Send message needs a valid bus, ID and hex data".into());
+        return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
     }
     let bus = frame
         .get("bus")
@@ -473,7 +469,7 @@ fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
         .and_then(|v| v.as_f64())
         .unwrap_or(-1.0);
     if !(0.0..=255.0).contains(&bus) || bus.fract() != 0.0 {
-        return Err("Send message needs a valid bus, ID and hex data".into());
+        return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
     }
     match protocol {
         "can" => {
@@ -488,13 +484,13 @@ fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
                 0x7ff as f64
             };
             if id < 0.0 || id > max || id.fract() != 0.0 {
-                return Err("Send message needs a valid bus, ID and hex data".into());
+                return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
             }
         }
         "fr" => {
             let slot = frame.get("slot").and_then(|v| v.as_f64()).unwrap_or(-1.0);
             if !(1.0..=2047.0).contains(&slot) || slot.fract() != 0.0 {
-                return Err("Send message needs a valid bus, ID and hex data".into());
+                return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
             }
         }
         "eth"
@@ -505,7 +501,7 @@ fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
                 .trim()
                 .is_empty() =>
         {
-            return Err("Send message needs a valid bus, ID and hex data".into());
+            return Err("发送报文需要有效的总线、ID 和十六进制数据".into());
         }
         "eth" => {}
         _ => {}
@@ -515,11 +511,11 @@ fn validate_frame(frame: Option<&serde_json::Value>) -> Result<(), String> {
         .and_then(|v| v.as_str())
         .unwrap_or("hex");
     if !matches!(encoding, "hex" | "physical") {
-        return Err("encoding must be hex or physical".into());
+        return Err("编码必须是十六进制或物理值".into());
     }
     if encoding == "physical" {
         if !matches!(protocol, "can" | "fr") {
-            return Err("physical encoding is only available for CAN and FlexRay frames".into());
+            return Err("物理值编码仅适用于 CAN 和 FlexRay 帧".into());
         }
         parse_signal_values(frame.get("signals").and_then(|v| v.as_str()).unwrap_or(""))?;
     }
@@ -536,18 +532,18 @@ fn parse_signal_values(text: &str) -> Result<BTreeMap<String, f64>, String> {
             continue;
         }
         let Some((name, raw)) = part.split_once('=') else {
-            return Err(format!("signal entry \"{part}\" must be Name=value"));
+            return Err(format!("信号项 \"{part}\" 必须为 Name=value"));
         };
         let name = name.trim();
         if name.is_empty() {
-            return Err("signal name must not be empty".into());
+            return Err("信号名不能为空".into());
         }
         let value = raw
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite())
-            .ok_or_else(|| format!("signal \"{name}\" needs a finite numeric value"))?;
+            .ok_or_else(|| format!("信号 \"{name}\" 需要有限的数值"))?;
         out.insert(name.to_string(), value);
     }
     Ok(out)
@@ -562,12 +558,12 @@ fn parse_hex_data(text: &str) -> Result<Vec<u8>, String> {
         return Ok(Vec::new());
     }
     if !clean.len().is_multiple_of(2) || !clean.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("Data must be hex bytes".into());
+        return Err("数据必须是十六进制字节".into());
     }
     let mut out = Vec::new();
     for pair in clean.as_bytes().chunks(2) {
         let byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap_or(""), 16)
-            .map_err(|_| "Data must be hex bytes".to_string())?;
+            .map_err(|_| "数据必须是十六进制字节".to_string())?;
         out.push(byte);
     }
     Ok(out)
@@ -872,7 +868,7 @@ impl NativeApp {
         if matches!(key, PanelInput::PageName) {
             let name = text.trim().chars().take(40).collect::<String>();
             if name.is_empty() {
-                self.ui.panel_notice = "page name must not be empty".into();
+                self.ui.panel_notice = "页面名称不能为空".into();
                 return false;
             }
             let before = self.panel_snapshot();
@@ -891,9 +887,9 @@ impl NativeApp {
             };
             let width_field = matches!(key, PanelInput::PageWidth);
             let (label, min, max) = if width_field {
-                ("width", PAGE_MIN_W, PAGE_MAX_W)
+                ("宽度", PAGE_MIN_W, PAGE_MAX_W)
             } else {
-                ("height", PAGE_MIN_H, PAGE_MAX_H)
+                ("高度", PAGE_MIN_H, PAGE_MAX_H)
             };
             let Some(value) = text
                 .trim()
@@ -901,7 +897,7 @@ impl NativeApp {
                 .ok()
                 .filter(|v| (min..=max).contains(v))
             else {
-                self.ui.panel_notice = format!("{label} must be {min}–{max} character cells");
+                self.ui.panel_notice = format!("{label}必须为 {min}–{max} 个字符格");
                 return false;
             };
             let new_width = if width_field { value } else { page.width };
@@ -913,8 +909,7 @@ impl NativeApp {
                 let h = widget_u16(widget, "h", 1).max(1);
                 x.saturating_add(w) > new_width || y.saturating_add(h) > new_height
             }) {
-                self.ui.panel_notice =
-                    "controls would fall outside the new canvas; move or delete them first".into();
+                self.ui.panel_notice = "控件会超出新画布；请先移动或删除它们".into();
                 return false;
             }
             let before = self.panel_snapshot();
@@ -965,41 +960,41 @@ impl NativeApp {
                 .map(|v| {
                     set_widget_num(widget, "digits", v.round().clamp(0.0, 3.0));
                 })
-                .ok_or_else(|| "digits must be a number 0..3".to_string()),
+                .ok_or_else(|| "小数位必须是 0..3 的数值".to_string()),
             PanelInput::Min => text
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_finite())
                 .map(|v| set_widget_num(widget, "min", v))
-                .ok_or_else(|| "min must be a number".to_string()),
+                .ok_or_else(|| "最小值必须是数值".to_string()),
             PanelInput::Max => text
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_finite())
                 .map(|v| set_widget_num(widget, "max", v))
-                .ok_or_else(|| "max must be a number".to_string()),
+                .ok_or_else(|| "最大值必须是数值".to_string()),
             PanelInput::Threshold => text
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_finite())
                 .map(|v| set_widget_num(widget, "threshold", v))
-                .ok_or_else(|| "threshold must be a number".to_string()),
+                .ok_or_else(|| "阈值必须是数值".to_string()),
             PanelInput::Color => text
                 .trim()
                 .parse::<u16>()
                 .ok()
                 .map(|v| set_widget_num(widget, "color", f64::from(v.min(63))))
-                .ok_or_else(|| "colour must be 0..63".to_string()),
+                .ok_or_else(|| "颜色必须是 0..63".to_string()),
             PanelInput::Step => text
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .map(|v| set_widget_num(widget, "step", v))
-                .ok_or_else(|| "step must be a positive number".to_string()),
+                .ok_or_else(|| "步进必须是正数".to_string()),
             PanelInput::Script => {
                 set_widget_str(widget, "script", text.trim());
                 Ok(())
@@ -1010,7 +1005,7 @@ impl NativeApp {
                 .ok()
                 .filter(|v| v.is_finite())
                 .map(|v| set_widget_num(widget, "argument", v))
-                .ok_or_else(|| "argument must be a number".to_string()),
+                .ok_or_else(|| "参数必须是数值".to_string()),
             PanelInput::PanelShellAction => {
                 set_widget_str(widget, "panelAction", text.trim());
                 Ok(())
@@ -1021,7 +1016,7 @@ impl NativeApp {
                 .ok()
                 .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 255.0)
                 .map(|v| set_frame_value(widget, "bus", Some(serde_json::json!(v.round()))))
-                .ok_or_else(|| "frame bus must be 0..255".to_string()),
+                .ok_or_else(|| "报文总线必须是 0..255".to_string()),
             PanelInput::FrameTarget => {
                 let protocol = frame_value(widget, "protocol", "can");
                 let target = text.trim();
@@ -1032,13 +1027,13 @@ impl NativeApp {
                     )
                     .ok()
                     .map(|id| set_frame_value(widget, "id", Some(serde_json::json!(id))))
-                    .ok_or_else(|| "CAN frame ID must be hex".to_string()),
+                    .ok_or_else(|| "CAN 帧 ID 必须是十六进制".to_string()),
                     "fr" => target
                         .parse::<u16>()
                         .ok()
                         .filter(|slot| (1..=2047).contains(slot))
                         .map(|slot| set_frame_value(widget, "slot", Some(serde_json::json!(slot))))
-                        .ok_or_else(|| "FlexRay slot must be 1..2047".to_string()),
+                        .ok_or_else(|| "FlexRay 时隙必须是 1..2047".to_string()),
                     "eth" => {
                         set_frame_value(widget, "frame", Some(serde_json::json!(target)));
                         Ok(())
@@ -1050,7 +1045,7 @@ impl NativeApp {
                     .map(|service| {
                         set_frame_value(widget, "service", Some(serde_json::json!(service)));
                     })
-                    .map_err(|_| "SOME/IP service must be hex".to_string()),
+                    .map_err(|_| "SOME/IP 服务必须是十六进制".to_string()),
                 }
             }
             PanelInput::FrameData => match parse_hex_data(&text) {
@@ -1083,7 +1078,7 @@ impl NativeApp {
             PanelInput::SizeW => parse_geom(&text, min.0, page_w).and_then(|value| {
                 let x = widget_u16(widget, "x", 0);
                 if x + value > page_w {
-                    Err("control must stay inside the canvas".into())
+                    Err("控件必须保持在画布内".into())
                 } else {
                     set_widget_num(widget, "w", f64::from(value));
                     Ok(())
@@ -1092,7 +1087,7 @@ impl NativeApp {
             PanelInput::SizeH => parse_geom(&text, min.1, page_h).and_then(|value| {
                 let y = widget_u16(widget, "y", 0);
                 if y + value > page_h {
-                    Err("control must stay inside the canvas".into())
+                    Err("控件必须保持在画布内".into())
                 } else {
                     set_widget_num(widget, "h", f64::from(value));
                     Ok(())
@@ -1164,13 +1159,13 @@ impl NativeApp {
     fn open_panel_page_menu(&mut self, m: MouseEvent) {
         let multi = self.ui.panel_book.pages.len() > 1;
         let delete_item = if multi {
-            MenuItem::action("Delete").danger()
+            MenuItem::action("删除").danger()
         } else {
-            MenuItem::action("Delete").danger().disabled()
+            MenuItem::action("删除").danger().disabled()
         };
         let items = vec![
-            MenuItem::action("Duplicate"),
-            MenuItem::action("Rename"),
+            MenuItem::action("创建副本"),
+            MenuItem::action("重命名"),
             delete_item,
         ];
         let actions = vec![
@@ -1190,16 +1185,16 @@ impl NativeApp {
     fn open_panel_widget_menu(&mut self, m: MouseEvent) {
         let can_paste = self.ui.panel_clipboard.is_some();
         let paste_item = if can_paste {
-            MenuItem::action("Paste")
+            MenuItem::action("粘贴")
         } else {
-            MenuItem::action("Paste").disabled()
+            MenuItem::action("粘贴").disabled()
         };
         let items = vec![
-            MenuItem::action("Copy"),
+            MenuItem::action("复制"),
             paste_item,
             MenuItem::separator(),
-            MenuItem::action("Duplicate"),
-            MenuItem::action("Delete").danger(),
+            MenuItem::action("创建副本"),
+            MenuItem::action("删除").danger(),
         ];
         let actions = vec![
             Some(MenuAction::PanelShellCmd(PanelShellAction::CopyWidget)),
@@ -1451,7 +1446,7 @@ impl NativeApp {
                     .active()
                     .map(|page| (page.width, page.height))
                     .unwrap_or((PAGE_WIDTH, PAGE_HEIGHT));
-                let mut name = format!("Page {n}");
+                let mut name = format!("页面 {n}");
                 let mut suffix = 2;
                 while self
                     .ui
@@ -1460,7 +1455,7 @@ impl NativeApp {
                     .iter()
                     .any(|page| page.name == name)
                 {
-                    name = format!("Page {n} {suffix}");
+                    name = format!("页面 {n} {suffix}");
                     suffix += 1;
                 }
                 let page = PanelPage {
@@ -1493,7 +1488,7 @@ impl NativeApp {
                     n += 1;
                 }
                 let copy_id = format!("page{n}");
-                let name = format!("{} copy", source.name);
+                let name = format!("{} 副本", source.name);
                 let page = PanelPage {
                     id: copy_id.clone(),
                     name,
@@ -1510,7 +1505,7 @@ impl NativeApp {
             }
             PanelShellAction::PageDelete => {
                 if self.ui.panel_book.pages.len() <= 1 {
-                    self.ui.panel_notice = "keep at least one page".into();
+                    self.ui.panel_notice = "至少保留一个页面".into();
                     return;
                 }
                 let before = self.panel_snapshot();
@@ -1573,7 +1568,7 @@ impl NativeApp {
                     .find(|entry| entry.0 == kind)
                     .map(|entry| entry.0)
                 else {
-                    self.ui.panel_notice = "unknown widget type".into();
+                    self.ui.panel_notice = "未知控件类型".into();
                     return;
                 };
                 let before = self.panel_snapshot();
@@ -1605,7 +1600,7 @@ impl NativeApp {
                     y += 2;
                 }
                 let Some((x, y)) = position else {
-                    self.ui.panel_notice = "no free grid space for another control".into();
+                    self.ui.panel_notice = "画布上没有空位放置新控件".into();
                     return;
                 };
                 let mut count = page
@@ -1625,7 +1620,7 @@ impl NativeApp {
                 let mut widget = serde_json::Map::new();
                 widget.insert("id".into(), serde_json::json!(id));
                 widget.insert("kind".into(), serde_json::json!(kind));
-                let label = kind_spec(kind).map(|spec| spec.1).unwrap_or("Control");
+                let label = kind_spec(kind).map(|spec| spec.1).unwrap_or("控件");
                 widget.insert("label".into(), serde_json::json!(label));
                 widget.insert("x".into(), serde_json::json!(x));
                 widget.insert("y".into(), serde_json::json!(y));
@@ -1734,22 +1729,18 @@ impl NativeApp {
                     None => return,
                 };
                 self.open_dropdown(
-                    [
-                        ("none", "None"),
-                        ("script", "Script action"),
-                        ("send", "Send message"),
-                    ]
-                    .into_iter()
-                    .map(|(value, label)| {
-                        (
-                            label.to_string(),
-                            value == current,
-                            MenuAction::PanelShellCmd(PanelShellAction::SetButtonAction(
-                                value.to_string(),
-                            )),
-                        )
-                    })
-                    .collect(),
+                    [("none", "无"), ("script", "脚本动作"), ("send", "发送报文")]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            (
+                                label.to_string(),
+                                value == current,
+                                MenuAction::PanelShellCmd(PanelShellAction::SetButtonAction(
+                                    value.to_string(),
+                                )),
+                            )
+                        })
+                        .collect(),
                 );
             }
             PanelShellAction::SetButtonAction(action) => {
@@ -1772,7 +1763,7 @@ impl NativeApp {
                     None => return,
                 };
                 self.open_dropdown(
-                    [("sysvar", "SysVar"), ("signal", "Signal")]
+                    [("sysvar", "系统变量"), ("signal", "信号")]
                         .into_iter()
                         .map(|(value, label)| {
                             (
@@ -1860,7 +1851,7 @@ impl NativeApp {
                     None => return,
                 };
                 self.open_dropdown(
-                    [("hex", "Hex"), ("physical", "Physical")]
+                    [("hex", "十六进制"), ("physical", "物理值")]
                         .into_iter()
                         .map(|(value, label)| {
                             (
@@ -1894,7 +1885,7 @@ impl NativeApp {
                     .map(|set| set.id.clone())
                     .unwrap_or_default();
                 let mut options = vec![(
-                    "No bands".to_string(),
+                    "无色段".to_string(),
                     current.is_empty(),
                     MenuAction::PanelShellCmd(PanelShellAction::SetBandSet(String::new())),
                 )];
@@ -1975,7 +1966,7 @@ impl NativeApp {
                 };
                 let Some(path) = NativeApp::pick_save_path_owner(
                     self.ui.window_handle,
-                    "Export Panel page",
+                    "导出面板页",
                     &initial,
                     "rxpanel",
                 ) else {
@@ -1983,32 +1974,32 @@ impl NativeApp {
                 };
                 match std::fs::write(&path, json) {
                     Ok(()) => {
-                        self.ui.panel_notice = format!("page exported: {}", path.to_string_lossy());
+                        self.ui.panel_notice = format!("页面已导出：{}", path.to_string_lossy());
                     }
                     Err(error) => {
-                        self.ui.panel_notice = format!("panel export failed: {error}");
+                        self.ui.panel_notice = format!("面板导出失败：{error}");
                     }
                 }
             }
             PanelShellAction::Import => {
                 let Some(path) = NativeApp::pick_open_path_owner(
                     self.ui.window_handle,
-                    "Import Panel page",
-                    vec![("Panel page (*.rxpanel)", "*.rxpanel")],
+                    "导入面板页",
+                    vec![("面板页 (*.rxpanel)", "*.rxpanel")],
                 ) else {
                     return;
                 };
                 let text = match std::fs::read_to_string(&path) {
                     Ok(text) => text,
                     Err(error) => {
-                        self.ui.panel_notice = format!("panel import failed: {error}");
+                        self.ui.panel_notice = format!("面板导入失败：{error}");
                         return;
                     }
                 };
                 let raw: serde_json::Value = match serde_json::from_str(&text) {
                     Ok(value) => value,
                     Err(error) => {
-                        self.ui.panel_notice = format!("panel import failed: {error}");
+                        self.ui.panel_notice = format!("面板导入失败：{error}");
                         return;
                     }
                 };
@@ -2045,7 +2036,7 @@ impl NativeApp {
                         self.ui.panel_edit = false;
                         save_panel_book(&mut self.session, &self.ui);
                         self.record_panel_change(before);
-                        self.ui.panel_notice = "page imported".into();
+                        self.ui.panel_notice = "页面已导入".into();
                     }
                     Err(error) => {
                         self.ui.panel_notice = error;
@@ -2098,9 +2089,9 @@ impl NativeApp {
         };
         let Some(snapshot) = source.pop() else {
             self.ui.panel_notice = if redo {
-                "Nothing to redo".into()
+                "没有可重做的操作".into()
             } else {
-                "Nothing to undo".into()
+                "没有可撤销的操作".into()
             };
             return;
         };
@@ -2110,21 +2101,21 @@ impl NativeApp {
             target.remove(0);
         }
         self.restore_panel_snapshot(snapshot);
-        self.ui.panel_notice = if redo { "Redo" } else { "Undo" }.into();
+        self.ui.panel_notice = if redo { "已重做" } else { "已撤销" }.into();
     }
 
     fn copy_panel_widget(&mut self) {
         let Some(widget) = self.panel_selected_widget() else {
-            self.ui.panel_notice = "Select a control to copy".into();
+            self.ui.panel_notice = "请先选择要复制的控件".into();
             return;
         };
         self.ui.panel_clipboard = Some(widget);
-        self.ui.panel_notice = "Copied control".into();
+        self.ui.panel_notice = "已复制控件".into();
     }
 
     fn paste_panel_widget(&mut self) {
         let Some(clipboard) = self.ui.panel_clipboard.clone() else {
-            self.ui.panel_notice = "Clipboard is empty".into();
+            self.ui.panel_notice = "剪贴板为空".into();
             return;
         };
         let before = self.panel_snapshot();
@@ -2133,7 +2124,7 @@ impl NativeApp {
         };
         let kind = widget_str(&clipboard, "kind").to_string();
         let Some((kind_code, _, _, _, _, _)) = kind_spec(&kind) else {
-            self.ui.panel_notice = "Clipboard control type is unknown".into();
+            self.ui.panel_notice = "剪贴板中的控件类型未知".into();
             return;
         };
         let mut count = page
@@ -2162,7 +2153,7 @@ impl NativeApp {
         self.ui.panel_selected = Some(id);
         save_panel_book(&mut self.session, &self.ui);
         self.record_panel_change(before);
-        self.ui.panel_notice = "Pasted control".into();
+        self.ui.panel_notice = "已粘贴控件".into();
     }
 
     pub(super) fn set_panel_widget_source(&mut self, widget_id: &str, source: &str) -> bool {
@@ -2207,7 +2198,7 @@ impl NativeApp {
             {
                 self.session.subscribe(key);
             }
-            self.ui.panel_notice = "Source updated".into();
+            self.ui.panel_notice = "来源已更新".into();
         }
         changed
     }
@@ -2265,11 +2256,7 @@ impl NativeApp {
                     self.session.subscribe(key);
                 }
             }
-            self.ui.panel_notice = if sources.len() > 1 {
-                "Sources updated".into()
-            } else {
-                "Source updated".into()
-            };
+            self.ui.panel_notice = "来源已更新".into();
         }
         changed
     }
@@ -2290,7 +2277,7 @@ impl NativeApp {
             self.ui.panel_selected = Some(widget_id.to_string());
             save_panel_book(&mut self.session, &self.ui);
             self.record_panel_change(before);
-            self.ui.panel_notice = "SysVar updated".into();
+            self.ui.panel_notice = "系统变量已更新".into();
         }
         changed
     }
@@ -2342,25 +2329,25 @@ impl NativeApp {
                 "script" => {
                     let name = widget_str(&widget, "script").trim().to_string();
                     if name.is_empty() {
-                        self.panel_feedback("script action needs a handler name", slot_mode);
+                        self.panel_feedback("脚本动作需要处理函数名称", slot_mode);
                         return;
                     }
                     let value = widget.get("argument").and_then(|v| v.as_f64());
                     self.session.send(BusCommand::PanelAction { name, value });
-                    self.panel_feedback("Action sent", slot_mode);
+                    self.panel_feedback("动作已发送", slot_mode);
                 }
                 "send" => match send_widget_frame(&mut self.session, &widget) {
-                    Ok(()) => self.panel_feedback("Action sent", slot_mode),
+                    Ok(()) => self.panel_feedback("动作已发送", slot_mode),
                     Err(error) => self.panel_feedback(error, slot_mode),
                 },
                 _ => {
-                    self.panel_feedback("Button has no action configured", slot_mode);
+                    self.panel_feedback("按钮尚未配置动作", slot_mode);
                 }
             },
             "toggle" => {
                 let reference = widget_str(&widget, "sysvar").trim().to_string();
                 let Some((namespace, name)) = parse_sysvar_ref(&reference) else {
-                    self.panel_feedback("toggle needs ns::name sysvar", slot_mode);
+                    self.panel_feedback("开关需要 ns::name 格式的系统变量", slot_mode);
                     return;
                 };
                 let current = self
@@ -2376,11 +2363,7 @@ impl NativeApp {
                     name: name.to_string(),
                     value: if current { 0.0 } else { 1.0 },
                 });
-                let notice = if current {
-                    "Switched off"
-                } else {
-                    "Switched on"
-                };
+                let notice = if current { "已关闭" } else { "已开启" };
                 self.panel_feedback(notice, slot_mode);
             }
             "setpoint" => {
@@ -2417,7 +2400,7 @@ impl NativeApp {
         let value = match text.trim().parse::<f64>() {
             Ok(value) if value.is_finite() => value,
             _ => {
-                self.panel_feedback("value must be a number", slot_mode);
+                self.panel_feedback("数值必须是数字", slot_mode);
                 return false;
             }
         };
@@ -2441,15 +2424,15 @@ impl NativeApp {
                 .resolve_key_text(source)
                 .or_else(|| crate::observe::SigKey::from_text(source))
             else {
-                self.panel_feedback("setpoint needs a writable signal source", slot_mode);
+                self.panel_feedback("设定值需要可写的信号来源", slot_mode);
                 return false;
             };
             self.session
                 .send(BusCommand::PanelWriteSignal { key, value });
-            "Value written"
+            "数值已写入"
         } else {
             let Some((namespace, name)) = parse_sysvar_ref(widget_str(&widget, "sysvar")) else {
-                self.panel_feedback("setpoint needs ns::name sysvar", slot_mode);
+                self.panel_feedback("设定值需要 ns::name 格式的系统变量", slot_mode);
                 return false;
             };
             self.session.send(BusCommand::SetSysVar {
@@ -2457,7 +2440,7 @@ impl NativeApp {
                 name: name.to_string(),
                 value,
             });
-            "Value updated"
+            "数值已更新"
         };
         let action = widget_str(&widget, "panelAction").trim().to_string();
         if !action.is_empty() {
@@ -2538,9 +2521,9 @@ fn parse_geom(text: &str, min: u16, max: u16) -> Result<u16, String> {
     let value = text
         .trim()
         .parse::<u16>()
-        .map_err(|_| "geometry must be a whole number of cells".to_string())?;
+        .map_err(|_| "几何值必须是整数格".to_string())?;
     if value < min || value > max {
-        return Err(format!("value must be {min}..{max}"));
+        return Err(format!("数值必须在 {min}..{max} 之间"));
     }
     Ok(value)
 }
@@ -2552,9 +2535,9 @@ fn send_widget_frame(
     let frame = widget
         .get("frame")
         .and_then(|v| v.as_object())
-        .ok_or_else(|| "Pick the frame this button sends".to_string())?;
+        .ok_or_else(|| "请选择此按钮发送的报文".to_string())?;
     validate_frame(widget.get("frame"))
-        .map_err(|_| "Send message needs a valid bus, ID and hex data".to_string())?;
+        .map_err(|_| "发送报文需要有效的总线、ID 和十六进制数据".to_string())?;
     let protocol = frame.get("protocol").and_then(|v| v.as_str()).unwrap_or("");
     let bus = frame
         .get("bus")
@@ -2577,7 +2560,7 @@ fn send_widget_frame(
         parse_hex_data(frame.get("data").and_then(|v| v.as_str()).unwrap_or(""))?
     };
     if data.len() > 2048 {
-        return Err("Data must be at most 2048 bytes".into());
+        return Err("数据不能超过 2048 字节".into());
     }
     match protocol {
         "can" => {
@@ -2644,7 +2627,7 @@ fn send_widget_frame(
                 port: frame.get("port").and_then(|v| v.as_u64()).unwrap_or(30490) as u16,
             });
         }
-        _ => return Err("unknown frame protocol".into()),
+        _ => return Err("未知报文协议".into()),
     }
     Ok(())
 }
@@ -2691,10 +2674,10 @@ fn panel_source_display(
     let sources = widget_sources(widget);
     let raw = sources.first().map(String::as_str).unwrap_or("").trim();
     if raw.is_empty() {
-        return "none".to_string();
+        return "无".to_string();
     }
     let mut display = if let Some(rest) = raw.strip_prefix("sysvar:") {
-        format!("SysVar {rest}")
+        format!("系统变量 {rest}")
     } else if let Some(rest) = raw.strip_prefix("derived:") {
         let name = app
             .derived_defs
@@ -2702,7 +2685,7 @@ fn panel_source_display(
             .find(|def| def.id == rest || def.name == rest)
             .map(|def| def.name.clone())
             .unwrap_or_else(|| rest.to_string());
-        format!("Derived {name}")
+        format!("派生 {name}")
     } else if let Some(key) = crate::observe::SigKey::from_text(raw) {
         let (name, bus, path, _) = model::signal_display_meta(app, &key);
         if !bus.is_empty() && !name.is_empty() {
@@ -2751,7 +2734,7 @@ fn source_short_label(app: &Session, source: &str) -> String {
 fn panel_sysvar_display(widget: &serde_json::Map<String, serde_json::Value>) -> String {
     let raw = widget_str(widget, "sysvar").trim();
     if raw.is_empty() {
-        "none".to_string()
+        "无".to_string()
     } else {
         raw.to_string()
     }
@@ -2773,7 +2756,7 @@ fn panel_band_label(app: &Session, widget: &serde_json::Map<String, serde_json::
         id
     };
     if id.is_empty() {
-        return "none".to_string();
+        return "无".to_string();
     }
     app.band_sets
         .iter()
@@ -2811,6 +2794,17 @@ fn band_slot_for_value(
     )
 }
 
+fn frame_protocol_label(protocol: &str) -> String {
+    match protocol {
+        "can" => "CAN",
+        "fr" => "FlexRay",
+        "eth" => "Ethernet",
+        "someip" => "SOME/IP",
+        other => other,
+    }
+    .to_string()
+}
+
 fn inspector_fields(
     app: &Session,
     widget: &serde_json::Map<String, serde_json::Value>,
@@ -2818,7 +2812,7 @@ fn inspector_fields(
 ) -> Vec<(String, InspectorControl)> {
     let kind = widget_str(widget, "kind");
     let mut rows: Vec<(String, InspectorControl)> = vec![
-        ("Label".into(), InspectorControl::Text(PanelInput::Label)),
+        ("标签".into(), InspectorControl::Text(PanelInput::Label)),
         ("X".into(), InspectorControl::Text(PanelInput::PosX)),
         ("Y".into(), InspectorControl::Text(PanelInput::PosY)),
         ("W".into(), InspectorControl::Text(PanelInput::SizeW)),
@@ -2827,15 +2821,15 @@ fn inspector_fields(
     match kind {
         "value" => {
             rows.push((
-                "Sources".into(),
+                "来源".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
                 ),
             ));
-            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push(("小数位".into(), InspectorControl::Text(PanelInput::Digits)));
             rows.push((
-                "Band set".into(),
+                "色段集".into(),
                 InspectorControl::Select(
                     panel_band_label(app, widget),
                     PanelShellAction::BandSetMenu,
@@ -2844,19 +2838,16 @@ fn inspector_fields(
         }
         "lamp" => {
             rows.push((
-                "Source".into(),
+                "来源".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
                 ),
             ));
+            rows.push(("阈值".into(), InspectorControl::Text(PanelInput::Threshold)));
+            rows.push(("颜色".into(), InspectorControl::Text(PanelInput::Color)));
             rows.push((
-                "Threshold".into(),
-                InspectorControl::Text(PanelInput::Threshold),
-            ));
-            rows.push(("Color".into(), InspectorControl::Text(PanelInput::Color)));
-            rows.push((
-                "Level set".into(),
+                "色阶集".into(),
                 InspectorControl::Select(
                     panel_band_label(app, widget),
                     PanelShellAction::BandSetMenu,
@@ -2865,17 +2856,17 @@ fn inspector_fields(
         }
         "bar" => {
             rows.push((
-                "Sources".into(),
+                "来源".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
                 ),
             ));
-            rows.push(("Min".into(), InspectorControl::Text(PanelInput::Min)));
-            rows.push(("Max".into(), InspectorControl::Text(PanelInput::Max)));
-            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push(("最小".into(), InspectorControl::Text(PanelInput::Min)));
+            rows.push(("最大".into(), InspectorControl::Text(PanelInput::Max)));
+            rows.push(("小数位".into(), InspectorControl::Text(PanelInput::Digits)));
             rows.push((
-                "Level set".into(),
+                "色阶集".into(),
                 InspectorControl::Select(
                     panel_band_label(app, widget),
                     PanelShellAction::BandSetMenu,
@@ -2884,7 +2875,7 @@ fn inspector_fields(
         }
         "toggle" => {
             rows.push((
-                "Sysvar".into(),
+                "系统变量".into(),
                 InspectorControl::Select(
                     panel_sysvar_display(widget),
                     PanelShellAction::PickSysvar,
@@ -2893,76 +2884,74 @@ fn inspector_fields(
         }
         "setpoint" => {
             rows.push((
-                "Target".into(),
+                "目标".into(),
                 InspectorControl::Select(
                     if widget_str(widget, "target") == "signal" {
-                        "signal".into()
+                        "信号".into()
                     } else {
-                        "sysvar".into()
+                        "系统变量".into()
                     },
                     PanelShellAction::SetpointTargetMenu,
                 ),
             ));
             rows.push((
-                "Sysvar".into(),
+                "系统变量".into(),
                 InspectorControl::Select(
                     panel_sysvar_display(widget),
                     PanelShellAction::PickSysvar,
                 ),
             ));
             rows.push((
-                "Source".into(),
+                "来源".into(),
                 InspectorControl::Select(
                     panel_source_display(app, widget),
                     PanelShellAction::PickSource,
                 ),
             ));
-            rows.push(("Digits".into(), InspectorControl::Text(PanelInput::Digits)));
-            rows.push(("Step".into(), InspectorControl::Text(PanelInput::Step)));
+            rows.push(("小数位".into(), InspectorControl::Text(PanelInput::Digits)));
+            rows.push(("步进".into(), InspectorControl::Text(PanelInput::Step)));
             rows.push((
-                "Action".into(),
+                "动作".into(),
                 InspectorControl::Text(PanelInput::PanelShellAction),
             ));
         }
         "button" => {
             rows.push((
-                "Action".into(),
+                "动作".into(),
                 InspectorControl::Select(
-                    widget_str(widget, "action").to_string(),
+                    match widget_str(widget, "action") {
+                        "script" => "脚本动作".to_string(),
+                        "send" => "发送报文".to_string(),
+                        _ => "无".to_string(),
+                    },
                     PanelShellAction::ButtonActionMenu,
                 ),
             ));
             if widget_str(widget, "action") == "script" {
-                rows.push(("Script".into(), InspectorControl::Text(PanelInput::Script)));
-                rows.push((
-                    "Argument".into(),
-                    InspectorControl::Text(PanelInput::Argument),
-                ));
+                rows.push(("脚本".into(), InspectorControl::Text(PanelInput::Script)));
+                rows.push(("参数".into(), InspectorControl::Text(PanelInput::Argument)));
             }
             if widget_str(widget, "action") == "send" {
                 rows.push((
-                    "Protocol".into(),
+                    "协议".into(),
                     InspectorControl::Select(
-                        frame_value(widget, "protocol", "can"),
+                        frame_protocol_label(&frame_value(widget, "protocol", "can")),
                         PanelShellAction::FrameProtocolMenu,
                     ),
                 ));
-                rows.push(("Bus".into(), InspectorControl::Text(PanelInput::FrameBus)));
+                rows.push(("总线".into(), InspectorControl::Text(PanelInput::FrameBus)));
                 rows.push(match frame_value(widget, "protocol", "can").as_str() {
                     "can" => (
-                        "ID (hex)".into(),
+                        "ID 十六进制".into(),
                         InspectorControl::Text(PanelInput::FrameTarget),
                     ),
                     "fr" => (
-                        "Slot".into(),
+                        "时隙".into(),
                         InspectorControl::Text(PanelInput::FrameTarget),
                     ),
-                    "eth" => (
-                        "Frame".into(),
-                        InspectorControl::Text(PanelInput::FrameTarget),
-                    ),
+                    "eth" => ("帧".into(), InspectorControl::Text(PanelInput::FrameTarget)),
                     _ => (
-                        "Service (hex)".into(),
+                        "服务十六进制".into(),
                         InspectorControl::Text(PanelInput::FrameTarget),
                     ),
                 });
@@ -2974,26 +2963,30 @@ fn inspector_fields(
                         "hex"
                     };
                     rows.push((
-                        "Encoding".into(),
+                        "编码".into(),
                         InspectorControl::Select(
-                            encoding.to_string(),
+                            if encoding == "physical" {
+                                "物理值".to_string()
+                            } else {
+                                "十六进制".to_string()
+                            },
                             PanelShellAction::FrameEncodingMenu,
                         ),
                     ));
                     if encoding == "physical" {
                         rows.push((
-                            "Signals".into(),
+                            "信号".into(),
                             InspectorControl::Text(PanelInput::FrameSignals),
                         ));
                     } else {
                         rows.push((
-                            "Data hex".into(),
+                            "十六进制数据".into(),
                             InspectorControl::Text(PanelInput::FrameData),
                         ));
                     }
                 } else {
                     rows.push((
-                        "Data hex".into(),
+                        "十六进制数据".into(),
                         InspectorControl::Text(PanelInput::FrameData),
                     ));
                 }
@@ -3115,11 +3108,11 @@ fn draw_panel_widgets(
                     label.to_string()
                 } else {
                     match widget_str(widget, "action") {
-                        "send" => "Send".into(),
+                        "send" => "发送".into(),
                         "script" if !widget_str(widget, "script").is_empty() => {
                             widget_str(widget, "script").to_string()
                         }
-                        _ => "Button".into(),
+                        _ => "按钮".into(),
                     }
                 };
                 let clipped = TableState::clip_text(&text, rect.w.saturating_sub(2));
@@ -3263,7 +3256,7 @@ fn draw_panel_widgets(
                         let label_text = if multi {
                             source_short_label(app, source_text)
                         } else if label.is_empty() {
-                            "Bar".to_string()
+                            "进度条".to_string()
                         } else {
                             label.to_string()
                         };
@@ -3317,14 +3310,14 @@ fn draw_panel_widgets(
                     "{}  {}",
                     if label.is_empty() {
                         if reference.is_empty() {
-                            "Toggle"
+                            "开关"
                         } else {
                             reference
                         }
                     } else {
                         label
                     },
-                    if on { "ON" } else { "OFF" }
+                    if on { "开" } else { "关" }
                 );
                 view.print(
                     rect.x + 1,
@@ -3387,7 +3380,7 @@ fn draw_panel_widgets(
                     let digits = widget_u16(widget, "digits", 1);
                     let line = format!(
                         "{}  {}",
-                        if label.is_empty() { "Setpoint" } else { label },
+                        if label.is_empty() { "设定值" } else { label },
                         format_value(value, digits)
                     );
                     view.print(
@@ -3445,7 +3438,7 @@ pub(super) fn draw_panel_page_slot(
         return;
     }
     let Some(page) = ui.panel_book.pages.get(page_index as usize).cloned() else {
-        let text = " Panel page is missing ";
+        let text = " 面板页缺失 ";
         let y = content.y + content.h / 2;
         let x = content.x + content.w.saturating_sub(text_width(text) as u16) / 2;
         view.print(x, y, &TableState::clip_text(text, content.w), st(p.muted));
@@ -3495,27 +3488,27 @@ pub(super) fn draw_panel_shell(
             return;
         };
         let toolbar_y = area.y;
-        let mode_label = if ui.panel_edit { "Operate" } else { "Edit" };
+        let mode_label = if ui.panel_edit { "操作" } else { "编辑" };
         // Top row: file/mode actions on the right, page tabs fill the left.
         let mut rx = area.right().saturating_sub(1);
         for (label, action, style, w) in [
             (
-                "Import…",
+                "导入…",
                 PanelShellAction::Import,
                 btn,
-                (text_width("Import…") + 2) as u16,
+                (text_width("导入…") + 2) as u16,
             ),
             (
-                "Export…",
+                "导出…",
                 PanelShellAction::Export,
                 btn,
-                (text_width("Export…") + 2) as u16,
+                (text_width("导出…") + 2) as u16,
             ),
             (
                 mode_label,
                 PanelShellAction::EditToggle,
                 primary,
-                (text_width("Operate") + 2) as u16,
+                (text_width("操作") + 2) as u16,
             ),
         ] {
             if rx < w {
@@ -3556,7 +3549,7 @@ pub(super) fn draw_panel_shell(
             ui.panel_tabs.push((rect, entry.id));
             tx += w + 1;
         }
-        let add_page = "+ Page";
+        let add_page = "+ 页面";
         let add_page_w = (text_width(add_page) + 2) as u16;
         if tx + add_page_w <= tabs_end {
             draw_p_action_button(
@@ -3596,10 +3589,10 @@ pub(super) fn draw_panel_shell(
             };
             let can_undo = !ui.panel_undo.is_empty();
             let can_redo = !ui.panel_redo.is_empty();
-            place(&mut bx, "Undo", PanelShellAction::Undo, btn, can_undo);
-            place(&mut bx, "Redo", PanelShellAction::Redo, btn, can_redo);
+            place(&mut bx, "撤销", PanelShellAction::Undo, btn, can_undo);
+            place(&mut bx, "重做", PanelShellAction::Redo, btn, can_redo);
             bx += 1;
-            let label = "+ Add ▾";
+            let label = "+ 添加 ▾";
             let w = (text_width(label) + 2) as u16;
             if bx + w <= area.right() {
                 let rect = Rect::new(bx, page_y, w, 1);
@@ -3665,9 +3658,9 @@ pub(super) fn draw_panel_shell(
         view.outline(canvas, Line::thin(p.border_soft));
         if page.widgets.is_empty() {
             let text = if ui.panel_edit {
-                " Empty page — pick a widget kind above and press Add."
+                " 空页面 — 在上方选择控件类型并按“添加”。"
             } else {
-                " Empty panel page — switch to Edit to add controls."
+                " 空面板页 — 切换到编辑以添加控件。"
             };
             view.print(
                 canvas.x + 1,
@@ -3718,7 +3711,12 @@ pub(super) fn draw_panel_shell(
                     side.x + 1,
                     side.y,
                     &TableState::clip_text(
-                        &format!(" {} inspector", widget_str(widget, "kind")),
+                        &format!(
+                            " {} 检查器",
+                            kind_spec(widget_str(widget, "kind"))
+                                .map(|spec| spec.1)
+                                .unwrap_or("控件")
+                        ),
                         side.w.saturating_sub(1),
                     ),
                     bold,
@@ -3739,10 +3737,10 @@ pub(super) fn draw_panel_shell(
                     view.print(
                         side.x + 1,
                         ry,
-                        &TableState::clip_text(label, 9),
+                        &TableState::clip_text(label, 12),
                         st(p.muted),
                     );
-                    let control_rect = Rect::new(side.x + 11, ry, side.w.saturating_sub(11), 1);
+                    let control_rect = Rect::new(side.x + 14, ry, side.w.saturating_sub(14), 1);
                     match control {
                         InspectorControl::Text(key) => {
                             let value = panel_input_display(ui, widget, key);
@@ -3778,7 +3776,7 @@ pub(super) fn draw_panel_shell(
                     &mut hits,
                     view,
                     Rect::new(side.x + 1, action_y, 9, 1),
-                    "Duplicate",
+                    "创建副本",
                     btn,
                     PanelShellAction::DuplicateWidget,
                     true,
@@ -3787,7 +3785,7 @@ pub(super) fn draw_panel_shell(
                     &mut hits,
                     view,
                     Rect::new(side.x + 11, action_y, 6, 1),
-                    "Delete",
+                    "删除",
                     danger,
                     PanelShellAction::DeleteWidget,
                     true,
@@ -3796,13 +3794,13 @@ pub(super) fn draw_panel_shell(
                 view.print(
                     side.x + 1,
                     side.y,
-                    &TableState::clip_text(" Page inspector", side.w.saturating_sub(1)),
+                    &TableState::clip_text(" 页面检查器", side.w.saturating_sub(1)),
                     bold,
                 );
                 let rows = [
-                    ("Name", PanelInput::PageName, page.name.clone()),
-                    ("Width", PanelInput::PageWidth, page.width.to_string()),
-                    ("Height", PanelInput::PageHeight, page.height.to_string()),
+                    ("名称", PanelInput::PageName, page.name.clone()),
+                    ("宽度", PanelInput::PageWidth, page.width.to_string()),
+                    ("高度", PanelInput::PageHeight, page.height.to_string()),
                 ];
                 for (row, (label, key, value)) in rows.into_iter().enumerate() {
                     let ry = side.y + 1 + row as u16;
@@ -3831,7 +3829,7 @@ pub(super) fn draw_panel_shell(
                 view.print(
                     side.x + 1,
                     side.bottom().saturating_sub(3),
-                    &TableState::clip_text("20–400 × 5–300 chars", side.w.saturating_sub(2)),
+                    &TableState::clip_text("20–400 × 5–300 字符格", side.w.saturating_sub(2)),
                     st(p.dim),
                 );
             }
@@ -3839,9 +3837,9 @@ pub(super) fn draw_panel_shell(
 
         // Footer notice. An active page-name or setpoint edit takes the row.
         let footer_edit = match ui.panel_input.as_ref() {
-            Some((key @ PanelInput::SetpointValue(_), _)) => Some(("Setpoint", key.clone())),
+            Some((key @ PanelInput::SetpointValue(_), _)) => Some(("设定值", key.clone())),
             Some((key @ PanelInput::PageName, _)) if !ui.panel_edit => {
-                Some(("Page name", key.clone()))
+                Some(("页面名称", key.clone()))
             }
             _ => None,
         };
@@ -3861,15 +3859,14 @@ pub(super) fn draw_panel_shell(
                 format!(" {}", ui.panel_notice)
             } else if ui.panel_edit {
                 if ui.panel_selected.is_some() {
-                    " Right-click a control for Copy / Paste / Duplicate / Delete; drag its █ corner to resize."
-                        .to_string()
+                    " 右键控件可复制 / 粘贴 / 创建副本 / 删除；拖动其 █ 角可调整大小。".to_string()
                 } else {
-                    " Page inspector: Name / Width / Height; right-click a page tab for Duplicate / Rename / Delete."
+                    " 页面检查器：名称 / 宽度 / 高度；右键页面页签可创建副本 / 重命名 / 删除。"
                         .to_string()
                 }
             } else {
                 format!(
-                    " Canvas {}×{} chars · click buttons, toggles and setpoints to operate.",
+                    " 画布 {}×{} 字符格 · 点击按钮、开关和设定值进行操作。",
                     page.width, page.height
                 )
             };
@@ -3956,18 +3953,14 @@ mod tests {
             {"kind":"value","x":0,"y":0,"w":16,"h":6},
             {"kind":"lamp","x":4,"y":4,"w":10,"h":3}
         ]));
-        assert!(
-            parse_import_page(&overlap, 0)
-                .unwrap_err()
-                .contains("overlaps")
-        );
+        assert!(parse_import_page(&overlap, 0).unwrap_err().contains("重叠"));
         let unknown = page_file(serde_json::json!([
             {"kind":"dial","x":0,"y":0,"w":16,"h":6}
         ]));
         assert!(
             parse_import_page(&unknown, 0)
                 .unwrap_err()
-                .contains("unknown type")
+                .contains("未知类型")
         );
         let removed_gauge = page_file(serde_json::json!([
             {"kind":"gauge","x":0,"y":0,"w":16,"h":3}
@@ -3975,17 +3968,13 @@ mod tests {
         assert!(
             parse_import_page(&removed_gauge, 0)
                 .unwrap_err()
-                .contains("unknown type")
+                .contains("未知类型")
         );
         assert!(!widget_kind_labels().contains(&"Gauge"));
         let outside = page_file(serde_json::json!([
             {"kind":"value","x":70,"y":0,"w":16,"h":6}
         ]));
-        assert!(
-            parse_import_page(&outside, 0)
-                .unwrap_err()
-                .contains("outside")
-        );
+        assert!(parse_import_page(&outside, 0).unwrap_err().contains("超出"));
     }
 
     #[test]
@@ -4186,8 +4175,8 @@ mod tests {
         // page properties, including canvas size.
         let out = render_text(&mut native);
         assert!(native.ui.panel_inspector.is_some(), "{out}");
-        assert!(out.contains("Page inspector"), "{out}");
-        assert!(out.contains("Width") && out.contains("Height"), "{out}");
+        assert!(out.contains("页面检查器"), "{out}");
+        assert!(out.contains("宽度") && out.contains("高度"), "{out}");
         assert!(set(&mut native, PanelInput::PageWidth, "100"));
         assert!(set(&mut native, PanelInput::PageHeight, "12"));
         let page = native.ui.panel_book.active().cloned().unwrap();
@@ -4232,7 +4221,7 @@ mod tests {
         native.handle_panel_mouse(mouse);
         assert!(native.ui.panel_selected.is_none());
         let out = render_text(&mut native);
-        assert!(out.contains("Page inspector"), "{out}");
+        assert!(out.contains("页面检查器"), "{out}");
 
         // Shrinking below a control's extent is rejected with an inline notice.
         native.execute_panel_action(PanelShellAction::StartInput(PanelInput::PageWidth));
@@ -4241,7 +4230,7 @@ mod tests {
         }
         assert!(!native.commit_panel_input());
         assert!(
-            native.ui.panel_notice.contains("outside"),
+            native.ui.panel_notice.contains("超出"),
             "{:?}",
             native.ui.panel_notice
         );
@@ -4282,7 +4271,7 @@ mod tests {
         };
         let out = render(&mut native, 112, 40);
         assert!(
-            out.contains("Overview") && out.contains("Page 2") && out.contains("+ Page"),
+            out.contains("总览") && out.contains("页面 2") && out.contains("+ 页面"),
             "{out}"
         );
         assert!(!out.contains("Prev") && !out.contains("Next"), "{out}");
@@ -4694,7 +4683,7 @@ mod tests {
             }
         }]));
         assert!(
-            parse_import_page(&bad, 0).unwrap_err().contains("signal"),
+            parse_import_page(&bad, 0).unwrap_err().contains("信号"),
             "invalid signal values are rejected on import"
         );
         let wrong_protocol = page_file(serde_json::json!([{
@@ -4707,7 +4696,7 @@ mod tests {
         assert!(
             parse_import_page(&wrong_protocol, 0)
                 .unwrap_err()
-                .contains("CAN and FlexRay")
+                .contains("CAN 和 FlexRay")
         );
         let parsed = parse_signal_values("EngineSpeed=1200; Other=-1.5").unwrap();
         assert_eq!(parsed.len(), 2);
@@ -4812,7 +4801,7 @@ mod tests {
             }
             out.push('\n');
         }
-        assert!(out.contains("Panel · Second"), "{out}");
+        assert!(out.contains("面板 · Second"), "{out}");
         assert!(out.contains("Lamp"), "{out}");
         assert!(!out.contains("Other"), "inactive page is not drawn: {out}");
         assert!(
@@ -4900,7 +4889,7 @@ mod tests {
         assert!(native.ui.panel_input.is_none());
         assert!(native.ui.panel_input_slot.is_none());
         assert!(native.ui.panel_input_page.is_none());
-        assert!(native.session.status.contains("Value updated"));
+        assert!(native.session.status.contains("数值已更新"));
     }
 
     #[test]

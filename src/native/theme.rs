@@ -223,14 +223,14 @@ impl ColorSlot {
 
     pub(super) const fn name(self) -> &'static str {
         match self {
-            ColorSlot::Blue => "Blue",
-            ColorSlot::Green => "Green",
-            ColorSlot::Amber => "Amber",
-            ColorSlot::Red => "Red",
-            ColorSlot::Purple => "Purple",
-            ColorSlot::Cyan => "Cyan",
-            ColorSlot::Magenta => "Magenta",
-            ColorSlot::Slate => "Slate",
+            ColorSlot::Blue => "蓝色",
+            ColorSlot::Green => "绿色",
+            ColorSlot::Amber => "琥珀色",
+            ColorSlot::Red => "红色",
+            ColorSlot::Purple => "紫色",
+            ColorSlot::Cyan => "青色",
+            ColorSlot::Magenta => "品红",
+            ColorSlot::Slate => "灰色",
         }
     }
 }
@@ -549,9 +549,9 @@ mod tests {
                 "disabled button text keeps readable contrast in {palette:?}: {disabled_ratio:.2}"
             );
         }
-        assert_eq!(color_slot_name(0), "Blue");
-        assert_eq!(color_slot_name(7), "Slate");
-        assert_eq!(color_slot_name(8), "Blue");
+        assert_eq!(color_slot_name(0), "蓝色");
+        assert_eq!(color_slot_name(7), "灰色");
+        assert_eq!(color_slot_name(8), "蓝色");
         assert_eq!(bus_role("can"), Role::BusCan);
         assert_eq!(bus_role("fr"), Role::BusFlexRay);
         assert_eq!(bus_role("eth"), Role::BusEthernet);

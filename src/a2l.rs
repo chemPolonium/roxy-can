@@ -33,7 +33,7 @@ impl A2lImport {
             Some(format!("{} ({})", first.name, first.reason))
         } else {
             Some(format!(
-                "{} ({}) +{} more",
+                "{} ({}) +{} 项",
                 first.name,
                 first.reason,
                 self.skipped.len() - 1
@@ -68,7 +68,7 @@ enum CompuResult {
 }
 
 pub fn parse_a2l_file(path: &Path) -> Result<A2lImport, String> {
-    let raw = std::fs::read(path).map_err(|error| format!("cannot read A2L file: {error}"))?;
+    let raw = std::fs::read(path).map_err(|error| format!("无法读取 A2L 文件：{error}"))?;
     let text = String::from_utf8_lossy(&raw);
     parse_a2l(&text)
 }
@@ -112,7 +112,7 @@ fn tokenize(text: &str) -> Result<Vec<String>, String> {
         }
         if byte == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
             let Some(end) = text[i + 2..].find("*/") else {
-                return Err("unterminated /* comment in A2L".to_string());
+                return Err("A2L 中 /* 注释未闭合".to_string());
             };
             i += 2 + end + 2;
             continue;
@@ -138,7 +138,7 @@ fn tokenize(text: &str) -> Result<Vec<String>, String> {
                 i += 1;
             }
             if !closed {
-                return Err("unterminated string in A2L".to_string());
+                return Err("A2L 中字符串未闭合".to_string());
             }
             out.push(text[start..i].to_string());
             continue;
@@ -253,7 +253,7 @@ fn collect_blocks(tokens: &[String], keyword: &str) -> Result<Vec<(usize, usize)
     while i + 1 < tokens.len() {
         if kw_eq(&tokens[i], "/begin") && kw_eq(&tokens[i + 1], keyword) {
             let end = find_block_end(tokens, i)
-                .ok_or_else(|| format!("unterminated /begin {keyword} block in A2L"))?;
+                .ok_or_else(|| format!("A2L 中 /begin {keyword} 块未闭合"))?;
             blocks.push((i, end));
             i = end + 1;
         } else {
@@ -282,7 +282,7 @@ fn parse_module_byte_order(tokens: &[String]) -> Result<ByteOrder, String> {
             }
             if depth == 0 && kw_eq(&tokens[i], "BYTE_ORDER") {
                 let Some(value) = tokens.get(i + 1) else {
-                    return Err("MOD_COMMON BYTE_ORDER has no value".to_string());
+                    return Err("MOD_COMMON BYTE_ORDER 缺少值".to_string());
                 };
                 order = parse_byte_order(value)?;
                 i += 2;
@@ -298,7 +298,7 @@ fn parse_byte_order(token: &str) -> Result<ByteOrder, String> {
     match token.to_ascii_uppercase().as_str() {
         "MSB_FIRST" => Ok(ByteOrder::Big),
         "MSB_LAST" => Ok(ByteOrder::Little),
-        _ => Err(format!("unsupported A2L BYTE_ORDER '{token}'")),
+        _ => Err(format!("不支持的 A2L BYTE_ORDER '{token}'")),
     }
 }
 
@@ -355,7 +355,7 @@ fn parse_record_layouts(tokens: &[String]) -> Result<HashMap<String, LayoutResul
                     None => {
                         layouts.insert(
                             name.clone(),
-                            LayoutResult::Unsupported("BYTE_ORDER has no value".to_string()),
+                            LayoutResult::Unsupported("BYTE_ORDER 缺少值".to_string()),
                         );
                         values = None;
                         break;
@@ -369,7 +369,7 @@ fn parse_record_layouts(tokens: &[String]) -> Result<HashMap<String, LayoutResul
         if values.is_none() && !layouts.contains_key(&name) {
             layouts.insert(
                 name.clone(),
-                LayoutResult::Unsupported("missing FNC_VALUES field".to_string()),
+                LayoutResult::Unsupported("缺少 FNC_VALUES 字段".to_string()),
             );
             continue;
         }
@@ -390,7 +390,7 @@ fn parse_record_layouts(tokens: &[String]) -> Result<HashMap<String, LayoutResul
                 "SLONG" => Ok(CalibrationValueType::I32),
                 "FLOAT32_IEEE" => Ok(CalibrationValueType::F32),
                 "FLOAT64_IEEE" => Ok(CalibrationValueType::F64),
-                other => Err(format!("datatype {other} not supported")),
+                other => Err(format!("不支持数据类型 {other}")),
             }
             .map(|value_type| LayoutScalar {
                 value_type,
@@ -399,14 +399,14 @@ fn parse_record_layouts(tokens: &[String]) -> Result<HashMap<String, LayoutResul
             .map(LayoutResult::Supported)
             .unwrap_or_else(LayoutResult::Unsupported),
             (Some(position), _, _addressing) if position != 1 => {
-                LayoutResult::Unsupported(format!("FNC_VALUES position {position} not supported"))
+                LayoutResult::Unsupported(format!("不支持 FNC_VALUES 位置 {position}"))
             }
             (None, _, _) => {
-                LayoutResult::Unsupported(format!("invalid FNC_VALUES position '{position}'"))
+                LayoutResult::Unsupported(format!("无效的 FNC_VALUES 位置 '{position}'"))
             }
-            (_, _, addressing) => LayoutResult::Unsupported(format!(
-                "FNC_VALUES addressing {addressing} not supported"
-            )),
+            (_, _, addressing) => {
+                LayoutResult::Unsupported(format!("不支持 FNC_VALUES 寻址方式 {addressing}"))
+            }
         };
         layouts.insert(name, result);
     }
@@ -433,7 +433,7 @@ fn parse_compu_methods(tokens: &[String]) -> Result<HashMap<String, CompuResult>
         let Some(conversion) = conversion else {
             methods.insert(
                 name,
-                CompuResult::Unsupported("malformed COMPU_METHOD".to_string()),
+                CompuResult::Unsupported("格式错误的 COMPU_METHOD".to_string()),
             );
             continue;
         };
@@ -482,7 +482,7 @@ fn parse_compu_methods(tokens: &[String]) -> Result<HashMap<String, CompuResult>
             }),
             "LINEAR" => {
                 if linear_coeffs.is_none() && coeffs.is_none() && coeffs_malformed {
-                    Err("malformed LINEAR coefficients".to_string())
+                    Err("格式错误的 LINEAR 系数".to_string())
                 } else if let Some((factor, offset)) = linear_coeffs {
                     Ok(CompuMethod {
                         factor,
@@ -496,12 +496,12 @@ fn parse_compu_methods(tokens: &[String]) -> Result<HashMap<String, CompuResult>
                         unit,
                     })
                 } else {
-                    Err("missing LINEAR coefficients".to_string())
+                    Err("缺少 LINEAR 系数".to_string())
                 }
             }
             "RAT_FUNC" => {
                 if coeffs_malformed {
-                    Err("malformed RAT_FUNC coefficients".to_string())
+                    Err("格式错误的 RAT_FUNC 系数".to_string())
                 } else if let Some(values) = coeffs {
                     linear_from_coeffs(values).map(|(factor, offset)| CompuMethod {
                         factor,
@@ -509,10 +509,10 @@ fn parse_compu_methods(tokens: &[String]) -> Result<HashMap<String, CompuResult>
                         unit,
                     })
                 } else {
-                    Err("missing RAT_FUNC coefficients".to_string())
+                    Err("缺少 RAT_FUNC 系数".to_string())
                 }
             }
-            other => Err(format!("conversion type {other} not supported")),
+            other => Err(format!("不支持转换类型 {other}")),
         };
         let stored = match result {
             Ok(method) => CompuResult::Supported(method),
@@ -526,15 +526,15 @@ fn parse_compu_methods(tokens: &[String]) -> Result<HashMap<String, CompuResult>
 fn linear_from_coeffs(values: [f64; 6]) -> Result<(f64, f64), String> {
     let [a, b, c, d, e, f] = values;
     if a != 0.0 || d != 0.0 || e != 0.0 {
-        return Err("nonlinear RAT_FUNC conversion not supported".to_string());
+        return Err("不支持非线性 RAT_FUNC 转换".to_string());
     }
     if f == 0.0 {
-        return Err("RAT_FUNC denominator coefficient is zero".to_string());
+        return Err("RAT_FUNC 分母系数为 0".to_string());
     }
     let factor = b / f;
     let offset = c / f;
     if !factor.is_finite() || !offset.is_finite() {
-        return Err("RAT_FUNC coefficients are not finite".to_string());
+        return Err("RAT_FUNC 系数不是有限数".to_string());
     }
     Ok((factor, offset))
 }
@@ -549,7 +549,7 @@ fn parse_characteristic(
 ) -> Result<CalibrationValueDef, (String, String)> {
     let base = begin + 2;
     if base >= end {
-        return Err(("?".to_string(), "malformed CHARACTERISTIC".to_string()));
+        return Err(("?".to_string(), "格式错误的 CHARACTERISTIC".to_string()));
     }
     let name = unquote(&tokens[base]).trim().to_string();
     let fail = |reason: String| {
@@ -563,26 +563,23 @@ fn parse_characteristic(
         )
     };
     if name.is_empty() {
-        return Err(fail("CHARACTERISTIC name is empty".to_string()));
+        return Err(fail("CHARACTERISTIC 名称为空".to_string()));
     }
     if base + 6 >= end {
-        return Err(fail(
-            "malformed CHARACTERISTIC (missing fields)".to_string(),
-        ));
+        return Err(fail("格式错误的 CHARACTERISTIC（缺少字段）".to_string()));
     }
     let value_type_token = tokens[base + 2].to_ascii_uppercase();
     if value_type_token != "VALUE" {
         return Err(fail(format!(
-            "{value_type_token} characteristic not supported"
+            "不支持 {value_type_token} 类型 CHARACTERISTIC"
         )));
     }
     let address_token = &tokens[base + 3];
     let address = parse_u32(address_token)
-        .ok_or_else(|| fail(format!("invalid ECU address '{address_token}'")))?;
+        .ok_or_else(|| fail(format!("无效的 ECU 地址 '{address_token}'")))?;
     let layout_name = unquote(&tokens[base + 4]);
     let max_diff_token = &tokens[base + 5];
-    parse_f64(max_diff_token)
-        .ok_or_else(|| fail(format!("invalid MAX_DIFF '{max_diff_token}'")))?;
+    parse_f64(max_diff_token).ok_or_else(|| fail(format!("无效的 MAX_DIFF '{max_diff_token}'")))?;
     let conversion_name = unquote(&tokens[base + 6]);
 
     let positional_min = tokens.get(base + 7).and_then(|token| parse_f64(token));
@@ -646,10 +643,7 @@ fn parse_characteristic(
                     .filter(|_| i + 1 < end)
                     .and_then(|value| parse_f64(value))
                 else {
-                    return Err(fail(format!(
-                        "invalid {} value",
-                        token.to_ascii_uppercase()
-                    )));
+                    return Err(fail(format!("无效的 {} 值", token.to_ascii_uppercase())));
                 };
                 if kw_eq(token, "LOWER_LIMIT") {
                     min = Some(value);
@@ -679,16 +673,16 @@ fn parse_characteristic(
     }
 
     if let Some(modifier) = unsupported_modifier {
-        return Err(fail(format!("{modifier} not supported")));
+        return Err(fail(format!("不支持 {modifier}")));
     }
 
     let layout = layouts
         .get(&layout_name)
-        .ok_or_else(|| fail(format!("unknown RECORD_LAYOUT '{layout_name}'")))?;
+        .ok_or_else(|| fail(format!("未知 RECORD_LAYOUT '{layout_name}'")))?;
     let scalar = match layout {
         LayoutResult::Supported(scalar) => scalar,
         LayoutResult::Unsupported(reason) => {
-            return Err(fail(format!("RECORD_LAYOUT {layout_name}: {reason}")));
+            return Err(fail(format!("RECORD_LAYOUT {layout_name}：{reason}")));
         }
     };
     let method = if conversion_name.eq_ignore_ascii_case("NO_COMPU_METHOD") {
@@ -700,11 +694,11 @@ fn parse_characteristic(
     } else {
         let method = compu_methods
             .get(&conversion_name)
-            .ok_or_else(|| fail(format!("unknown COMPU_METHOD '{conversion_name}'")))?;
+            .ok_or_else(|| fail(format!("未知 COMPU_METHOD '{conversion_name}'")))?;
         match method {
             CompuResult::Supported(method) => method.clone(),
             CompuResult::Unsupported(reason) => {
-                return Err(fail(format!("COMPU_METHOD {conversion_name}: {reason}")));
+                return Err(fail(format!("COMPU_METHOD {conversion_name}：{reason}")));
             }
         }
     };
@@ -838,27 +832,24 @@ mod tests {
             .iter()
             .map(|skip| (skip.name.as_str(), skip.reason.as_str()))
             .collect();
-        assert_eq!(reasons[0], ("Curve", "CURVE characteristic not supported"));
+        assert_eq!(reasons[0], ("Curve", "不支持 CURVE 类型 CHARACTERISTIC"));
         assert!(reasons[1].0 == "BadCompu");
-        assert!(reasons[1].1.contains("nonlinear RAT_FUNC"));
+        assert!(reasons[1].1.contains("非线性 RAT_FUNC"));
         assert_eq!(
             reasons[2],
             (
                 "BadLayout",
-                "RECORD_LAYOUT Scalar_UINT64: datatype A_UINT64 not supported"
+                "RECORD_LAYOUT Scalar_UINT64：不支持数据类型 A_UINT64"
             )
         );
         assert_eq!(
             reasons[3],
-            ("MissingCompu", "unknown COMPU_METHOD 'CM_Missing'")
+            ("MissingCompu", "未知 COMPU_METHOD 'CM_Missing'")
         );
-        assert_eq!(reasons[4], ("Masked", "BIT_MASK not supported"));
+        assert_eq!(reasons[4], ("Masked", "不支持 BIT_MASK"));
         assert_eq!(
             reasons[5],
-            (
-                "Formula",
-                "COMPU_METHOD CM_Formula: conversion type FORMULA not supported"
-            )
+            ("Formula", "COMPU_METHOD CM_Formula：不支持转换类型 FORMULA")
         );
         let raw = &imported.values[4];
         assert_eq!(raw.name, "RawUnit");
@@ -866,8 +857,8 @@ mod tests {
         assert_eq!(raw.offset, 0.0);
         assert_eq!(raw.unit, "V");
         let summary = imported.skipped_summary().expect("summary");
-        assert!(summary.contains("Curve (CURVE characteristic not supported)"));
-        assert!(summary.contains("+5 more"));
+        assert!(summary.contains("Curve (不支持 CURVE 类型 CHARACTERISTIC)"));
+        assert!(summary.contains("+5 项"));
     }
 
     #[test]
@@ -926,13 +917,9 @@ mod tests {
         assert_eq!(imported.values[0].address, 0x1234);
 
         let unterminated = "/begin MODULE X /* no end";
-        assert!(
-            parse_a2l(unterminated)
-                .unwrap_err()
-                .contains("unterminated")
-        );
+        assert!(parse_a2l(unterminated).unwrap_err().contains("未闭合"));
         let truncated = "/begin MODULE X /begin CHARACTERISTIC A";
-        assert!(parse_a2l(truncated).unwrap_err().contains("unterminated"));
+        assert!(parse_a2l(truncated).unwrap_err().contains("未闭合"));
     }
 
     #[test]
@@ -977,15 +964,11 @@ mod tests {
         assert!(imported.values.is_empty());
         assert_eq!(imported.skipped.len(), 7);
         assert!(imported.skipped[0].reason.contains("INDIRECT"));
-        assert!(imported.skipped[1].reason.contains("position 2"));
-        assert!(imported.skipped[2].reason.contains("factor"));
-        assert!(imported.skipped[3].reason.contains("denominator"));
-        assert!(
-            imported.skipped[4]
-                .reason
-                .contains("minimum exceeds maximum")
-        );
-        assert!(imported.skipped[5].reason.contains("missing fields"));
+        assert!(imported.skipped[1].reason.contains("位置 2"));
+        assert!(imported.skipped[2].reason.contains("系数"));
+        assert!(imported.skipped[3].reason.contains("分母"));
+        assert!(imported.skipped[4].reason.contains("最小值大于最大值"));
+        assert!(imported.skipped[5].reason.contains("缺少字段"));
         assert!(imported.skipped[6].reason.contains("ECU_ADDRESS_EXTENSION"));
     }
 }

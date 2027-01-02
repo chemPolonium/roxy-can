@@ -252,9 +252,9 @@ fn analysis_line(analysis: &ReplayAnalysisView) -> String {
     let duration = analysis
         .duration_us
         .map(|us| format!("{:.2} s", us as f64 / 1e6))
-        .unwrap_or_else(|| "duration unknown".into());
+        .unwrap_or_else(|| "时长未知".into());
     format!(
-        "{duration} · {} frames · {} CAN / {} FR / {} ETH channels",
+        "{duration} · {} 帧 · {} CAN / {} FR / {} ETH 通道",
         analysis.frames,
         analysis.can.len(),
         analysis.fr.len(),
@@ -313,7 +313,7 @@ impl NativeApp {
                 if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                     state.error.clear();
                 }
-                self.session.status = format!("replay folder added · {count} recording(s)");
+                self.session.status = format!("已添加回放文件夹 · {count} 个录制文件");
             }
             Err(error) => self.replay_error(error),
         }
@@ -348,13 +348,13 @@ impl NativeApp {
         };
         let Some(seconds) = parsed else {
             if let Some(Modal::ReplayPlayTo { error, .. }) = self.ui.modal.as_mut() {
-                *error = "Enter a finite time in seconds".to_string();
+                *error = "请输入有限的秒数".to_string();
             }
             return false;
         };
         if seconds < 0.0 {
             if let Some(Modal::ReplayPlayTo { error, .. }) = self.ui.modal.as_mut() {
-                *error = "Time must be non-negative".to_string();
+                *error = "时间不能为负数".to_string();
             }
             return false;
         }
@@ -417,8 +417,7 @@ impl NativeApp {
                                         .file_name()
                                         .map(|name| name.to_string_lossy().into_owned())
                                         .unwrap_or(path);
-                                    self.session.status =
-                                        format!("added to playback queue · {name}");
+                                    self.session.status = format!("已加入播放队列 · {name}");
                                 }
                                 Err(error) => self.replay_error(error),
                             }
@@ -438,7 +437,7 @@ impl NativeApp {
             ReplayAction::AddFile => {
                 let filters = [
                     (
-                        "Recordings (*.asc *.blf *.pcap *.pcapng)",
+                        "录制文件 (*.asc *.blf *.pcap *.pcapng)",
                         "*.asc;*.blf;*.pcap;*.pcapng",
                     ),
                     ("ASC (*.asc)", "*.asc"),
@@ -447,7 +446,7 @@ impl NativeApp {
                 ];
                 let paths = NativeApp::pick_open_paths_owner(
                     self.ui.window_handle,
-                    "Add replay recording",
+                    "添加回放录制文件",
                     filters.to_vec(),
                 );
                 if paths.is_empty() {
@@ -464,11 +463,9 @@ impl NativeApp {
                             state.error.clear();
                         }
                         self.session.status = if selected == 1 {
-                            format!("replay source added · {count} recording(s)")
+                            format!("已添加回放源 · {count} 个录制文件")
                         } else {
-                            format!(
-                                "replay sources added · {selected} files · {count} recording(s)"
-                            )
+                            format!("已添加回放源 · {selected} 个文件 · {count} 个录制文件")
                         };
                     }
                     Err(error) => self.replay_error(error),
@@ -478,7 +475,7 @@ impl NativeApp {
                 let initial = Path::new(&self.session.log_path).parent();
                 let Some(path) = NativeApp::pick_folder_path_owner(
                     self.ui.window_handle,
-                    "Add replay folder",
+                    "添加回放文件夹",
                     initial,
                 ) else {
                     return;
@@ -490,16 +487,15 @@ impl NativeApp {
                 if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                     state.error.clear();
                 }
-                self.session.status =
-                    format!("{} replay recording(s)", self.session.replay_scan.len());
+                self.session.status = format!("{} 个回放录制文件", self.session.replay_scan.len());
             }
             ReplayAction::Analyze => {
                 if self.session.log_path.trim().is_empty() {
-                    self.replay_error("select a recording first");
+                    self.replay_error("请先选择录制文件");
                     return;
                 }
                 if self.session.snap.replay_analyzing {
-                    self.replay_error("the selected recording is being analyzed");
+                    self.replay_error("所选录制文件正在分析");
                     return;
                 }
                 self.session.send(BusCommand::AnalyzeReplay {
@@ -545,8 +541,7 @@ impl NativeApp {
                         if let Some(Modal::ReplaySetup(state)) = self.ui.modal.as_mut() {
                             state.error.clear();
                         }
-                        self.session.status =
-                            format!("added {count} recording(s) to playback queue");
+                        self.session.status = format!("已将 {count} 个录制文件加入播放队列");
                     }
                     Err(error) => self.replay_error(error),
                 }
@@ -569,7 +564,7 @@ impl NativeApp {
             }
             ReplayAction::ToggleGenerators(on) => {
                 if self.session.snap.measuring {
-                    self.replay_error("stop the measurement before changing generator injection");
+                    self.replay_error("更改发生器注入前请先停止测量");
                     return;
                 }
                 self.session.replay_generators = on;
@@ -587,7 +582,7 @@ impl NativeApp {
                 let map = &self.session.snap.replay_map;
                 let current = map.target(kind, raw);
                 let mut options = vec![(
-                    "As-is".to_string(),
+                    "原样".to_string(),
                     current == ReplayTarget::Same,
                     MenuAction::ReplayCmd(ReplayAction::SetMap(kind, raw, ReplayMapChoice::Same)),
                 )];
@@ -609,7 +604,7 @@ impl NativeApp {
                     ));
                 }
                 options.push((
-                    "No replay".to_string(),
+                    "不回放".to_string(),
                     current == ReplayTarget::Drop,
                     MenuAction::ReplayCmd(ReplayAction::SetMap(kind, raw, ReplayMapChoice::Drop)),
                 ));
@@ -627,7 +622,7 @@ impl NativeApp {
                     ReplayMapChoice::Bus(bus) => {
                         let Some(cluster) = cluster_of(&self.session, kind, bus) else {
                             self.replay_error(format!(
-                                "{} has no cluster for channel mapping",
+                                "{} 没有可用于通道映射的集群",
                                 bus_display(&self.session, kind, bus)
                             ));
                             return;
@@ -652,13 +647,13 @@ impl NativeApp {
         }
         if self.session.replay_queue.is_empty() {
             self.session
-                .fail("playback queue is empty; add a recording in Setup → Replay setup");
+                .fail("播放队列为空；请在 设置 → 回放设置 中添加录制文件");
             return false;
         }
         if self.session.snap.run_mode != crate::app::Mode::Replay {
             self.session
                 .send(BusCommand::SetRunMode(crate::app::Mode::Replay));
-            self.session.status = "replay mode".to_string();
+            self.session.status = "回放模式".to_string();
         }
         self.session.replay();
         self.ui.rate_window.clear();
@@ -761,11 +756,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         view.print(
             rect.x + 1,
             rect.y,
-            &format!(
-                " Replay setup  ·  {} recording{} ",
-                app.replay_scan.len(),
-                if app.replay_scan.len() == 1 { "" } else { "s" }
-            ),
+            &format!(" 回放设置  ·  {} 个录制文件 ", app.replay_scan.len()),
             title_style(p),
         );
         let close_x = rect.right().saturating_sub(8);
@@ -791,18 +782,18 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             &mut hits,
             view,
             Rect::new(bx, y, 11, 1),
-            "Add file…",
+            "添加文件…",
             primary,
             ReplayAction::AddFile,
             true,
         );
         bx += 12;
-        let add_folder_w = (text_width("Add folder…") + 2) as u16;
+        let add_folder_w = (text_width("添加文件夹…") + 2) as u16;
         draw_r_button(
             &mut hits,
             view,
             Rect::new(bx, y, add_folder_w, 1),
-            "Add folder…",
+            "添加文件夹…",
             btn,
             ReplayAction::AddFolder,
             true,
@@ -812,7 +803,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             &mut hits,
             view,
             Rect::new(bx, y, 8, 1),
-            "Refresh",
+            "刷新",
             btn,
             ReplayAction::Refresh,
             true,
@@ -822,16 +813,16 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let analyze_label = if analyzing {
             match app.snap.replay_progress {
                 Some(progress) => {
-                    format!("Analyzing… {}%", (progress.clamp(0.0, 1.0) * 100.0).round())
+                    format!("分析中… {}%", (progress.clamp(0.0, 1.0) * 100.0).round())
                 }
-                None => "Analyzing…".to_string(),
+                None => "分析中…".to_string(),
             }
         } else {
-            "Analyze".to_string()
+            "分析".to_string()
         };
         let analyze_w = (text_width(&analyze_label)
-            .max(text_width("Analyze"))
-            .max(text_width("Analyzing… 100%"))
+            .max(text_width("分析"))
+            .max(text_width("分析中… 100%"))
             + 2) as u16;
         draw_r_button(
             &mut hits,
@@ -843,7 +834,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             !app.log_path.is_empty() && !analyzing,
         );
         bx += analyze_w + 2;
-        let count_text = format!("{} recording(s)", app.replay_scan.len());
+        let count_text = format!("{} 个录制文件", app.replay_scan.len());
         let cw = text_width(&count_text).min(body.right().saturating_sub(bx)) as u16;
         if cw > 0 {
             view.print(
@@ -858,7 +849,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         // Analyze progress bar when a background scan is running.
         if analyzing {
             let ratio = app.snap.replay_progress.unwrap_or(0.0).clamp(0.0, 1.0) as f32;
-            let label = format!("Scan {:>3}%", (ratio * 100.0).round() as u32);
+            let label = format!("扫描 {:>3}%", (ratio * 100.0).round() as u32);
             view.print(body.x, y, &label, st(p.muted));
             let bar_x = body.x + 10;
             if bar_x + 4 < body.right() {
@@ -878,7 +869,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let folder_count = app.replay_folders.len();
         let file_count = app.replay_files.len();
         let source_count = folder_count + file_count;
-        view.print(body.x, y, &format!("Sources ({source_count})"), st(p.muted));
+        view.print(body.x, y, &format!("源（{source_count}）"), st(p.muted));
         y += 1;
         let source_rows = source_count.clamp(1, 3) as u16;
         let sources_area = Rect::new(body.x, y, body.w, source_rows);
@@ -889,7 +880,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             view.print(
                 body.x,
                 y,
-                "No saved sources. Add a file or a folder to keep it with the project.",
+                "没有已保存的源。添加文件或文件夹可将其保留在工程中。",
                 st(p.dim),
             );
         } else {
@@ -900,14 +891,14 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 .map(|(index, folder)| {
                     (
                         folder.clone(),
-                        format!("{:>2}  Folder  {folder}", index + 1),
+                        format!("{:>2}  文件夹  {folder}", index + 1),
                         true,
                     )
                 })
                 .chain(app.replay_files.iter().enumerate().map(|(index, file)| {
                     (
                         file.clone(),
-                        format!("{:>2}  File    {file}", folder_count + index + 1),
+                        format!("{:>2}  文件    {file}", folder_count + index + 1),
                         false,
                     )
                 }))
@@ -950,9 +941,9 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         y += source_rows + 1;
 
         // Recording files discovered from the numbered sources above.
-        let files_title = format!("Recording files ({})", app.replay_scan.len());
+        let files_title = format!("录制文件（{}）", app.replay_scan.len());
         view.print(body.x, y, &files_title, st(p.muted));
-        let hint = "double-click adds to queue";
+        let hint = "双击加入队列";
         let hint_w = text_width(hint) as u16;
         let title_w = text_width(&files_title) as u16;
         if body.w >= title_w + hint_w + 2 {
@@ -989,10 +980,10 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 &format!(
                     "{:>marker_w$} {:<name_w$} {:>source_w$} {:<modified_w$} {:>size_w$}",
                     "",
-                    "File",
-                    "Source",
-                    "Modified",
-                    "Size",
+                    "文件",
+                    "来源",
+                    "修改时间",
+                    "大小",
                     marker_w = marker_w as usize,
                     name_w = name_w as usize,
                     source_w = source_w as usize,
@@ -1012,7 +1003,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
             view.print(
                 rows_area.x,
                 rows_area.y,
-                "No recording files — add a file or folder source, then Refresh.",
+                "没有录制文件 — 请添加文件或文件夹源，然后刷新。",
                 st(p.dim),
             );
         } else {
@@ -1081,21 +1072,21 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         // Ordered playback queue.
         let queue_locked = app.replay_queue_locked();
         let queue_header = format!(
-            "Playback queue ({}){}",
+            "播放队列（{}）{}",
             app.replay_queue.len(),
             if queue_locked {
-                " · stop to edit"
+                " · 停止后可编辑"
             } else if app.replay_queue.is_empty() {
-                " · add recordings to enable Start"
+                " · 添加录制文件后可开始"
             } else {
-                " · Start plays 1..N"
+                " · 开始 按 1..N 播放"
             }
         );
         let mut qrx = body.right().saturating_sub(1);
         for (label, action) in [
-            ("Clear", ReplayAction::QueueClear),
-            ("+ All", ReplayAction::QueueAddAll),
-            ("+ File", ReplayAction::QueueAddFile),
+            ("清空", ReplayAction::QueueClear),
+            ("+ 全部", ReplayAction::QueueAddAll),
+            ("+ 文件", ReplayAction::QueueAddFile),
         ] {
             let w = (text_width(label) + 2) as u16;
             if qrx < w {
@@ -1132,7 +1123,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 queue_area.x,
                 queue_area.y,
                 &TableState::clip_text(
-                    " No queued recordings — double-click a file, pick one and press + File, or press + All.",
+                    " 队列中没有录制文件 — 双击文件，或选中后按 + 文件，或按 + 全部。",
                     queue_area.w.saturating_sub(1),
                 ),
                 st(p.dim),
@@ -1227,7 +1218,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
 
         // Generators option.
         if y < body.bottom() {
-            let gen_label = "Run generators during replay";
+            let gen_label = "回放时运行发生器";
             let gen_w = theme::checkbox_width(gen_label).min(body.w);
             let can_toggle = !app.snap.measuring;
             let rect = Rect::new(body.x, y, gen_w, 1);
@@ -1266,24 +1257,21 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 .filter(|analysis| same_path(&analysis.path, &app.log_path));
             let queue_note = if app.replay_queue_running && !app.replay_queue.is_empty() {
                 format!(
-                    " · queue {}/{}",
+                    " · 队列 {}/{}",
                     (app.replay_queue_pos + 1).min(app.replay_queue.len()),
                     app.replay_queue.len()
                 )
             } else if !app.replay_queue.is_empty() {
-                format!(" · queue {} item(s)", app.replay_queue.len())
+                format!(" · 队列 {} 项", app.replay_queue.len())
             } else {
-                " · playback queue empty".to_string()
+                " · 播放队列为空".to_string()
             };
             let text = if let Some(analysis) = analysis {
-                format!(
-                    "Preview: {log_name} · {}{queue_note}",
-                    analysis_line(analysis)
-                )
+                format!("预览: {log_name} · {}{queue_note}", analysis_line(analysis))
             } else if log_name.is_empty() {
-                "No preview file — click a recording file to inspect it.".to_string()
+                "没有预览文件 — 点击录制文件以查看。".to_string()
             } else {
-                format!("Preview: {log_name}{queue_note}")
+                format!("预览: {log_name}{queue_note}")
             };
             view.print(
                 body.x,
@@ -1313,19 +1301,15 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
         let map_rect = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
         state.channels_rect = Some(map_rect);
         let mut header = if rows.is_empty() {
-            "Channel map · no channels yet".to_string()
+            "通道映射 · 尚无通道".to_string()
         } else {
-            format!(
-                "Channel map · {routed} of {} channel{} routed",
-                rows.len(),
-                if rows.len() == 1 { "" } else { "s" }
-            )
+            format!("通道映射 · 已映射 {routed}/{} 个通道", rows.len())
         };
         if dropped_frames > 0 {
-            header.push_str(&format!(" · {dropped_frames} frame(s) not replayed"));
+            header.push_str(&format!(" · {dropped_frames} 帧未回放"));
         }
         if absent > 0 {
-            header.push_str(&format!(" · {absent} saved row(s) not in recording"));
+            header.push_str(&format!(" · {absent} 条已保存行不在录制中"));
         }
         if map_rect.h >= 1 {
             view.print(
@@ -1351,13 +1335,13 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 };
                 let ry = list.y + slot as u16;
                 let channel = match row.kind {
-                    LogBusKind::Can => format!("Channel {}", row.raw + 1),
+                    LogBusKind::Can => format!("通道 {}", row.raw + 1),
                     LogBusKind::Fr | LogBusKind::Eth => format!("#{}", row.raw),
                 };
                 let count = if row.count == 0 {
-                    "saved · not in recording".to_string()
+                    "已保存 · 不在录制中".to_string()
                 } else {
-                    format!("{} frames", row.count)
+                    format!("{} 帧", row.count)
                 };
                 let text = format!(" {} · {} · {}", kind_title(row.kind), channel, count);
                 let target_w = 25u16.min(list.w / 3).max(12);
@@ -1373,12 +1357,12 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 );
                 let landing = match row.target {
                     Some(bus) => bus_display(app, row.kind, bus),
-                    None => "not replayed".to_string(),
+                    None => "不回放".to_string(),
                 };
                 let label = match row.target_kind {
-                    ReplayTarget::Same => format!("As-is → {landing} ▾"),
-                    ReplayTarget::Drop => "No replay ▾".to_string(),
-                    ReplayTarget::Cluster(_) => format!("{landing} · saved ▾"),
+                    ReplayTarget::Same => format!("原样 → {landing} ▾"),
+                    ReplayTarget::Drop => "不回放 ▾".to_string(),
+                    ReplayTarget::Cluster(_) => format!("{landing} · 已保存 ▾"),
                 };
                 draw_r_button(
                     &mut hits,
@@ -1399,7 +1383,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 view.print(
                     list.x,
                     list.y,
-                    "Pick a recording above; the channel numbers it carries are listed here.",
+                    "在上方选择录制文件；其中包含的通道号会列在这里。",
                     st(p.dim),
                 );
             }
@@ -1418,7 +1402,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 view,
                 rect,
                 footer_y,
-                &format!("error: {}", state.error),
+                &format!("错误: {}", state.error),
                 form::footer_error_style(p),
                 p,
             );
@@ -1427,7 +1411,7 @@ pub(super) fn draw_replay_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>,
                 view,
                 rect,
                 footer_y,
-                "Click a file to preview/analyze it; double-click adds it to the playback queue. Start plays the queue.",
+                "单击文件可预览/分析；双击加入播放队列。开始 会播放队列。",
                 form::footer_hint_style(p),
                 p,
             );

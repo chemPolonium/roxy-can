@@ -541,7 +541,7 @@ impl CodeLanguage for RxcanLanguage {
         match scope {
             CompletionScope::None => return None,
             CompletionScope::EventKeyword => {
-                let ranked = keyword_completions(EVENT_KEYWORDS, &needle, "event");
+                let ranked = keyword_completions(EVENT_KEYWORDS, &needle, "事件");
                 if ranked.is_empty() {
                     return None;
                 }
@@ -552,7 +552,7 @@ impl CodeLanguage for RxcanLanguage {
                 ));
             }
             CompletionScope::Only(words) => {
-                let ranked = keyword_completions(words, &needle, "keyword");
+                let ranked = keyword_completions(words, &needle, "关键字");
                 if ranked.is_empty() {
                     return None;
                 }
@@ -631,7 +631,7 @@ impl CodeLanguage for RxcanLanguage {
                 score,
                 2,
                 CompletionItem::new(*keyword, *keyword)
-                    .detail("keyword")
+                    .detail("关键字")
                     .rank(2),
             ));
         }
@@ -642,7 +642,7 @@ impl CodeLanguage for RxcanLanguage {
             ranked.push((
                 score,
                 2,
-                CompletionItem::new("on", "on").detail("event").rank(2),
+                CompletionItem::new("on", "on").detail("事件").rank(2),
             ));
         }
         if ranked.is_empty() {

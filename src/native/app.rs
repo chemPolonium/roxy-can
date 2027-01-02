@@ -36,7 +36,7 @@ use crate::observation::ObservationPlan;
 
 pub(super) const DEFAULT_W: u16 = 140;
 pub(super) const DEFAULT_H: u16 = 40;
-pub(super) const MENU_TITLES: [&str; 5] = ["Project", "Layout", "Setup", "View", "Help"];
+pub(super) const MENU_TITLES: [&str; 5] = ["工程", "布局", "设置", "视图", "帮助"];
 /// Manual-drive/test Fast replay slice budget (16 ms, ~60 FPS target). The
 /// threaded production core drains on its own thread and separately presents
 /// snapshots/wakes the GUI at the same ~16 ms cadence.
@@ -79,6 +79,27 @@ impl PanelKind {
     ];
 
     pub(super) fn label(self) -> &'static str {
+        match self {
+            PanelKind::Trace => "报文列表",
+            PanelKind::Messages => "报文",
+            PanelKind::Rate => "速率",
+            PanelKind::Graphic => "信号曲线",
+            PanelKind::Values => "数值",
+            PanelKind::State => "状态",
+            PanelKind::Statistics => "报文统计",
+            PanelKind::Bus => "总线负载",
+            PanelKind::Spec => "规格检查",
+            PanelKind::SomeIp => "SOME/IP",
+            PanelKind::Write => "输出日志",
+            PanelKind::Recorder => "录制器",
+            PanelKind::Calibration => "标定",
+            PanelKind::PanelPage => "面板",
+        }
+    }
+
+    /// Stable identifier used in persisted workspace keys; display labels are
+    /// localized and must not change project data.
+    pub(super) fn key(self) -> &'static str {
         match self {
             PanelKind::Trace => "Trace",
             PanelKind::Messages => "Messages",
@@ -142,8 +163,8 @@ impl ColumnMode {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            ColumnMode::Single => "Single column",
-            ColumnMode::Double => "Double column",
+            ColumnMode::Single => "单列",
+            ColumnMode::Double => "双列",
         }
     }
 
@@ -353,11 +374,11 @@ impl DockLayout {
         }
         let count = self.columns[column].slots.len();
         Some(if self.mode == ColumnMode::Double {
-            format!("Column {} · Slot {}", column + 1, index + 1)
+            format!("列 {} · 槽位 {}", column + 1, index + 1)
         } else if count <= 1 {
-            "Current slot".to_string()
+            "当前槽位".to_string()
         } else {
-            format!("Slot {}", index + 1)
+            format!("槽位 {}", index + 1)
         })
     }
 
@@ -1198,12 +1219,12 @@ pub(super) enum PickTarget {
 impl PickTarget {
     pub(super) fn title(&self) -> String {
         match self {
-            PickTarget::Values(_) => "Add signal to Values".to_string(),
-            PickTarget::Graphic { .. } => "Graphic signals".to_string(),
-            PickTarget::State(_) => "Add signal to State".to_string(),
-            PickTarget::PanelSource(_) => "Select signal for Panel control".to_string(),
-            PickTarget::PanelSources(_) => "Panel sources".to_string(),
-            PickTarget::PanelSysvar(_) => "Select SysVar for Panel control".to_string(),
+            PickTarget::Values(_) => "向数值添加信号".to_string(),
+            PickTarget::Graphic { .. } => "信号曲线信号".to_string(),
+            PickTarget::State(_) => "向状态添加信号".to_string(),
+            PickTarget::PanelSource(_) => "为面板控件选择信号".to_string(),
+            PickTarget::PanelSources(_) => "面板来源".to_string(),
+            PickTarget::PanelSysvar(_) => "为面板控件选择系统变量".to_string(),
         }
     }
 
@@ -2168,7 +2189,7 @@ impl Ui {
             modal_picker: None,
             modal_editor: None,
             last_title: String::new(),
-            project_label: "Untitled".to_string(),
+            project_label: "未命名".to_string(),
             project_dirty: false,
             window_handle: None,
             filters: Vec::new(),
@@ -2201,7 +2222,7 @@ impl Ui {
 
     fn reset_after_project_change(&mut self) {
         self.project_dirty = false;
-        self.project_label = "Untitled".to_string();
+        self.project_label = "未命名".to_string();
         self.tables.clear();
         self.table_areas.clear();
         self.scrolls.clear();
@@ -2351,9 +2372,9 @@ impl NativeApp {
                 let dir = Path::new(&path).parent().unwrap_or_else(|| Path::new("."));
                 match crate::profile::apply_profile(&mut app.session, dir, &profile) {
                     Ok(summary) => {
-                        app.session.status = format!("{}; profile: {summary}", app.session.status)
+                        app.session.status = format!("{}；配置方案：{summary}", app.session.status)
                     }
-                    Err(error) => app.session.fail(format!("profile failed: {error}")),
+                    Err(error) => app.session.fail(format!("配置方案失败：{error}")),
                 }
             }
         }
@@ -2377,7 +2398,7 @@ impl NativeApp {
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".to_string());
+            .unwrap_or_else(|| "未命名".to_string());
         let dirty = self.session.is_dirty();
         self.ui.project_label = project.clone();
         self.ui.project_dirty = dirty;
@@ -2452,7 +2473,7 @@ impl NativeApp {
         match spawned {
             Ok(_) => self.ui.hardware_probe = Some(receiver),
             Err(error) => {
-                let message = format!("hardware probe thread failed: {error}");
+                let message = format!("硬件探测线程失败：{error}");
                 let mut hardware = self.ui.hardware_cache.clone().unwrap_or_default();
                 hardware.can_error = message.clone();
                 hardware.fr_error = message.clone();
@@ -2484,7 +2505,7 @@ impl NativeApp {
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.ui.hardware_probe = None;
-                let message = "hardware probe thread stopped unexpectedly".to_string();
+                let message = "硬件探测线程意外停止".to_string();
                 let mut hardware = self.ui.hardware_cache.clone().unwrap_or_default();
                 hardware.can_error = message.clone();
                 hardware.fr_error = message.clone();
@@ -2566,7 +2587,7 @@ impl NativeApp {
         self.session.recent_projects = recent_projects;
         self.reinstall_wake_after_session_swap();
         self.after_project_change(true);
-        self.session.status = "new project".to_string();
+        self.session.status = "新建工程".to_string();
     }
 
     fn sync_recent_projects(&self) {
@@ -2590,9 +2611,9 @@ impl NativeApp {
         match crate::sample_project::write_sample_project(parent) {
             Ok(path) => {
                 self.open_project_path(&path);
-                self.session.status = format!("sample project created: {}", path.display());
+                self.session.status = format!("已创建示例工程：{}", path.display());
             }
-            Err(error) => self.session.fail(format!("sample project failed: {error}")),
+            Err(error) => self.session.fail(format!("示例工程创建失败：{error}")),
         }
     }
 
@@ -2600,10 +2621,10 @@ impl NativeApp {
         let initial = Self::default_sample_parent();
         let Some(parent) = Self::pick_folder_path_owner(
             ctx.raw_window_handle(),
-            "Choose folder for sample project (creates roxy-can-sample/)",
+            "选择示例工程文件夹（将创建 roxy-can-sample/）",
             Some(&initial),
         ) else {
-            self.session.status = "sample project cancelled".to_string();
+            self.session.status = "已取消示例工程".to_string();
             return;
         };
         self.create_sample_project_in(&parent);
@@ -2611,7 +2632,7 @@ impl NativeApp {
 
     fn save_project(&mut self, force_dialog: bool, ctx: &mut Context) -> bool {
         let target = if force_dialog || self.session.project_path.is_none() {
-            pick_save_path(ctx, "Save roxy-can project", "roxy-can.rxproj", "rxproj")
+            pick_save_path(ctx, "保存 roxy-can 工程", "roxy-can.rxproj", "rxproj")
         } else {
             self.session.project_path.clone()
         };
@@ -2743,7 +2764,7 @@ impl NativeApp {
                 .title(title)
                 .initial_file(initial)
                 .default_extension(ext)
-                .filter(format!("{ext} (*.{ext})"), format!("*.{ext}"))
+                .filter(format!("{ext} 文件 (*.{ext})"), format!("*.{ext}"))
                 .show(owner)
                 .ok()
                 .flatten()
@@ -2768,12 +2789,10 @@ impl NativeApp {
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Untitled".to_string());
-        let message = format!(
-            "{project} has unsaved changes.\nSave before continuing, discard them, or cancel."
-        );
-        let dialog = ConfirmDialog::new("Unsaved changes", message)
-            .buttons(["Save", "Discard", "Cancel"])
+            .unwrap_or_else(|| "未命名".to_string());
+        let message = format!("{project} 有未保存的更改。\n请先保存、放弃更改或取消操作。");
+        let dialog = ConfirmDialog::new("未保存的更改", message)
+            .buttons(["保存", "放弃", "取消"])
             .danger(1)
             .max_width(60);
         self.ui.modal = Some(Modal::Unsaved { pending, dialog });
@@ -2802,8 +2821,8 @@ impl NativeApp {
     fn open_project_dialog(&mut self, ctx: &mut Context) {
         let Some(path) = Self::pick_open_path(
             ctx,
-            "Open roxy-can project",
-            vec![("roxy-can project (*.rxproj)", "*.rxproj")],
+            "打开 roxy-can 工程",
+            vec![("roxy-can 工程 (*.rxproj)", "*.rxproj")],
         ) else {
             return;
         };
@@ -2819,17 +2838,14 @@ impl NativeApp {
             && self.session.replay_queue.is_empty()
         {
             self.session
-                .fail("playback queue is empty; add a recording in Setup → Replay setup");
+                .fail("播放队列为空；请在“设置 → 回放设置”中添加录制");
         } else {
             let (errors, warnings) = self.prepare_observation_plan();
             self.session.start_selected();
             self.session.settle();
             if self.session.snap.measuring && (errors > 0 || warnings > 0) {
-                self.session.status = format!(
-                    "observation: {errors} error{}, {warnings} warning{} (details in Write)",
-                    if errors == 1 { "" } else { "s" },
-                    if warnings == 1 { "" } else { "s" }
-                );
+                self.session.status =
+                    format!("观测：{errors} 个错误，{warnings} 个警告（详情见输出日志）");
             }
             self.ui.rate_window.clear();
         }
@@ -2849,11 +2865,11 @@ impl NativeApp {
         }
         self.session.send(crate::bus::BusCommand::SetRunMode(mode));
         self.session.status = match mode {
-            crate::app::Mode::Virtual => "simulation mode".to_string(),
+            crate::app::Mode::Virtual => "仿真模式".to_string(),
             crate::app::Mode::Replay if self.session.replay_queue.is_empty() => {
-                "replay mode · playback queue is empty".to_string()
+                "回放模式 · 播放队列为空".to_string()
             }
-            crate::app::Mode::Replay => "replay mode".to_string(),
+            crate::app::Mode::Replay => "回放模式".to_string(),
         };
     }
 
@@ -2921,16 +2937,8 @@ impl NativeApp {
             ToolbarMenu::RunMode => {
                 let virtual_mode = self.session.snap.run_mode == crate::app::Mode::Virtual;
                 for (mode, label, hint) in [
-                    (
-                        crate::app::Mode::Virtual,
-                        "Simulation",
-                        "generators, scripts and hardware",
-                    ),
-                    (
-                        crate::app::Mode::Replay,
-                        "Replay",
-                        "uses the recording selected in Replay setup",
-                    ),
+                    (crate::app::Mode::Virtual, "仿真", "发生器、脚本与硬件"),
+                    (crate::app::Mode::Replay, "回放", "使用回放设置中选择的录制"),
                 ] {
                     let active = (mode == crate::app::Mode::Virtual) == virtual_mode;
                     items.push(
@@ -2946,7 +2954,7 @@ impl NativeApp {
                     ("1x", 1.0, false),
                     ("2x", 2.0, false),
                     ("4x", 4.0, false),
-                    ("Fast replay", self.session.replay_speed, true),
+                    ("快速回放", self.session.replay_speed, true),
                 ] {
                     let active = if fast {
                         self.session.replay_fast
@@ -3033,29 +3041,20 @@ impl NativeApp {
         };
         match index {
             0 => {
-                push(
-                    MenuItem::action("New project"),
-                    Some(MenuAction::NewProject),
-                );
-                push(
-                    MenuItem::action("Open project…"),
-                    Some(MenuAction::OpenProject),
-                );
+                push(MenuItem::action("新建工程"), Some(MenuAction::NewProject));
+                push(MenuItem::action("打开工程…"), Some(MenuAction::OpenProject));
                 push(
                     if self.session.project_path.is_some() {
-                        MenuItem::action("Save")
+                        MenuItem::action("保存")
                     } else {
-                        MenuItem::action("Save").hint("Save As")
+                        MenuItem::action("保存").hint("另存为")
                     },
                     Some(MenuAction::SaveProject),
                 );
-                push(
-                    MenuItem::action("Save as…"),
-                    Some(MenuAction::SaveProjectAs),
-                );
+                push(MenuItem::action("另存为…"), Some(MenuAction::SaveProjectAs));
                 if !self.session.recent_projects.is_empty() {
                     push(MenuItem::separator(), None);
-                    push(MenuItem::section("Recent projects"), None);
+                    push(MenuItem::section("最近工程"), None);
                     for path in self.session.recent_projects.iter().take(8) {
                         let (label, hint) = recent_project_menu_text(path);
                         push(
@@ -3064,17 +3063,17 @@ impl NativeApp {
                         );
                     }
                     push(
-                        MenuItem::action("Clear recent projects"),
+                        MenuItem::action("清除最近工程"),
                         Some(MenuAction::ClearRecentProjects),
                     );
                 }
                 push(MenuItem::separator(), None);
                 push(
-                    MenuItem::action("Sample project").hint("Choose folder and create demo"),
+                    MenuItem::action("示例工程").hint("选择文件夹并创建演示"),
                     Some(MenuAction::SampleProject),
                 );
                 push(MenuItem::separator(), None);
-                push(MenuItem::action("Quit"), Some(MenuAction::Quit));
+                push(MenuItem::action("退出"), Some(MenuAction::Quit));
             }
             1 => {
                 for mode in ColumnMode::ALL {
@@ -3090,48 +3089,39 @@ impl NativeApp {
                 }
             }
             2 => {
-                push(MenuItem::section("Bus & replay"), None);
-                push(MenuItem::action("Buses"), Some(MenuAction::Buses));
-                push(MenuItem::action("Generator"), Some(MenuAction::Generator));
-                push(
-                    MenuItem::action("Replay setup"),
-                    Some(MenuAction::ReplaySetup),
-                );
-                push(MenuItem::section("Measurement"), None);
-                push(
-                    MenuItem::action("Measurement setup"),
-                    Some(MenuAction::Measurement),
-                );
-                push(MenuItem::section("Automation"), None);
-                push(MenuItem::action("Scripts"), Some(MenuAction::Scripts));
-                push(MenuItem::action("Variables"), Some(MenuAction::Variables));
-                push(MenuItem::action("Triggers"), Some(MenuAction::Triggers));
+                push(MenuItem::section("总线与回放"), None);
+                push(MenuItem::action("总线"), Some(MenuAction::Buses));
+                push(MenuItem::action("发生器"), Some(MenuAction::Generator));
+                push(MenuItem::action("回放设置"), Some(MenuAction::ReplaySetup));
+                push(MenuItem::section("测量"), None);
+                push(MenuItem::action("测量设置"), Some(MenuAction::Measurement));
+                push(MenuItem::section("自动化"), None);
+                push(MenuItem::action("脚本"), Some(MenuAction::Scripts));
+                push(MenuItem::action("变量"), Some(MenuAction::Variables));
+                push(MenuItem::action("触发器"), Some(MenuAction::Triggers));
             }
             3 => {
-                push(MenuItem::section("Workspace"), None);
+                push(MenuItem::section("工作区"), None);
                 let standard = self.ui.shell_mode == ShellMode::Standard;
                 push(
-                    MenuItem::action(format!(
-                        "{}Standard workspace",
-                        if standard { "● " } else { "  " }
-                    )),
+                    MenuItem::action(format!("{}标准工作区", if standard { "● " } else { "  " })),
                     Some(MenuAction::SetShellMode(ShellMode::Standard)),
                 );
                 push(
-                    MenuItem::action(format!("{}Panel page", if standard { "  " } else { "● " })),
+                    MenuItem::action(format!("{}面板页", if standard { "  " } else { "● " })),
                     Some(MenuAction::SetShellMode(ShellMode::Panel)),
                 );
                 push(MenuItem::separator(), None);
                 let theme_label = match theme::active_theme() {
-                    UiTheme::Roxy => "Theme: Roxy",
-                    UiTheme::Orange => "Theme: Orange",
-                    UiTheme::Dark => "Theme: Dark",
+                    UiTheme::Roxy => "主题：Roxy",
+                    UiTheme::Orange => "主题：Orange",
+                    UiTheme::Dark => "主题：Dark",
                 };
                 push(MenuItem::action(theme_label), Some(MenuAction::ToggleTheme));
             }
             _ => {
-                push(MenuItem::action("Help"), Some(MenuAction::Help));
-                push(MenuItem::action("About roxy-can"), Some(MenuAction::About));
+                push(MenuItem::action("帮助"), Some(MenuAction::Help));
+                push(MenuItem::action("关于 roxy-can"), Some(MenuAction::About));
             }
         }
         (items, actions)
@@ -3189,7 +3179,7 @@ impl NativeApp {
                 id: index as u32,
             };
             let active = current == Some(panel);
-            let label = format!("{}Panel · {}", if active { "● " } else { "  " }, page.name);
+            let label = format!("{}面板 · {}", if active { "● " } else { "  " }, page.name);
             push(
                 MenuItem::action(label),
                 Some(MenuAction::SlotSet { slot, panel }),
@@ -3348,25 +3338,25 @@ impl NativeApp {
                     self.session.recent_projects.retain(|entry| entry != &path);
                     self.sync_recent_projects();
                     self.session
-                        .fail(format!("recent project not found: {}", target.display()));
+                        .fail(format!("未找到最近工程：{}", target.display()));
                 }
             }
             MenuAction::ClearRecentProjects => {
                 self.session.recent_projects.clear();
                 self.sync_recent_projects();
-                self.session.status = "recent projects cleared".to_string();
+                self.session.status = "已清除最近工程".to_string();
             }
             MenuAction::SampleProject => {
                 self.request_pending(ctx, PendingAction::OpenSample);
             }
             MenuAction::SaveProject => {
                 if !self.save_project(false, ctx) {
-                    self.session.fail("save needs a project path; use Save as");
+                    self.session.fail("保存需要工程路径；请使用另存为");
                 }
             }
             MenuAction::SaveProjectAs => {
                 if !self.save_project(true, ctx) {
-                    self.session.fail("save cancelled");
+                    self.session.fail("已取消保存");
                 }
             }
             MenuAction::Quit => {
@@ -3489,7 +3479,7 @@ impl NativeApp {
                     }
                 } else if !text.is_empty() {
                     ctx.set_clipboard(text);
-                    self.session.status = "copied trace row".to_string();
+                    self.session.status = "已复制报文列表行".to_string();
                 }
             }
             MenuAction::MessageRow {
@@ -3624,7 +3614,7 @@ impl NativeApp {
                 ChartReferenceAction::Clear => {
                     self.session.reference = None;
                     self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
-                    self.session.status = "reference cleared".into();
+                    self.session.status = "已清除参考".into();
                 }
             },
             MenuAction::ChartExportPng { key } => self.export_chart_png(ctx, key),
@@ -3632,7 +3622,7 @@ impl NativeApp {
             MenuAction::WriteLine { text, action } => match action {
                 WriteLineAction::Copy => {
                     ctx.set_clipboard(text);
-                    self.session.status = "copied Write line".to_string();
+                    self.session.status = "已复制输出日志行".to_string();
                 }
                 WriteLineAction::Jump(id) => self.jump_to_trace_id(id),
             },
@@ -3685,7 +3675,7 @@ impl NativeApp {
                 _ => return,
             };
             let mut options = vec![(
-                "No bands".to_string(),
+                "无色段".to_string(),
                 current.is_none(),
                 MenuAction::ValueRowCmd(ValueRowAction::SetBandSet(String::new())),
             )];
@@ -3732,7 +3722,7 @@ impl NativeApp {
             && !self.session.band_sets.iter().any(|set| set.id == id)
         {
             if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
-                state.error = format!("band set \"{id}\" no longer exists");
+                state.error = format!("色段集 \"{id}\" 已不存在");
             }
             return;
         }
@@ -3743,7 +3733,7 @@ impl NativeApp {
             .and_then(|cfg| cfg.rows.iter_mut().find(|row| row.key == key))
         else {
             if let Some(Modal::ValueRow(state)) = self.ui.modal.as_mut() {
-                state.error = "row is no longer in this Values window".into();
+                state.error = "该行已不在当前数值窗口中".into();
             }
             return;
         };
@@ -3753,7 +3743,7 @@ impl NativeApp {
             row.bands = vec![crate::band::Band::final_band(Some(0))];
         }
         self.ui.modal = None;
-        self.session.status = "Values row settings applied".into();
+        self.session.status = "已应用数值行设置".into();
     }
 
     fn values_row_action(&mut self, window: usize, key: crate::observe::SigKey, action: RowAction) {
@@ -3813,7 +3803,7 @@ impl NativeApp {
             .iter()
             .find(|channel| channel.kind == kind && channel.index == bus)
         else {
-            self.session.fail("that bus has no signal catalog");
+            self.session.fail("该总线没有信号目录");
             return;
         };
         let message = channel.messages.iter().find(|message| {
@@ -3824,13 +3814,13 @@ impl NativeApp {
             } else {
                 id == message
                     .addr
-                    .strip_prefix("slot ")
+                    .strip_prefix("时隙 ")
                     .and_then(|slot| slot.parse::<u32>().ok())
                     .unwrap_or(u32::MAX)
             }
         });
         let Some(message) = message else {
-            self.session.fail("no decoded signals in this frame");
+            self.session.fail("此帧没有可解码信号");
             return;
         };
         for signal in &message.signals {
@@ -3880,11 +3870,16 @@ impl NativeApp {
                 _ => {}
             }
         }
+        let target_label = match target {
+            "values" => "数值",
+            "graphic" => "信号曲线",
+            "state" => "状态",
+            _ => target,
+        };
         if added == 0 {
-            self.session
-                .fail(format!("signals are already in {target}"));
+            self.session.fail(format!("信号已在{target_label}中"));
         } else {
-            self.session.status = format!("{added} signal(s) added to {target}");
+            self.session.status = format!("已将 {added} 个信号添加到{target_label}");
         }
     }
 
@@ -4051,9 +4046,9 @@ impl NativeApp {
             | PickTarget::PanelSysvar(_) => false,
         };
         if added {
-            self.session.status = format!("added {} to {}", entry.signal.name, target.title());
+            self.session.status = format!("已添加 {}", entry.signal.name);
         } else {
-            self.session.status = format!("{} is already in {}", entry.signal.name, target.title());
+            self.session.status = format!("{} 已存在", entry.signal.name);
         }
     }
 
@@ -4769,7 +4764,7 @@ impl NativeApp {
                     .unwrap_or(1);
                 self.open_dropdown(vec![
                     (
-                        "1 column".to_string(),
+                        "1 列".to_string(),
                         cols < 2,
                         MenuAction::Panel {
                             key,
@@ -4777,7 +4772,7 @@ impl NativeApp {
                         },
                     ),
                     (
-                        "2 columns".to_string(),
+                        "2 列".to_string(),
                         cols >= 2,
                         MenuAction::Panel {
                             key,
@@ -4866,7 +4861,7 @@ impl NativeApp {
                     .is_some_and(|cfg| cfg.stacked);
                 self.open_dropdown(vec![
                     (
-                        "Overlay".to_string(),
+                        "叠加".to_string(),
                         !stacked,
                         MenuAction::Panel {
                             key,
@@ -4874,7 +4869,7 @@ impl NativeApp {
                         },
                     ),
                     (
-                        "Stacked".to_string(),
+                        "堆叠".to_string(),
                         stacked,
                         MenuAction::Panel {
                             key,
@@ -5021,13 +5016,10 @@ impl NativeApp {
                 let count = pruned.rule_count();
                 if count == 0 {
                     self.ui.panel_filters.remove(&modal.key);
-                    self.session.status = "advanced filter cleared".to_string();
+                    self.session.status = "已清除高级过滤器".to_string();
                 } else {
                     self.ui.panel_filters.insert(modal.key, pruned);
-                    self.session.status = format!(
-                        "advanced filter applied · {count} condition{}",
-                        if count == 1 { "" } else { "s" }
-                    );
+                    self.session.status = format!("已应用高级过滤器 · {count} 个条件");
                 }
                 self.ui.trace_cache.remove(&modal.key);
                 keep = false;
@@ -5054,7 +5046,7 @@ impl NativeApp {
                         .into_iter()
                         .map(|logic| {
                             (
-                                logic.label().to_string(),
+                                super::filter::logic_label(logic).to_string(),
                                 logic == current,
                                 MenuAction::FilterCmd(FilterAction::SetLogic(path.clone(), logic)),
                             )
@@ -5080,7 +5072,7 @@ impl NativeApp {
                         .iter()
                         .map(|spec| {
                             (
-                                spec.label.to_string(),
+                                super::filter::field_label(modal.scope, spec.key).to_string(),
                                 spec.key == current,
                                 MenuAction::FilterCmd(FilterAction::SetField(
                                     path.clone(),
@@ -5109,7 +5101,7 @@ impl NativeApp {
                         .iter()
                         .map(|op| {
                             (
-                                op.label().to_string(),
+                                super::filter::op_label(*op).to_string(),
                                 *op == current,
                                 MenuAction::FilterCmd(FilterAction::SetOp(path.clone(), *op)),
                             )
@@ -5127,7 +5119,7 @@ impl NativeApp {
             FilterAction::Save => {
                 let pruned = modal.apply_draft();
                 if !pruned.is_active() {
-                    modal.error = "Add at least one condition first".to_string();
+                    modal.error = "请先添加至少一个条件".to_string();
                 } else if let Some(selected) = modal.library_selected.clone()
                     && let Some(entry) = self
                         .ui
@@ -5137,7 +5129,7 @@ impl NativeApp {
                 {
                     entry.filter = pruned;
                     modal.error.clear();
-                    self.session.status = format!("saved filter updated: {}", entry.name);
+                    self.session.status = format!("已更新已保存过滤器：{}", entry.name);
                 } else {
                     let name = modal
                         .save_name
@@ -5148,11 +5140,11 @@ impl NativeApp {
                         .collect::<String>();
                     modal.save_name.set_text(name.clone());
                     if name.is_empty() {
-                        modal.error = "Give this filter a name".to_string();
+                        modal.error = "请为此过滤器命名".to_string();
                     } else if self.ui.filter_library.iter().any(|entry| {
                         entry.scope == modal.scope && entry.name.eq_ignore_ascii_case(&name)
                     }) {
-                        modal.error = "That name is already used".to_string();
+                        modal.error = "该名称已被使用".to_string();
                     } else {
                         let id = loop {
                             let candidate =
@@ -5175,7 +5167,7 @@ impl NativeApp {
                         });
                         modal.library_selected = Some(id);
                         modal.error.clear();
-                        self.session.status = format!("saved filter {name}");
+                        self.session.status = format!("已保存过滤器 {name}");
                     }
                 }
             }
@@ -5185,7 +5177,7 @@ impl NativeApp {
                         .filter_library
                         .retain(|entry| entry.id != selected || entry.scope != modal.scope);
                     modal.error.clear();
-                    self.session.status = "saved filter deleted".to_string();
+                    self.session.status = "已删除已保存过滤器".to_string();
                 }
             }
             FilterAction::SelectSaved(id) => {
@@ -5273,7 +5265,7 @@ impl NativeApp {
         };
         let Some(value) = parsed else {
             if let Some(Modal::ReferenceOffset { error, .. }) = self.ui.modal.as_mut() {
-                *error = "Enter a finite offset in seconds".to_string();
+                *error = "请输入有限的秒数偏移".to_string();
             }
             return false;
         };
@@ -5283,7 +5275,7 @@ impl NativeApp {
         };
         reference.offset_s = value;
         self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
-        self.session.status = format!("reference offset {value:+.3} s");
+        self.session.status = format!("参考偏移 {value:+.3} s");
         self.ui.modal = None;
         true
     }
@@ -5342,7 +5334,7 @@ impl NativeApp {
         };
         self.session.spec_tol_pct = tol_pct;
         self.session.spec_grace = grace_cycles;
-        self.session.status = format!("spec rules: tolerance {tol_pct}% · grace {grace_cycles}x");
+        self.session.status = format!("规格检查规则：容差 {tol_pct}% · 宽限 {grace_cycles} 个周期");
         self.ui.spec_rules = None;
         true
     }
@@ -5442,7 +5434,7 @@ impl NativeApp {
         };
         let name = input.text().trim().to_string();
         if name.is_empty() {
-            state.error = "bus name must not be empty".to_string();
+            state.error = "总线名称不能为空".to_string();
             return;
         }
         let selected = state.selected;
@@ -5463,7 +5455,7 @@ impl NativeApp {
             }
             "flexray" => {
                 self.session.set_flexray_name(bus.index, &name);
-                self.session.status = format!("FR{} renamed to {name}", bus.index);
+                self.session.status = format!("FR{} 已重命名为 {name}", bus.index);
             }
             _ => {}
         }
@@ -5484,27 +5476,27 @@ impl NativeApp {
             }
             "can" => {
                 let Some(cluster) = cluster.filter(|cluster| !cluster.is_empty()) else {
-                    return Err("choose a CAN cluster in this ARXML".to_string());
+                    return Err("请在此 ARXML 中选择 CAN 簇".to_string());
                 };
                 self.session
                     .load_can_arxml_on_bus(path, cluster, bus)
-                    .map_err(|error| format!("CAN{}: {error}", bus + 1))
+                    .map_err(|error| format!("CAN{}：{error}", bus + 1))
             }
             "flexray" => {
                 let source = crate::channel::description_source(path, cluster);
                 self.session
                     .add_fr_description(bus, source)
                     .map(|_| ())
-                    .map_err(|error| format!("FR{bus}: {error}"))
+                    .map_err(|error| format!("FR{bus}：{error}"))
             }
             "ethernet" => {
                 let source = crate::channel::description_source(path, cluster);
                 self.session
                     .add_eth_description(bus, source)
                     .map(|_| ())
-                    .map_err(|error| format!("ETH{bus}: {error}"))
+                    .map_err(|error| format!("ETH{bus}：{error}"))
             }
-            _ => Err("unknown bus kind".to_string()),
+            _ => Err("未知总线类型".to_string()),
         }
     }
 
@@ -5525,14 +5517,14 @@ impl NativeApp {
                 && crate::channel::is_fibex_file(&path);
             let result = if lower.ends_with(".dbc") {
                 if kind != "can" {
-                    Err("DBC files only bind to a CAN bus".to_string())
+                    Err("DBC 文件只能绑定到 CAN 总线".to_string())
                 } else {
                     self.session.add_can_dbc(bus, &path);
                     Ok(())
                 }
             } else if is_fibex {
                 if kind == "can" {
-                    Err("FIBEX binds to a FlexRay or Ethernet bus, not CAN".to_string())
+                    Err("FIBEX 可绑定到 FlexRay 或 Ethernet 总线，不能绑定到 CAN".to_string())
                 } else {
                     self.bind_bus_description(kind, bus, &path, None)
                 }
@@ -5553,7 +5545,7 @@ impl NativeApp {
                 clusters.dedup();
                 if clusters.is_empty() {
                     Err(format!(
-                        "{}: no {} cluster found in this ARXML",
+                        "{}：此 ARXML 中未找到 {} 簇",
                         short_name(&path),
                         bus_kind_label(kind)
                     ))
@@ -5590,7 +5582,7 @@ impl NativeApp {
             let message = if errors.len() == 1 {
                 errors.remove(0)
             } else {
-                format!("{} ({} files failed)", errors[0], errors.len())
+                format!("{}（{} 个文件失败）", errors[0], errors.len())
             };
             self.bus_error(message);
         }
@@ -5610,7 +5602,7 @@ impl NativeApp {
                 self.session.add_empty_channel();
                 self.session.settle();
                 self.session.status = format!(
-                    "CAN{} added; bind a DBC or ARXML description",
+                    "已添加 CAN{}；请绑定 DBC 或 ARXML 描述",
                     self.session.snap.channel_count
                 );
                 if let Some(Modal::Buses(state)) = self.ui.modal.as_mut() {
@@ -5635,7 +5627,7 @@ impl NativeApp {
                             state.pending = None;
                         }
                     }
-                    None => self.bus_error("no free FlexRay bus slot"),
+                    None => self.bus_error("没有空闲的 FlexRay 总线"),
                 }
             }
             BusHit::AddEth => {
@@ -5654,7 +5646,7 @@ impl NativeApp {
                             state.pending = None;
                         }
                     }
-                    None => self.bus_error("no free Ethernet bus slot"),
+                    None => self.bus_error("没有空闲的 Ethernet 总线"),
                 }
             }
             BusHit::Select(index) => {
@@ -5724,7 +5716,7 @@ impl NativeApp {
                         .map(|rate| {
                             (
                                 if rate == 0 {
-                                    "off (0 kbit/s)".to_string()
+                                    "关闭 (0 kbit/s)".to_string()
                                 } else {
                                     format!("{rate} kbit/s")
                                 },
@@ -5767,7 +5759,7 @@ impl NativeApp {
                     fd_data_kbps: None,
                     node_roles: None,
                 });
-                self.session.status = format!("CAN{} bitrate {kbps} kbit/s", ch + 1);
+                self.session.status = format!("CAN{} 比特率 {kbps} kbit/s", ch + 1);
             }
             BusHit::SetFdRate { ch, kbps } => {
                 self.session.send(crate::bus::BusCommand::SetChannelConfig {
@@ -5778,7 +5770,7 @@ impl NativeApp {
                     fd_data_kbps: Some(kbps),
                     node_roles: None,
                 });
-                self.session.status = format!("CAN{} FD data phase {kbps} kbit/s", ch + 1);
+                self.session.status = format!("CAN{} FD 数据段 {kbps} kbit/s", ch + 1);
             }
             BusHit::ToggleNode(node) => {
                 let Some(bus) = self.selected_bus_view() else {
@@ -5799,13 +5791,13 @@ impl NativeApp {
             }
             BusHit::AddDescription => {
                 let Some(bus) = self.selected_bus_view() else {
-                    self.bus_error("select a bus first");
+                    self.bus_error("请先选择总线");
                     return;
                 };
                 let filters = match bus.kind {
                     "can" => vec![
                         (
-                            "Descriptions (*.dbc *.arxml *.xml)".to_string(),
+                            "描述文件 (*.dbc *.arxml *.xml)".to_string(),
                             "*.dbc;*.arxml;*.xml".to_string(),
                         ),
                         ("DBC (*.dbc)".into(), "*.dbc".into()),
@@ -5822,7 +5814,7 @@ impl NativeApp {
                     .collect();
                 let paths = Self::pick_open_paths_owner(
                     self.ui.window_handle,
-                    &format!("Bind description to {}", bus.label),
+                    &format!("为 {} 绑定描述文件", bus.label),
                     filter_refs,
                 );
                 if paths.is_empty() {
@@ -5935,7 +5927,7 @@ impl NativeApp {
                     return;
                 };
                 let Some(driver) = crate::hw::HwDriver::parse(&driver) else {
-                    self.bus_error(format!("unknown hardware driver: {driver}"));
+                    self.bus_error(format!("未知硬件驱动：{driver}"));
                     return;
                 };
                 self.session.hw_pick.insert(bus.index, (driver, index));
@@ -6098,14 +6090,12 @@ impl NativeApp {
             }
             BusHit::BusMode(real) => {
                 if self.session.snap.run_mode == crate::app::Mode::Replay {
-                    self.bus_error(
-                        "Replay is wire-free; switch Run mode to Simulation to change Bus mode",
-                    );
+                    self.bus_error("回放模式不接触真实总线；切换到仿真运行模式后再更改总线模式");
                     return;
                 }
                 let attached = self.session.snap.hw.len();
                 if real && attached == 0 {
-                    self.bus_error("Attach an adapter first");
+                    self.bus_error("请先接入设备");
                     return;
                 }
                 self.session
@@ -6380,7 +6370,7 @@ impl NativeApp {
                         }
                         Ok(())
                     }
-                    _ => Err("cycle must be a non-negative number of ms".to_string()),
+                    _ => Err("周期必须是非负的毫秒数".to_string()),
                 }
             }
             GenInput::CanHex { ch, id } => {
@@ -6396,7 +6386,7 @@ impl NativeApp {
                 };
                 let trimmed = text.trim();
                 if crate::generator::parse_hex_bytes(trimmed).is_none() {
-                    Err("hex payload needs 1..64 byte pairs, e.g. 00 1A FF".to_string())
+                    Err("十六进制负载需要 1..64 个字节对，例如 00 1A FF".to_string())
                 } else {
                     if trimmed != current {
                         self.session.send(crate::bus::BusCommand::SetEntryHex {
@@ -6427,21 +6417,21 @@ impl NativeApp {
                     .unwrap_or(0);
                 let next = if cycle_us > 0 {
                     match text.trim().parse::<u64>() {
-                        Ok(0) => Err(
-                            "A static slot is not event-triggered: use at least 1 cycle; clear On to stop it"
-                                .to_string(),
-                        ),
+                        Ok(0) => {
+                            Err("静态时隙不是事件触发的：至少使用 1 个周期；取消启用可停止"
+                                .to_string())
+                        }
                         Ok(count) => count
                             .checked_mul(cycle_us)
-                            .ok_or_else(|| "cycle count is too large".to_string()),
-                        Err(_) => Err("Enter a whole number of cycles".to_string()),
+                            .ok_or_else(|| "周期数过大".to_string()),
+                        Err(_) => Err("请输入整数周期数".to_string()),
                     }
                 } else {
                     match text.trim().parse::<f64>() {
                         Ok(ms) if ms.is_finite() && ms > 0.0 && ms <= 1.0e15 => {
                             Ok((ms * 1000.0).round() as u64)
                         }
-                        _ => Err("Enter a cycle time greater than 0 ms".to_string()),
+                        _ => Err("请输入大于 0 ms 的周期时间".to_string()),
                     }
                 };
                 match next {
@@ -6525,25 +6515,21 @@ impl NativeApp {
                                 Ok(value)
                             }
                             _ => Err(format!(
-                                "{label} must be a {} number",
-                                if positive_only {
-                                    "positive"
-                                } else {
-                                    "non-negative"
-                                }
+                                "{label}必须为{}",
+                                if positive_only { "正数" } else { "非负数" }
                             )),
                         }
                     };
                 let result = match field {
-                    SourceField::Lo => numeric("lo", &text, false).map(|value| src.lo = value),
-                    SourceField::Hi => numeric("hi", &text, false).map(|value| src.hi = value),
-                    SourceField::Period => numeric("period", &text, false).map(|ms| {
+                    SourceField::Lo => numeric("下限", &text, false).map(|value| src.lo = value),
+                    SourceField::Hi => numeric("上限", &text, false).map(|value| src.hi = value),
+                    SourceField::Period => numeric("周期", &text, false).map(|ms| {
                         src.period_us = (ms * 1000.0).round() as u64;
                     }),
-                    SourceField::Phase => numeric("phase", &text, false).map(|ms| {
+                    SourceField::Phase => numeric("相位", &text, false).map(|ms| {
                         src.phase_us = (ms * 1000.0).round() as u64;
                     }),
-                    SourceField::Redraw => numeric("redraw", &text, false).map(|ms| {
+                    SourceField::Redraw => numeric("重绘间隔", &text, false).map(|ms| {
                         src.redraw_us = (ms * 1000.0).round() as u64;
                     }),
                     SourceField::Seq => {
@@ -6556,7 +6542,7 @@ impl NativeApp {
                             match part.parse::<f64>() {
                                 Ok(value) if value.is_finite() => seq.push(value),
                                 _ => {
-                                    error = Some("seq expects comma-separated numbers".to_string());
+                                    error = Some("seq 需要以逗号分隔的数字".to_string());
                                     break;
                                 }
                             }
@@ -6595,7 +6581,7 @@ impl NativeApp {
                         Ok(())
                     }
                 }
-                _ => Err("value must be a number".to_string()),
+                _ => Err("值必须是数字".to_string()),
             },
             GenInput::FrSource {
                 bus,
@@ -6642,7 +6628,7 @@ impl NativeApp {
                         Ok(())
                     }
                 }
-                _ => Err("value must be a number".to_string()),
+                _ => Err("值必须是数字".to_string()),
             },
             GenInput::NewBlockName => {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
@@ -6838,7 +6824,7 @@ impl NativeApp {
                     .map(|entry| entry.id)
                     .collect();
                 if ids.is_empty() {
-                    self.gen_error("No generator entries on this bus");
+                    self.gen_error("此总线上没有发生器条目");
                     return;
                 }
                 for id in ids {
@@ -6856,9 +6842,9 @@ impl NativeApp {
                 if nodes.is_empty() {
                     let bound = channel.is_some_and(|channel| !channel.dbc_paths.is_empty());
                     let message = if bound {
-                        "No transmitter nodes declared on this bus"
+                        "此总线未声明发送节点"
                     } else {
-                        "Load a DBC or CAN ARXML on this bus first"
+                        "请先在此总线上加载 DBC 或 CAN ARXML"
                     };
                     self.gen_error(message);
                     return;
@@ -6891,7 +6877,7 @@ impl NativeApp {
                                 .filter(|message| !existing.contains(&message.id))
                                 .map(|message| GenPickerEntry {
                                     label: format!(
-                                        "{}  {}  ({} signals{})",
+                                        "{}  {}  （{} 个信号{}）",
                                         message.addr,
                                         message.name,
                                         message.signals.len(),
@@ -6909,16 +6895,14 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some((name, entries)) = info else {
-                    self.gen_error(
-                        "No DBC messages: bind a DBC to this bus in Setup → Buses first",
-                    );
+                    self.gen_error("没有 DBC 报文：请先在“设置 → 总线”中为此总线绑定 DBC");
                     return;
                 };
                 if entries.is_empty() {
-                    self.gen_error("All DBC messages on this bus are already added");
+                    self.gen_error("此总线上所有 DBC 报文均已添加");
                     return;
                 }
-                self.open_gen_picker(format!("Add message to CAN{} ({name})", ch + 1), entries);
+                self.open_gen_picker(format!("向 CAN{} 添加报文 ({name})", ch + 1), entries);
                 self.clear_gen_error();
             }
             GenAction::AddEntry { ch, id } => {
@@ -6945,7 +6929,7 @@ impl NativeApp {
                     .find(|entry| entry.channel == ch && entry.id == id)
                     .is_some_and(|entry| entry.fd);
                 if brs && !enabled {
-                    self.gen_error("Enable FD on this entry before turning on BRS");
+                    self.gen_error("请先为条目启用 FD 再开启 BRS");
                     return;
                 }
                 self.session
@@ -7034,7 +7018,7 @@ impl NativeApp {
                     .find(|entry| entry.channel == ch && entry.id == id)
                     .cloned();
                 let Some(entry) = entry else {
-                    self.gen_error("Generator entry no longer exists");
+                    self.gen_error("发生器条目已不存在");
                     return;
                 };
                 let driven: std::collections::HashSet<String> =
@@ -7052,11 +7036,11 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some(signals) = message_signals else {
-                    self.gen_error("Load a DBC for this message to drive its signals");
+                    self.gen_error("加载此报文的 DBC 以驱动其信号");
                     return;
                 };
                 if signals.is_empty() {
-                    self.gen_error("Load a DBC for this message to drive its signals");
+                    self.gen_error("加载此报文的 DBC 以驱动其信号");
                     return;
                 }
                 let entries: Vec<GenPickerEntry> = signals
@@ -7067,7 +7051,7 @@ impl NativeApp {
                             "{}  ({} · {}..{})",
                             signal.name,
                             if signal.unit.is_empty() {
-                                "no unit"
+                                "无单位"
                             } else {
                                 &signal.unit
                             },
@@ -7091,7 +7075,7 @@ impl NativeApp {
                     })
                     .collect();
                 if entries.is_empty() {
-                    self.gen_error("All signals driven");
+                    self.gen_error("所有信号均已驱动");
                     return;
                 }
                 let entry_name = if entry.name.is_empty() {
@@ -7099,7 +7083,7 @@ impl NativeApp {
                 } else {
                     entry.name.clone()
                 };
-                self.open_gen_picker(format!("Add source to {entry_name}"), entries);
+                self.open_gen_picker(format!("向 {entry_name} 添加来源"), entries);
                 self.clear_gen_error();
             }
             GenAction::AddSource { ch, id, name } => {
@@ -7119,7 +7103,7 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some(signal) = signal else {
-                    self.gen_error("Signal is not in this bus's description");
+                    self.gen_error("此总线的描述中没有该信号");
                     return;
                 };
                 if !self
@@ -7129,7 +7113,7 @@ impl NativeApp {
                     .iter()
                     .any(|entry| entry.channel == ch && entry.id == id)
                 {
-                    self.gen_error("Generator entry no longer exists");
+                    self.gen_error("发生器条目已不存在");
                     return;
                 }
                 let src = crate::sim::ValueSrc::new(
@@ -7155,7 +7139,7 @@ impl NativeApp {
                     .map(|entry| entry.slot)
                     .collect();
                 if slots.is_empty() {
-                    self.gen_error("No FlexRay entries on this bus");
+                    self.gen_error("此总线上没有 FlexRay 条目");
                     return;
                 }
                 for slot in slots {
@@ -7169,14 +7153,14 @@ impl NativeApp {
                     .into_iter()
                     .find(|view| view.kind == "flexray" && view.index == bus);
                 let Some(fr) = view.and_then(|view| view.flexray) else {
-                    self.gen_error("Load a FIBEX or ARXML cluster description first");
+                    self.gen_error("请先加载 FIBEX 或 ARXML 簇描述");
                     return;
                 };
                 if fr.tx_slots.is_empty() {
                     self.gen_error(if fr.cluster.is_empty() {
-                        "Load a FIBEX or ARXML cluster description first"
+                        "请先加载 FIBEX 或 ARXML 簇描述"
                     } else {
-                        "The cluster description declares no slot with a sending node"
+                        "该簇描述未声明带发送节点的时隙"
                     });
                     return;
                 }
@@ -7202,10 +7186,10 @@ impl NativeApp {
                     })
                     .collect();
                 if entries.is_empty() {
-                    self.gen_error("All transmitted slots are already added");
+                    self.gen_error("所有发送时隙均已添加");
                     return;
                 }
-                self.open_gen_picker(format!("Add slot to FR{bus}"), entries);
+                self.open_gen_picker(format!("向 FR{bus} 添加时隙"), entries);
                 self.clear_gen_error();
             }
             GenAction::AddFrSlot { bus, slot } => {
@@ -7248,7 +7232,7 @@ impl NativeApp {
                     .find(|entry| entry.bus == bus && entry.slot == slot)
                     .cloned();
                 let Some(entry) = entry else {
-                    self.gen_error("Generator entry no longer exists");
+                    self.gen_error("发生器条目已不存在");
                     return;
                 };
                 let driven: std::collections::HashSet<String> =
@@ -7269,15 +7253,11 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some(signals) = message_signals else {
-                    self.gen_error(
-                        "Load a FIBEX or ARXML cluster description to drive its signals",
-                    );
+                    self.gen_error("请先加载 FIBEX 或 ARXML 簇描述以驱动其信号");
                     return;
                 };
                 if signals.is_empty() {
-                    self.gen_error(
-                        "Load a FIBEX or ARXML cluster description to drive its signals",
-                    );
+                    self.gen_error("请先加载 FIBEX 或 ARXML 簇描述以驱动其信号");
                     return;
                 }
                 let entries: Vec<GenPickerEntry> = signals
@@ -7288,7 +7268,7 @@ impl NativeApp {
                             "{}  ({} · {}..{})",
                             signal.name,
                             if signal.unit.is_empty() {
-                                "no unit"
+                                "无单位"
                             } else {
                                 &signal.unit
                             },
@@ -7312,15 +7292,15 @@ impl NativeApp {
                     })
                     .collect();
                 if entries.is_empty() {
-                    self.gen_error("All signals driven");
+                    self.gen_error("所有信号均已驱动");
                     return;
                 }
                 let entry_name = if entry.name.is_empty() {
-                    format!("slot {slot}")
+                    format!("时隙 {slot}")
                 } else {
                     entry.name.clone()
                 };
-                self.open_gen_picker(format!("Add source to {entry_name}"), entries);
+                self.open_gen_picker(format!("向 {entry_name} 添加来源"), entries);
                 self.clear_gen_error();
             }
             GenAction::FrAddSource { bus, slot, name } => {
@@ -7343,7 +7323,7 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some(signal) = signal else {
-                    self.gen_error("Signal is not in this bus's description");
+                    self.gen_error("此总线的描述中没有该信号");
                     return;
                 };
                 if !self
@@ -7353,7 +7333,7 @@ impl NativeApp {
                     .iter()
                     .any(|entry| entry.bus == bus && entry.slot == slot)
                 {
-                    self.gen_error("Generator entry no longer exists");
+                    self.gen_error("发生器条目已不存在");
                     return;
                 }
                 let src = crate::sim::ValueSrc::new(
@@ -7456,7 +7436,7 @@ impl NativeApp {
                         )
                     });
                 let Some((name, node, bus, path, ids)) = block else {
-                    self.gen_error("Replay block no longer exists");
+                    self.gen_error("回放块已不存在");
                     return;
                 };
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
@@ -7494,7 +7474,7 @@ impl NativeApp {
                 };
                 let path = edit.path.trim().to_string();
                 if path.is_empty() {
-                    edit.error = "choose a log file".to_string();
+                    edit.error = "请选择日志文件".to_string();
                     let message = edit.error.clone();
                     if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
                         state.edit_block = Some(edit);
@@ -7521,7 +7501,7 @@ impl NativeApp {
                     .iter()
                     .find(|block| block.id == id)
                     .map(|block| block.name.clone())
-                    .unwrap_or_else(|| "Block".to_string());
+                    .unwrap_or_else(|| "回放块".to_string());
                 let name = if edit.name.trim().is_empty() {
                     original_name
                 } else {
@@ -7551,7 +7531,7 @@ impl NativeApp {
             GenAction::BlockEditBusMenu(id) => {
                 let buses = model::can_bus_choices(&self.session);
                 if buses.is_empty() {
-                    self.gen_error("Add a CAN bus in Setup → Buses first");
+                    self.gen_error("请先在“设置 → 总线”中添加 CAN 总线");
                     return;
                 }
                 let current = match &self.ui.modal {
@@ -7590,16 +7570,14 @@ impl NativeApp {
             }
             GenAction::BlockEditPickLog(id) => {
                 let filters = [
-                    ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                    ("录制文件 (*.asc *.blf)", "*.asc;*.blf"),
                     ("ASC (*.asc)", "*.asc"),
                     ("BLF (*.blf)", "*.blf"),
                 ];
                 let refs: Vec<(&str, &str)> = filters.to_vec();
-                let Some(path) = Self::pick_open_path_owner(
-                    self.ui.window_handle,
-                    "Replace replay block log",
-                    refs,
-                ) else {
+                let Some(path) =
+                    Self::pick_open_path_owner(self.ui.window_handle, "替换回放块日志", refs)
+                else {
                     return;
                 };
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut()
@@ -7614,7 +7592,7 @@ impl NativeApp {
             GenAction::BlockDraftBusMenu => {
                 let buses = model::can_bus_choices(&self.session);
                 if buses.is_empty() {
-                    self.gen_error("Add a CAN bus in Setup → Buses first");
+                    self.gen_error("请先在“设置 → 总线”中添加 CAN 总线");
                     return;
                 }
                 let current = match &self.ui.modal {
@@ -7654,7 +7632,7 @@ impl NativeApp {
                     let bus = if let Some((bus, _)) = buses.first() {
                         *bus
                     } else {
-                        self.gen_error("Add a CAN bus in Setup → Buses first");
+                        self.gen_error("请先在“设置 → 总线”中添加 CAN 总线");
                         return;
                     };
                     if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
@@ -7662,16 +7640,14 @@ impl NativeApp {
                     }
                 }
                 let filters = [
-                    ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                    ("录制文件 (*.asc *.blf)", "*.asc;*.blf"),
                     ("ASC (*.asc)", "*.asc"),
                     ("BLF (*.blf)", "*.blf"),
                 ];
                 let refs: Vec<(&str, &str)> = filters.to_vec();
-                let Some(path) = Self::pick_open_path_owner(
-                    self.ui.window_handle,
-                    "Add replay block from log",
-                    refs,
-                ) else {
+                let Some(path) =
+                    Self::pick_open_path_owner(self.ui.window_handle, "从日志添加回放块", refs)
+                else {
                     return;
                 };
                 let bus = match &self.ui.modal {
@@ -7679,7 +7655,7 @@ impl NativeApp {
                     _ => return,
                 };
                 let name = if name_draft.trim().is_empty() {
-                    format!("Block {}", self.session.snap.blocks.len() + 1)
+                    format!("回放块 {}", self.session.snap.blocks.len() + 1)
                 } else {
                     name_draft.trim().to_string()
                 };
@@ -8191,7 +8167,7 @@ impl NativeApp {
             }
             if ev.is_ctrl('s') {
                 if !self.save_project(ev.shift, ctx) && !ev.shift {
-                    self.session.fail("save cancelled; use Save as");
+                    self.session.fail("已取消保存；请使用另存为");
                 }
                 return;
             }
@@ -8563,7 +8539,7 @@ impl NativeApp {
         };
         if let Some(text) = text {
             ctx.set_clipboard(text);
-            self.session.status = "copied selected row".to_string();
+            self.session.status = "已复制所选行".to_string();
         }
     }
 
@@ -8801,10 +8777,10 @@ impl NativeApp {
                     if let Some(id) = self.chart_cursor_at(&chart, m.fx(), m.fy()) {
                         let window_index = window.unwrap_or(0);
                         let items = vec![
-                            MenuItem::action("Center view on cursor"),
+                            MenuItem::action("将视图居中到游标"),
                             MenuItem::separator(),
-                            MenuItem::action("Remove cursor").danger(),
-                            MenuItem::action("Clear all cursors"),
+                            MenuItem::action("移除游标").danger(),
+                            MenuItem::action("清除所有游标"),
                         ];
                         let actions = vec![
                             Some(MenuAction::ChartCursor {
@@ -8835,10 +8811,10 @@ impl NativeApp {
                                     .get(&chart.window_id)
                                     .is_some_and(|view| view.cursors.len() >= 2);
                         let mut items = vec![
-                            MenuItem::action("Add cursor here"),
-                            MenuItem::action("Fit all data"),
-                            MenuItem::action("Clear cursors"),
-                            MenuItem::action("Export PNG…"),
+                            MenuItem::action("在此添加游标"),
+                            MenuItem::action("适配全部数据"),
+                            MenuItem::action("清除游标"),
+                            MenuItem::action("导出 PNG…"),
                         ];
                         let mut actions = vec![
                             Some(MenuAction::ChartCursor {
@@ -8856,7 +8832,7 @@ impl NativeApp {
                             Some(MenuAction::ChartExportPng { key: panel_key }),
                         ];
                         if slice_ready {
-                            items.push(MenuItem::action("Slice raw log to A/B…"));
+                            items.push(MenuItem::action("将原始日志裁剪到 A/B…"));
                             actions.push(Some(MenuAction::ChartSliceLog {
                                 window: window_index,
                             }));
@@ -8864,23 +8840,23 @@ impl NativeApp {
                         items.push(MenuItem::separator());
                         actions.push(None);
                         if self.session.reference.is_some() {
-                            items.push(MenuItem::action("Reference offset…"));
+                            items.push(MenuItem::action("参考偏移…"));
                             actions.push(Some(MenuAction::ChartReference {
                                 window: window_index,
                                 action: ChartReferenceAction::EditOffset,
                             }));
-                            items.push(MenuItem::action("Clear reference"));
+                            items.push(MenuItem::action("清除参考"));
                             actions.push(Some(MenuAction::ChartReference {
                                 window: window_index,
                                 action: ChartReferenceAction::Clear,
                             }));
                         } else {
-                            items.push(MenuItem::action("Load reference log…"));
+                            items.push(MenuItem::action("加载参考日志…"));
                             actions.push(Some(MenuAction::ChartReference {
                                 window: window_index,
                                 action: ChartReferenceAction::LoadLog,
                             }));
-                            items.push(MenuItem::action("Load reference CSV…"));
+                            items.push(MenuItem::action("加载参考 CSV…"));
                             actions.push(Some(MenuAction::ChartReference {
                                 window: window_index,
                                 action: ChartReferenceAction::LoadCsv,
@@ -9146,7 +9122,7 @@ impl NativeApp {
                     if let Some(id) = super::model::write_hex_ids(&text).first().copied() {
                         self.jump_to_trace_id(id);
                     } else {
-                        self.session.status = "Write line has no 0x address to jump to".to_string();
+                        self.session.status = "输出日志行没有可跳转的 0x 地址".to_string();
                     }
                 }
             }
@@ -9177,12 +9153,12 @@ impl NativeApp {
                 };
                 if button == MouseButton::Right {
                     let items = vec![
-                        MenuItem::action("Settings… (Bands, decimals)"),
-                        MenuItem::action("Toggle bar (none / range / bands)"),
-                        MenuItem::action("Move up"),
-                        MenuItem::action("Move down"),
+                        MenuItem::action("设置…（色段、小数位）"),
+                        MenuItem::action("切换条（无 / 范围 / 色段）"),
+                        MenuItem::action("上移"),
+                        MenuItem::action("下移"),
                         MenuItem::separator(),
-                        MenuItem::action("Remove row").danger(),
+                        MenuItem::action("删除行").danger(),
                     ];
                     let actions = vec![
                         Some(MenuAction::ValuesRow {
@@ -9221,7 +9197,7 @@ impl NativeApp {
                     return;
                 };
                 if button == MouseButton::Right {
-                    let items = vec![MenuItem::action("Remove row").danger()];
+                    let items = vec![MenuItem::action("删除行").danger()];
                     let actions = vec![Some(MenuAction::StateRow {
                         window,
                         key: row.key.clone(),
@@ -9428,9 +9404,9 @@ impl NativeApp {
     fn load_chart_reference_log(&mut self, ctx: &mut Context, window: usize) {
         let Some(path) = NativeApp::pick_open_path(
             ctx,
-            "Load reference log",
+            "加载参考日志",
             vec![
-                ("Recordings (*.asc *.blf)", "*.asc;*.blf"),
+                ("录制文件 (*.asc *.blf)", "*.asc;*.blf"),
                 ("ASC (*.asc)", "*.asc"),
                 ("BLF (*.blf)", "*.blf"),
             ],
@@ -9441,7 +9417,7 @@ impl NativeApp {
         let path_text = path.to_string_lossy().into_owned();
         match crate::reference::load(&path_text, &keys, &self.session) {
             Ok(run) => {
-                self.session.status = format!("reference {} loaded", run.name);
+                self.session.status = format!("已加载参考 {}", run.name);
                 self.session.reference = Some(run);
                 self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
             }
@@ -9459,12 +9435,12 @@ impl NativeApp {
         }
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
         let initial = format!("signals-{stamp}.png");
-        let Some(path) = pick_save_path(ctx, "Export chart PNG", &initial, "png") else {
+        let Some(path) = pick_save_path(ctx, "导出信号曲线 PNG", &initial, "png") else {
             return;
         };
         match self.write_chart_png(&path, ctx.width, ctx.height, key) {
             Ok(()) => {
-                self.session.status = format!("chart exported: {}", path.display());
+                self.session.status = format!("信号曲线已导出：{}", path.display());
             }
             Err(error) => {
                 self.session.fail(error);
@@ -9489,7 +9465,7 @@ impl NativeApp {
         let p = super::theme::palette();
         let options = canvat::RenderOptions::default().background(p.background);
         let image = canvat::render_buffer(&buffer, &options)
-            .map_err(|error| format!("chart export failed: {error}"))?;
+            .map_err(|error| format!("信号曲线导出失败：{error}"))?;
         // Prefer just the visible Graphic panel (without its slot header); if
         // no Graphic slot is visible, fall back to the whole window frame.
         let slot = self
@@ -9534,10 +9510,10 @@ impl NativeApp {
         match cropped {
             Some(cropped) => cropped
                 .save_png(path)
-                .map_err(|error| format!("chart export failed: {error}")),
+                .map_err(|error| format!("信号曲线导出失败：{error}")),
             None => image
                 .save_png(path)
-                .map_err(|error| format!("chart export failed: {error}")),
+                .map_err(|error| format!("信号曲线导出失败：{error}")),
         }
     }
 
@@ -9597,20 +9573,18 @@ impl NativeApp {
             return;
         };
         let (Some(a), Some(b)) = (view.cursors.first(), view.cursors.get(1)) else {
-            self.session
-                .fail("range export needs cursors A and B on the chart");
+            self.session.fail("范围导出需要在信号曲线上放置游标 A 和 B");
             return;
         };
         let from_us = a.t_us.min(b.t_us);
         let to_us = a.t_us.max(b.t_us);
         if to_us <= from_us {
-            self.session
-                .fail("range export: cursor B must differ from cursor A");
+            self.session.fail("范围导出：游标 B 必须不同于游标 A");
             return;
         }
         let keys = self.filtered_chart_keys(key);
         if keys.is_empty() {
-            self.session.fail("range export: no visible chart signals");
+            self.session.fail("范围导出：没有可见的信号曲线信号");
             return;
         }
         let initial = format!(
@@ -9618,7 +9592,7 @@ impl NativeApp {
             from_us as f64 / 1e6,
             to_us as f64 / 1e6
         );
-        let Some(path) = pick_save_path(ctx, "Export signals range CSV", &initial, "csv") else {
+        let Some(path) = pick_save_path(ctx, "导出信号范围 CSV", &initial, "csv") else {
             return;
         };
         let path_text = path.to_string_lossy().into_owned();
@@ -9644,16 +9618,14 @@ impl NativeApp {
         if exact_ready {
             let Some(context) = context else {
                 let _ = std::fs::remove_file(&path_text);
-                self.session
-                    .fail("exact range export failed: exact decode context unavailable");
+                self.session.fail("精确范围导出失败：精确解码上下文不可用");
                 return;
             };
             let index = match crate::log::time_index::LogTimeIndex::build(&self.session.log_path) {
                 Ok(index) => index,
                 Err(error) => {
                     let _ = std::fs::remove_file(&path_text);
-                    self.session
-                        .fail(format!("exact range index failed: {error}"));
+                    self.session.fail(format!("精确范围索引失败：{error}"));
                     return;
                 }
             };
@@ -9674,17 +9646,16 @@ impl NativeApp {
             ) {
                 Ok((rows, columns, 0)) => {
                     self.session.status =
-                        format!("exported {rows} exact samples × {columns} signals to {path_text}");
+                        format!("已将 {rows} 个精确采样 × {columns} 个信号导出到 {path_text}");
                 }
                 Ok((rows, columns, extra_cols)) => {
                     self.session.status = format!(
-                        "exported {rows} rows × {columns} signals ({extra_cols} runtime) to {path_text}"
+                        "已将 {rows} 行 × {columns} 个信号（{extra_cols} 个运行时）导出到 {path_text}"
                     );
                 }
                 Err(error) => {
                     let _ = std::fs::remove_file(&path_text);
-                    self.session
-                        .fail(format!("exact range export failed: {error}"));
+                    self.session.fail(format!("精确范围导出失败：{error}"));
                 }
             }
             return;
@@ -9708,12 +9679,11 @@ impl NativeApp {
         ) {
             Ok((rows, columns)) => {
                 self.session.status =
-                    format!("exported {rows} exact samples × {columns} signals to {path_text}");
+                    format!("已将 {rows} 个精确采样 × {columns} 个信号导出到 {path_text}");
             }
             Err(error) => {
                 let _ = std::fs::remove_file(&path_text);
-                self.session
-                    .fail(format!("exact range export failed: {error}"));
+                self.session.fail(format!("精确范围导出失败：{error}"));
             }
         }
     }
@@ -9727,19 +9697,18 @@ impl NativeApp {
         };
         let Some(view) = self.ui.chart_views.get(&cfg.id) else {
             self.session
-                .fail("raw log slice needs cursors A and B on the chart");
+                .fail("原始日志裁剪需要在信号曲线上放置游标 A 和 B");
             return;
         };
         let (Some(a), Some(b)) = (view.cursors.first(), view.cursors.get(1)) else {
             self.session
-                .fail("raw log slice needs cursors A and B on the chart");
+                .fail("原始日志裁剪需要在信号曲线上放置游标 A 和 B");
             return;
         };
         let from_us = a.t_us.min(b.t_us);
         let to_us = a.t_us.max(b.t_us);
         if to_us <= from_us {
-            self.session
-                .fail("raw log slice: cursor B must differ from cursor A");
+            self.session.fail("原始日志裁剪：游标 B 必须不同于游标 A");
             return;
         }
         let source = self.session.log_path.trim().to_string();
@@ -9747,8 +9716,7 @@ impl NativeApp {
             || source.is_empty()
             || !std::path::Path::new(&source).is_file()
         {
-            self.session
-                .fail("raw log slice needs a loaded replay log file");
+            self.session.fail("原始日志裁剪需要已加载的回放日志文件");
             return;
         }
         let ext = std::path::Path::new(&source)
@@ -9763,7 +9731,7 @@ impl NativeApp {
             to_us as f64 / 1e6,
             ext
         );
-        let Some(path) = pick_save_path(ctx, "Slice raw log to A/B", &initial, &ext) else {
+        let Some(path) = pick_save_path(ctx, "将原始日志裁剪到 A/B", &initial, &ext) else {
             return;
         };
         let text = path.to_string_lossy().into_owned();
@@ -9771,29 +9739,25 @@ impl NativeApp {
             Ok(index) => {
                 match crate::log::time_index::slice_log_window(&index, from_us, to_us, &text) {
                     Ok(frames) => {
-                        self.session.status = format!("sliced {frames} raw frames to {text}");
+                        self.session.status = format!("已将 {frames} 个原始帧裁剪到 {text}");
                     }
-                    Err(error) => self.session.fail(format!("raw log slice failed: {error}")),
+                    Err(error) => self.session.fail(format!("原始日志裁剪失败：{error}")),
                 }
             }
-            Err(error) => self
-                .session
-                .fail(format!("raw log slice index failed: {error}")),
+            Err(error) => self.session.fail(format!("原始日志裁剪索引失败：{error}")),
         }
     }
 
     fn load_chart_reference_csv(&mut self, ctx: &mut Context, window: usize) {
-        let Some(path) = NativeApp::pick_open_path(
-            ctx,
-            "Load reference CSV",
-            vec![("Aligned signal CSV (*.csv)", "*.csv")],
-        ) else {
+        let Some(path) =
+            NativeApp::pick_open_path(ctx, "加载参考 CSV", vec![("对齐信号 CSV (*.csv)", "*.csv")])
+        else {
             return;
         };
         let keys = self.chart_window_keys(window);
         match read_reference_csv(&path, &keys, &self.session) {
             Ok(run) => {
-                self.session.status = format!("reference {} loaded", run.name);
+                self.session.status = format!("已加载参考 {}", run.name);
                 self.session.reference = Some(run);
                 self.session.reference_rev = self.session.reference_rev.wrapping_add(1);
             }
@@ -9859,7 +9823,7 @@ impl NativeApp {
         self.ui.queries.insert(key, query.clone());
         self.ui.trace_cache.remove(&key);
         self.ui.active_input = None;
-        self.session.status = format!("Write jump: {query} in Trace");
+        self.session.status = format!("输出日志跳转：在报文列表中筛选 {query}");
     }
 
     fn write_write_log_to(&self, key: PanelKey, path: &str) -> Result<usize, String> {
@@ -9867,13 +9831,13 @@ impl NativeApp {
         let rows = model::write_rows_filtered(&self.session, &query);
         if rows.is_empty() {
             return Err(if query.trim().is_empty() {
-                "Write log is empty".to_string()
+                "输出日志为空".to_string()
             } else {
-                "Write filter matches no lines".to_string()
+                "输出日志过滤器未匹配任何行".to_string()
             });
         }
         let text = model::write_log_csv(&rows);
-        std::fs::write(path, text).map_err(|error| format!("Write export failed: {error}"))?;
+        std::fs::write(path, text).map_err(|error| format!("输出日志导出失败：{error}"))?;
         Ok(rows.len())
     }
 
@@ -9881,9 +9845,9 @@ impl NativeApp {
         let query = self.ui.queries.get(&key).cloned().unwrap_or_default();
         if model::write_rows_filtered(&self.session, &query).is_empty() {
             self.session.fail(if query.trim().is_empty() {
-                "Write log is empty"
+                "输出日志为空"
             } else {
-                "Write filter matches no lines"
+                "输出日志过滤器未匹配任何行"
             });
             return;
         }
@@ -9892,13 +9856,13 @@ impl NativeApp {
         } else {
             "write-log-filtered.csv".to_string()
         };
-        let Some(path) = pick_save_path(ctx, "Export Write log CSV", &initial, "csv") else {
+        let Some(path) = pick_save_path(ctx, "导出输出日志 CSV", &initial, "csv") else {
             return;
         };
         let path_text = path.to_string_lossy().into_owned();
         match self.write_write_log_to(key, &path_text) {
             Ok(lines) => {
-                self.session.status = format!("exported {lines} Write lines to {path_text}");
+                self.session.status = format!("已将 {lines} 行输出日志导出到 {path_text}");
             }
             Err(error) => self.session.fail(error),
         }
@@ -9922,10 +9886,10 @@ impl NativeApp {
         let mode = signal.y_mode;
         let plot = signal.plot;
         let mut items = vec![
-            MenuItem::action("Add to Values"),
-            MenuItem::action("Add to State"),
+            MenuItem::action("添加到数值"),
+            MenuItem::action("添加到状态"),
             MenuItem::separator(),
-            MenuItem::section("Mode"),
+            MenuItem::section("模式"),
         ];
         let mut actions = vec![
             Some(MenuAction::ChartSignal {
@@ -9942,7 +9906,7 @@ impl NativeApp {
             None,
         ];
         items.push(MenuItem::action(format!(
-            "{}Plot (draw curve)",
+            "{}绘制曲线",
             if plot { "● " } else { "  " }
         )));
         actions.push(Some(MenuAction::ChartSignal {
@@ -9952,13 +9916,13 @@ impl NativeApp {
         }));
         items.push(MenuItem::separator());
         actions.push(None);
-        items.push(MenuItem::action("Move up"));
+        items.push(MenuItem::action("上移"));
         actions.push(Some(MenuAction::ChartSignal {
             window,
             key: signal_key.clone(),
             action: ChartSignalAction::MoveUp,
         }));
-        items.push(MenuItem::action("Move down"));
+        items.push(MenuItem::action("下移"));
         actions.push(Some(MenuAction::ChartSignal {
             window,
             key: signal_key.clone(),
@@ -9967,10 +9931,10 @@ impl NativeApp {
         items.push(MenuItem::separator());
         actions.push(None);
         for (y_mode, label) in [
-            (crate::observe::YMode::Auto, "Y: Auto"),
-            (crate::observe::YMode::Lock, "Y: Lock"),
-            (crate::observe::YMode::FitAll, "Y: Fit all"),
-            (crate::observe::YMode::Dbc, "Y: DBC range"),
+            (crate::observe::YMode::Auto, "Y：自动"),
+            (crate::observe::YMode::Lock, "Y：锁定"),
+            (crate::observe::YMode::FitAll, "Y：适配全部"),
+            (crate::observe::YMode::Dbc, "Y：DBC 范围"),
         ] {
             items.push(MenuItem::action(format!(
                 "{}{label}",
@@ -9985,36 +9949,36 @@ impl NativeApp {
         items.push(MenuItem::separator());
         actions.push(None);
         if self.session.reference.is_some() {
-            items.push(MenuItem::action("Reference offset…"));
+            items.push(MenuItem::action("参考偏移…"));
             actions.push(Some(MenuAction::ChartReference {
                 window,
                 action: ChartReferenceAction::EditOffset,
             }));
-            items.push(MenuItem::action("Clear reference"));
+            items.push(MenuItem::action("清除参考"));
             actions.push(Some(MenuAction::ChartReference {
                 window,
                 action: ChartReferenceAction::Clear,
             }));
         } else {
-            items.push(MenuItem::action("Load reference log…"));
+            items.push(MenuItem::action("加载参考日志…"));
             actions.push(Some(MenuAction::ChartReference {
                 window,
                 action: ChartReferenceAction::LoadLog,
             }));
-            items.push(MenuItem::action("Load reference CSV…"));
+            items.push(MenuItem::action("加载参考 CSV…"));
             actions.push(Some(MenuAction::ChartReference {
                 window,
                 action: ChartReferenceAction::LoadCsv,
             }));
         }
-        items.push(MenuItem::action("Export chart PNG…"));
+        items.push(MenuItem::action("导出信号曲线 PNG…"));
         actions.push(Some(MenuAction::ChartExportPng {
             key: PanelKey {
                 kind: PanelKind::Graphic,
                 id: key.id,
             },
         }));
-        items.push(MenuItem::action("Remove from graphic").danger());
+        items.push(MenuItem::action("从信号曲线移除").danger());
         actions.push(Some(MenuAction::ChartSignal {
             window,
             key: signal_key,
@@ -10052,8 +10016,8 @@ impl NativeApp {
                             row.data
                         );
                         let items = vec![
-                            MenuItem::action("Copy row"),
-                            MenuItem::action(format!("Filter {filter}")),
+                            MenuItem::action("复制行"),
+                            MenuItem::action(format!("筛选 {filter}")),
                         ];
                         let actions = vec![
                             Some(MenuAction::TraceRow {
@@ -10107,15 +10071,11 @@ impl NativeApp {
                 let msg = &rows[entry.msg];
                 let expanded = self.session.expanded_messages.contains(&msg.key);
                 let items = vec![
-                    MenuItem::action(if expanded {
-                        "Collapse"
-                    } else {
-                        "Expand signals"
-                    }),
+                    MenuItem::action(if expanded { "折叠" } else { "展开信号" }),
                     MenuItem::separator(),
-                    MenuItem::action("Add all frame signals to Graphic"),
-                    MenuItem::action("Add all frame signals to Values"),
-                    MenuItem::action("Add all frame signals to State"),
+                    MenuItem::action("将此帧所有信号添加到信号曲线"),
+                    MenuItem::action("将此帧所有信号添加到数值"),
+                    MenuItem::action("将此帧所有信号添加到状态"),
                 ];
                 let actions = vec![
                     Some(MenuAction::MessageRow {
@@ -10182,8 +10142,8 @@ impl NativeApp {
                     row_data.data
                 );
                 let items = vec![
-                    MenuItem::action("Copy row"),
-                    MenuItem::action(format!("Filter {filter}")),
+                    MenuItem::action("复制行"),
+                    MenuItem::action(format!("筛选 {filter}")),
                 ];
                 let actions = vec![
                     Some(MenuAction::TraceRow {
@@ -10223,13 +10183,13 @@ impl NativeApp {
     fn open_dock_grip_menu_size(&mut self, width: u16, height: u16, slot: SlotId, m: MouseEvent) {
         let can_close = self.ui.dock.can_close_slot(slot);
         let items = vec![
-            MenuItem::action("Add empty panel above"),
-            MenuItem::action("Add empty panel below"),
+            MenuItem::action("在上方添加空面板"),
+            MenuItem::action("在下方添加空面板"),
             MenuItem::separator(),
             if can_close {
-                MenuItem::action("Close")
+                MenuItem::action("关闭")
             } else {
-                MenuItem::action("Close").disabled()
+                MenuItem::action("关闭").disabled()
             },
         ];
         let actions = vec![
@@ -10952,13 +10912,13 @@ fn write_context_items(
     let mut items = Vec::new();
     let mut actions = Vec::new();
     if let Some(text) = text {
-        items.push(MenuItem::action("Copy line"));
+        items.push(MenuItem::action("复制行"));
         actions.push(Some(MenuAction::WriteLine {
             text: text.to_string(),
             action: WriteLineAction::Copy,
         }));
         for id in super::model::write_hex_ids(text).into_iter().take(3) {
-            items.push(MenuItem::action(format!("Jump to 0x{id:X} in Trace")));
+            items.push(MenuItem::action(format!("在报文列表中跳转到 0x{id:X}")));
             actions.push(Some(MenuAction::WriteLine {
                 text: text.to_string(),
                 action: WriteLineAction::Jump(id),
@@ -10967,7 +10927,7 @@ fn write_context_items(
         items.push(MenuItem::separator());
         actions.push(None);
     }
-    items.push(MenuItem::action("Export Write log…"));
+    items.push(MenuItem::action("导出输出日志…"));
     actions.push(Some(MenuAction::WriteExport { key }));
     (items, actions)
 }
@@ -10978,13 +10938,13 @@ fn parse_spec_rules(tolerance: &str, grace: &str) -> Result<(u64, u64), String> 
         .parse::<u64>()
         .ok()
         .filter(|value| *value <= 100)
-        .ok_or_else(|| "Tolerance must be a whole number from 0 to 100 percent".to_string())?;
+        .ok_or_else(|| "容差必须是 0 到 100 之间的整数百分比".to_string())?;
     let grace = grace
         .trim()
         .parse::<u64>()
         .ok()
         .filter(|value| (1..=1000).contains(value))
-        .ok_or_else(|| "Grace must be a whole number from 1 to 1000 cycles".to_string())?;
+        .ok_or_else(|| "宽限必须是 1 到 1000 之间的整数周期".to_string())?;
     Ok((tolerance, grace))
 }
 
@@ -11242,7 +11202,7 @@ impl CanvatApp for NativeApp {
                         }
                     } else {
                         self.session.fail(format!(
-                            "drop binding is not migrated yet; bind {} in Setup → Buses",
+                            "尚未支持拖放绑定；请在“设置 → 总线”中绑定 {}",
                             path.display()
                         ));
                     }
@@ -11655,12 +11615,10 @@ fn read_reference_csv(
     keys: &[crate::observe::SigKey],
     app: &crate::app::App,
 ) -> Result<crate::reference::ReferenceRun, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| format!("reference CSV read failed: {error}"))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("读取参考 CSV 失败：{error}"))?;
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
-    let header = lines
-        .next()
-        .ok_or_else(|| "reference CSV is empty".to_string())?;
+    let header = lines.next().ok_or_else(|| "参考 CSV 为空".to_string())?;
     let columns: Vec<&str> = header.split(',').map(str::trim).collect();
     let mut selected: Vec<(usize, crate::observe::SigKey, Vec<[f64; 2]>)> = Vec::new();
     for key in keys {
@@ -11678,7 +11636,7 @@ fn read_reference_csv(
         }
     }
     if selected.is_empty() {
-        return Err("reference CSV has no columns matching the chart signals".to_string());
+        return Err("参考 CSV 中没有与信号曲线信号匹配的列".to_string());
     }
     for line in lines.take(200_000) {
         let fields: Vec<&str> = line.split(',').map(str::trim).collect();
@@ -11717,7 +11675,7 @@ fn read_reference_csv(
         })
         .collect();
     if signals.is_empty() {
-        return Err("reference CSV has no samples for the chart signals".to_string());
+        return Err("参考 CSV 中没有信号曲线信号的采样".to_string());
     }
     let name = path
         .file_name()
@@ -11886,7 +11844,7 @@ pub(super) fn panel_title(app: &crate::app::App, pref: PanelRef) -> String {
         PanelKind::PanelPage => None,
         _ => Some(pref.kind.label().to_string()),
     }
-    .unwrap_or_else(|| format!("{} (missing)", pref.kind.label()))
+    .unwrap_or_else(|| format!("{}（缺失）", pref.kind.label()))
 }
 
 pub(super) fn instance_index(app: &crate::app::App, kind: PanelKind, id: u32) -> Option<usize> {
@@ -11949,8 +11907,8 @@ pub(super) fn message_display_rows(
 fn clear_picker_entry() -> PickerEntry {
     PickerEntry {
         signal: CatalogSignal {
-            key: crate::observe::SigKey::derived("clear", "(clear)"),
-            name: "(clear)".to_string(),
+            key: crate::observe::SigKey::derived("clear", "（清除）"),
+            name: "（清除）".to_string(),
             unit: String::new(),
             min: 0.0,
             max: 0.0,
@@ -11983,7 +11941,7 @@ fn build_sysvar_picker_entries(app: &crate::app::App) -> Vec<PickerEntry> {
                     comment: view.def.comment.clone(),
                     group: None,
                 },
-                bus: "SysVar".to_string(),
+                bus: "系统变量".to_string(),
                 message: view.def.namespace.clone(),
                 ecu: String::new(),
                 sysvar: Some(full),
@@ -12013,7 +11971,7 @@ fn build_picker_entries(catalog: &model::Catalog) -> Vec<PickerEntry> {
         }
     }
     for signal in &catalog.derived {
-        push_signal("Derived", "Derived channel", "", signal);
+        push_signal("派生", "派生通道", "", signal);
     }
     entries.sort_by(|a, b| {
         a.bus
@@ -12036,7 +11994,7 @@ fn bus_kind_label(kind: &str) -> &'static str {
         "can" => "CAN",
         "flexray" => "FlexRay",
         "ethernet" => "Ethernet",
-        _ => "bus",
+        _ => "总线",
     }
 }
 
@@ -12067,25 +12025,21 @@ pub(super) fn apply_source_field(
                 Ok(value)
             }
             _ => Err(format!(
-                "{label} must be a {} number",
-                if positive_only {
-                    "positive"
-                } else {
-                    "non-negative"
-                }
+                "{label}必须为{}",
+                if positive_only { "正数" } else { "非负数" }
             )),
         }
     };
     match field {
-        SourceField::Lo => numeric("lo", text, false).map(|value| src.lo = value),
-        SourceField::Hi => numeric("hi", text, false).map(|value| src.hi = value),
-        SourceField::Period => numeric("period", text, false).map(|ms| {
+        SourceField::Lo => numeric("下限", text, false).map(|value| src.lo = value),
+        SourceField::Hi => numeric("上限", text, false).map(|value| src.hi = value),
+        SourceField::Period => numeric("周期", text, false).map(|ms| {
             src.period_us = (ms * 1000.0).round() as u64;
         }),
-        SourceField::Phase => numeric("phase", text, false).map(|ms| {
+        SourceField::Phase => numeric("相位", text, false).map(|ms| {
             src.phase_us = (ms * 1000.0).round() as u64;
         }),
-        SourceField::Redraw => numeric("redraw", text, false).map(|ms| {
+        SourceField::Redraw => numeric("重绘间隔", text, false).map(|ms| {
             src.redraw_us = (ms * 1000.0).round() as u64;
         }),
         SourceField::Seq => {
@@ -12096,7 +12050,7 @@ pub(super) fn apply_source_field(
             {
                 match part.parse::<f64>() {
                     Ok(value) if value.is_finite() => seq.push(value),
-                    _ => return Err("seq expects comma-separated numbers".to_string()),
+                    _ => return Err("seq 需要以逗号分隔的数字".to_string()),
                 }
             }
             src.seq = seq;
@@ -12268,7 +12222,7 @@ mod tests {
             }
         }
         assert!(lights_on, "car lights end the screenshot run switched on");
-        native.session.status = "measuring · Simulation · 1 bus · 2 generator entries".to_string();
+        native.session.status = "测量中 · 仿真 · 1 条总线 · 2 个发生器条目".to_string();
         for index in 0..120 {
             let x = index as f64;
             let total = 205.0 + 16.0 * (x * 0.37).sin() + 7.0 * (x * 0.73).cos();
@@ -12524,10 +12478,10 @@ mod tests {
         ));
         let (out, _) = render_picker(&mut native, 120, 32);
         assert!(
-            out.contains("Available")
-                && out.contains("Selected")
-                && out.contains("Plot")
-                && !out.contains("Read"),
+            out.contains("可用")
+                && out.contains("已选")
+                && out.contains("绘制")
+                && !out.contains("只读"),
             "two-pane transfer picker renders both lists with only Plot checkbox column: {out}"
         );
         let layout = native
@@ -12600,7 +12554,7 @@ mod tests {
         let selected_name = native.session.graphics[0].signals[0].key.name().to_string();
         let (out, _) = render_picker(&mut native, 120, 32);
         assert!(
-            out.contains(&selected_name) && out.contains("Selected (1)"),
+            out.contains(&selected_name) && out.contains("已选 (1)"),
             "selected right-list row is actually rendered after moving it right: {out}"
         );
 
@@ -12940,7 +12894,7 @@ mod tests {
         }
         let (out, _) = render_picker(&mut native, 120, 32);
         assert!(
-            out.contains("Available") && out.contains("Selected"),
+            out.contains("可用") && out.contains("已选"),
             "Panel value picker uses the two-pane transfer form: {out}"
         );
         let transfer = native
@@ -13582,7 +13536,7 @@ mod tests {
         assert!(native.session.snap.trace_paused);
         native.set_simulation_paused(false);
         assert!(!native.session.snap.trace_paused);
-        assert_eq!(MENU_TITLES, ["Project", "Layout", "Setup", "View", "Help"]);
+        assert_eq!(MENU_TITLES, ["工程", "布局", "设置", "视图", "帮助"]);
         assert!(
             !MENU_TITLES.contains(&"Run"),
             "high-frequency run controls stay in the toolbar"
@@ -13963,7 +13917,7 @@ mod tests {
         native.execute_bus_action(BusHit::BusMode(true));
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Buses(state)) if state.error.contains("Attach an adapter first")
+            Some(Modal::Buses(state)) if state.error.contains("请先接入设备")
         ));
         native.execute_bus_action(BusHit::AddEth);
         let before = native.session.eth_length_includes_header;
@@ -14119,7 +14073,7 @@ mod tests {
             "the sample is written under the user-selected folder"
         );
         assert!(project.exists());
-        assert!(native.session.status.contains("sample project created"));
+        assert!(native.session.status.contains("已创建示例工程"));
         let _ = std::fs::remove_dir_all(&parent);
     }
 
@@ -14192,7 +14146,7 @@ mod tests {
         native.execute_gen_action(GenAction::ToggleBrs { ch, id, brs: true });
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Generator(state)) if state.error.contains("Enable FD")
+            Some(Modal::Generator(state)) if state.error.contains("启用 FD")
         ));
 
         native.execute_gen_action(GenAction::StartInput(GenInput::CanCycle { ch, id }));
@@ -14205,7 +14159,7 @@ mod tests {
         assert!(matches!(
             &native.ui.modal,
             Some(Modal::Generator(state))
-                if state.input.is_some() && state.error.contains("cycle")
+                if state.input.is_some() && state.error.contains("周期")
         ));
         native.execute_gen_action(GenAction::CancelInput);
         assert!(matches!(
@@ -14404,7 +14358,7 @@ mod tests {
                 if state
                     .edit_block
                     .as_ref()
-                    .is_some_and(|edit| edit.error.contains("invalid id"))
+                    .is_some_and(|edit| edit.error.contains("无效 ID"))
         ));
         native.execute_gen_action(GenAction::StartInput(GenInput::EditBlockIds(block_id)));
         set_input(&mut native, "100, 3F4x");
@@ -14602,7 +14556,7 @@ mod tests {
         native.execute_scripts_action(ScriptsAction::Apply);
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Scripts(state)) if state.error.contains("Save As")
+            Some(Modal::Scripts(state)) if state.error.contains("另存为")
         ));
         let dir =
             std::env::temp_dir().join(format!("roxy_can_native_script_{}", std::process::id()));
@@ -14972,22 +14926,22 @@ mod tests {
             out
         };
         let out = render_out(&mut native);
-        assert!(out.contains("Record 1 ▾"), "{out}");
-        assert!(out.contains("Disconnect"), "{out}");
-        assert!(out.contains("State:"), "{out}");
-        assert!(out.contains("File:"), "{out}");
-        assert!(out.contains("Ids/FR"), "{out}");
-        assert!(out.contains("Written:"), "{out}");
+        assert!(out.contains("录制 1 ▾"), "{out}");
+        assert!(out.contains("断开连接"), "{out}");
+        assert!(out.contains("状态："), "{out}");
+        assert!(out.contains("文件："), "{out}");
+        assert!(out.contains("ID/FR"), "{out}");
+        assert!(out.contains("已写入："), "{out}");
 
         native.panel_action(key, PanelAction::RecorderEnable(false));
         let out = render_out(&mut native);
-        assert!(out.contains("Disconnected — connect before Start"), "{out}");
+        assert!(out.contains("已断开连接 — 启动前请先建立连接"), "{out}");
         let header = out
             .lines()
-            .find(|line| line.contains("Record 1 ▾"))
+            .find(|line| line.contains("录制 1 ▾"))
             .expect("recorder panel header");
-        assert!(header.contains("Connect"), "{header}");
-        assert!(!header.contains("Disconnect"), "{header}");
+        assert!(header.contains("建立连接"), "{header}");
+        assert!(!header.contains("断开连接"), "{header}");
         native.panel_action(key, PanelAction::RecorderToggle);
         assert!(
             !native.session.snap.recorders[0].recording,
@@ -14997,8 +14951,8 @@ mod tests {
         native.panel_action(key, PanelAction::RecorderToggle);
         assert!(native.session.snap.recorders[0].recording);
         let out = render_out(&mut native);
-        assert!(out.contains("Recording"), "{out}");
-        assert!(out.contains("Stop"), "{out}");
+        assert!(out.contains("录制中"), "{out}");
+        assert!(out.contains("停止"), "{out}");
         native.panel_action(key, PanelAction::RecorderToggle);
         assert!(!native.session.snap.recorders[0].recording);
 
@@ -15173,7 +15127,7 @@ mod tests {
         ));
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Measurement(state)) if state.error.contains("own branch")
+            Some(Modal::Measurement(state)) if state.error.contains("自身分支")
         ));
         assert_eq!(
             native.ui.modal.as_ref().map(|modal| match modal {
@@ -15316,7 +15270,7 @@ mod tests {
         native.execute_measure_action(MeasureAction::PanelDelete(original_key));
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Measurement(state)) if state.error.contains("keep at least one Trace panel")
+            Some(Modal::Measurement(state)) if state.error.contains("至少保留一个 报文列表")
         ));
         assert_eq!(panel_instances(&native.session, PanelKind::Trace).len(), 1);
 
@@ -15646,7 +15600,7 @@ mod tests {
         native.execute_replay_action(ReplayAction::Analyze);
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::ReplaySetup(state)) if state.error.contains("select a recording")
+            Some(Modal::ReplaySetup(state)) if state.error.contains("请先选择录制文件")
         ));
 
         let dir = std::env::temp_dir().join(format!("roxy_replay_setup_{}", std::process::id()));
@@ -15837,7 +15791,7 @@ mod tests {
         assert!(!native.apply_replay_play_to());
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::ReplayPlayTo { error, .. }) if error.contains("finite")
+            Some(Modal::ReplayPlayTo { error, .. }) if error.contains("有限")
         ));
 
         if let Some(Modal::ReplayPlayTo { input, .. }) = native.ui.modal.as_mut() {
@@ -16069,15 +16023,15 @@ mod tests {
         assert!(
             project
                 .iter()
-                .any(|item| { item.is_section() && item.label() == Some("Recent projects") })
+                .any(|item| { item.is_section() && item.label() == Some("最近工程") })
         );
         let save_at = project_labels
             .iter()
-            .position(|label| *label == "Save")
+            .position(|label| *label == "保存")
             .expect("Save entry");
         let recent_at = project_labels
             .iter()
-            .position(|label| *label == "Recent projects")
+            .position(|label| *label == "最近工程")
             .expect("Recent section");
         assert!(
             save_at < recent_at,
@@ -16097,7 +16051,7 @@ mod tests {
         assert_eq!(
             layout_labels
                 .iter()
-                .filter(|label| label.contains("Single column") || label.contains("Double column"))
+                .filter(|label| label.contains("单列") || label.contains("双列"))
                 .count(),
             2
         );
@@ -16110,7 +16064,7 @@ mod tests {
         );
 
         let (setup, _) = native.build_top_menu(2);
-        for heading in ["Bus & replay", "Measurement", "Automation"] {
+        for heading in ["总线与回放", "测量", "自动化"] {
             assert!(
                 setup
                     .iter()
@@ -16118,24 +16072,24 @@ mod tests {
             );
         }
         assert!(
-            setup
-                .iter()
-                .all(|item| { !matches!(item.label(), Some("Clear Trace" | "Clear Messages")) }),
+            setup.iter().all(|item| {
+                !matches!(item.label(), Some("清空报文列表" | "清空报文"))
+            }),
             "panel Clear buttons own clearing; Setup must not duplicate them"
         );
 
         let (view, view_actions) = native.build_top_menu(3);
         assert!(
             view.iter()
-                .any(|item| item.is_section() && item.label() == Some("Workspace"))
+                .any(|item| item.is_section() && item.label() == Some("工作区"))
         );
-        assert!(view.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label == "● Standard workspace")
-        }));
         assert!(
             view.iter()
-                .any(|item| item.label().is_some_and(|label| label == "  Panel page"))
+                .any(|item| { item.label().is_some_and(|label| label == "● 标准工作区") })
+        );
+        assert!(
+            view.iter()
+                .any(|item| item.label().is_some_and(|label| label == "  面板页"))
         );
         assert!(
             view_actions
@@ -16145,7 +16099,7 @@ mod tests {
         );
         let (help, help_actions) = native.build_top_menu(4);
         let help_labels: Vec<&str> = help.iter().filter_map(|item| item.label()).collect();
-        assert_eq!(help_labels, ["Help", "About roxy-can"]);
+        assert_eq!(help_labels, ["帮助", "关于 roxy-can"]);
         assert!(
             help_actions
                 .iter()
@@ -16158,13 +16112,13 @@ mod tests {
         );
         native.ui.shell_mode = ShellMode::Panel;
         let (view, _) = native.build_top_menu(3);
-        assert!(view.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label == "  Standard workspace")
-        }));
         assert!(
             view.iter()
-                .any(|item| item.label().is_some_and(|label| label == "● Panel page"))
+                .any(|item| { item.label().is_some_and(|label| label == "  标准工作区") })
+        );
+        assert!(
+            view.iter()
+                .any(|item| item.label().is_some_and(|label| label == "● 面板页"))
         );
     }
 
@@ -16195,14 +16149,14 @@ mod tests {
 
         let mode = labels(ToolbarMenu::RunMode);
         assert_eq!(mode.len(), 2, "{mode:?}");
-        assert!(mode.iter().any(|label| label.contains("Simulation")));
-        assert!(mode.iter().any(|label| label.contains("Replay")));
-        assert!(mode.iter().all(|label| !label.contains("recording")));
+        assert!(mode.iter().any(|label| label.contains("仿真")));
+        assert!(mode.iter().any(|label| label.contains("回放")));
+        assert!(mode.iter().all(|label| !label.contains("录制")));
 
         let speed = labels(ToolbarMenu::ReplaySpeed);
         assert_eq!(speed.len(), 5, "{speed:?}");
-        assert!(speed.iter().any(|label| label.contains("Fast replay")));
-        assert!(speed.iter().all(|label| !label.contains("Start")));
+        assert!(speed.iter().any(|label| label.contains("快速回放")));
+        assert!(speed.iter().all(|label| !label.contains("启动")));
 
         let play_for = labels(ToolbarMenu::ReplayPlayFor);
         assert_eq!(play_for.len(), super::super::replay::PLAY_FOR_CHOICES.len());
@@ -16713,9 +16667,7 @@ mod tests {
                 .dropdown
                 .items()
                 .iter()
-                .any(|item| item
-                    .label()
-                    .is_some_and(|label| label.contains("Double column")))
+                .any(|item| item.label().is_some_and(|label| label.contains("双列")))
         );
         assert_eq!(
             native
@@ -16745,9 +16697,7 @@ mod tests {
                 .dropdown
                 .items()
                 .iter()
-                .any(|item| item
-                    .label()
-                    .is_some_and(|label| label.contains("Open project")))
+                .any(|item| item.label().is_some_and(|label| label.contains("打开工程")))
         );
 
         let layout = native
@@ -16810,7 +16760,7 @@ mod tests {
         assert!(
             project_items
                 .iter()
-                .any(|item| item.label() == Some("New project"))
+                .any(|item| item.label() == Some("新建工程"))
         );
         assert!(
             project_actions
@@ -16825,7 +16775,7 @@ mod tests {
             native.session.recent_projects,
             vec!["C:\\recent.rxproj".to_string()]
         );
-        assert_eq!(native.session.status, "new project");
+        assert_eq!(native.session.status, "新建工程");
         assert!(!native.session.is_dirty());
         assert!(!native.session.trace_windows.is_empty());
         assert!(!native.session.msg_windows.is_empty());
@@ -17637,12 +17587,13 @@ mod tests {
             menu.dropdown
                 .items()
                 .iter()
-                .all(|item| item.label().is_some_and(|label| !label.contains("Empty")))
+                .all(|item| item.label().is_some_and(|label| !label.contains("空")))
         );
         assert!(
-            menu.dropdown.items().iter().any(|item| item
-                .label()
-                .is_some_and(|label| label.contains("Calibration"))),
+            menu.dropdown
+                .items()
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label.contains("标定"))),
             "Calibration is a user-selected singleton panel"
         );
         let action = menu.actions[0].clone().expect("panel choice");
@@ -17809,7 +17760,7 @@ mod tests {
         assert!(!native.apply_reference_offset());
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::ReferenceOffset { error, .. }) if error.contains("finite")
+            Some(Modal::ReferenceOffset { error, .. }) if error.contains("有限")
         ));
         if let Some(Modal::ReferenceOffset { input, .. }) = native.ui.modal.as_mut() {
             input.set_text("0.25");
@@ -17964,11 +17915,7 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Some(MenuAction::ClearRecentProjects)))
         );
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some("Recent projects"))
-        );
+        assert!(items.iter().any(|item| item.label() == Some("最近工程")));
         let (label, hint) =
             recent_project_menu_text(r"C:\a\very\long\folder\path\that\keeps\going\demo.rxproj");
         assert_eq!(label, "demo.rxproj");
@@ -18583,7 +18530,7 @@ mod tests {
             "completed exact data needs no badge or loading text: {output}"
         );
         assert!(
-            output.contains("avg 4.45") && output.contains("51 pts"),
+            output.contains("平均 4.45") && output.contains("51 点"),
             "A/B analysis uses every exact 1 ms sample, not sampled history: {output}"
         );
         let _ = std::fs::remove_file(&path);
@@ -18835,9 +18782,9 @@ mod tests {
             super::super::exact::ExactPanelStatus::Exact,
             "{out}"
         );
-        assert!(out.contains("HOLD") && !out.contains("EXACT"), "{out}");
+        assert!(out.contains("保持") && !out.contains("精确"), "{out}");
         assert!(
-            out.contains("A/B analysis") && out.contains("pts"),
+            out.contains("A/B 分析") && out.contains("点"),
             "live full-rate recent ring feeds exact cursor and A/B readouts: {out}"
         );
 
@@ -18849,7 +18796,7 @@ mod tests {
             super::super::exact::ExactPanelStatus::Exact,
             "{out}"
         );
-        assert!(out.contains("PAUSED") && !out.contains("EXACT"), "{out}");
+        assert!(out.contains("已暂停") && !out.contains("精确"), "{out}");
         native.set_simulation_paused(false);
         native.session.refresh_snapshot();
 
@@ -19087,7 +19034,7 @@ mod tests {
         );
         assert!(!output.contains("EXACT"), "{output}");
         assert!(
-            output.contains("avg 9.35") && output.contains("31 pts"),
+            output.contains("平均 9.35") && output.contains("31 点"),
             "A/B stats came from the final 920-950 ms window, not an older cancelled request: {output}"
         );
         let _ = std::fs::remove_file(&path);
@@ -19136,7 +19083,7 @@ mod tests {
             (out, buffer)
         };
         let (out, _) = render(&mut native);
-        assert!(out.contains("Rules") && out.contains("Clear"), "{out}");
+        assert!(out.contains("规则") && out.contains("清除"), "{out}");
         assert!(
             !out.contains("Setup → Spec rules"),
             "Spec hint does not point at a Setup menu entry: {out}"
@@ -19160,12 +19107,9 @@ mod tests {
             })
         ));
         let (out, _) = render(&mut native);
-        assert!(out.contains("Hide"), "{out}");
-        assert!(
-            out.contains("Tolerance %") && out.contains("Grace cycles"),
-            "{out}"
-        );
-        assert!(out.contains("Apply") && out.contains("Cancel"), "{out}");
+        assert!(out.contains("隐藏"), "{out}");
+        assert!(out.contains("容差 %") && out.contains("宽限周期"), "{out}");
+        assert!(out.contains("应用") && out.contains("取消"), "{out}");
         for index in 0..2usize {
             assert!(
                 native.ui.hits.iter().any(|(_, hit)| matches!(
@@ -19195,10 +19139,10 @@ mod tests {
                 .ui
                 .spec_rules
                 .as_ref()
-                .is_some_and(|editor| editor.error.contains("0 to 100"))
+                .is_some_and(|editor| editor.error.contains("0 到 100"))
         );
         let (out, _) = render(&mut native);
-        assert!(out.contains("0 to 100"), "{out}");
+        assert!(out.contains("0 到 100"), "{out}");
         if let Some(editor) = native.ui.spec_rules.as_mut() {
             editor.tolerance.set_text("25");
             editor.grace.set_text("0");
@@ -19210,7 +19154,7 @@ mod tests {
                 .ui
                 .spec_rules
                 .as_ref()
-                .is_some_and(|editor| editor.error.contains("1 to 1000"))
+                .is_some_and(|editor| editor.error.contains("1 到 1000"))
         );
         if let Some(editor) = native.ui.spec_rules.as_mut() {
             editor.tolerance.set_text("25");
@@ -19222,8 +19166,8 @@ mod tests {
         assert_eq!(native.session.spec_grace, 8);
         assert!(native.ui.spec_rules.is_none());
         assert!(
-            native.session.status.contains("tolerance 25%")
-                && native.session.status.contains("grace 8x"),
+            native.session.status.contains("容差 25%")
+                && native.session.status.contains("宽限 8 个周期"),
             "{}",
             native.session.status
         );
@@ -19379,10 +19323,10 @@ mod tests {
         assert_eq!(
             labels,
             vec![
-                "Copy line",
-                "Jump to 0x100 in Trace",
-                "Jump to 0x3F4 in Trace",
-                "Export Write log…"
+                "复制行",
+                "在报文列表中跳转到 0x100",
+                "在报文列表中跳转到 0x3F4",
+                "导出输出日志…"
             ]
         );
         assert!(matches!(
@@ -19446,7 +19390,7 @@ mod tests {
             native
                 .write_write_log_to(write_key, &path)
                 .expect_err("empty filtered export is an error")
-                .contains("matches no lines")
+                .contains("未匹配任何行")
         );
     }
 
@@ -19526,7 +19470,7 @@ mod tests {
             }
             text.push('\n');
         }
-        assert!(text.contains("Trace"), "{}", text);
+        assert!(text.contains("报文列表"), "{}", text);
         assert!(
             crate::native::model::build_catalog(&native.session)
                 .channels

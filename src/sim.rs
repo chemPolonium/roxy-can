@@ -42,12 +42,12 @@ pub const KINDS: [SrcKind; 6] = [
 impl SrcKind {
     pub fn label(self) -> &'static str {
         match self {
-            SrcKind::Ramp => "Ramp",
-            SrcKind::Sine => "Sine",
-            SrcKind::Step => "Step",
-            SrcKind::Random => "Random",
-            SrcKind::Triangle => "Triangle",
-            SrcKind::Counter => "Counter",
+            SrcKind::Ramp => "斜坡",
+            SrcKind::Sine => "正弦",
+            SrcKind::Step => "阶跃",
+            SrcKind::Random => "随机",
+            SrcKind::Triangle => "三角",
+            SrcKind::Counter => "计数",
         }
     }
 

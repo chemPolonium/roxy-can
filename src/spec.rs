@@ -41,10 +41,10 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Unknown => "Unknown id",
-            Kind::Dlc => "DLC",
-            Kind::Cycle => "Cycle",
-            Kind::Missing => "Dropped",
+            Kind::Unknown => "未知报文",
+            Kind::Dlc => "长度不符",
+            Kind::Cycle => "周期异常",
+            Kind::Missing => "报文丢失",
         }
     }
 
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn the_kinds_are_listed_in_report_order() {
         let labels: Vec<&str> = Kind::ALL.iter().map(|k| k.label()).collect();
-        assert_eq!(labels, ["Unknown id", "DLC", "Cycle", "Dropped"]);
+        assert_eq!(labels, ["未知报文", "长度不符", "周期异常", "报文丢失"]);
         let indexes: Vec<usize> = Kind::ALL.iter().map(|k| k.index()).collect();
         assert_eq!(indexes, [0, 1, 2, 3], "the filter flags index by position");
         assert!(Kind::Unknown < Kind::Missing, "Ord follows the listing");

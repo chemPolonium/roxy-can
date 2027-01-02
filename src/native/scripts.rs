@@ -410,7 +410,7 @@ impl NativeApp {
             ScriptsInput::Rename(id) => {
                 let name = text.trim().to_string();
                 if name.is_empty() {
-                    Err("script name must not be empty".to_string())
+                    Err("脚本名称不能为空".to_string())
                 } else {
                     let current = self
                         .session
@@ -619,7 +619,7 @@ impl NativeApp {
             ScriptsAction::NewBusMenu => {
                 let buses = super::model::can_bus_choices(&self.session);
                 if buses.is_empty() {
-                    self.scripts_error("Add a CAN bus in Setup → Buses first");
+                    self.scripts_error("请先在“设置 → 总线”中添加 CAN 总线");
                     return;
                 }
                 let current = match &self.ui.modal {
@@ -662,7 +662,7 @@ impl NativeApp {
                         .map(|(index, choice)| {
                             let label = choice
                                 .map(|(_, name)| name)
-                                .unwrap_or_else(|| "unbound".to_string());
+                                .unwrap_or_else(|| "未绑定".to_string());
                             (
                                 label,
                                 index == current,
@@ -686,7 +686,7 @@ impl NativeApp {
                 let (name, channel, bind) = match &self.ui.modal {
                     Some(Modal::Scripts(state)) => (
                         if state.new_name.trim().is_empty() {
-                            format!("Node {}", self.session.snap.nodes.len() + 1)
+                            format!("节点 {}", self.session.snap.nodes.len() + 1)
                         } else {
                             state.new_name.trim().to_string()
                         },
@@ -703,7 +703,7 @@ impl NativeApp {
                     .enumerate()
                     .any(|(index, _)| index as u8 == channel)
                 {
-                    self.scripts_error("Add a CAN bus in Setup → Buses first");
+                    self.scripts_error("请先在“设置 → 总线”中添加 CAN 总线");
                     return;
                 }
                 self.session.send(BusCommand::AddNode {
@@ -744,7 +744,7 @@ impl NativeApp {
                     return;
                 };
                 if debug_paused_any(&self.ui.modal) {
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
                 let draft = self.scripts_draft();
@@ -771,13 +771,13 @@ impl NativeApp {
                     && node.check_issue.is_none();
                 let apply_dirty = draft != node.source;
                 let problem = if paused {
-                    Some("Continue or stop the debugger first")
+                    Some("请先继续或停止调试")
                 } else if !linked {
-                    Some("Save As a .rxcan file before applying")
+                    Some("应用前请先另存为 .rxcan 文件")
                 } else if !checked {
-                    Some("Check the script before applying")
+                    Some("应用前请先检查脚本")
                 } else if !apply_dirty {
-                    Some("Already applied")
+                    Some("已应用")
                 } else {
                     None
                 };
@@ -820,7 +820,7 @@ impl NativeApp {
                     return;
                 };
                 if debug_paused_any(&self.ui.modal) {
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
@@ -839,13 +839,13 @@ impl NativeApp {
                     return;
                 };
                 if debug_paused_any(&self.ui.modal) {
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
-                let filters = [("rxcan script (*.rxcan)", "*.rxcan")];
+                let filters = [("rxcan 脚本 (*.rxcan)", "*.rxcan")];
                 let Some(path) = NativeApp::pick_open_path_owner(
                     self.ui.window_handle,
-                    "Load .rxcan script",
+                    "加载 .rxcan 脚本",
                     filters.to_vec(),
                 ) else {
                     return;
@@ -853,7 +853,7 @@ impl NativeApp {
                 match std::fs::read_to_string(&path) {
                     Ok(source) => {
                         let path_text = path.to_string_lossy().into_owned();
-                        self.session.status = format!("script loaded: {path_text}");
+                        self.session.status = format!("脚本已加载：{path_text}");
                         self.session.send(BusCommand::SetNodeFile {
                             id: node.id,
                             path: path_text,
@@ -870,7 +870,7 @@ impl NativeApp {
                         }
                     }
                     Err(error) => {
-                        self.scripts_error(format!("script load failed: {error}"));
+                        self.scripts_error(format!("脚本加载失败：{error}"));
                     }
                 }
             }
@@ -886,11 +886,11 @@ impl NativeApp {
                     .clone()
                     .filter(|path| !path.trim().is_empty());
                 let problem = if paused {
-                    Some("Continue or stop the debugger first")
+                    Some("请先继续或停止调试")
                 } else if linked.is_none() {
-                    Some("script has no file; use Save As")
+                    Some("脚本未关联文件，请使用另存为")
                 } else if !file_dirty {
-                    Some("No unsaved file changes")
+                    Some("没有未保存的文件修改")
                 } else {
                     None
                 };
@@ -903,7 +903,7 @@ impl NativeApp {
                 };
                 match std::fs::write(&path, &draft) {
                     Ok(()) => {
-                        self.session.status = format!("script saved: {path}");
+                        self.session.status = format!("脚本已保存：{path}");
                         self.session.send(BusCommand::SetNodeFile {
                             id: node.id,
                             path: path.clone(),
@@ -914,7 +914,7 @@ impl NativeApp {
                         }
                     }
                     Err(error) => {
-                        self.scripts_error(format!("script save failed: {error}"));
+                        self.scripts_error(format!("脚本保存失败：{error}"));
                     }
                 }
             }
@@ -923,14 +923,14 @@ impl NativeApp {
                     return;
                 };
                 if debug_paused_any(&self.ui.modal) {
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
                 let draft = self.scripts_draft();
                 let initial = format!("{}.rxcan", node.name);
                 let Some(path) = NativeApp::pick_save_path_owner(
                     self.ui.window_handle,
-                    "Save script as",
+                    "脚本另存为",
                     &initial,
                     "rxcan",
                 ) else {
@@ -939,7 +939,7 @@ impl NativeApp {
                 let path_text = path.to_string_lossy().into_owned();
                 match std::fs::write(&path, &draft) {
                     Ok(()) => {
-                        self.session.status = format!("script saved: {path_text}");
+                        self.session.status = format!("脚本已保存：{path_text}");
                         self.session.send(BusCommand::SetNodeFile {
                             id: node.id,
                             path: path_text,
@@ -950,14 +950,14 @@ impl NativeApp {
                         }
                     }
                     Err(error) => {
-                        self.scripts_error(format!("script save failed: {error}"));
+                        self.scripts_error(format!("脚本保存失败：{error}"));
                     }
                 }
             }
             ScriptsAction::RemoveAsk(id) => {
                 let paused = debug_paused_any(&self.ui.modal);
                 if paused {
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
                 if let Some(Modal::Scripts(state)) = self.ui.modal.as_mut() {
@@ -969,7 +969,7 @@ impl NativeApp {
                 let paused = debug_paused_any(&self.ui.modal);
                 if paused {
                     self.execute_scripts_action(ScriptsAction::RemoveCancel);
-                    self.scripts_error("Continue or stop the debugger first");
+                    self.scripts_error("请先继续或停止调试");
                     return;
                 }
                 let _ = crate::script::debug::stop();
@@ -1012,11 +1012,11 @@ impl NativeApp {
                 let paused = debug_paused_any(&self.ui.modal);
                 let apply_dirty = draft != node.source;
                 let problem = if paused {
-                    Some("Continue or stop the debugger first")
+                    Some("请先继续或停止调试")
                 } else if !node.enabled {
-                    Some("Enable the script first")
+                    Some("请先启用脚本")
                 } else if apply_dirty {
-                    Some("Apply changes before debugging")
+                    Some("调试前请先应用更改")
                 } else {
                     None
                 };
@@ -1268,7 +1268,7 @@ fn draw_script_field(
                 Style::new().fg(p.dim),
                 theme::primary_style(p),
             )
-            .placeholder("Name")
+            .placeholder("名称")
             .background(Style::new().fg(p.text).bg(p.input));
         input.render(view, rect, ticks, &options);
         hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
@@ -1323,23 +1323,19 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let mut modal_editor_rect: Option<Rect> = None;
 
         let nodes = &app.snap.nodes;
-        view.print(rect.x + 1, rect.y, " Node Scripts ", theme::title_style(p));
-        let title_w = 15u16;
+        view.print(rect.x + 1, rect.y, " 节点脚本 ", theme::title_style(p));
+        let title_w = (text_width(" 节点脚本 ") + 2) as u16;
         let close_w = 7u16;
         let close_x = rect.right().saturating_sub(close_w + 1);
-        let full_label = if state.fullscreen {
-            "Collapse"
-        } else {
-            "Expand"
-        };
-        let full_w = (text_width("Collapse").max(text_width("Expand")) + 2) as u16;
+        let full_label = if state.fullscreen { "收起" } else { "展开" };
+        let full_w = (text_width("收起").max(text_width("展开")) + 2) as u16;
         let full_x = close_x.saturating_sub(full_w + 1);
         let new_label = if state.new_open {
-            "Close form"
+            "关闭表单"
         } else {
-            "+ New script"
+            "+ 新建脚本"
         };
-        let new_w = (text_width("+ New script").max(text_width("Close form")) + 2) as u16;
+        let new_w = (text_width("+ 新建脚本").max(text_width("关闭表单")) + 2) as u16;
         let new_x = rect.x + 1 + title_w;
         if rect.w >= 72 && full_x > new_x + new_w + 12 {
             draw_script_button(
@@ -1356,7 +1352,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 summary_x,
                 rect.y,
                 &TableState::clip_text(
-                    &format!("{} scripts", nodes.len()),
+                    &format!("{} 个脚本", nodes.len()),
                     full_x.saturating_sub(summary_x + 1),
                 ),
                 st(p.muted),
@@ -1365,7 +1361,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 rect.x + 1 + title_w,
                 rect.y,
-                &format!("{} scripts", nodes.len()),
+                &format!("{} 个脚本", nodes.len()),
                 st(p.muted),
             );
         }
@@ -1391,11 +1387,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let mut top_y = rect.y + 1;
         if state.new_open {
             let row = Rect::new(rect.x + 1, top_y, rect.w.saturating_sub(2), 1);
-            view.print(row.x, row.y, " Name ", st(p.muted));
+            view.print(row.x, row.y, " 名称 ", st(p.muted));
             let mut x = row.x + 6;
             let name_rect = Rect::new(x, row.y, 22.min(row.w.saturating_sub(60)), 1);
             let new_name_display = if state.new_name.is_empty() {
-                "node name".to_string()
+                "节点名称".to_string()
             } else {
                 state.new_name.clone()
             };
@@ -1417,13 +1413,13 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 .get(state.new_channel as usize)
                 .map(|channel| channel.name.clone())
                 .unwrap_or_else(|| format!("CAN{}", state.new_channel + 1));
-            let bus_text = format!(" Bus [{bus_label}] ▾ ");
+            let bus_text = format!(" 总线 [{bus_label}] ▾ ");
             let bus_w = text_width(&bus_text) as u16;
             draw_script_button(
                 &mut hits,
                 view,
                 Rect::new(x, row.y, bus_w, 1),
-                &format!("Bus [{bus_label}] ▾"),
+                &format!("总线 [{bus_label}] ▾"),
                 btn,
                 ScriptsAction::NewBusMenu,
                 true,
@@ -1445,15 +1441,15 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 .cloned()
                 .flatten()
                 .map(|(_, name)| name)
-                .unwrap_or_else(|| "unbound".to_string());
-            let bind_text = format!(" Bind to [{bind_label}] ▾ ");
+                .unwrap_or_else(|| "未绑定".to_string());
+            let bind_text = format!(" 绑定到 [{bind_label}] ▾ ");
             let bind_w = text_width(&bind_text) as u16;
             if x + bind_w + 7 <= row.right() {
                 draw_script_button(
                     &mut hits,
                     view,
                     Rect::new(x, row.y, bind_w, 1),
-                    &format!("Bind to [{bind_label}] ▾"),
+                    &format!("绑定到 [{bind_label}] ▾"),
                     btn,
                     ScriptsAction::NewBindMenu,
                     true,
@@ -1465,7 +1461,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                     &mut hits,
                     view,
                     Rect::new(x, row.y, 5, 1),
-                    "Add",
+                    "添加",
                     primary,
                     ScriptsAction::AddNew,
                     true,
@@ -1505,8 +1501,8 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             let offset = state.list_scroll.offset();
             let visible = state.list_scroll.visible_range();
             if nodes.is_empty() {
-                view.print(list.x + 1, list.y, "No scripts yet.", st(p.dim));
-                view.print(list.x + 1, list.y + 1, "Use + New script.", st(p.dim));
+                view.print(list.x + 1, list.y, "暂无脚本。", st(p.dim));
+                view.print(list.x + 1, list.y + 1, "点击 + 新建脚本。", st(p.dim));
             }
             for (visible_index, node) in nodes
                 .iter()
@@ -1555,13 +1551,13 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                     chips.push_str(&format!(" · {attached}"));
                 }
                 if !node.enabled {
-                    chips.push_str(" · off");
+                    chips.push_str(" · 停用");
                 }
                 if node.running {
-                    chips.push_str(" · run");
+                    chips.push_str(" · 运行");
                 }
                 if node.errored {
-                    chips.push_str(" · err");
+                    chips.push_str(" · 错误");
                 }
                 if !node.tests.is_empty() {
                     let passed = node.tests.iter().filter(|test| test.failures == 0).count();
@@ -1596,7 +1592,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 right_x + 1,
                 top_y,
-                " No scripts yet. Use + New script and bind it to a DBC node.",
+                " 暂无脚本。点击 + 新建脚本并绑定到 DBC 节点。",
                 st(p.dim),
             );
             break 'modal (hits, modal_list_rect, modal_editor_rect);
@@ -1661,7 +1657,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             .get(current.channel as usize)
             .map(|channel| channel.name.clone())
             .unwrap_or_else(|| format!("CAN{}", current.channel + 1));
-        view.print(right_x, top_y, " Name ", st(p.muted));
+        view.print(right_x, top_y, " 名称 ", st(p.muted));
         let name_rect = Rect::new(right_x + 6, top_y, 20.min(right_w.saturating_sub(40)), 1);
         draw_script_field(
             view,
@@ -1676,8 +1672,8 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         );
         let mut mx = name_rect.right() + 2;
         let bind_text = match &current.attached {
-            Some((_, node)) => format!("{bus} · bound to {node}"),
-            None => format!("{bus} · unbound"),
+            Some((_, node)) => format!("{bus} · 已绑定到 {node}"),
+            None => format!("{bus} · 未绑定"),
         };
         view.print(
             mx,
@@ -1689,7 +1685,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             st(p.muted),
         );
         mx += text_width(&bind_text) as u16 + 2;
-        let enabled_label = "Enabled";
+        let enabled_label = "启用";
         let enabled_w = theme::checkbox_width(enabled_label);
         if mx + enabled_w < right_x + right_w {
             let rect = Rect::new(mx, top_y, enabled_w, 1);
@@ -1717,13 +1713,13 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let mut dx = right_x;
         if state.debug_armed {
             let steps: [(&str, ScriptsAction, bool); 7] = [
-                ("Continue", ScriptsAction::DebugContinue, paused),
-                ("Step", ScriptsAction::DebugStep, paused),
-                ("Over", ScriptsAction::DebugStepOver, paused),
-                ("Out", ScriptsAction::DebugStepOut, paused),
-                ("Pause", ScriptsAction::DebugPause, !paused),
-                ("Restart", ScriptsAction::Apply, !paused),
-                ("Stop", ScriptsAction::DebugStop, true),
+                ("继续", ScriptsAction::DebugContinue, paused),
+                ("单步", ScriptsAction::DebugStep, paused),
+                ("跳过", ScriptsAction::DebugStepOver, paused),
+                ("跳出", ScriptsAction::DebugStepOut, paused),
+                ("暂停", ScriptsAction::DebugPause, !paused),
+                ("重启", ScriptsAction::Apply, !paused),
+                ("停止", ScriptsAction::DebugStop, true),
             ];
             for (label, action, enabled) in steps {
                 let w = (text_width(label) + 2) as u16;
@@ -1735,7 +1731,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                     view,
                     Rect::new(dx, debug_y, w, 1),
                     label,
-                    if label == "Continue" || label == "Restart" {
+                    if label == "继续" || label == "重启" {
                         primary
                     } else {
                         btn
@@ -1747,8 +1743,8 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             }
         } else {
             let enabled = current.enabled && !apply_dirty;
-            let label = "Debug";
-            let w = 7u16;
+            let label = "调试";
+            let w = 6u16;
             draw_script_button(
                 &mut hits,
                 view,
@@ -1764,22 +1760,22 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             state.debug_error.clone()
         } else if paused {
             format!(
-                "Paused at line {}{}. Continue, Step/Over/Out or Stop.",
+                "已在第 {}{} 行暂停。可继续、单步/跳过/跳出或停止。",
                 debug_line.unwrap_or(0),
                 debug_view
                     .as_ref()
                     .and_then(|view| view.function.as_ref())
-                    .map(|name| format!(" in {name}"))
+                    .map(|name| format!("（{name} 中）"))
                     .unwrap_or_default()
             )
         } else if state.debug_armed {
-            "Armed — waiting for a breakpoint. Start or restart the measurement.".to_string()
+            "已就绪 — 等待断点。请启动或重新启动测量。".to_string()
         } else if !current.enabled {
-            "Enable the script to debug it.".to_string()
+            "启用脚本后才能调试。".to_string()
         } else if apply_dirty {
-            "Apply changes before debugging.".to_string()
+            "调试前请先应用更改。".to_string()
         } else {
-            "Debug pauses at breakpoints.".to_string()
+            "调试会在断点处暂停。".to_string()
         };
         let help_w = 3u16;
         let help_x = right_x + right_w.saturating_sub(help_w);
@@ -1807,7 +1803,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 &mut hits,
                 view,
                 Rect::new(wrap_x, debug_y, wrap_w, 1),
-                "Wrap",
+                "换行",
                 if state.editor.options().soft_wrap {
                     accent
                 } else {
@@ -1850,17 +1846,17 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let actions_y = footer_top;
         let mut ax = right_x;
         let buttons1: [(&str, ScriptsAction, bool, bool); 6] = [
-            ("Check", ScriptsAction::Check, !paused, false),
+            ("检查", ScriptsAction::Check, !paused, false),
             (
-                "Apply",
+                "应用",
                 ScriptsAction::Apply,
                 !paused && checked && apply_dirty && current.file_path.is_some(),
                 true,
             ),
-            ("Revert", ScriptsAction::Revert, file_dirty, false),
-            ("Template", ScriptsAction::Template, !paused, false),
-            ("Load…", ScriptsAction::Load, !paused, false),
-            ("Remove", ScriptsAction::RemoveAsk(id), !paused, false),
+            ("还原", ScriptsAction::Revert, file_dirty, false),
+            ("模板", ScriptsAction::Template, !paused, false),
+            ("加载…", ScriptsAction::Load, !paused, false),
+            ("移除", ScriptsAction::RemoveAsk(id), !paused, false),
         ];
         for (label, action, enabled, is_primary) in buttons1 {
             let w = (text_width(label) + 2) as u16;
@@ -1874,7 +1870,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 label,
                 if is_primary {
                     primary
-                } else if label == "Remove" {
+                } else if label == "移除" {
                     danger
                 } else {
                     btn
@@ -1888,11 +1884,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
         let mut sx = right_x;
         for (label, action, enabled) in [
             (
-                "Save",
+                "保存",
                 ScriptsAction::Save,
                 current.file_path.is_some() && file_dirty && !paused,
             ),
-            ("Save As…", ScriptsAction::SaveAs, !paused),
+            ("另存为…", ScriptsAction::SaveAs, !paused),
         ] {
             let w = (text_width(label) + 2) as u16;
             if sx + w > right_x + right_w {
@@ -1913,7 +1909,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             .file_path
             .clone()
             .filter(|path| !path.trim().is_empty())
-            .unwrap_or_else(|| "No file linked".to_string());
+            .unwrap_or_else(|| "未关联文件".to_string());
         if sx + 4 < right_x + right_w {
             view.print(
                 sx + 1,
@@ -1930,21 +1926,21 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             .as_deref()
             .is_none_or(|path| path.trim().is_empty())
         {
-            state_text.push_str("No .rxcan linked — use Save As");
+            state_text.push_str("未关联 .rxcan — 请使用另存为");
         } else if file_dirty {
-            state_text.push_str("File not saved");
+            state_text.push_str("文件未保存");
         } else {
-            state_text.push_str("File saved");
+            state_text.push_str("文件已保存");
         }
         state_text.push_str(if checked {
-            " · Checked"
+            " · 已检查"
         } else {
-            " · Not checked"
+            " · 未检查"
         });
         state_text.push_str(if apply_dirty {
-            " · Not applied"
+            " · 未应用"
         } else {
-            " · Applied"
+            " · 已应用"
         });
         if let Some(summary) = &check_summary {
             let sends = if summary.sends.is_empty() {
@@ -1968,7 +1964,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                     .join(", ")
             };
             state_text.push_str(&format!(
-                " · {} handlers · sends {sends} · receives {receives}",
+                " · {} 个处理器 · 发送 {sends} · 接收 {receives}",
                 summary.handlers
             ));
         }
@@ -1984,15 +1980,12 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 right_x,
                 issue_y,
-                &TableState::clip_text(&format!(" error: {}", state.error), right_w),
+                &TableState::clip_text(&format!(" 错误：{}", state.error), right_w),
                 error_style,
             );
         } else if let Some(issue) = &active_issue {
             let col = issue.col.map(|col| format!(":{col}")).unwrap_or_default();
-            let text = format!(
-                " line {}{col}: {}  [click to jump]",
-                issue.line, issue.message
-            );
+            let text = format!(" 第 {}{col} 行：{}  [点击跳转]", issue.line, issue.message);
             let rect = Rect::new(right_x, issue_y, right_w, 1);
             view.print(
                 right_x,
@@ -2014,7 +2007,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 right_x,
                 issue_y,
-                &TableState::clip_text(" Scripts use a C-like language.", right_w),
+                &TableState::clip_text(" 脚本使用类 C 语言。", right_w),
                 st(p.dim),
             );
         }
@@ -2030,14 +2023,14 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                     .stack
                     .iter()
                     .rev()
-                    .map(|frame| format!("{} line {}", frame.function, frame.line))
+                    .map(|frame| format!("{} 第 {} 行", frame.function, frame.line))
                     .collect::<Vec<_>>()
                     .join(" ← ")
             };
             view.print(
                 right_x,
                 y,
-                &TableState::clip_text(&format!(" Call stack: {stack}"), right_w),
+                &TableState::clip_text(&format!(" 调用栈：{stack}"), right_w),
                 st(p.text),
             );
             y += 1;
@@ -2055,7 +2048,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 view.print(
                     right_x,
                     y,
-                    &TableState::clip_text(&format!(" Locals: {locals}"), right_w),
+                    &TableState::clip_text(&format!(" 局部变量：{locals}"), right_w),
                     st(p.text),
                 );
             }
@@ -2074,7 +2067,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 view.print(
                     right_x,
                     y,
-                    &TableState::clip_text(&format!(" Globals: {globals}"), right_w),
+                    &TableState::clip_text(&format!(" 全局变量：{globals}"), right_w),
                     st(p.text),
                 );
             }
@@ -2089,11 +2082,11 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 info_y,
                 &TableState::clip_text(
                     &format!(
-                        " Tests: {}/{} passed{}",
+                        " 测试：{}/{} 通过{}",
                         current.tests.len() - failed,
                         current.tests.len(),
                         if failed > 0 {
-                            format!(" · {failed} failed")
+                            format!(" · {failed} 个失败")
                         } else {
                             String::new()
                         }
@@ -2120,12 +2113,12 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                         .map(|failure| format!(" — {}", failure.message))
                         .unwrap_or_default();
                     format!(
-                        " FAIL {}  ({}/{} failed, line {}, {:.3} s){}",
+                        " 失败 {}  ({}/{} 失败，第 {} 行，{:.3} s){}",
                         test.name, test.failures, test.runs, line_no, time, detail
                     )
                 } else {
                     format!(
-                        " PASS {}  ({} run{}, line {}, {:.3} s)",
+                        " 通过 {}  ({} 运行{}，第 {} 行，{:.3} s)",
                         test.name,
                         test.runs,
                         if test.runs == 1 { "" } else { "s" },
@@ -2155,10 +2148,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 right_x,
                 info_y,
-                &TableState::clip_text(
-                    " No output yet; print() and runtime errors appear here.",
-                    right_w,
-                ),
+                &TableState::clip_text(" 暂无输出；print() 和运行时错误会显示在这里。", right_w),
                 st(p.dim),
             );
         } else {
@@ -2197,18 +2187,18 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 .iter()
                 .find(|node| node.id == confirm_id)
                 .map(|node| node.name.clone())
-                .unwrap_or_else(|| "script".to_string());
+                .unwrap_or_else(|| "脚本".to_string());
             view.print(
                 box_rect.x + 1,
                 box_rect.y,
-                &format!(" Remove {name}? "),
+                &format!(" 移除 {name}？ "),
                 bold,
             );
             view.print(
                 box_rect.x + 2,
                 box_rect.y + 2,
                 &TableState::clip_text(
-                    "The script node and its .rxcan link are removed from the project.",
+                    "脚本节点及其 .rxcan 关联将从项目中移除。",
                     box_rect.w.saturating_sub(4),
                 ),
                 st(p.muted),
@@ -2218,7 +2208,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 &mut hits,
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(20), y, 9, 1),
-                "Remove",
+                "移除",
                 Style::new().fg(p.background).bg(p.error).bold(),
                 ScriptsAction::RemoveConfirm(confirm_id),
                 true,
@@ -2227,7 +2217,7 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
                 &mut hits,
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(10), y, 8, 1),
-                "Cancel",
+                "取消",
                 btn,
                 ScriptsAction::RemoveCancel,
                 true,
@@ -2247,10 +2237,10 @@ pub(super) fn draw_scripts_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>
             view.print(
                 box_rect.x + 1,
                 box_rect.y,
-                " Editor help ",
+                " 编辑器帮助 ",
                 Style::new().fg(p.strong).bg(p.popup).bold(),
             );
-            let help_text = "Scripts use a C-like language. Check only compiles and reports diagnostics; Apply installs a checked draft into the node and restarts it during a measurement. Save and Save As only write the linked .rxcan file, without applying. Load links an existing file without applying; Enabled is a separate runtime switch. Known functions show their arguments. Brackets and quotes pair automatically. Ctrl+F search, Alt+R toggles regex, Ctrl+D adds the next occurrence cursor, Alt+Click toggles a cursor, and Wrap toggles soft wrap. Debug pauses the node so locals and the call stack can be inspected; Step enters calls, Over skips them, and Out returns to the caller.";
+            let help_text = "脚本使用类 C 语言。检查只编译并报告诊断信息；应用会将已检查的草稿安装到节点，并在测量期间重启该节点。保存和另存为只写入关联的 .rxcan 文件，不会应用。加载会关联已有文件，不会应用；启用是独立的运行时开关。已知函数会显示其参数。括号和引号会自动配对。Ctrl+F 搜索，Alt+R 切换正则表达式，Ctrl+D 添加下一个匹配项的光标，Alt+Click 切换光标，换行切换自动换行。调试会暂停节点以查看局部变量和调用栈；单步会进入函数，跳过会越过函数，跳出会返回调用方。";
             let width = box_rect.w.saturating_sub(4);
             for (y, line) in (box_rect.y + 2..).zip(canvat::wrap_text(help_text, width)) {
                 if y + 1 >= box_rect.bottom() {

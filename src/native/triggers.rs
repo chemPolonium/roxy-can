@@ -13,32 +13,32 @@ use crate::app::App as Session;
 use crate::trigger::{TriggerAction, TriggerCmd, TriggerCond};
 
 const KINDS: [(&str, &str); 13] = [
-    ("signal", "Signal crossing"),
-    ("id", "ID present"),
-    ("error", "Error frame"),
-    ("timeout", "Cycle timeout"),
-    ("sysvar", "System variable"),
-    ("derived", "Derived signal"),
-    ("fr_frame", "FlexRay frame"),
-    ("fr_signal", "FlexRay signal"),
-    ("payload", "Payload match"),
-    ("eth_flow", "Ethernet flow"),
-    ("fr_timeout", "FlexRay timeout"),
-    ("e2e", "E2E issue"),
-    ("someip", "SOME/IP service"),
+    ("signal", "信号越限"),
+    ("id", "ID 出现"),
+    ("error", "错误帧"),
+    ("timeout", "周期超时"),
+    ("sysvar", "系统变量"),
+    ("derived", "派生信号"),
+    ("fr_frame", "FlexRay 帧"),
+    ("fr_signal", "FlexRay 信号"),
+    ("payload", "负载匹配"),
+    ("eth_flow", "Ethernet 流"),
+    ("fr_timeout", "FlexRay 超时"),
+    ("e2e", "E2E 异常"),
+    ("someip", "SOME/IP 服务"),
 ];
 
 const ACTIONS: [(&str, &str); 10] = [
-    ("start_recording", "Start recording"),
-    ("stop_recording", "Stop recording"),
-    ("send", "Send CAN entry"),
-    ("send_fr", "Send FlexRay entry"),
-    ("send_eth", "Send Ethernet frame"),
-    ("send_someip", "Send SOME/IP message"),
-    ("clear_trace", "Clear trace"),
-    ("insert_marker", "Insert marker"),
-    ("set_sysvar", "Set system variable"),
-    ("script", "Run script action"),
+    ("start_recording", "开始录制"),
+    ("stop_recording", "停止录制"),
+    ("send", "发送 CAN 条目"),
+    ("send_fr", "发送 FlexRay 条目"),
+    ("send_eth", "发送 Ethernet 帧"),
+    ("send_someip", "发送 SOME/IP 消息"),
+    ("clear_trace", "清空报文列表"),
+    ("insert_marker", "插入标记"),
+    ("set_sysvar", "设置系统变量"),
+    ("script", "运行脚本动作"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,10 +170,10 @@ impl TriggerDraft {
                 .and_then(|db| db.messages.get(&id))
                 .and_then(|message| message.signals.first())
                 .map(|signal| signal.name.clone())
-                .unwrap_or_else(|| "Signal".into());
+                .unwrap_or_else(|| "信号".into());
             (id.0, id.1, signal)
         });
-        let (id, ext, signal) = first_can.unwrap_or((0x100, false, "Signal".into()));
+        let (id, ext, signal) = first_can.unwrap_or((0x100, false, "信号".into()));
         let first_var = app
             .snap
             .sysvars
@@ -263,7 +263,7 @@ fn kind_label(kind: &str) -> &'static str {
         .iter()
         .find(|(code, _)| *code == kind)
         .map(|(_, label)| *label)
-        .unwrap_or("Rule")
+        .unwrap_or("规则")
 }
 
 fn action_label(code: &str) -> &'static str {
@@ -271,7 +271,24 @@ fn action_label(code: &str) -> &'static str {
         .iter()
         .find(|(candidate, _)| *candidate == code)
         .map(|(_, label)| *label)
-        .unwrap_or("Action")
+        .unwrap_or("动作")
+}
+
+fn trigger_action_text(action: &TriggerAction) -> String {
+    match action {
+        TriggerAction::StartRecording => "开始录制".to_string(),
+        TriggerAction::StopRecording => "停止录制".to_string(),
+        TriggerAction::Send { id, .. } => format!("发送 0x{id:X}"),
+        TriggerAction::SendFr { bus, slot } => format!("发送 FR{bus} 时隙 {slot}"),
+        TriggerAction::SendEth { bus, frame, .. } => format!("发送 ETH{bus} {frame}"),
+        TriggerAction::SendSomeIp {
+            service, method, ..
+        } => format!("发送 SOME/IP 0x{service:04X}.0x{method:04X}"),
+        TriggerAction::ClearTrace => "清空报文列表".to_string(),
+        TriggerAction::InsertMarker => "插入标记".to_string(),
+        TriggerAction::SetSysVar { key, value } => format!("设置 {key} = {value}"),
+        TriggerAction::RunScript { name, .. } => format!("运行 \"{name}\""),
+    }
 }
 
 fn parse_hex(text: &str) -> u32 {
@@ -571,7 +588,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
         "signal" => {
             let signal = draft.signal.trim().to_string();
             if signal.is_empty() {
-                return Err("Signal name must not be empty".into());
+                return Err("信号名称不能为空".into());
             }
             TriggerCond::SignalCross {
                 ch: ch_num(&draft.ch),
@@ -632,7 +649,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
         },
         "sysvar" => {
             if draft.key.trim().is_empty() {
-                return Err("Choose the system variable this rule watches".into());
+                return Err("请选择该规则监视的系统变量".into());
             }
             TriggerCond::SysVar {
                 key: draft.key.trim().to_string(),
@@ -642,7 +659,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
         }
         "derived" => {
             if draft.derived_id.trim().is_empty() {
-                return Err("Pick a derived channel first".into());
+                return Err("请先选择派生通道".into());
             }
             TriggerCond::DerivedSignal {
                 id: draft.derived_id.trim().to_string(),
@@ -664,7 +681,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
                 Some((parse_hex(&draft.cond_type) & 0xff) as u8)
             },
         },
-        _ => return Err("unknown trigger condition".into()),
+        _ => return Err("未知触发条件".into()),
     };
     let action = match draft.action {
         "start_recording" => TriggerAction::StartRecording,
@@ -679,10 +696,10 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
         },
         "send_eth" => {
             if draft.send_frame.trim().is_empty() {
-                return Err("Pick the Ethernet frame this action sends".into());
+                return Err("请选择此动作发送的 Ethernet 帧".into());
             }
             let data = crate::generator::parse_hex_bytes(&draft.send_data)
-                .ok_or_else(|| "Ethernet payload must be whole hex bytes".to_string())?;
+                .ok_or_else(|| "Ethernet 负载必须是完整的十六进制字节".to_string())?;
             TriggerAction::SendEth {
                 bus: ch_num(&draft.send_ch),
                 frame: draft.send_frame.trim().to_string(),
@@ -693,7 +710,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
             let values = parse_someip_values(&draft.someip_values);
             let data = if values.is_empty() {
                 crate::generator::parse_hex_bytes(&draft.send_data)
-                    .ok_or_else(|| "SOME/IP payload must be hex bytes".to_string())?
+                    .ok_or_else(|| "SOME/IP 负载必须是十六进制字节".to_string())?
             } else {
                 Vec::new()
             };
@@ -720,7 +737,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_finite())
-                .ok_or_else(|| "Variable value must be a number".to_string())?;
+                .ok_or_else(|| "变量值必须是数字".to_string())?;
             TriggerAction::SetSysVar {
                 key: draft.sys_var_key.trim().to_string(),
                 value,
@@ -737,9 +754,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
                         .parse::<f64>()
                         .ok()
                         .filter(|v| v.is_finite())
-                        .ok_or_else(|| {
-                            "Script argument must be a number or left blank".to_string()
-                        })?,
+                        .ok_or_else(|| "脚本参数必须是数字或留空".to_string())?,
                 )
             };
             TriggerAction::RunScript {
@@ -747,7 +762,7 @@ fn draft_to_trigger(draft: &TriggerDraft) -> Result<TriggerDraftParts, String> {
                 value,
             }
         }
-        _ => return Err("unknown trigger action".into()),
+        _ => return Err("未知触发动作".into()),
     };
     let recorder: u32 = draft.recorder.trim().parse().unwrap_or(0);
     let cooldown_us = u64::from(parse_count(&draft.cooldown_ms)) * 1000;
@@ -1083,36 +1098,36 @@ fn resolve_bus_by_name(app: &Session, name: &str, fallback: u8) -> u8 {
 }
 
 fn parse_trigger_file(app: &Session, raw: &str) -> Result<Vec<TriggerDraft>, String> {
-    let value: serde_json::Value = serde_json::from_str(raw)
-        .map_err(|error| format!("The file is not valid JSON: {error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|error| format!("文件不是有效的 JSON：{error}"))?;
     let object = value
         .as_object()
-        .ok_or_else(|| "The file is not a JSON object".to_string())?;
+        .ok_or_else(|| "文件不是 JSON 对象".to_string())?;
     if object.get("format").and_then(|v| v.as_str()) != Some("roxy-can-triggers") {
-        return Err("This is not a roxy-can trigger file".into());
+        return Err("这不是 roxy-can 触发器文件".into());
     }
     if object.get("version").and_then(|v| v.as_u64()) != Some(1) {
         return Err(format!(
-            "Unsupported trigger file version {}",
+            "不支持的触发器文件版本 {}",
             object.get("version").and_then(|v| v.as_u64()).unwrap_or(0)
         ));
     }
     let rules = object
         .get("triggers")
         .and_then(|v| v.as_array())
-        .ok_or_else(|| "The file contains no trigger rules".to_string())?;
+        .ok_or_else(|| "文件不包含触发器规则".to_string())?;
     if rules.is_empty() {
-        return Err("The file contains no trigger rules".into());
+        return Err("文件不包含触发器规则".into());
     }
     if rules.len() > 500 {
-        return Err("Too many rules in one file (500 max)".into());
+        return Err("单个文件中的规则过多（最多 500 条）".into());
     }
     let mut out = Vec::new();
     let action_codes: Vec<&str> = ACTIONS.iter().map(|(code, _)| *code).collect();
     for (index, rule) in rules.iter().enumerate() {
         let rule = rule
             .as_object()
-            .ok_or_else(|| format!("Rule {} is not an object", index + 1))?;
+            .ok_or_else(|| format!("规则 {} 不是对象", index + 1))?;
         let kind_code = rule.get("kind").and_then(|v| v.as_str()).unwrap_or("");
         let action_code = rule.get("action").and_then(|v| v.as_str()).unwrap_or("");
         let Some(kind) = KINDS
@@ -1120,10 +1135,10 @@ fn parse_trigger_file(app: &Session, raw: &str) -> Result<Vec<TriggerDraft>, Str
             .find(|(code, _)| *code == kind_code)
             .map(|(code, _)| *code)
         else {
-            return Err(format!("Rule {} has an unknown condition", index + 1));
+            return Err(format!("规则 {} 包含未知条件", index + 1));
         };
         if !action_codes.contains(&action_code) {
-            return Err(format!("Rule {} has an unknown action", index + 1));
+            return Err(format!("规则 {} 包含未知动作", index + 1));
         }
         let action_code: &'static str = ACTIONS
             .iter()
@@ -1248,7 +1263,7 @@ fn parse_trigger_file(app: &Session, raw: &str) -> Result<Vec<TriggerDraft>, Str
                 .join("; ");
         }
         // Validate via the same save path before accepting any rule.
-        draft_to_trigger(&draft).map_err(|error| format!("Rule {}: {error}", index + 1))?;
+        draft_to_trigger(&draft).map_err(|error| format!("规则 {}：{error}", index + 1))?;
         out.push(draft);
     }
     Ok(out)
@@ -1607,9 +1622,9 @@ impl NativeApp {
                     return;
                 };
                 let mut choices: Vec<(String, String)> =
-                    vec![("0".to_string(), "all recorders".to_string())];
+                    vec![("0".to_string(), "全部录制器".to_string())];
                 for recorder in &self.session.snap.recorders {
-                    choices.push((recorder.id.to_string(), format!("recorder {}", recorder.id)));
+                    choices.push((recorder.id.to_string(), format!("录制器 {}", recorder.id)));
                 }
                 self.open_dropdown(
                     choices
@@ -1703,7 +1718,7 @@ impl NativeApp {
                     .unwrap_or_default();
                 let Some(path) = NativeApp::pick_save_path_owner(
                     self.ui.window_handle,
-                    "Export trigger rules",
+                    "导出触发器规则",
                     "triggers.rxtriggers",
                     "rxtriggers",
                 ) else {
@@ -1711,24 +1726,23 @@ impl NativeApp {
                 };
                 match std::fs::write(&path, json) {
                     Ok(()) => {
-                        self.session.status =
-                            format!("triggers exported: {}", path.to_string_lossy());
+                        self.session.status = format!("触发器已导出：{}", path.to_string_lossy());
                     }
-                    Err(error) => self.triggers_error(format!("trigger export failed: {error}")),
+                    Err(error) => self.triggers_error(format!("触发器导出失败：{error}")),
                 }
             }
             TriggersAction::Import => {
                 let Some(path) = NativeApp::pick_open_path_owner(
                     self.ui.window_handle,
-                    "Import trigger rules",
-                    vec![("Trigger rules (*.rxtriggers)", "*.rxtriggers")],
+                    "导入触发器规则",
+                    vec![("触发器规则 (*.rxtriggers)", "*.rxtriggers")],
                 ) else {
                     return;
                 };
                 let raw = match std::fs::read_to_string(&path) {
                     Ok(raw) => raw,
                     Err(error) => {
-                        self.triggers_error(format!("trigger import failed: {error}"));
+                        self.triggers_error(format!("触发器导入失败：{error}"));
                         return;
                     }
                 };
@@ -1770,7 +1784,7 @@ impl NativeApp {
                 }
                 if !cmds.is_empty() {
                     self.session.apply_trigger_cmds(cmds);
-                    self.session.status = format!("{} trigger rule(s) imported", drafts.len());
+                    self.session.status = format!("已导入 {} 条触发器规则", drafts.len());
                 }
                 if let Some(Modal::Triggers(state)) = self.ui.modal.as_mut() {
                     state.error.clear();
@@ -1820,11 +1834,11 @@ enum Control {
 fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
     let mut rows: Vec<(&'static str, Control)> = vec![
         (
-            "Condition",
+            "条件",
             Control::Select(kind_label(draft.kind).to_string(), TriggersAction::KindMenu),
         ),
         (
-            "Action",
+            "动作",
             Control::Select(
                 action_label(draft.action).to_string(),
                 TriggersAction::ActionMenu,
@@ -1833,72 +1847,81 @@ fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
     ];
     match draft.kind {
         "signal" => rows.extend([
-            ("Ch", Control::Text(TriggerInput::Ch)),
-            ("ID (hex)", Control::Text(TriggerInput::Id)),
-            ("Ext", Control::Toggle(draft.ext, TriggersAction::ToggleExt)),
-            ("Signal", Control::Text(TriggerInput::Signal)),
-            ("Threshold", Control::Text(TriggerInput::Threshold)),
+            ("通道", Control::Text(TriggerInput::Ch)),
+            ("ID（十六进制）", Control::Text(TriggerInput::Id)),
             (
-                "Edge up",
+                "扩展 ID",
+                Control::Toggle(draft.ext, TriggersAction::ToggleExt),
+            ),
+            ("信号", Control::Text(TriggerInput::Signal)),
+            ("阈值", Control::Text(TriggerInput::Threshold)),
+            (
+                "上升沿",
                 Control::Toggle(draft.rising, TriggersAction::ToggleRising),
             ),
         ]),
         "id" | "timeout" | "e2e" => {
-            rows.push(("Ch", Control::Text(TriggerInput::Ch)));
-            rows.push(("ID (hex)", Control::Text(TriggerInput::Id)));
+            rows.push(("通道", Control::Text(TriggerInput::Ch)));
+            rows.push(("ID（十六进制）", Control::Text(TriggerInput::Id)));
             if draft.kind == "e2e" {
-                rows.push(("Ext", Control::Toggle(draft.ext, TriggersAction::ToggleExt)));
+                rows.push((
+                    "扩展 ID",
+                    Control::Toggle(draft.ext, TriggersAction::ToggleExt),
+                ));
             }
         }
-        "error" => rows.push(("Ch", Control::Text(TriggerInput::Ch))),
+        "error" => rows.push(("通道", Control::Text(TriggerInput::Ch))),
         "fr_frame" | "fr_timeout" => {
-            rows.push(("FR bus", Control::Text(TriggerInput::Bus)));
-            rows.push(("Slot", Control::Text(TriggerInput::Slot)));
+            rows.push(("FR 总线", Control::Text(TriggerInput::Bus)));
+            rows.push(("时隙", Control::Text(TriggerInput::Slot)));
         }
         "fr_signal" => {
-            rows.push(("FR bus", Control::Text(TriggerInput::Bus)));
-            rows.push(("Slot", Control::Text(TriggerInput::Slot)));
-            rows.push(("Signal", Control::Text(TriggerInput::Signal)));
-            rows.push(("Threshold", Control::Text(TriggerInput::Threshold)));
+            rows.push(("FR 总线", Control::Text(TriggerInput::Bus)));
+            rows.push(("时隙", Control::Text(TriggerInput::Slot)));
+            rows.push(("信号", Control::Text(TriggerInput::Signal)));
+            rows.push(("阈值", Control::Text(TriggerInput::Threshold)));
             rows.push((
-                "Edge up",
+                "上升沿",
                 Control::Toggle(draft.rising, TriggersAction::ToggleRising),
             ));
         }
         "sysvar" => {
-            rows.push(("Variable", Control::Text(TriggerInput::Key)));
-            rows.push(("Threshold", Control::Text(TriggerInput::Threshold)));
+            rows.push(("变量", Control::Text(TriggerInput::Key)));
+            rows.push(("阈值", Control::Text(TriggerInput::Threshold)));
             rows.push((
-                "Edge up",
+                "上升沿",
                 Control::Toggle(draft.rising, TriggersAction::ToggleRising),
             ));
         }
         "derived" => {
-            rows.push(("Derived ID", Control::Text(TriggerInput::DerivedId)));
-            rows.push(("Threshold", Control::Text(TriggerInput::Threshold)));
+            rows.push(("派生 ID", Control::Text(TriggerInput::DerivedId)));
+            rows.push(("阈值", Control::Text(TriggerInput::Threshold)));
             rows.push((
-                "Edge up",
+                "上升沿",
                 Control::Toggle(draft.rising, TriggersAction::ToggleRising),
             ));
         }
         "payload" => {
-            rows.push(("Ch", Control::Text(TriggerInput::Ch)));
-            rows.push(("ID (hex)", Control::Text(TriggerInput::Id)));
-            rows.push(("Ext", Control::Toggle(draft.ext, TriggersAction::ToggleExt)));
-            rows.push(("Offset", Control::Text(TriggerInput::Offset)));
-            rows.push(("Mask (hex)", Control::Text(TriggerInput::Mask)));
-            rows.push(("Value (hex)", Control::Text(TriggerInput::Value)));
+            rows.push(("通道", Control::Text(TriggerInput::Ch)));
+            rows.push(("ID（十六进制）", Control::Text(TriggerInput::Id)));
+            rows.push((
+                "扩展 ID",
+                Control::Toggle(draft.ext, TriggersAction::ToggleExt),
+            ));
+            rows.push(("偏移", Control::Text(TriggerInput::Offset)));
+            rows.push(("掩码（十六进制）", Control::Text(TriggerInput::Mask)));
+            rows.push(("值（十六进制）", Control::Text(TriggerInput::Value)));
         }
         "eth_flow" => {
-            rows.push(("ETH bus", Control::Text(TriggerInput::Bus)));
-            rows.push(("EtherType (hex)", Control::Text(TriggerInput::Id)));
+            rows.push(("ETH 总线", Control::Text(TriggerInput::Bus)));
+            rows.push(("EtherType（十六进制）", Control::Text(TriggerInput::Id)));
             rows.push(("VLAN", Control::Text(TriggerInput::Vlan)));
         }
         "someip" => {
-            rows.push(("ETH bus", Control::Text(TriggerInput::Bus)));
-            rows.push(("Service (hex)", Control::Text(TriggerInput::Id)));
-            rows.push(("Method (hex)", Control::Text(TriggerInput::CondMethod)));
-            rows.push(("Type (hex)", Control::Text(TriggerInput::CondType)));
+            rows.push(("ETH 总线", Control::Text(TriggerInput::Bus)));
+            rows.push(("服务（十六进制）", Control::Text(TriggerInput::Id)));
+            rows.push(("方法（十六进制）", Control::Text(TriggerInput::CondMethod)));
+            rows.push(("类型（十六进制）", Control::Text(TriggerInput::CondType)));
         }
         _ => {}
     }
@@ -1906,66 +1929,75 @@ fn form_specs(draft: &TriggerDraft) -> Vec<(&'static str, Control)> {
         "start_recording" | "stop_recording" => {
             let recorders: String = draft.recorder.clone();
             rows.push((
-                "Recorder",
+                "录制器",
                 Control::Select(
                     if recorders == "0" {
-                        "all recorders".to_string()
+                        "全部录制器".to_string()
                     } else {
-                        format!("recorder {recorders}")
+                        format!("录制器 {recorders}")
                     },
                     TriggersAction::RecorderMenu,
                 ),
             ));
         }
         "send" => {
-            rows.push(("Send bus", Control::Text(TriggerInput::SendCh)));
-            rows.push(("Send ID (hex)", Control::Text(TriggerInput::SendId)));
+            rows.push(("发送总线", Control::Text(TriggerInput::SendCh)));
+            rows.push(("发送 ID（十六进制）", Control::Text(TriggerInput::SendId)));
         }
         "send_fr" => {
-            rows.push(("FR bus", Control::Text(TriggerInput::SendCh)));
-            rows.push(("Slot", Control::Text(TriggerInput::SendId)));
+            rows.push(("FR 总线", Control::Text(TriggerInput::SendCh)));
+            rows.push(("时隙", Control::Text(TriggerInput::SendId)));
         }
         "send_eth" => {
-            rows.push(("ETH bus", Control::Text(TriggerInput::SendCh)));
-            rows.push(("Frame", Control::Text(TriggerInput::SendFrame)));
-            rows.push(("Payload hex", Control::Text(TriggerInput::SendData)));
+            rows.push(("ETH 总线", Control::Text(TriggerInput::SendCh)));
+            rows.push(("帧", Control::Text(TriggerInput::SendFrame)));
+            rows.push(("负载十六进制", Control::Text(TriggerInput::SendData)));
         }
         "send_someip" => {
-            rows.push(("ETH bus", Control::Text(TriggerInput::SendCh)));
-            rows.push(("Service", Control::Text(TriggerInput::SendId)));
-            rows.push(("Method (hex)", Control::Text(TriggerInput::SomeIpMethod)));
-            rows.push(("Client (hex)", Control::Text(TriggerInput::SomeIpClient)));
-            rows.push(("Session (hex)", Control::Text(TriggerInput::SomeIpSession)));
-            rows.push(("Type (hex)", Control::Text(TriggerInput::SomeIpType)));
+            rows.push(("ETH 总线", Control::Text(TriggerInput::SendCh)));
+            rows.push(("服务", Control::Text(TriggerInput::SendId)));
             rows.push((
-                "Transport",
+                "方法（十六进制）",
+                Control::Text(TriggerInput::SomeIpMethod),
+            ));
+            rows.push((
+                "客户端（十六进制）",
+                Control::Text(TriggerInput::SomeIpClient),
+            ));
+            rows.push((
+                "会话（十六进制）",
+                Control::Text(TriggerInput::SomeIpSession),
+            ));
+            rows.push(("类型（十六进制）", Control::Text(TriggerInput::SomeIpType)));
+            rows.push((
+                "传输协议",
                 Control::Select(
                     draft.transport.to_uppercase(),
                     TriggersAction::TransportMenu,
                 ),
             ));
             if draft.transport == "tcp" {
-                rows.push(("TCP host", Control::Text(TriggerInput::SomeIpHost)));
-                rows.push(("TCP port", Control::Text(TriggerInput::SomeIpPort)));
+                rows.push(("TCP 主机", Control::Text(TriggerInput::SomeIpHost)));
+                rows.push(("TCP 端口", Control::Text(TriggerInput::SomeIpPort)));
             }
-            rows.push(("Fields", Control::Text(TriggerInput::SomeIpValues)));
-            rows.push(("Payload hex", Control::Text(TriggerInput::SendData)));
+            rows.push(("字段", Control::Text(TriggerInput::SomeIpValues)));
+            rows.push(("负载十六进制", Control::Text(TriggerInput::SendData)));
         }
         "set_sysvar" => {
-            rows.push(("Variable key", Control::Text(TriggerInput::SysVarKey)));
-            rows.push(("Value", Control::Text(TriggerInput::SysVarValue)));
+            rows.push(("变量键", Control::Text(TriggerInput::SysVarKey)));
+            rows.push(("值", Control::Text(TriggerInput::SysVarValue)));
         }
         "script" => {
-            rows.push(("Action name", Control::Text(TriggerInput::ScriptName)));
-            rows.push(("Argument", Control::Text(TriggerInput::ScriptValue)));
+            rows.push(("动作名称", Control::Text(TriggerInput::ScriptName)));
+            rows.push(("参数", Control::Text(TriggerInput::ScriptValue)));
         }
         _ => {}
     }
     rows.extend([
-        ("Cooldown ms", Control::Text(TriggerInput::CooldownMs)),
-        ("Max fires", Control::Text(TriggerInput::MaxFires)),
-        ("Pre frames", Control::Text(TriggerInput::PreFrames)),
-        ("Post frames", Control::Text(TriggerInput::PostFrames)),
+        ("冷却 (ms)", Control::Text(TriggerInput::CooldownMs)),
+        ("最大触发次数", Control::Text(TriggerInput::MaxFires)),
+        ("前置帧数", Control::Text(TriggerInput::PreFrames)),
+        ("后置帧数", Control::Text(TriggerInput::PostFrames)),
     ]);
     rows
 }
@@ -2046,7 +2078,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
     let danger = Style::new().fg(p.error).bg(p.button);
     let accent = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
-    let title = format!(" Triggers  ·  {} rules ", app.snap.triggers.len());
+    let title = format!(" 触发器  ·  {} 条规则 ", app.snap.triggers.len());
     view.print(rect.x + 1, rect.y, &title, title_style(p));
     let close_x = rect.right().saturating_sub(8);
 
@@ -2088,7 +2120,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 &mut hits,
                 view,
                 Rect::new(hx, toolbar_y, 5, 1),
-                "Add",
+                "添加",
                 primary,
                 TriggersAction::AddRule,
             );
@@ -2096,9 +2128,9 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         }
         let mut rx = rect.right().saturating_sub(2);
         for (label, action) in [
-            ("Import", TriggersAction::Import),
-            ("Export", TriggersAction::Export),
-            ("Re-arm all", TriggersAction::RearmAll),
+            ("导入", TriggersAction::Import),
+            ("导出", TriggersAction::Export),
+            ("全部重置", TriggersAction::RearmAll),
         ] {
             let w = (text_width(label) + 2) as u16;
             if rx < hx + w {
@@ -2110,7 +2142,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 view,
                 Rect::new(rx, toolbar_y, w, 1),
                 label,
-                if label == "Re-arm all" { accent } else { btn },
+                if label == "全部重置" { accent } else { btn },
                 action,
             );
             rx = rx.saturating_sub(1);
@@ -2144,11 +2176,11 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
         let offset = state.list_scroll.offset();
         let visible_rows = list.h.saturating_sub(1) as usize;
         if app.snap.triggers.is_empty() {
-            view.print(list.x + 1, list.y, "No trigger rules yet.", st(p.dim));
+            view.print(list.x + 1, list.y, "暂无触发规则。", st(p.dim));
             view.print(
                 list.x + 1,
                 list.y + 1,
-                "Pick a condition kind above and press Add.",
+                "在上方选择条件类型，然后点击添加。",
                 st(p.dim),
             );
         } else {
@@ -2160,7 +2192,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 list.x + 1,
                 list.y,
                 &TableState::clip_text(
-                    "On  #  Condition → Action                           fired  last    Actions",
+                    "开  #  条件 → 动作                                      触发  上次     操作",
                     list.w.saturating_sub(2),
                 ),
                 Style::new().fg(p.muted).bold(),
@@ -2216,7 +2248,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                     "{}  {} → {}",
                     index + 1,
                     kind_label(condition_kind(&trigger.cond)),
-                    trigger.action.label(),
+                    trigger_action_text(&trigger.action),
                 );
                 let buttons_w = 17u16;
                 let summary_w = list.w.saturating_sub(4 + buttons_w + 24);
@@ -2243,17 +2275,17 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 let mut bx = list.right().saturating_sub(buttons_w + 1);
                 for (label, action, style) in [
                     (
-                        "rearm",
+                        "重置",
                         TriggersAction::Rearm(index),
                         Style::new().fg(p.accent).bold(),
                     ),
                     (
-                        "copy",
+                        "复制",
                         TriggersAction::Copy(index),
                         Style::new().fg(p.muted),
                     ),
                     (
-                        "edit",
+                        "编辑",
                         TriggersAction::Edit(index),
                         Style::new().fg(p.accent).bold(),
                     ),
@@ -2297,16 +2329,16 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 p.panel_alt,
             );
             let header = if let Some(index) = draft.index {
-                format!(" Edit rule {} · {}", index + 1, kind_label(draft.kind))
+                format!(" 编辑规则 {} · {}", index + 1, kind_label(draft.kind))
             } else {
-                format!(" New rule · {}", kind_label(draft.kind))
+                format!(" 新建规则 · {}", kind_label(draft.kind))
             };
             view.print(form.x, form.y, &header, bold);
             draw_trig_button(
                 &mut hits,
                 view,
                 Rect::new(form.right().saturating_sub(17), form.y, 8, 1),
-                "Cancel",
+                "取消",
                 btn,
                 TriggersAction::CancelDraft,
             );
@@ -2314,7 +2346,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 &mut hits,
                 view,
                 Rect::new(form.right().saturating_sub(8), form.y, 7, 1),
-                "Save",
+                "保存",
                 primary,
                 TriggersAction::Save,
             );
@@ -2339,12 +2371,12 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                         let value = input_value(state, key).unwrap_or_default();
                         let display = if value.is_empty() {
                             match key {
-                                TriggerInput::SendData => "hex bytes".to_string(),
+                                TriggerInput::SendData => "十六进制字节".to_string(),
                                 TriggerInput::SomeIpValues => "name=value; …".to_string(),
                                 TriggerInput::PreFrames | TriggerInput::PostFrames => {
-                                    "inherit".to_string()
+                                    "继承".to_string()
                                 }
-                                _ => "(blank)".to_string(),
+                                _ => "（空）".to_string(),
                             }
                         } else {
                             value.clone()
@@ -2371,7 +2403,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                         );
                     }
                     Control::Toggle(value, action) => {
-                        let label = if *value { "yes" } else { "no" };
+                        let label = if *value { "是" } else { "否" };
                         let w = theme::checkbox_width(label).min(control_rect.w);
                         let rect = Rect::new(control_rect.x, ry, w, 1);
                         theme::render_checkbox(
@@ -2415,15 +2447,15 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             view.print(
                 rect.x + 2,
                 limits_y.saturating_sub(1),
-                "Use Add above, then Edit a rule's condition, action and limits.",
+                "在上方点击添加，然后编辑规则的条件、动作和限制。",
                 st(p.dim),
             );
         }
 
         // Global record/trigger limits row.
         form::footer_rule(view, rect, footer_rule_y, p);
-        view.print(rect.x + 2, limits_y, "Limits", st(p.muted));
-        view.print(rect.x + 9, limits_y, "pre", st(p.muted));
+        view.print(rect.x + 2, limits_y, "限制", st(p.muted));
+        view.print(rect.x + 9, limits_y, "前置", st(p.muted));
         let pre_rect = Rect::new(rect.x + 13, limits_y, 7, 1);
         let pre_val = state.limits_pre.clone();
         draw_trig_field(
@@ -2437,7 +2469,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             ticks,
             &mut hits,
         );
-        view.print(rect.x + 21, limits_y, "post", st(p.muted));
+        view.print(rect.x + 21, limits_y, "后置", st(p.muted));
         let post_rect = Rect::new(rect.x + 26, limits_y, 7, 1);
         let post_val = state.limits_post.clone();
         draw_trig_field(
@@ -2451,7 +2483,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             ticks,
             &mut hits,
         );
-        view.print(rect.x + 34, limits_y, "cap", st(p.muted));
+        view.print(rect.x + 34, limits_y, "上限", st(p.muted));
         let cap_rect = Rect::new(rect.x + 38, limits_y, 8, 1);
         let cap_val = state.limits_cap.clone();
         draw_trig_field(
@@ -2469,7 +2501,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
             &mut hits,
             view,
             Rect::new(rect.x + 47, limits_y, 8, 1),
-            "Apply",
+            "应用",
             btn,
             TriggersAction::ApplyLimits,
         );
@@ -2479,7 +2511,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 view,
                 rect,
                 footer_y,
-                &format!("error: {}", state.error),
+                &format!("错误：{}", state.error),
                 form::footer_error_style(p),
                 p,
             );
@@ -2488,7 +2520,7 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                 view,
                 rect,
                 footer_y,
-                "Edits apply on Save. Appearance rules latch until Re-arm; limits in ms unless noted.",
+                "编辑在保存后生效。外观规则会锁存，直到执行重置；除另有说明外，限制单位为 ms。",
                 form::footer_hint_style(p),
                 p,
             );

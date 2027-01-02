@@ -26,7 +26,7 @@ mod variables;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const TITLE: &str = "roxy-can — Native Standard workspace";
+const TITLE: &str = "roxy-can — 原生标准工作区";
 /// Periodic GUI tick. 100 ms = 10 Hz readout refresh so rapidly changing
 /// numbers stay readable; the bus core runs on its own `bus-core` thread and
 /// wakes the window through `RepaintHandle` for command results and Fast
@@ -83,13 +83,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .state_path(state_path)
             .background(theme::palette().background)
             .tick_rate(UI_TICK);
-        canvat::run_window_with(native, config)
-            .map_err(|error| format!("Native window stopped: {error}"))
+        canvat::run_window_with(native, config).map_err(|error| format!("原生窗口已停止：{error}"))
     }
     #[cfg(not(windows))]
     {
         let _ = args;
-        Err("The native canvat window is currently built on Windows.".into())
+        Err("原生 canvat 窗口目前仅支持 Windows。".into())
     }
 }
 
@@ -131,27 +130,27 @@ mod tests {
                 !out.contains("roxy-can"),
                 "top-left brand title is removed: {out}"
             );
-            assert!(out.contains("Project"), "{out}");
-            assert!(out.contains("Mode: Simulation"), "{out}");
-            assert!(out.contains("Messages"), "{out}");
-            assert!(out.contains("Rate"), "{out}");
-            assert!(out.contains("Messages stats"), "{out}");
+            assert!(out.contains("工程"), "{out}");
+            assert!(out.contains("模式：仿真"), "{out}");
+            assert!(out.contains("报文"), "{out}");
+            assert!(out.contains("速率"), "{out}");
+            assert!(out.contains("报文统计"), "{out}");
             let toolbar = out
                 .lines()
-                .find(|line| line.contains("Mode: Simulation"))
+                .find(|line| line.contains("模式：仿真"))
                 .expect("toolbar row");
             assert!(
                 toolbar.contains('▶') && toolbar.contains('■'),
                 "Start/Pause/Resume and Stop use pure symbol buttons: {toolbar}"
             );
             assert!(
-                !toolbar.contains("Pause")
-                    && !toolbar.contains("Resume")
-                    && !toolbar.contains("Start")
-                    && !toolbar.contains("Stop"),
+                !toolbar.contains("暂停")
+                    && !toolbar.contains("继续")
+                    && !toolbar.contains("启动")
+                    && !toolbar.contains("停止"),
                 "toolbar playback controls no longer repeat text labels: {toolbar}"
             );
-            assert!(out.contains("Expand"), "{out}");
+            assert!(out.contains("展开"), "{out}");
             assert!(
                 !out.contains("(F5)") && !out.contains("Ctrl+"),
                 "keyboard shortcut hints belong in Help, not the workspace: {out}"
@@ -180,11 +179,11 @@ mod tests {
         let out = text(&buffer, 120, 34);
         let header = out
             .lines()
-            .find(|line| line.contains("Trace 1 ▾"))
+            .find(|line| line.contains("报文列表 1 ▾"))
             .expect("trace panel header");
-        assert!(header.contains("Clear"), "{header}");
+        assert!(header.contains("清除"), "{header}");
         assert!(
-            !header.contains("Pause") && !header.contains("Resume"),
+            !header.contains("暂停") && !header.contains("继续"),
             "whole-simulation pause belongs in toolbar/Run/F9, not the Trace header: {header}"
         );
     }
@@ -218,7 +217,7 @@ mod tests {
             .expect("slot header hit");
         let (title_x, title_y) = (rect.x + 1, rect.y);
         let cell = buffer.cell(title_x, title_y);
-        assert_eq!(cell.ch, 'T');
+        assert_eq!(cell.ch, '报');
         let p = super::theme::palette();
         assert!(
             !cell.style.mods.contains(canvat::Mods::BOLD),
@@ -311,14 +310,14 @@ mod tests {
         let out = text(&buffer, 120, 30);
         let header = out
             .lines()
-            .find(|line| line.contains("Messages 1 ▾"))
+            .find(|line| line.contains("报文 1 ▾"))
             .expect("messages header");
         assert!(
-            header.contains("Messages 1 ▾") && header.contains("Expand"),
+            header.contains("报文 1 ▾") && header.contains("展开"),
             "Expand follows the menu arrow: {header}"
         );
         assert!(
-            header.contains("Collapse") && header.contains("Clear"),
+            header.contains("折叠") && header.contains("清除"),
             "{header}"
         );
         let title_rect = native
@@ -354,7 +353,7 @@ mod tests {
 
         let p = super::theme::palette();
         let cell = buffer.cell(expand.x + 1, expand.y);
-        assert_eq!(cell.ch, 'E');
+        assert_eq!(cell.ch, '展');
         assert_eq!(cell.style.fg, p.text);
         assert_eq!(
             cell.style.bg, p.header,
@@ -448,7 +447,7 @@ mod tests {
         let buffer = render(&mut native, 64, 16);
         let out = text(&buffer, 64, 16);
         assert!(
-            out.contains("↳ EngineSpeed = 4000.00 rpm  raw 16000  · engine speed label"),
+            out.contains("↳ EngineSpeed = 4000.00 rpm 原始 16000  · engine speed label"),
             "expanded signal row spans the full table width: {out}"
         );
         let signal_lines: Vec<&str> = out.lines().filter(|line| line.contains("↳")).collect();
@@ -468,8 +467,8 @@ mod tests {
             .collect();
         assert_eq!(units[0], units[1], "units align: {out}");
         assert_eq!(
-            signal_lines[0].find("raw"),
-            signal_lines[1].find("raw"),
+            signal_lines[0].find("原始"),
+            signal_lines[1].find("原始"),
             "raw keyword aligns: {out}"
         );
     }
@@ -649,8 +648,8 @@ mod tests {
         native.open_picker(super::app::PickTarget::Values(0));
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
-        assert!(out.contains("Add signal to Values"), "{out}");
-        assert!(out.contains("Filter: bus: msg: ecu: sig: unit:"), "{out}");
+        assert!(out.contains("向数值添加信号"), "{out}");
+        assert!(out.contains("过滤器：bus: msg: ecu: sig: unit:"), "{out}");
         let picker = native.ui.picker.as_mut().expect("picker opens");
         picker.input.set_text("bus:");
         picker.refilter();
@@ -671,11 +670,11 @@ mod tests {
         native.ui.modal = Some(super::app::Modal::Help);
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
-        assert!(out.contains("Shortcuts"), "{out}");
-        assert!(out.contains("Ctrl+N New"), "{out}");
-        assert!(out.contains("Ctrl+O Open"), "{out}");
-        assert!(out.contains("F9 Pause/Resume"), "{out}");
-        assert!(out.contains("Alt+/ Completions"), "{out}");
+        assert!(out.contains("快捷键"), "{out}");
+        assert!(out.contains("Ctrl+N 新建"), "{out}");
+        assert!(out.contains("Ctrl+O 打开"), "{out}");
+        assert!(out.contains("F9 暂停/继续"), "{out}");
+        assert!(out.contains("Alt+/ 补全"), "{out}");
         let region = |buffer: &canvat::Buffer, x0: u16, x1: u16| -> String {
             let mut text = String::new();
             for y in 0..34u16 {
@@ -692,22 +691,18 @@ mod tests {
         let modal_out = region(&buffer, 20, 100);
         let normalized = modal_out.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            normalized.contains(
-                "Click a panel name ▾ to choose/move a panel; drag split corner squares to resize"
-            ),
+            normalized.contains("点击面板名称 ▾ 选择/移动面板；拖动分割角上的方块调整大小"),
             "long help lines wrap instead of clipping: {modal_out}"
         );
         assert!(
-            normalized.contains(
-                "State state bands over a trailing window; window dropdown picks 5 s .. 30 min"
-            ),
+            normalized.contains("状态 滑动窗口内的状态色带；窗口下拉可选 5 s .. 30 min"),
             "wrapped panel help keeps its full text: {modal_out}"
         );
 
         native.ui.modal = Some(super::app::Modal::About);
         let buffer = render(&mut native, 120, 34);
         let out = text(&buffer, 120, 34);
-        assert!(out.contains("About"), "{out}");
+        assert!(out.contains("关于"), "{out}");
         assert!(
             out.contains(&format!("roxy-can {}", env!("CARGO_PKG_VERSION"))),
             "{out}"
@@ -716,8 +711,7 @@ mod tests {
         let about_out = region(&buffer, 28, 92);
         let normalized = about_out.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            normalized
-                .contains("Lightweight CAN / FlexRay / Ethernet analysis and simple automation."),
+            normalized.contains("轻量级 CAN / FlexRay / Ethernet 分析与简单自动化工具。"),
             "about text wraps instead of clipping: {about_out}"
         );
     }
@@ -833,16 +827,16 @@ mod tests {
         }
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Buses"), "{out}");
-        assert!(out.contains("Add description"), "{out}");
-        assert!(out.contains("Bitrate"), "{out}");
-        assert!(out.contains("Descriptions"), "{out}");
-        assert!(out.contains("Hardware"), "{out}");
-        assert!(out.contains("Select CAN hardware"), "{out}");
-        assert!(out.contains("Rename") && !out.contains("[Rename]"), "{out}");
-        assert!(out.contains("sim") && !out.contains("[sim]"), "{out}");
+        assert!(out.contains("总线"), "{out}");
+        assert!(out.contains("添加描述"), "{out}");
+        assert!(out.contains("波特率"), "{out}");
+        assert!(out.contains("描述"), "{out}");
+        assert!(out.contains("硬件"), "{out}");
+        assert!(out.contains("选择 CAN 硬件"), "{out}");
+        assert!(out.contains("重命名") && !out.contains("[重命名]"), "{out}");
+        assert!(out.contains("仿真") && !out.contains("[仿真]"), "{out}");
         assert!(
-            out.contains("Remove bus") && !out.contains("[Remove bus]"),
+            out.contains("移除总线") && !out.contains("[移除总线]"),
             "{out}"
         );
         assert!(
@@ -903,17 +897,17 @@ mod tests {
         for (w, h) in [(112u16, 40u16), (140, 40), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("Interactive Generator"), "{out}");
-            assert!(out.contains("Add message"), "{out}");
-            assert!(out.contains("Replay blocks"), "{out}");
-            assert!(out.contains("Cycle"), "{out}");
+            assert!(out.contains("交互式发生器"), "{out}");
+            assert!(out.contains("添加报文"), "{out}");
+            assert!(out.contains("回放块"), "{out}");
+            assert!(out.contains("周期"), "{out}");
             assert!(out.contains("FD"), "{out}");
             assert!(out.contains("BRS"), "{out}");
-            assert!(out.contains("Sources"), "{out}");
-            assert!(out.contains("Static values"), "{out}");
-            assert!(out.contains("Add source"), "{out}");
-            assert!(out.contains("Step"), "{out}");
-            assert!(out.contains("seq"), "{out}");
+            assert!(out.contains("来源"), "{out}");
+            assert!(out.contains("静态值"), "{out}");
+            assert!(out.contains("添加来源"), "{out}");
+            assert!(out.contains("阶跃"), "{out}");
+            assert!(out.contains("序列"), "{out}");
             assert!(
                 !out.contains('▸'),
                 "selected generator row uses its highlight without a triangle marker: {out}"
@@ -939,11 +933,11 @@ mod tests {
         }
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Replay blocks"), "{out}");
-        assert!(out.contains("Frames"), "{out}");
-        assert!(out.contains("File"), "{out}");
-        assert!(out.contains("Replace log"), "{out}");
-        assert!(out.contains("IDs"), "{out}");
+        assert!(out.contains("回放块"), "{out}");
+        assert!(out.contains("帧数"), "{out}");
+        assert!(out.contains("文件"), "{out}");
+        assert!(out.contains("替换日志"), "{out}");
+        assert!(out.contains("ID"), "{out}");
         assert!(out.contains("3F4x"), "{out}");
         assert!(out.contains("Demo"), "{out}");
         assert!(
@@ -954,9 +948,9 @@ mod tests {
         if let Some(super::app::Modal::Generator(state)) = native.ui.modal.as_mut() {
             state.edit_block = None;
             state.picker = Some(super::app::GenPicker {
-                title: "Add message to CAN1".into(),
+                title: "向 CAN1 添加报文 (CAN1)".into(),
                 entries: vec![super::app::GenPickerEntry {
-                    label: "0x7A0 TestMessage  (2 signals)".into(),
+                    label: "0x7A0 TestMessage  （2 个信号）".into(),
                     search: "7a0 test".into(),
                     action: super::app::GenAction::AddEntry { ch, id: 0x7A0 },
                 }],
@@ -967,9 +961,9 @@ mod tests {
         }
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Add message to CAN1"), "{out}");
+        assert!(out.contains("向 CAN1 添加报文"), "{out}");
         assert!(out.contains("0x7A0 TestMessage"), "{out}");
-        assert!(out.contains("Type to filter"), "{out}");
+        assert!(out.contains("输入以过滤…"), "{out}");
     }
 
     #[test]
@@ -1005,12 +999,12 @@ mod tests {
         for (w, h) in [(112u16, 40u16), (140, 40), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("Node Scripts"), "{out}");
+            assert!(out.contains("节点脚本"), "{out}");
             assert!(out.contains("ClockNode"), "{out}");
-            assert!(out.contains("Check"), "{out}");
-            assert!(out.contains("Apply"), "{out}");
-            assert!(out.contains("Save As"), "{out}");
-            assert!(out.contains("Debug"), "{out}");
+            assert!(out.contains("检查"), "{out}");
+            assert!(out.contains("应用"), "{out}");
+            assert!(out.contains("另存为"), "{out}");
+            assert!(out.contains("调试"), "{out}");
             assert!(out.contains("on timer 100"), "{out}");
         }
         native.session.send(crate::bus::BusCommand::SetNodeName {
@@ -1020,14 +1014,14 @@ mod tests {
         native.execute_scripts_action(super::scripts::ScriptsAction::ToggleHelp);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Editor help"), "{out}");
-        assert!(out.contains("Check only compiles"), "{out}");
+        assert!(out.contains("编辑器帮助"), "{out}");
+        assert!(out.contains("检查只编译并报告诊断信息"), "{out}");
         native.execute_scripts_action(super::scripts::ScriptsAction::ToggleHelp);
         native.execute_scripts_action(super::scripts::ScriptsAction::RemoveAsk(id));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Remove"), "{out}");
-        assert!(out.contains("Cancel"), "{out}");
+        assert!(out.contains("移除"), "{out}");
+        assert!(out.contains("取消"), "{out}");
 
         // Expanded mode starts below the title/menu row so its Collapse
         // button does not overlap the window controls.
@@ -1041,8 +1035,8 @@ mod tests {
         let mut lines = out.lines();
         let first = lines.next().unwrap_or("");
         let second = lines.next().unwrap_or("");
-        assert!(!first.contains("Collapse"), "{out}");
-        assert!(second.contains("Collapse"), "{out}");
+        assert!(!first.contains("收起"), "{out}");
+        assert!(second.contains("收起"), "{out}");
         assert!(
             native.ui.hits.iter().any(|(rect, hit)| matches!(
                 hit,
@@ -1099,8 +1093,8 @@ mod tests {
         );
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Payload match"), "{out}");
-        assert!(out.contains("Ethernet flow"), "{out}");
+        assert!(out.contains("负载匹配"), "{out}");
+        assert!(out.contains("Ethernet 流"), "{out}");
         native.ui.close_menu();
         native.execute_triggers_action(super::triggers::TriggersAction::SetKind(0));
 
@@ -1122,8 +1116,8 @@ mod tests {
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("none"), "{out}");
-        assert!(out.contains("Filter 1") || out.contains("none"), "{out}");
+        assert!(out.contains("无"), "{out}");
+        assert!(out.contains("过滤器 1") || out.contains("无"), "{out}");
     }
 
     #[test]
@@ -1137,30 +1131,30 @@ mod tests {
         native.execute_variables_action(super::variables::VariablesAction::SysNew);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Variables"), "{out}");
-        assert!(out.contains("System variables"), "{out}");
-        assert!(out.contains("Computed channels"), "{out}");
-        assert!(out.contains("Band sets"), "{out}");
+        assert!(out.contains("变量"), "{out}");
+        assert!(out.contains("系统变量"), "{out}");
+        assert!(out.contains("派生通道"), "{out}");
+        assert!(out.contains("色段集"), "{out}");
         assert!(
             !out.contains('▸'),
             "active tab uses its background highlight without a triangle marker: {out}"
         );
-        assert!(out.contains("New variable"), "{out}");
+        assert!(out.contains("新建变量"), "{out}");
         assert!(out.contains("NS"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::Tab(
             super::variables::VariablesTab::Bands,
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("+ Band set"), "{out}");
+        assert!(out.contains("+ 色段集"), "{out}");
         native.execute_variables_action(super::variables::VariablesAction::BandNew);
         native
             .execute_variables_action(super::variables::VariablesAction::BandSetColor(0, Some(2)));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Apply"), "{out}");
+        assert!(out.contains("应用"), "{out}");
         assert!(
-            out.contains("Amber"),
+            out.contains("琥珀色"),
             "band colours use readable names: {out}"
         );
         assert!(!out.contains("c2"), "raw colour slots are not shown: {out}");
@@ -1168,7 +1162,14 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         for name in [
-            "Blue", "Green", "Amber", "Red", "Purple", "Cyan", "Magenta", "Slate",
+            "蓝色",
+            "绿色",
+            "琥珀色",
+            "红色",
+            "紫色",
+            "青色",
+            "品红",
+            "灰色",
         ] {
             assert!(
                 out.contains(name),
@@ -1182,8 +1183,8 @@ mod tests {
         ));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Computed channel"), "{out}");
-        assert!(out.contains("Signals (click to insert"), "{out}");
+        assert!(out.contains("派生通道"), "{out}");
+        assert!(out.contains("信号（点击插入"), "{out}");
     }
 
     #[test]
@@ -1226,12 +1227,12 @@ mod tests {
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("Values row"), "{out}");
-            assert!(out.contains("Bands"), "{out}");
+            assert!(out.contains("数值行"), "{out}");
+            assert!(out.contains("色段"), "{out}");
             assert!(out.contains("Zones"), "{out}");
-            assert!(out.contains("Decimals"), "{out}");
-            assert!(out.contains("Apply"), "{out}");
-            assert!(out.contains("Cancel"), "{out}");
+            assert!(out.contains("小数位"), "{out}");
+            assert!(out.contains("应用"), "{out}");
+            assert!(out.contains("取消"), "{out}");
         }
     }
 
@@ -1246,19 +1247,19 @@ mod tests {
         native.execute_triggers_action(super::triggers::TriggersAction::AddRule);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Triggers"), "{out}");
-        assert!(out.contains("Add"), "{out}");
-        assert!(out.contains("Re-arm"), "{out}");
-        assert!(out.contains("Export"), "{out}");
-        assert!(out.contains("Condition"), "{out}");
-        assert!(out.contains("Action"), "{out}");
-        assert!(out.contains("Limits pre"), "{out}");
+        assert!(out.contains("触发器"), "{out}");
+        assert!(out.contains("添加"), "{out}");
+        assert!(out.contains("全部重置"), "{out}");
+        assert!(out.contains("导出"), "{out}");
+        assert!(out.contains("条件"), "{out}");
+        assert!(out.contains("动作"), "{out}");
+        assert!(out.contains("前置"), "{out}");
         native.execute_triggers_action(super::triggers::TriggersAction::Save);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Signal crossing"), "{out}");
-        assert!(out.contains("insert marker"), "{out}");
-        assert!(out.contains("fired"), "{out}");
+        assert!(out.contains("信号越限"), "{out}");
+        assert!(out.contains("插入标记"), "{out}");
+        assert!(out.contains("触发"), "{out}");
     }
 
     #[test]
@@ -1272,13 +1273,13 @@ mod tests {
         native.execute_measure_action(super::measurement::MeasureAction::FilterAdd);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Measurement Setup"), "{out}");
-        assert!(out.contains("+ Filter"), "{out}");
-        assert!(out.contains("+ Recorder"), "{out}");
-        assert!(out.contains("Simulation / Replay"), "{out}");
-        assert!(out.contains("Filter 1"), "{out}");
-        assert!(out.contains("Trace 1"), "{out}");
-        assert!(out.contains("Record 1"), "{out}");
+        assert!(out.contains("测量设置"), "{out}");
+        assert!(out.contains("+ 过滤器"), "{out}");
+        assert!(out.contains("+ 录制器"), "{out}");
+        assert!(out.contains("仿真 / 回放"), "{out}");
+        assert!(out.contains("过滤器 1"), "{out}");
+        assert!(out.contains("报文列表 1"), "{out}");
+        assert!(out.contains("录制 1"), "{out}");
         assert!(!out.contains("Pages & filters"), "{out}");
         assert!(!out.contains("Open in Recorders"), "{out}");
         let recorder_id = native.session.snap.recorders[0].id;
@@ -1291,16 +1292,16 @@ mod tests {
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Recorder · Record 1"), "{out}");
-        assert!(out.contains("Ids/FR"), "{out}");
-        assert!(out.contains("Written:"), "{out}");
-        assert!(out.contains("Slot"), "{out}");
-        assert!(out.contains("Disconnect"), "{out}");
+        assert!(out.contains("录制器 · 录制 1"), "{out}");
+        assert!(out.contains("ID/FR/ETH"), "{out}");
+        assert!(out.contains("已写入:"), "{out}");
+        assert!(out.contains("槽位"), "{out}");
+        assert!(out.contains("断开连接"), "{out}");
         native.execute_measure_action(super::measurement::MeasureAction::RecorderAdd);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Record 2"), "{out}");
-        assert!(out.contains("Recorder · Record 2"), "{out}");
+        assert!(out.contains("录制 2"), "{out}");
+        assert!(out.contains("录制器 · 录制 2"), "{out}");
 
         native.execute_measure_action(super::measurement::MeasureAction::PageSelect(
             super::measurement::PageItem::Filter(match &native.ui.modal {
@@ -1311,8 +1312,8 @@ mod tests {
         native.execute_measure_action(super::measurement::MeasureAction::FilterAddChild);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Filter 2"), "{out}");
-        assert!(out.contains("Filter 1 / Filter 2"), "{out}");
+        assert!(out.contains("过滤器 2"), "{out}");
+        assert!(out.contains("过滤器 1 / 过滤器 2"), "{out}");
         assert!(out.contains("├─") || out.contains("└─"), "{out}");
         let pref = native
             .ui
@@ -1330,8 +1331,8 @@ mod tests {
         ));
         let buffer = render(&mut native, 112, 32);
         let out = text(&buffer, 112, 32);
-        assert!(out.contains("Reconnect"), "{out}");
-        assert!(out.contains("Disconnected"), "{out}");
+        assert!(out.contains("重新连接"), "{out}");
+        assert!(out.contains("已断开"), "{out}");
     }
 
     #[test]
@@ -1407,16 +1408,16 @@ mod tests {
         ));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("DRAG"), "{out}");
+        assert!(out.contains("拖动"), "{out}");
         assert!(
-            out.contains("assign to"),
+            out.contains("分配给"),
             "drag banner names the target: {out}"
         );
         let target_line = out
             .lines()
-            .find(|line| line.contains("Filter 1") && line.contains("assign"))
+            .find(|line| line.contains("过滤器 1") && line.contains("分配"))
             .unwrap_or_else(|| panic!("hovered filter row shows drop badge: {out}"));
-        assert!(target_line.contains("Filter 1"), "{out}");
+        assert!(target_line.contains("过滤器 1"), "{out}");
         native.handle_measurement_mouse(mouse(
             source_x,
             filter_rect.y,
@@ -1459,12 +1460,12 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(
-            out.contains("cannot nest inside its own branch"),
+            out.contains("不能嵌套到自身分支内"),
             "blocked drag explains why: {out}"
         );
         assert!(
             out.lines()
-                .any(|line| line.contains("Filter 2") && line.contains("blocked")),
+                .any(|line| line.contains("过滤器 2") && line.contains("禁止")),
             "blocked target shows its badge: {out}"
         );
         native.handle_measurement_mouse(mouse(
@@ -1474,7 +1475,7 @@ mod tests {
         ));
         assert!(matches!(
             &native.ui.modal,
-            Some(Modal::Measurement(state)) if state.error.contains("own branch")
+            Some(Modal::Measurement(state)) if state.error.contains("自身分支")
         ));
 
         // Dropping an assigned module on the source detaches it to a direct row.
@@ -1494,7 +1495,7 @@ mod tests {
         ));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("make direct"), "{out}");
+        assert!(out.contains("设为直属"), "{out}");
         native.handle_measurement_mouse(mouse(
             source_x,
             root_rect.y,
@@ -1534,17 +1535,17 @@ mod tests {
         assert!(native.ui.observation_plan.warnings() >= 1);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("plan:"), "{out}");
-        assert!(out.contains("invalid filter token"), "{out}");
+        assert!(out.contains("计划:"), "{out}");
+        assert!(out.contains("无效过滤器 token"), "{out}");
 
         native.execute_measure_action(MeasureAction::PageSelect(
             super::measurement::PageItem::Root,
         ));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Plan:"), "{out}");
-        assert!(out.contains("error"), "{out}");
-        assert!(out.contains("warning"), "{out}");
+        assert!(out.contains("计划:"), "{out}");
+        assert!(out.contains("错误"), "{out}");
+        assert!(out.contains("警告"), "{out}");
 
         let (errors, warnings) = native.prepare_observation_plan();
         assert!(errors >= 1 && warnings >= 1);
@@ -1553,8 +1554,8 @@ mod tests {
             .map(|row| row.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(written.contains("observation:"), "{written}");
-        assert!(written.contains("invalid filter token"), "{written}");
+        assert!(written.contains("观测:"), "{written}");
+        assert!(written.contains("无效过滤器 token"), "{written}");
     }
 
     #[test]
@@ -1639,18 +1640,18 @@ mod tests {
         native.ui.modal = Some(super::app::Modal::Unsaved {
             pending: super::app::PendingAction::Close,
             dialog: canvat::ConfirmDialog::new(
-                "Unsaved changes",
-                "demo.rxproj has unsaved changes. Save before continuing, discard them, or cancel.",
+                "未保存的更改",
+                "demo.rxproj 有未保存的更改。请先保存、放弃更改或取消操作。",
             )
-            .buttons(["Save", "Discard", "Cancel"])
+            .buttons(["保存", "放弃", "取消"])
             .danger(1),
         });
         let buffer = render(&mut native, 112, 32);
         let out = text(&buffer, 112, 32);
-        assert!(out.contains("Unsaved changes"), "{out}");
-        assert!(out.contains("Save"), "{out}");
-        assert!(out.contains("Discard"), "{out}");
-        assert!(out.contains("Cancel"), "{out}");
+        assert!(out.contains("未保存的更改"), "{out}");
+        assert!(out.contains("保存"), "{out}");
+        assert!(out.contains("放弃"), "{out}");
+        assert!(out.contains("取消"), "{out}");
     }
 
     #[test]
@@ -1662,15 +1663,15 @@ mod tests {
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("Replay setup"), "{out}");
-            assert!(out.contains("Add file"), "{out}");
-            assert!(out.contains("Add folder"), "{out}");
-            assert!(out.contains("Playback queue"), "{out}");
-            assert!(out.contains("Recording files"), "{out}");
-            assert!(out.contains("Source"), "{out}");
-            assert!(out.contains("Analyze"), "{out}");
-            assert!(out.contains("Run generators during replay"), "{out}");
-            assert!(out.contains("Channel map"), "{out}");
+            assert!(out.contains("回放设置"), "{out}");
+            assert!(out.contains("添加文件"), "{out}");
+            assert!(out.contains("添加文件夹"), "{out}");
+            assert!(out.contains("播放队列"), "{out}");
+            assert!(out.contains("录制文件"), "{out}");
+            assert!(out.contains("来源"), "{out}");
+            assert!(out.contains("分析"), "{out}");
+            assert!(out.contains("回放时运行发生器"), "{out}");
+            assert!(out.contains("通道映射"), "{out}");
             assert!(!out.contains("Selected"), "{out}");
         }
         native.session.replay_scan = (0..40)
@@ -1698,7 +1699,7 @@ mod tests {
         native.session.snap = std::sync::Arc::new(snap);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Analyzing… 42%"), "{out}");
+        assert!(out.contains("分析中… 42%"), "{out}");
         assert!(
             !buffer.vectors().is_empty(),
             "Analyze progress uses the BarStyle vector bar"
@@ -1729,7 +1730,7 @@ mod tests {
         );
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("queue empty"), "{out}");
+        assert!(out.contains("队列为空"), "{out}");
         assert!(
             !native.ui.hits.iter().any(|(_, hit)| matches!(
                 hit,
@@ -1744,14 +1745,14 @@ mod tests {
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let buffer = render(&mut native, w, h);
             let out = text(&buffer, w, h);
-            assert!(out.contains("Replay"), "{out}");
+            assert!(out.contains("回放"), "{out}");
             assert!(out.contains("1x"), "{out}");
             assert!(out.contains("▶ 1 s"), "{out}");
             assert!(!out.contains("Play 1 s"), "{out}");
-            assert!(out.contains("▶ to…"), "{out}");
+            assert!(out.contains("▶ 播放到…"), "{out}");
             assert!(!out.contains("Play to…"), "{out}");
             assert!(
-                !out.contains("Replay setup"),
+                !out.contains("回放设置"),
                 "Replay setup lives in the Setup menu, not the replay bar: {out}"
             );
             assert!(
@@ -1872,13 +1873,17 @@ mod tests {
                 snap.markers.clear();
             }
             let (base_out, base) = snapshot(&mut native, w, h);
-            assert!(base_out.contains("Queue -/1"), "{base_out}");
+            assert!(base_out.contains("队列 -/1"), "{base_out}");
             assert!(base.speed.w > 0, "speed hit exists");
             assert!(base.play_split.is_some(), "split play hit exists");
             assert!(base.line.contains("▶ 1 s"), "{}", base.line);
-            assert!(base.line.contains("▶ to…"), "{}", base.line);
-            let play_col = base.line.find("▶ 1 s").expect("play label column");
-            let to_col = base.line.find("▶ to…").expect("play-to label column");
+            assert!(base.line.contains("▶ 播放到…"), "{}", base.line);
+            let play_col = canvat::text_width(
+                &base.line[..base.line.find("▶ 1 s").expect("play label column")],
+            ) as usize;
+            let to_col = canvat::text_width(
+                &base.line[..base.line.find("▶ 播放到…").expect("play-to label column")],
+            ) as usize;
 
             // Queue running, early progress.
             {
@@ -1889,7 +1894,7 @@ mod tests {
                 native.session.replay_queue_pos = 0;
             }
             let (out, state) = snapshot(&mut native, w, h);
-            assert!(out.contains("Queue 1/1"), "{out}");
+            assert!(out.contains("队列 1/1"), "{out}");
             assert!(
                 state.same_controls(&base),
                 "early queue playback keeps every rect at {w}x{h}: {state:?} vs {base:?}"
@@ -1914,8 +1919,8 @@ mod tests {
                 native.session.replay_queue_running = false;
             }
             let (out, state) = snapshot(&mut native, w, h);
-            assert!(!out.contains("Queue 1/1"), "{out}");
-            assert!(out.contains("Queue -/1"), "{out}");
+            assert!(!out.contains("队列 1/1"), "{out}");
+            assert!(out.contains("队列 -/1"), "{out}");
             assert!(
                 state.same_controls(&base),
                 "queue end keeps every rect at {w}x{h}: {state:?} vs {base:?}"
@@ -1943,12 +1948,18 @@ mod tests {
                 native.session.replay_queue.clear();
             }
             let (out, empty) = snapshot(&mut native, w, h);
-            assert!(out.contains("queue empty"), "{out}");
+            assert!(out.contains("队列为空"), "{out}");
             assert_eq!(empty.track, base.track, "track width stable at {w}x{h}");
             assert_eq!(empty.speed, base.speed);
             assert!(empty.play_for.is_none() && empty.play_to.is_none());
-            assert_eq!(empty.line.find("▶ 1 s"), Some(play_col), "{}", empty.line);
-            assert_eq!(empty.line.find("▶ to…"), Some(to_col), "{}", empty.line);
+            let empty_play = canvat::text_width(
+                &empty.line[..empty.line.find("▶ 1 s").expect("play label column")],
+            ) as usize;
+            let empty_to = canvat::text_width(
+                &empty.line[..empty.line.find("▶ 播放到…").expect("play-to label column")],
+            ) as usize;
+            assert_eq!(empty_play, play_col, "{}", empty.line);
+            assert_eq!(empty_to, to_col, "{}", empty.line);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1995,8 +2006,8 @@ mod tests {
         let out = text(&buffer, 140, 40);
         let search_line = out
             .lines()
-            .find(|line| line.contains("Filter") && line.contains("LIVE"))
-            .unwrap_or_else(|| panic!("LIVE/time interval sits right of Filter: {out}"));
+            .find(|line| line.contains("过滤器") && line.contains("实时"))
+            .unwrap_or_else(|| panic!("实时/时间间隔位于过滤器右侧: {out}"));
         assert!(search_line.contains("10 s"), "{search_line}");
         assert!(
             !out.contains("Drag to pan"),
@@ -2006,8 +2017,8 @@ mod tests {
         assert!(out.contains("B 5.000s"), "{out}");
         assert!(out.contains("0.0s"), "{out}");
         assert!(out.contains("10.0s"), "{out}");
-        assert!(out.contains("Stacked"), "{out}");
-        assert!(out.contains("Fit"), "{out}");
+        assert!(out.contains("堆叠"), "{out}");
+        assert!(out.contains("适配"), "{out}");
     }
 
     #[test]
@@ -2247,9 +2258,9 @@ mod tests {
                 super::exact::ExactPanelStatus::Exact,
                 "live replay exact stays exact at {end_us} us: {out}"
             );
-            assert!(out.contains("LIVE"), "{out}");
-            assert!(!out.contains("EXACT"), "{out}");
-            assert!(!out.contains("loading"), "{out}");
+            assert!(out.contains("实时"), "{out}");
+            assert!(!out.contains("精确"), "{out}");
+            assert!(!out.contains("加载中"), "{out}");
             assert!(
                 native.ui.exact.last_ready_window(window_id).is_none(),
                 "live tail is served from recent rings, not an async log job"
@@ -2504,7 +2515,7 @@ mod tests {
         assert!(keys.len() > plot.h as usize, "test needs legend overflow");
         let hidden = keys.len() - (plot.h as usize - 1);
         assert!(
-            out.contains(&format!("… +{hidden} more")),
+            out.contains(&format!("… 另有 {hidden} 项")),
             "overlay legend ends with an overflow marker: {out}"
         );
     }
@@ -2527,7 +2538,7 @@ mod tests {
         )));
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("No signals yet"), "{out}");
+        assert!(out.contains("暂无信号"), "{out}");
         assert!(
             !has_panel(&native, PanelAction::ValuesClear),
             "empty Values Clear button must not accept clicks"
@@ -2571,7 +2582,7 @@ mod tests {
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
         assert!(!out.contains("Replay mode: recording off"), "{out}");
-        assert!(out.contains("queue empty"), "{out}");
+        assert!(out.contains("队列为空"), "{out}");
         assert!(
             !native
                 .ui
@@ -2625,7 +2636,7 @@ mod tests {
                 let buffer = render(&mut native, w, h);
                 let out = text(&buffer, w, h);
                 assert!(
-                    out.contains("Project") && out.contains("Mode: Simulation"),
+                    out.contains("工程") && out.contains("模式：仿真"),
                     "dark {w}x{h} {mode:?}: {out}"
                 );
             }
@@ -2671,38 +2682,38 @@ mod tests {
             native.ui.modal = None;
             native.open_generator_modal();
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Interactive Generator"), "{out}");
+            assert!(out.contains("交互式发生器"), "{out}");
             native.ui.modal = None;
             native.open_replay_setup_modal();
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Replay setup"), "{out}");
+            assert!(out.contains("回放设置"), "{out}");
 
             let modal =
                 super::app::Modal::Buses(Box::new(super::app::BusModal::new(Default::default())));
             native.ui.modal = Some(modal);
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Buses"), "{out}");
+            assert!(out.contains("总线"), "{out}");
 
             let modal = super::app::Modal::Measurement(Box::new(
                 super::measurement::MeasurementModal::new(&native.ui),
             ));
             native.ui.modal = Some(modal);
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Measurement Setup"), "{out}");
+            assert!(out.contains("测量设置"), "{out}");
 
             let modal = super::app::Modal::Variables(Box::new(
                 super::variables::VariablesModal::new(super::variables::VariablesTab::Values),
             ));
             native.ui.modal = Some(modal);
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Variables"), "{out}");
+            assert!(out.contains("变量"), "{out}");
 
             let modal = super::app::Modal::Triggers(Box::new(super::triggers::TriggersModal::new(
                 &native.session,
             )));
             native.ui.modal = Some(modal);
             let out = text(&render(&mut native, w, h), w, h);
-            assert!(out.contains("Triggers"), "{out}");
+            assert!(out.contains("触发器"), "{out}");
         }
         native.ui.modal = None;
         super::theme::set_theme(previous);
@@ -2752,9 +2763,9 @@ mod tests {
         native.ui.maximized_slot = native.ui.dock.first_visible_slot();
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("A/B analysis"), "{out}");
-        assert!(out.contains("Export CSV"), "{out}");
-        assert!(out.contains("Restore"), "{out}");
+        assert!(out.contains("A/B 分析"), "{out}");
+        assert!(out.contains("导出 CSV"), "{out}");
+        assert!(out.contains("还原"), "{out}");
 
         native.ui.maximized_slot = None;
         native.open_filter_modal(super::app::PanelKey {
@@ -2763,9 +2774,9 @@ mod tests {
         });
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Filter — Signal"), "{out}");
-        assert!(out.contains("+Rule"), "{out}");
-        assert!(out.contains("SAVED FILTERS"), "{out}");
+        assert!(out.contains("过滤器 — 信号"), "{out}");
+        assert!(out.contains("+规则"), "{out}");
+        assert!(out.contains("已保存过滤器"), "{out}");
     }
 
     #[test]
@@ -2836,7 +2847,7 @@ mod tests {
         let lines: Vec<&str> = out.lines().collect();
         let title_row = lines
             .iter()
-            .position(|line| line.contains("A/B analysis"))
+            .position(|line| line.contains("A/B 分析"))
             .unwrap_or_else(|| panic!("A/B analysis title missing: {out}"));
         let analysis = &lines[title_row..];
         assert!(
@@ -2848,7 +2859,7 @@ mod tests {
         assert!(
             analysis.iter().any(|line| line.contains(&names[2])
                 && line.contains(&names[3])
-                && line.contains("[Read]")),
+                && line.contains("[只读]")),
             "second row holds the other two signals and tags Read mode: {out}"
         );
         assert!(out.contains('◇'), "legend uses the Read marker: {out}");
@@ -2981,7 +2992,7 @@ mod tests {
         };
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("● REC"), "Record always shows REC: {out}");
+        assert!(out.contains("● 录制"), "Record always shows REC: {out}");
         assert!(!out.contains("● Record"), "{out}");
         assert!(has(&native, &|action| matches!(action, MenuAction::Start)));
         assert!(
@@ -2990,7 +3001,7 @@ mod tests {
         );
         assert!(
             out.lines()
-                .find(|line| line.contains("Mode: Simulation"))
+                .find(|line| line.contains("模式：仿真"))
                 .is_some_and(|line| line.contains('■')),
             "disabled Stop keeps its symbol: {out}"
         );
@@ -3006,10 +3017,10 @@ mod tests {
         let toolbar = text(&buffer, 140, 40);
         let toolbar = toolbar
             .lines()
-            .find(|line| line.contains("Mode: Simulation"))
+            .find(|line| line.contains("模式：仿真"))
             .expect("toolbar row");
         assert!(
-            toolbar.contains("● REC"),
+            toolbar.contains("● 录制"),
             "Record always shows REC: {toolbar}"
         );
         assert!(!toolbar.contains("● Record"), "{toolbar}");
@@ -3048,15 +3059,15 @@ mod tests {
         let out = text(&buffer, 112, 40);
         let toolbar = out
             .lines()
-            .find(|line| line.contains("Mode: Simulation"))
+            .find(|line| line.contains("模式：仿真"))
             .expect("Panel page keeps the playback toolbar row");
         assert!(
             toolbar.contains('▶') && toolbar.contains('■'),
             "Panel page toolbar keeps symbol playback controls: {toolbar}"
         );
-        assert!(out.contains("Overview"), "{out}");
-        assert!(out.contains("+ Page"), "{out}");
-        assert!(out.contains("Edit"), "{out}");
+        assert!(out.contains("总览"), "{out}");
+        assert!(out.contains("+ 页面"), "{out}");
+        assert!(out.contains("编辑"), "{out}");
         assert!(!out.contains("Panel  ·"), "{out}");
         assert!(
             !out.contains("[OPERATE]") && !out.contains("[EDIT]"),
@@ -3064,12 +3075,12 @@ mod tests {
         );
         assert!(!out.contains("Prev") && !out.contains("Next"), "{out}");
         assert!(!out.contains("Standard"), "{out}");
-        assert!(out.contains("Empty panel page"), "{out}");
+        assert!(out.contains("空面板页"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("+ Add"), "{out}");
-        assert!(out.contains("Undo") && out.contains("Redo"), "{out}");
+        assert!(out.contains("+ 添加"), "{out}");
+        assert!(out.contains("撤销") && out.contains("重做"), "{out}");
         assert!(
             !native.ui.hits.iter().any(|(_, hit)| matches!(
                 hit,
@@ -3086,8 +3097,8 @@ mod tests {
         native.execute_panel_action(super::panel::PanelShellAction::OpenAddMenu);
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("Button"), "{out}");
-        assert!(out.contains("Setpoint"), "{out}");
+        assert!(out.contains("按钮"), "{out}");
+        assert!(out.contains("设定值"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::AddWidgetKind(
             "button".into(),
         ));
@@ -3096,15 +3107,15 @@ mod tests {
         ));
         let buffer = render(&mut native, 112, 40);
         let out = text(&buffer, 112, 40);
-        assert!(out.contains("inspector"), "{out}");
-        assert!(out.contains("Label"), "{out}");
-        assert!(out.contains("Value"), "{out}");
-        assert!(out.contains("Operate"), "{out}");
-        assert!(out.contains("Overview"), "{out}");
+        assert!(out.contains("检查器"), "{out}");
+        assert!(out.contains("标签"), "{out}");
+        assert!(out.contains("数值"), "{out}");
+        assert!(out.contains("操作"), "{out}");
+        assert!(out.contains("总览"), "{out}");
         native.execute_panel_action(super::panel::PanelShellAction::EditToggle);
         let buffer = render(&mut native, 140, 40);
         let out = text(&buffer, 140, 40);
-        assert!(out.contains("Canvas 80×24 chars"), "{out}");
-        assert!(out.contains("Button"), "{out}");
+        assert!(out.contains("画布 80×24 字符格"), "{out}");
+        assert!(out.contains("按钮"), "{out}");
     }
 }

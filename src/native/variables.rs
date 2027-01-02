@@ -148,10 +148,10 @@ fn sys_draft_validate(draft: &SysDraft) -> Result<SysVarDef, String> {
     let namespace = draft.namespace.trim().to_string();
     let name = draft.name.trim().to_string();
     if namespace.is_empty() || name.is_empty() {
-        return Err("namespace and name must not be empty".into());
+        return Err("命名空间和名称不能为空".into());
     }
     if namespace.contains("::") || name.contains("::") {
-        return Err("namespace and name must not contain \"::\"".into());
+        return Err("命名空间和名称不能包含 \"::\"".into());
     }
     let init = draft
         .init
@@ -159,15 +159,13 @@ fn sys_draft_validate(draft: &SysDraft) -> Result<SysVarDef, String> {
         .parse::<f64>()
         .ok()
         .filter(|v| v.is_finite())
-        .ok_or_else(|| "initial value must be a number".to_string())?;
-    let min =
-        optional_number(&draft.min).map_err(|_| "bounds must be numbers or blank".to_string())?;
-    let max =
-        optional_number(&draft.max).map_err(|_| "bounds must be numbers or blank".to_string())?;
+        .ok_or_else(|| "初始值必须是数字".to_string())?;
+    let min = optional_number(&draft.min).map_err(|_| "上下限必须是数字或留空".to_string())?;
+    let max = optional_number(&draft.max).map_err(|_| "上下限必须是数字或留空".to_string())?;
     if let (Some(lo), Some(hi)) = (min, max)
         && lo > hi
     {
-        return Err(format!("lower bound {lo} is greater than upper bound {hi}"));
+        return Err(format!("下限 {lo} 大于上限 {hi}"));
     }
     Ok(SysVarDef {
         namespace,
@@ -191,25 +189,25 @@ fn checked_band_set(draft: &BandDraft) -> Result<BandSet, String> {
     let id = draft.id.trim().to_string();
     let name = draft.name.trim().to_string();
     if id.is_empty() || id.chars().count() > 64 {
-        return Err("band set id must be 1–64 characters".into());
+        return Err("色段集 ID 长度必须为 1–64 个字符".into());
     }
     if name.is_empty() || name.chars().count() > 40 {
-        return Err("band set name must be 1–40 characters".into());
+        return Err("色段集名称长度必须为 1–40 个字符".into());
     }
     let mut bands = draft.bands.clone();
     if bands.is_empty() || bands.len() > 64 {
-        return Err("band set needs 1–64 bands".into());
+        return Err("色段集需要 1–64 个色段".into());
     }
     for band in &mut bands {
         if band.upper.is_some_and(|upper| !upper.is_finite()) {
-            return Err("band bounds must be finite".into());
+            return Err("色段边界必须是有限数".into());
         }
         band.text = band.text.trim().to_string();
         if band.text.chars().count() > 80 {
-            return Err("band text is limited to 80 characters".into());
+            return Err("色段文本最多 80 个字符".into());
         }
         if band.color.is_some_and(|color| color > 63) {
-            return Err("band color slot must be 0–63".into());
+            return Err("色段颜色槽位必须为 0–63".into());
         }
     }
     bands.sort_by(|a, b| match (a.upper, b.upper) {
@@ -221,16 +219,16 @@ fn checked_band_set(draft: &BandDraft) -> Result<BandSet, String> {
         (None, None) => std::cmp::Ordering::Equal,
     });
     if bands.iter().filter(|band| band.upper.is_none()).count() != 1 {
-        return Err("band set needs exactly one open-ended final band".into());
+        return Err("色段集必须且只能有一个无上限的末尾色段".into());
     }
     if bands.last().is_some_and(|band| band.upper.is_some()) {
-        return Err("the open-ended band must be last".into());
+        return Err("无上限色段必须位于最后".into());
     }
     if bands
         .windows(2)
         .any(|pair| pair[0].upper == pair[1].upper && pair[0].inclusive == pair[1].inclusive)
     {
-        return Err("band set needs unique bound/mode pairs".into());
+        return Err("色段集的边界/模式组合不能重复".into());
     }
     Ok(BandSet { id, name, bands })
 }
@@ -305,10 +303,10 @@ fn resolve_derived(expr: &str, refs: &[DerivedRef]) -> Result<Vec<DerivedSource>
             })
             .collect();
         if exact.is_empty() {
-            return Err(format!("unknown signal [{name}]"));
+            return Err(format!("未知信号 [{name}]"));
         }
         if exact.len() > 1 {
-            return Err(format!("[{name}] is ambiguous; use [Bus:Message:Signal]"));
+            return Err(format!("[{name}] 存在歧义；请使用 [Bus:Message:Signal]"));
         }
         sources.push(DerivedSource {
             name: name.to_string(),
@@ -497,7 +495,7 @@ impl NativeApp {
                 }
                 _ => {
                     if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
-                        state.error = "value must be a number".into();
+                        state.error = "值必须是数字".into();
                     }
                     return false;
                 }
@@ -560,7 +558,7 @@ impl NativeApp {
                         match optional_number(&text) {
                             Ok(upper) => band.upper = upper,
                             Err(()) => {
-                                state.error = "band bound must be a number or blank".into();
+                                state.error = "色段边界必须是数字或留空".into();
                                 return false;
                             }
                         }
@@ -729,7 +727,7 @@ impl NativeApp {
                     return;
                 };
                 let mut options = vec![(
-                    "none".to_string(),
+                    "无".to_string(),
                     current.is_empty(),
                     MenuAction::VariablesCmd(VariablesAction::SysSetBandSet(String::new())),
                 )];
@@ -760,11 +758,11 @@ impl NativeApp {
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
                     state.band_draft = Some(BandDraft {
                         id: format!("bands{n}"),
-                        name: format!("Bands {n}"),
+                        name: format!("色段集 {n}"),
                         bands: vec![Band {
                             upper: None,
                             inclusive: false,
-                            text: "all".into(),
+                            text: "全部".into(),
                             color: None,
                         }],
                         editing: None,
@@ -915,7 +913,7 @@ impl NativeApp {
                     && let Some(draft) = state.band_draft.as_mut()
                 {
                     if draft.bands.len() >= 64 {
-                        state.error = "at most 64 bands are allowed".into();
+                        state.error = "最多允许 64 个色段".into();
                     } else {
                         draft.bands.push(Band {
                             upper: Some(0.0),
@@ -932,7 +930,7 @@ impl NativeApp {
                     && index < draft.bands.len()
                 {
                     if draft.bands.len() <= 1 {
-                        state.error = "add at least one band".into();
+                        state.error = "至少保留一个色段".into();
                     } else {
                         draft.bands.remove(index);
                     }
@@ -984,7 +982,7 @@ impl NativeApp {
                     return;
                 };
                 let mut options = vec![(
-                    "None".to_string(),
+                    "无".to_string(),
                     current.is_none(),
                     MenuAction::VariablesCmd(VariablesAction::BandSetColor(index, None)),
                 )];
@@ -1046,7 +1044,7 @@ impl NativeApp {
                 };
                 if name.is_empty() || expression.is_empty() {
                     if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
-                        state.derived_error = "name and expression are required".into();
+                        state.derived_error = "名称和表达式不能为空".into();
                     }
                     return;
                 }
@@ -1088,9 +1086,9 @@ impl NativeApp {
                 let count = defs.len();
                 self.session.set_derived_defs(defs);
                 self.session.status = if count == 1 {
-                    "1 derived channel".into()
+                    "1 个派生通道".into()
                 } else {
-                    format!("{count} derived channels")
+                    format!("{count} 个派生通道")
                 };
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
                     state.derived_editing = None;
@@ -1112,9 +1110,9 @@ impl NativeApp {
                 let count = defs.len();
                 self.session.set_derived_defs(defs);
                 self.session.status = if count == 1 {
-                    "1 derived channel".into()
+                    "1 个派生通道".into()
                 } else {
-                    format!("{count} derived channels")
+                    format!("{count} 个派生通道")
                 };
                 if let Some(Modal::Variables(state)) = self.ui.modal.as_mut() {
                     if state.derived_editing.as_deref() == Some(id.as_str()) {
@@ -1130,9 +1128,9 @@ impl NativeApp {
                 let count = self.session.derived_defs.len();
                 self.session.recompute_derived();
                 self.session.status = if count == 1 {
-                    "1 computed channel recomputed".into()
+                    "已重新计算 1 个派生通道".into()
                 } else {
-                    format!("{count} computed channels recomputed")
+                    format!("已重新计算 {count} 个派生通道")
                 };
             }
             VariablesAction::DerivedInsert(token) => {
@@ -1274,7 +1272,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
     let btn = Style::new().fg(p.text).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
     let title = format!(
-        " Variables  ·  {} values · {} computed ",
+        " 变量  ·  {} 个值 · {} 个派生 ",
         app.snap.sysvars.len(),
         app.derived_defs.len()
     );
@@ -1295,9 +1293,9 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
         };
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
         let tabs = [
-            ("System variables", VariablesTab::Values),
-            ("Computed channels", VariablesTab::Computed),
-            ("Band sets", VariablesTab::Bands),
+            ("系统变量", VariablesTab::Values),
+            ("派生通道", VariablesTab::Computed),
+            ("色段集", VariablesTab::Bands),
         ];
         let mut tx = rect.x + 1;
         let tab_y = rect.y + 1;
@@ -1355,12 +1353,12 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
             );
             view.cover(box_rect, Style::new().fg(p.text).bg(p.panel));
             view.outline(box_rect, Line::thin(p.error));
-            view.print(box_rect.x + 1, box_rect.y, " Delete band set? ", bold);
+            view.print(box_rect.x + 1, box_rect.y, " 删除色段集？ ", bold);
             view.print(
                 box_rect.x + 2,
                 box_rect.y + 2,
                 &TableState::clip_text(
-                    &format!("Delete band set {id}? This cannot be undone."),
+                    &format!("删除色段集 {id}？此操作无法撤销。"),
                     box_rect.w.saturating_sub(4),
                 ),
                 st(p.muted),
@@ -1370,7 +1368,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
                 &mut hits,
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(21), y, 10, 1),
-                "Delete",
+                "删除",
                 Style::new().fg(p.background).bg(p.error).bold(),
                 VariablesAction::BandConfirmDelete(id),
             );
@@ -1378,7 +1376,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
                 &mut hits,
                 view,
                 Rect::new(box_rect.x + box_rect.w.saturating_sub(10), y, 8, 1),
-                "Cancel",
+                "取消",
                 btn,
                 VariablesAction::BandCancelDelete,
             );
@@ -1388,7 +1386,7 @@ pub(super) fn draw_variables_modal(app: &Session, ui: &mut Ui, view: &mut View<'
                 view,
                 rect,
                 footer_y,
-                &format!("error: {}", state.error),
+                &format!("错误：{}", state.error),
                 form::footer_error_style(p),
                 p,
             );
@@ -1416,7 +1414,7 @@ fn draw_values_tab(
         hits,
         view,
         Rect::new(body.x, y, 11, 1),
-        "+ Variable",
+        "+ 变量",
         primary,
         VariablesAction::SysNew,
     );
@@ -1424,7 +1422,7 @@ fn draw_values_tab(
         body.x + 13,
         y,
         &TableState::clip_text(
-            "Values reset to Init on start · scripts: sys_get(\"ns::name\"), sys_set(\"ns::name\", value)",
+            "启动时将值重置为初始值 · 脚本：sys_get(\"ns::name\"), sys_set(\"ns::name\", value)",
             body.w.saturating_sub(14),
         ),
         st(p.muted),
@@ -1437,11 +1435,11 @@ fn draw_values_tab(
             body.x,
             y,
             &format!(
-                " {} variable",
+                " {}变量",
                 if draft.editing.is_some() {
-                    "Edit"
+                    "编辑"
                 } else {
-                    "New"
+                    "新建"
                 }
             ),
             bold,
@@ -1479,9 +1477,9 @@ fn draw_values_tab(
                     false,
                     10,
                 ),
-                ("Name", VariablesInput::SysName, &draft.name, true, 14),
-                ("Init", VariablesInput::SysInit, &draft.init, false, 7),
-                ("Unit", VariablesInput::SysUnit, &draft.unit, true, 7),
+                ("名称", VariablesInput::SysName, &draft.name, true, 14),
+                ("初值", VariablesInput::SysInit, &draft.init, false, 7),
+                ("单位", VariablesInput::SysUnit, &draft.unit, true, 7),
             ],
             state,
             hits,
@@ -1489,14 +1487,14 @@ fn draw_values_tab(
         draw_fields(
             2,
             &[
-                ("Min", VariablesInput::SysMin, &draft.min, true, 7),
-                ("Max", VariablesInput::SysMax, &draft.max, true, 7),
+                ("下限", VariablesInput::SysMin, &draft.min, true, 7),
+                ("上限", VariablesInput::SysMax, &draft.max, true, 7),
             ],
             state,
             hits,
         );
         let band_label = if draft.band_set_id.is_empty() {
-            "none".to_string()
+            "无".to_string()
         } else {
             app.band_sets
                 .iter()
@@ -1505,7 +1503,7 @@ fn draw_values_tab(
                 .unwrap_or_else(|| draft.band_set_id.clone())
         };
         let band_x = body.x + 27;
-        view.print(band_x, y + 2, "Band set", st(p.muted));
+        view.print(band_x, y + 2, "色段集", st(p.muted));
         let band_w = 18u16;
         draw_var_button(
             hits,
@@ -1518,14 +1516,14 @@ fn draw_values_tab(
         let comment_x = band_x + 9 + band_w + 2;
         if comment_x + 10 < body.right().saturating_sub(18) {
             let comment_w = body.right().saturating_sub(comment_x + 18);
-            view.print(comment_x, y + 2, "Note", st(p.muted));
+            view.print(comment_x, y + 2, "备注", st(p.muted));
             draw_var_field(
                 view,
                 Rect::new(comment_x + 5, y + 2, comment_w.saturating_sub(6), 1),
                 state,
                 VariablesInput::SysComment,
                 if draft.comment.is_empty() {
-                    "comment"
+                    "注释"
                 } else {
                     &draft.comment
                 },
@@ -1540,9 +1538,7 @@ fn draw_values_tab(
             body.x,
             y + 3,
             &TableState::clip_text(
-                error
-                    .as_deref()
-                    .unwrap_or("Namespace::Name defines the script key."),
+                error.as_deref().unwrap_or("Namespace::Name 定义脚本键。"),
                 body.w.saturating_sub(20),
             ),
             if error.is_some() {
@@ -1556,7 +1552,7 @@ fn draw_values_tab(
             hits,
             view,
             Rect::new(apply_x, y + 3, 7, 1),
-            "Apply",
+            "应用",
             primary,
             VariablesAction::SysApply,
         );
@@ -1564,7 +1560,7 @@ fn draw_values_tab(
             hits,
             view,
             Rect::new(apply_x + 8, y + 3, 8, 1),
-            "Cancel",
+            "取消",
             btn,
             VariablesAction::SysCancel,
         );
@@ -1576,10 +1572,10 @@ fn draw_values_tab(
     state.scroll.set_len(vars.len());
     state.scroll.set_viewport(viewport as u16);
     if !vars.is_empty() {
-        view.print(list.x, list.y, "Variable", st(p.muted));
-        view.print(list.x + 22, list.y, "Value", st(p.muted));
-        view.print(list.x + 34, list.y, "Range", st(p.muted));
-        view.print(list.x + 52, list.y, "Unit / comment", st(p.muted));
+        view.print(list.x, list.y, "变量", st(p.muted));
+        view.print(list.x + 22, list.y, "值", st(p.muted));
+        view.print(list.x + 34, list.y, "范围", st(p.muted));
+        view.print(list.x + 52, list.y, "单位 / 备注", st(p.muted));
         let offset = state.scroll.offset();
         let rows_y = list.y + 1;
         for (row, var) in vars.iter().enumerate().skip(offset).take(viewport) {
@@ -1608,7 +1604,7 @@ fn draw_values_tab(
                 hits,
             );
             let range = match (var.def.min, var.def.max) {
-                (None, None) => "unbounded".to_string(),
+                (None, None) => "不限".to_string(),
                 (lo, hi) => format!(
                     "{} .. {}",
                     lo.map(super::app::fmt_num).unwrap_or_else(|| "-".into()),
@@ -1629,7 +1625,7 @@ fn draw_values_tab(
                 st(p.muted),
             );
             let actions_x = list.right().saturating_sub(8);
-            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            view.print(actions_x, ry, "编辑", Style::new().fg(p.accent).bold());
             hits.push((
                 Rect::new(actions_x, ry, 4, 1),
                 Hit::Variables(VariablesAction::SysEdit(
@@ -1648,11 +1644,11 @@ fn draw_values_tab(
             let _ = (key, danger);
         }
     } else {
-        view.print(list.x, list.y + 1, "No system variables.", st(p.dim));
+        view.print(list.x, list.y + 1, "暂无系统变量。", st(p.dim));
         view.print(
             list.x,
             list.y + 2,
-            "Use + Variable to define one; scripts read them with sys_get(\"ns::name\").",
+            "点击 + 变量 定义一个；脚本可通过 sys_get(\"ns::name\") 读取。",
             st(p.dim),
         );
     }
@@ -1676,19 +1672,19 @@ fn draw_bands_tab(
         hits,
         view,
         Rect::new(body.x, y, 11, 1),
-        "+ Band set",
+        "+ 色段集",
         primary,
         VariablesAction::BandNew,
     );
     view.print(
         body.x + 13,
         y,
-        "Reusable by SysVars, Values, State, Derived and Panel controls.",
+        "可供系统变量、数值面板、状态规则、派生通道和面板控件复用。",
         st(p.muted),
     );
     y += 2;
     if let Some(draft) = state.band_draft.clone() {
-        view.print(body.x, y, "Name", st(p.muted));
+        view.print(body.x, y, "名称", st(p.muted));
         let name_rect = Rect::new(body.x + 5, y, 24.min(body.w.saturating_sub(40)), 1);
         draw_var_field(
             view,
@@ -1696,7 +1692,7 @@ fn draw_bands_tab(
             state,
             VariablesInput::BandName,
             if draft.name.is_empty() {
-                "name"
+                "名称"
             } else {
                 &draft.name
             },
@@ -1722,16 +1718,16 @@ fn draw_bands_tab(
             hits,
             view,
             Rect::new(id_rect.right() + 1, y, 7, 1),
-            "Add",
+            "添加",
             btn,
             VariablesAction::BandAddRow,
         );
         y += 1;
         view.print(body.x, y, "#", st(p.muted));
-        view.print(body.x + 4, y, "Upper", st(p.muted));
-        view.print(body.x + 16, y, "Op", st(p.muted));
-        view.print(body.x + 20, y, "Color", st(p.muted));
-        view.print(body.x + 32, y, "Text", st(p.muted));
+        view.print(body.x + 4, y, "上限", st(p.muted));
+        view.print(body.x, y, "符号", st(p.muted));
+        view.print(body.x + 20, y, "颜色", st(p.muted));
+        view.print(body.x + 32, y, "文本", st(p.muted));
         y += 1;
         let rows = draft.bands.len().min(6);
         for index in 0..rows {
@@ -1748,7 +1744,7 @@ fn draw_bands_tab(
                 state,
                 VariablesInput::BandUpper(index),
                 if upper_text.is_empty() {
-                    "open"
+                    "不限"
                 } else {
                     &upper_text
                 },
@@ -1773,7 +1769,7 @@ fn draw_bands_tab(
                         .bg(p.button)
                         .bold(),
                 ),
-                None => ("None ▾".to_string(), btn),
+                None => ("无 ▾".to_string(), btn),
             };
             draw_var_button(
                 hits,
@@ -1790,7 +1786,7 @@ fn draw_bands_tab(
                 state,
                 VariablesInput::BandText(index),
                 if band.text.is_empty() {
-                    "text"
+                    "文本"
                 } else {
                     &band.text
                 },
@@ -1817,7 +1813,7 @@ fn draw_bands_tab(
             hits,
             view,
             Rect::new(body.right().saturating_sub(15), y, 7, 1),
-            "Apply",
+            "应用",
             primary,
             VariablesAction::BandApply,
         );
@@ -1825,7 +1821,7 @@ fn draw_bands_tab(
             hits,
             view,
             Rect::new(body.right().saturating_sub(7), y, 7, 1),
-            "Cancel",
+            "取消",
             btn,
             VariablesAction::BandCancel,
         );
@@ -1840,12 +1836,12 @@ fn draw_bands_tab(
         view.print(
             list.x,
             list.y + 1,
-            "No band sets — add one to reuse display rules.",
+            "暂无色段集 — 添加一个以复用显示规则。",
             st(p.dim),
         );
     } else {
-        view.print(list.x, list.y, "Band set", st(p.muted));
-        view.print(list.x + 32, list.y, "Bands", st(p.muted));
+        view.print(list.x, list.y, "色段集", st(p.muted));
+        view.print(list.x + 32, list.y, "色段", st(p.muted));
         let offset = state.scroll.offset();
         for (row, set) in sets.iter().enumerate().skip(offset).take(viewport) {
             let ry = list.y + 1 + (row - offset) as u16;
@@ -1861,11 +1857,11 @@ fn draw_bands_tab(
             view.print(
                 list.x + 32,
                 ry,
-                &TableState::clip_text(&format!("{} bands", set.bands.len()), 20),
+                &TableState::clip_text(&format!("{} 个色段", set.bands.len()), 20),
                 st(p.muted),
             );
             let actions_x = list.right().saturating_sub(8);
-            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            view.print(actions_x, ry, "编辑", Style::new().fg(p.accent).bold());
             hits.push((
                 Rect::new(actions_x, ry, 4, 1),
                 Hit::Variables(VariablesAction::BandEdit(set.id.clone())),
@@ -1907,16 +1903,16 @@ fn draw_computed_tab(
     state.scroll.set_len(defs.len());
     state.scroll.set_viewport(viewport as u16);
     if defs.is_empty() {
-        view.print(list.x, list.y, "No computed channels yet.", st(p.dim));
+        view.print(list.x, list.y, "暂无派生通道。", st(p.dim));
         view.print(
             list.x,
             list.y + 1,
-            "Define an expression below; the core samples each computed channel.",
+            "在下方定义表达式；核心会采样每个派生通道。",
             st(p.dim),
         );
     } else {
-        view.print(list.x, list.y, "Computed channel", st(p.muted));
-        view.print(list.x + 22, list.y, "Expression", st(p.muted));
+        view.print(list.x, list.y, "派生通道", st(p.muted));
+        view.print(list.x + 22, list.y, "表达式", st(p.muted));
         let offset = state.scroll.offset();
         for (row, def) in defs.iter().enumerate().skip(offset).take(viewport) {
             let ry = list.y + 1 + (row - offset) as u16;
@@ -1936,12 +1932,12 @@ fn draw_computed_tab(
                 st(p.text),
             );
             let actions_x = list.right().saturating_sub(13);
-            view.print(actions_x, ry, "edit", Style::new().fg(p.accent).bold());
+            view.print(actions_x, ry, "编辑", Style::new().fg(p.accent).bold());
             hits.push((
                 Rect::new(actions_x, ry, 4, 1),
                 Hit::Variables(VariablesAction::DerivedEdit(def.id.clone())),
             ));
-            view.print(actions_x + 5, ry, "remove", Style::new().fg(p.error).bold());
+            view.print(actions_x + 5, ry, "移除", Style::new().fg(p.error).bold());
             hits.push((
                 Rect::new(actions_x + 5, ry, 6, 1),
                 Hit::Variables(VariablesAction::DerivedRemove(def.id.clone())),
@@ -1949,10 +1945,10 @@ fn draw_computed_tab(
         }
     }
     y += list_h + 1;
-    view.print(body.x, y, "Name", st(p.muted));
+    view.print(body.x, y, "名称", st(p.muted));
     let name_rect = Rect::new(body.x + 5, y, 20.min(body.w / 4), 1);
     let name_display = if state.derived_name.is_empty() {
-        "Speed error".to_string()
+        "速度差".to_string()
     } else {
         state.derived_name.clone()
     };
@@ -1967,7 +1963,7 @@ fn draw_computed_tab(
         ticks,
         hits,
     );
-    view.print(name_rect.right() + 2, y, "Unit", st(p.muted));
+    view.print(name_rect.right() + 2, y, "单位", st(p.muted));
     let unit_rect = Rect::new(name_rect.right() + 7, y, 10, 1);
     let unit_display = if state.derived_unit.is_empty() {
         "km/h".to_string()
@@ -1986,8 +1982,8 @@ fn draw_computed_tab(
         hits,
     );
     y += 1;
-    view.print(body.x, y, "Expr", st(p.muted));
-    let expr_rect = Rect::new(body.x + 5, y, body.w.saturating_sub(6), 1);
+    view.print(body.x, y, "表达式", st(p.muted));
+    let expr_rect = Rect::new(body.x + 7, y, body.w.saturating_sub(8), 1);
     let expr_display = if state.derived_expression.is_empty() {
         "[VehicleSpeed] - [WheelSpeedFL]".to_string()
     } else {
@@ -2020,7 +2016,7 @@ fn draw_computed_tab(
         y,
         &TableState::clip_text(
             shown_error.as_deref().unwrap_or(
-                "Supports + - * /, comparisons, abs/sqrt/min/max/clamp/round/floor/ceil/sign/pow/log/log10/exp/mod/atan2 and moving_avg/min/max/rms/integral/slope/lowpass([signal][, seconds]); one stateful call per signal.",
+                "支持 + - * /、比较运算、abs/sqrt/min/max/clamp/round/floor/ceil/sign/pow/log/log10/exp/mod/atan2，以及 moving_avg/min/max/rms/integral/slope/lowpass([signal][, seconds])；每个信号仅限一次有状态调用。",
             ),
             body.w,
         ),
@@ -2037,9 +2033,9 @@ fn draw_computed_tab(
         view,
         Rect::new(apply_x, y, 9, 1),
         if state.derived_editing.is_some() {
-            "Save"
+            "保存"
         } else {
-            "Add"
+            "添加"
         },
         primary,
         VariablesAction::DerivedSave,
@@ -2052,7 +2048,7 @@ fn draw_computed_tab(
             hits,
             view,
             Rect::new(apply_x + 10, y, 7, 1),
-            "Cancel",
+            "取消",
             btn,
             VariablesAction::DerivedClear,
         );
@@ -2062,7 +2058,7 @@ fn draw_computed_tab(
             hits,
             view,
             Rect::new(apply_x + 18, y, 10, 1),
-            "Recompute",
+            "重新计算",
             btn,
             VariablesAction::DerivedRecompute,
         );
@@ -2071,12 +2067,7 @@ fn draw_computed_tab(
     if body.bottom().saturating_sub(y) < 2 {
         return;
     }
-    view.print(
-        body.x,
-        y,
-        "Signals (click to insert [reference])",
-        st(p.muted),
-    );
+    view.print(body.x, y, "信号（点击插入 [reference]）", st(p.muted));
     y += 1;
     let list = Rect::new(body.x, y, body.w, body.bottom().saturating_sub(y));
     let viewport = list.h.max(1) as usize;
@@ -2086,7 +2077,7 @@ fn draw_computed_tab(
         view.print(
             list.x,
             list.y,
-            "Load a description file to reference signals here.",
+            "加载描述文件后即可在此引用信号。",
             st(p.dim),
         );
         return;
@@ -2098,12 +2089,12 @@ fn draw_computed_tab(
             break;
         }
         let label = if reference.bus == "derived" {
-            format!("computed / {}", reference.name)
+            format!("派生 / {}", reference.name)
         } else {
             format!(
                 "{} / {} / {}",
                 reference.bus,
-                reference.frame.as_deref().unwrap_or("signals"),
+                reference.frame.as_deref().unwrap_or("信号"),
                 reference.name
             )
         };

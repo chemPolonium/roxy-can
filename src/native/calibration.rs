@@ -36,13 +36,13 @@ pub(super) enum DefField {
 impl DefField {
     fn label(self) -> &'static str {
         match self {
-            Self::Name => "Name",
-            Self::Address => "Address",
-            Self::Factor => "Factor",
-            Self::Offset => "Offset",
-            Self::Unit => "Unit",
-            Self::Min => "Min",
-            Self::Max => "Max",
+            Self::Name => "名称",
+            Self::Address => "地址",
+            Self::Factor => "系数",
+            Self::Offset => "偏移",
+            Self::Unit => "单位",
+            Self::Min => "最小",
+            Self::Max => "最大",
         }
     }
 }
@@ -66,7 +66,7 @@ impl CalibrationDefDraft {
     pub fn new(id: u32) -> Self {
         Self {
             id: None,
-            name: format!("Value {id}"),
+            name: format!("数值 {id}"),
             address: "0x00000000".to_string(),
             value_type: CalibrationValueType::U16,
             endian: ByteOrder::Big,
@@ -128,27 +128,25 @@ impl CalibrationDefDraft {
         let normalized = match field {
             DefField::Name => {
                 if trimmed.is_empty() {
-                    return Err("value name cannot be empty".to_string());
+                    return Err("数值名称不能为空".to_string());
                 }
                 trimmed.to_string()
             }
             DefField::Unit => trimmed.to_string(),
             DefField::Address => {
                 let address = parse_u32_text(trimmed)
-                    .ok_or_else(|| "address must be a hexadecimal or decimal number".to_string())?;
+                    .ok_or_else(|| "地址必须是十六进制或十进制数字".to_string())?;
                 format!("0x{address:08X}")
             }
             DefField::Factor => {
-                let value =
-                    parse_f64_text(trimmed).ok_or_else(|| "factor must be a number".to_string())?;
+                let value = parse_f64_text(trimmed).ok_or_else(|| "系数必须是数字".to_string())?;
                 if value == 0.0 {
-                    return Err("factor cannot be zero".to_string());
+                    return Err("系数不能为零".to_string());
                 }
                 format_number(value)
             }
             DefField::Offset => {
-                let value =
-                    parse_f64_text(trimmed).ok_or_else(|| "offset must be a number".to_string())?;
+                let value = parse_f64_text(trimmed).ok_or_else(|| "偏移必须是数字".to_string())?;
                 format_number(value)
             }
             DefField::Min | DefField::Max => {
@@ -156,7 +154,7 @@ impl CalibrationDefDraft {
                     String::new()
                 } else {
                     let value = parse_f64_text(trimmed)
-                        .ok_or_else(|| format!("{} must be a number or empty", field.label()))?;
+                        .ok_or_else(|| format!("{}必须是数字或留空", field.label()))?;
                     format_number(value)
                 }
             }
@@ -167,23 +165,23 @@ impl CalibrationDefDraft {
 
     pub fn to_def(&self, id: u32) -> Result<CalibrationValueDef, String> {
         let address = parse_u32_text(self.address.trim())
-            .ok_or_else(|| "address must be a hexadecimal or decimal number".to_string())?;
-        let factor = parse_f64_text(self.factor.trim())
-            .ok_or_else(|| "factor must be a number".to_string())?;
-        let offset = parse_f64_text(self.offset.trim())
-            .ok_or_else(|| "offset must be a number".to_string())?;
+            .ok_or_else(|| "地址必须是十六进制或十进制数字".to_string())?;
+        let factor =
+            parse_f64_text(self.factor.trim()).ok_or_else(|| "系数必须是数字".to_string())?;
+        let offset =
+            parse_f64_text(self.offset.trim()).ok_or_else(|| "偏移必须是数字".to_string())?;
         let parse_opt = |text: &str, label: &str| -> Result<Option<f64>, String> {
             let text = text.trim();
             if text.is_empty() {
                 Ok(None)
             } else {
-                let value = parse_f64_text(text)
-                    .ok_or_else(|| format!("{label} must be a number or empty"))?;
+                let value =
+                    parse_f64_text(text).ok_or_else(|| format!("{label}必须是数字或留空"))?;
                 Ok(Some(value))
             }
         };
-        let min = parse_opt(&self.min, "minimum")?;
-        let max = parse_opt(&self.max, "maximum")?;
+        let min = parse_opt(&self.min, "最小值")?;
+        let max = parse_opt(&self.max, "最大值")?;
         let def = CalibrationValueDef {
             id,
             name: self.name.trim().to_string(),
@@ -468,7 +466,7 @@ impl NativeApp {
                     return self.calibration_input_failed(
                         kind,
                         text,
-                        "CAN id must be a hexadecimal or decimal number",
+                        "CAN id 必须是十六进制或十进制数字",
                     );
                 };
                 let mut config = self.calibration_config();
@@ -478,9 +476,9 @@ impl NativeApp {
                     config.dto_id = id;
                 }
                 if config.cro_id > 0x1fff_ffff || config.dto_id > 0x1fff_ffff {
-                    Err("CCP CAN ids stop at 0x1FFFFFFF".to_string())
+                    Err("CCP CAN id 最大为 0x1FFFFFFF".to_string())
                 } else if config.cro_id == config.dto_id {
-                    Err("CRO and DTO ids must differ".to_string())
+                    Err("CRO 和 DTO id 不能相同".to_string())
                 } else if self.send_calibration_config(config) {
                     Ok(())
                 } else {
@@ -495,7 +493,7 @@ impl NativeApp {
                     return self.calibration_input_failed(
                         kind,
                         text,
-                        "station address must be 0..65535",
+                        "站地址必须在 0..65535 范围内",
                     );
                 };
                 let mut config = self.calibration_config();
@@ -511,14 +509,14 @@ impl NativeApp {
                     self.ui.calibration.raw_text = text.trim().to_string();
                     Ok(())
                 }
-                None => Err("raw value must be a finite number".to_string()),
+                None => Err("原始值必须是有限数字".to_string()),
             },
             CalibrationInput::Phys => match parse_f64_text(&text) {
                 Some(_) => {
                     self.ui.calibration.phys_text = text.trim().to_string();
                     Ok(())
                 }
-                None => Err("physical value must be a finite number".to_string()),
+                None => Err("物理值必须是有限数字".to_string()),
             },
             CalibrationInput::Def(field) => {
                 if let Some(form) = self.ui.calibration.form.as_mut() {
@@ -530,7 +528,7 @@ impl NativeApp {
                         Err(error) => Err(error),
                     }
                 } else {
-                    Err("no VALUE definition is being edited".to_string())
+                    Err("当前未编辑 VALUE 定义".to_string())
                 }
             }
         };
@@ -581,7 +579,7 @@ impl NativeApp {
                 let config = self.calibration_config();
                 let channels = self.session.snap.channels.clone();
                 if channels.is_empty() {
-                    self.ui.calibration.error = "Add a CAN bus in Setup → Buses first".to_string();
+                    self.ui.calibration.error = "请先在“设置 → 总线”中添加 CAN 总线".to_string();
                     return;
                 }
                 let options = channels
@@ -601,7 +599,7 @@ impl NativeApp {
                 let mut config = self.calibration_config();
                 config.bus = bus;
                 if self.send_calibration_config(config) {
-                    self.ui.calibration.notice = format!("CAN bus set to {}", bus + 1);
+                    self.ui.calibration.notice = format!("CAN 总线已设为 {}", bus + 1);
                 }
             }
             CalibrationAction::Connect => {
@@ -617,7 +615,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Connecting…".to_string();
+                    self.ui.calibration.notice = "正在连接…".to_string();
                 }
             }
             CalibrationAction::Disconnect => {
@@ -625,7 +623,7 @@ impl NativeApp {
                 self.session.send(BusCommand::CalibrationDisconnect);
                 self.session.settle();
                 self.ui.calibration.error.clear();
-                self.ui.calibration.notice = "Disconnected".to_string();
+                self.ui.calibration.notice = "已断开连接".to_string();
             }
             CalibrationAction::ReadAll => {
                 if !self.commit_calibration_input() {
@@ -635,7 +633,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Reading all values…".to_string();
+                    self.ui.calibration.notice = "正在读取全部数值…".to_string();
                 }
             }
             CalibrationAction::RestoreAll => {
@@ -647,7 +645,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Restoring saved baselines…".to_string();
+                    self.ui.calibration.notice = "正在恢复已保存的基线…".to_string();
                 }
             }
             CalibrationAction::Select(id) => {
@@ -674,7 +672,7 @@ impl NativeApp {
                     return;
                 }
                 let Some(id) = self.ui.calibration.selected else {
-                    self.ui.calibration.error = "select a VALUE to edit".to_string();
+                    self.ui.calibration.error = "请选择要编辑的 VALUE".to_string();
                     return;
                 };
                 let Some(def) = self
@@ -686,7 +684,7 @@ impl NativeApp {
                     .iter()
                     .find(|def| def.id == id)
                 else {
-                    self.ui.calibration.error = "selected VALUE no longer exists".to_string();
+                    self.ui.calibration.error = "选中的 VALUE 已不存在".to_string();
                     return;
                 };
                 self.ui.calibration.form = Some(CalibrationDefDraft::from_def(def));
@@ -699,14 +697,14 @@ impl NativeApp {
                     return;
                 }
                 let Some(id) = self.ui.calibration.selected else {
-                    self.ui.calibration.error = "select a VALUE to delete".to_string();
+                    self.ui.calibration.error = "请选择要删除的 VALUE".to_string();
                     return;
                 };
                 let mut config = self.calibration_config();
                 let before = config.values.len();
                 config.values.retain(|def| def.id != id);
                 if config.values.len() == before {
-                    self.ui.calibration.error = "selected VALUE no longer exists".to_string();
+                    self.ui.calibration.error = "选中的 VALUE 已不存在".to_string();
                     return;
                 }
                 if self.send_calibration_config(config) {
@@ -714,7 +712,7 @@ impl NativeApp {
                     self.ui.calibration.form = None;
                     self.ui.calibration.synced = None;
                     self.ui.calibration.error.clear();
-                    self.ui.calibration.notice = "VALUE deleted".to_string();
+                    self.ui.calibration.notice = "已删除 VALUE".to_string();
                 }
             }
             CalibrationAction::SaveDef => {
@@ -747,7 +745,7 @@ impl NativeApp {
                     self.ui.calibration.form = None;
                     self.ui.calibration.synced = None;
                     self.ui.calibration.error.clear();
-                    self.ui.calibration.notice = "VALUE saved".to_string();
+                    self.ui.calibration.notice = "已保存 VALUE".to_string();
                 }
             }
             CalibrationAction::CancelDef => {
@@ -816,7 +814,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Reading…".to_string();
+                    self.ui.calibration.notice = "正在读取…".to_string();
                 }
             }
             CalibrationAction::WriteRaw(id) => {
@@ -824,7 +822,7 @@ impl NativeApp {
                     return;
                 }
                 let Some(raw) = parse_f64_text(&self.ui.calibration.raw_text) else {
-                    self.ui.calibration.error = "raw value must be a finite number".to_string();
+                    self.ui.calibration.error = "原始值必须是有限数字".to_string();
                     return;
                 };
                 self.session.send(BusCommand::CalibrationWrite {
@@ -835,7 +833,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Writing raw value…".to_string();
+                    self.ui.calibration.notice = "正在写入原始值…".to_string();
                 }
             }
             CalibrationAction::WritePhysical(id) => {
@@ -843,8 +841,7 @@ impl NativeApp {
                     return;
                 }
                 let Some(physical) = parse_f64_text(&self.ui.calibration.phys_text) else {
-                    self.ui.calibration.error =
-                        "physical value must be a finite number".to_string();
+                    self.ui.calibration.error = "物理值必须是有限数字".to_string();
                     return;
                 };
                 let Some(item) = self
@@ -855,11 +852,11 @@ impl NativeApp {
                     .iter()
                     .find(|value| value.def.id == id)
                 else {
-                    self.ui.calibration.error = "selected VALUE no longer exists".to_string();
+                    self.ui.calibration.error = "选中的 VALUE 已不存在".to_string();
                     return;
                 };
                 if item.def.read_only {
-                    self.ui.calibration.error = format!("{} is read-only", item.def.name);
+                    self.ui.calibration.error = format!("{} 为只读", item.def.name);
                     return;
                 }
                 if let Err(error) = item.def.raw_from_physical(physical) {
@@ -874,7 +871,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Writing physical value…".to_string();
+                    self.ui.calibration.notice = "正在写入物理值…".to_string();
                 }
             }
             CalibrationAction::Restore(id) => {
@@ -886,7 +883,7 @@ impl NativeApp {
                 self.session.settle();
                 self.ui.calibration.error = self.session.snap.calibration.error.clone();
                 if self.ui.calibration.error.is_empty() {
-                    self.ui.calibration.notice = "Restoring baseline…".to_string();
+                    self.ui.calibration.notice = "正在恢复基线…".to_string();
                 }
             }
             CalibrationAction::LoadA2l => {
@@ -899,7 +896,7 @@ impl NativeApp {
                 }
                 let Some(path) = NativeApp::pick_open_path_owner(
                     self.ui.window_handle,
-                    "Load A2L",
+                    "加载 A2L",
                     vec![("A2L (*.a2l)", "*.a2l")],
                 ) else {
                     return;
@@ -911,11 +908,11 @@ impl NativeApp {
 
     fn a2l_import_block_reason(&self) -> Option<String> {
         if self.ui.calibration.form.is_some() {
-            return Some("Save or cancel the VALUE form before loading A2L".to_string());
+            return Some("加载 A2L 前请先保存或取消 VALUE 表单".to_string());
         }
         let view = &self.session.snap.calibration;
         if view.connected || view.connecting {
-            return Some("Disconnect before loading an A2L file".to_string());
+            return Some("加载 A2L 文件前请先断开连接".to_string());
         }
         None
     }
@@ -944,8 +941,7 @@ impl NativeApp {
                 .skipped_summary()
                 .map(|summary| format!(" ({summary})"))
                 .unwrap_or_default();
-            self.ui.calibration.error =
-                format!("A2L contains no supported VALUE definitions{detail}");
+            self.ui.calibration.error = format!("A2L 中没有受支持的 VALUE 定义{detail}");
             return false;
         }
         let skipped_count = imported.skipped.len();
@@ -956,7 +952,7 @@ impl NativeApp {
             def.id = index as u32 + 1;
         }
         if let Err(error) = config.validate() {
-            self.ui.calibration.error = format!("A2L import rejected: {error}");
+            self.ui.calibration.error = format!("A2L 导入被拒绝：{error}");
             return false;
         }
         let value_count = config.values.len();
@@ -986,12 +982,9 @@ impl NativeApp {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("A2L");
-        let mut notice = format!(
-            "Imported {value_count} VALUE definition{} from {file_label}",
-            if value_count == 1 { "" } else { "s" }
-        );
+        let mut notice = format!("已从 {file_label} 导入 {value_count} 个 VALUE 定义");
         if let Some(summary) = skipped_summary {
-            notice.push_str(&format!(" · skipped {skipped_count}: {summary}"));
+            notice.push_str(&format!(" · 跳过 {skipped_count} 个：{summary}"));
         }
         self.ui.calibration.notice = notice;
         true
@@ -1151,14 +1144,14 @@ fn draw_value_list(
         view.print(
             x,
             rect.y,
-            &TableState::clip_text("No VALUE definitions", w),
+            &TableState::clip_text("无 VALUE 定义", w),
             st(p.muted),
         );
         if rect.h > 1 {
             view.print(
                 x,
                 rect.y + 1,
-                &TableState::clip_text("Click + Add in the header to create one", w),
+                &TableState::clip_text("点击页眉中的 + 添加 创建", w),
                 st(p.dim),
             );
         }
@@ -1251,16 +1244,16 @@ fn draw_def_form(
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
     let label_w = form::label_column_width([
-        "Name",
-        "Address",
-        "Factor",
-        "Offset",
-        "Unit",
-        "Min",
-        "Max",
-        "Data type",
-        "Byte order",
-        "Read-only",
+        "名称",
+        "地址",
+        "系数",
+        "偏移",
+        "单位",
+        "最小",
+        "最大",
+        "数据类型",
+        "字节序",
+        "只读",
     ]);
     let field_x = x0 + label_w;
     let field_w = right.saturating_sub(field_x).clamp(6, 30);
@@ -1270,9 +1263,9 @@ fn draw_def_form(
         x0,
         y,
         if draft.id.is_some() {
-            "Edit VALUE definition"
+            "编辑 VALUE 定义"
         } else {
-            "New VALUE definition"
+            "新建 VALUE 定义"
         },
         Style::new().fg(p.strong).bold(),
     );
@@ -1305,7 +1298,7 @@ fn draw_def_form(
     if y >= bottom {
         return;
     }
-    view.print(x0, y, "Data type", st(p.muted));
+    view.print(x0, y, "数据类型", st(p.muted));
     let type_label = format!("{} ▾", draft.value_type.label());
     let type_w = (text_width(&type_label) as u16 + 2).min(field_w);
     draw_button(
@@ -1322,7 +1315,7 @@ fn draw_def_form(
     if y >= bottom {
         return;
     }
-    view.print(x0, y, "Byte order", st(p.muted));
+    view.print(x0, y, "字节序", st(p.muted));
     let endian_label = format!("{} ▾", draft.endian.label());
     let endian_w = (text_width(&endian_label) as u16 + 2).min(field_w);
     draw_button(
@@ -1339,8 +1332,8 @@ fn draw_def_form(
     if y >= bottom {
         return;
     }
-    view.print(x0, y, "Read-only", st(p.muted));
-    let check_label = "Read-only";
+    view.print(x0, y, "只读", st(p.muted));
+    let check_label = "只读";
     let check_w = theme::checkbox_width(check_label).min(right.saturating_sub(field_x));
     let check_rect = Rect::new(field_x, y, check_w, 1);
     theme::render_checkbox(
@@ -1367,7 +1360,7 @@ fn draw_def_form(
             &mut bx,
             right,
             y,
-            "Save",
+            "保存",
             primary,
             CalibrationAction::SaveDef,
             true,
@@ -1379,7 +1372,7 @@ fn draw_def_form(
             &mut bx,
             right,
             y,
-            "Cancel",
+            "取消",
             btn,
             CalibrationAction::CancelDef,
             true,
@@ -1417,9 +1410,8 @@ fn draw_value_detail(
     let mut y = rect.y;
     let btn = Style::new().fg(p.text).bg(p.button);
     let primary = Style::new().fg(p.background).bg(p.accent).bold();
-    let label_w = form::label_column_width([
-        "Address", "Type", "Scaling", "Range", "Baseline", "Raw", "Phys",
-    ]);
+    let label_w =
+        form::label_column_width(["地址", "类型", "换算", "范围", "基线", "原始值", "物理值"]);
     let field_x = x + label_w;
     let value_x = field_x.saturating_add(1);
     let field_w = right.saturating_sub(field_x).saturating_sub(1).clamp(8, 30);
@@ -1447,10 +1439,14 @@ fn draw_value_detail(
     };
 
     if y < bottom {
-        let access = if item.def.read_only { "RO" } else { "RW" };
+        let access = if item.def.read_only {
+            "只读"
+        } else {
+            "读写"
+        };
         info(
             y,
-            "Address",
+            "地址",
             &format!("0x{:08X}", item.def.address),
             st(p.text),
             view,
@@ -1459,7 +1455,7 @@ fn draw_value_detail(
         if y < bottom {
             info(
                 y,
-                "Type",
+                "类型",
                 &format!(
                     "{} {} · {}",
                     item.def.value_type.label(),
@@ -1488,7 +1484,7 @@ fn draw_value_detail(
                 unit
             )
         };
-        info(y, "Scaling", &scaling, st(p.text), view);
+        info(y, "换算", &scaling, st(p.text), view);
         y += 1;
     }
     if y < bottom {
@@ -1498,7 +1494,7 @@ fn draw_value_detail(
             (None, Some(max)) => format!("<= {}", format_number(max)),
             (None, None) => "—".to_string(),
         };
-        info(y, "Range", &range, st(p.text), view);
+        info(y, "范围", &range, st(p.text), view);
         y += 1;
     }
     if y < bottom {
@@ -1507,16 +1503,16 @@ fn draw_value_detail(
                 let unit = item.def.unit.trim();
                 let raw = raw.clone().unwrap_or_default();
                 if unit.is_empty() {
-                    format!("{} (raw {})", format_number(*phys), raw)
+                    format!("{}（原始值 {}）", format_number(*phys), raw)
                 } else {
-                    format!("{} {} (raw {})", format_number(*phys), unit, raw)
+                    format!("{} {}（原始值 {}）", format_number(*phys), unit, raw)
                 }
             }
-            (None, _) => "— (read first)".to_string(),
+            (None, _) => "—（请先读取）".to_string(),
         };
         info(
             y,
-            "Baseline",
+            "基线",
             &baseline,
             if item.baseline.is_some() {
                 st(p.text)
@@ -1531,7 +1527,7 @@ fn draw_value_detail(
         view.print(
             x,
             y,
-            &TableState::clip_text("Raw", label_w.saturating_sub(1)),
+            &TableState::clip_text("原始值", label_w.saturating_sub(1)),
             st(p.muted),
         );
         draw_field(
@@ -1549,7 +1545,7 @@ fn draw_value_detail(
         view.print(
             x,
             y,
-            &TableState::clip_text("Phys", label_w.saturating_sub(1)),
+            &TableState::clip_text("物理值", label_w.saturating_sub(1)),
             st(p.muted),
         );
         draw_field(
@@ -1569,21 +1565,21 @@ fn draw_value_detail(
     if y < bottom {
         let id = item.def.id;
         let buttons = [
-            ("Read", btn, CalibrationAction::Read(id), true),
+            ("读取", btn, CalibrationAction::Read(id), true),
             (
-                "Write raw",
+                "写入原始值",
                 primary,
                 CalibrationAction::WriteRaw(id),
                 !item.def.read_only,
             ),
             (
-                "Write phys",
+                "写入物理值",
                 primary,
                 CalibrationAction::WritePhysical(id),
                 !item.def.read_only,
             ),
             (
-                "Restore",
+                "恢复",
                 btn,
                 CalibrationAction::Restore(id),
                 item.baseline.is_some() && !item.def.read_only,
@@ -1706,7 +1702,7 @@ pub(super) fn draw_calibration_panel(
         &mut x,
         y,
         right,
-        "Station",
+        "站地址",
         &cal_view.config.station_address.to_string(),
         CalibrationInput::Station,
         5,
@@ -1719,7 +1715,7 @@ pub(super) fn draw_calibration_panel(
     if y < bottom {
         let mut status = cal_view.connection_label();
         if cal_view.pending > 0 {
-            status.push_str(&format!(" · {} pending", cal_view.pending));
+            status.push_str(&format!(" · 待处理 {}", cal_view.pending));
         }
         let style = if cal_view.connected {
             Style::new().fg(p.accent).bold()
@@ -1731,7 +1727,7 @@ pub(super) fn draw_calibration_panel(
         view.print(
             x0,
             y,
-            &TableState::clip_text(&format!("Status: {status}"), right.saturating_sub(x0)),
+            &TableState::clip_text(&format!("状态：{status}"), right.saturating_sub(x0)),
             style,
         );
         y += 1;
@@ -1803,7 +1799,7 @@ pub(super) fn draw_calibration_panel(
         view.print(
             detail.x,
             detail.y,
-            &TableState::clip_text("Select a VALUE or use + Add in the header", detail.w),
+            &TableState::clip_text("选择一条 VALUE 或使用页眉中的 + 添加", detail.w),
             st(p.muted),
         );
     }
@@ -1850,25 +1846,25 @@ mod tests {
         let mut native = calibration_app();
         for (w, h) in [(140u16, 40u16), (112, 32)] {
             let out = render(&mut native, w, h);
-            assert!(out.contains("Calibration"), "{out}");
+            assert!(out.contains("标定"), "{out}");
             assert!(out.contains("CRO"), "{out}");
             assert!(out.contains("DTO"), "{out}");
-            assert!(out.contains("Station"), "{out}");
-            assert!(out.contains("Connect"), "{out}");
-            assert!(out.contains("Read all"), "{out}");
-            assert!(out.contains("Restore all"), "{out}");
-            assert!(out.contains("+ Add"), "{out}");
-            assert!(out.contains("Edit"), "{out}");
-            assert!(out.contains("Delete"), "{out}");
-            assert!(out.contains("Load A2L"), "{out}");
+            assert!(out.contains("站地址"), "{out}");
+            assert!(out.contains("建立连接"), "{out}");
+            assert!(out.contains("读取全部"), "{out}");
+            assert!(out.contains("恢复全部"), "{out}");
+            assert!(out.contains("+ 添加"), "{out}");
+            assert!(out.contains("编辑"), "{out}");
+            assert!(out.contains("删除"), "{out}");
+            assert!(out.contains("加载 A2L"), "{out}");
         }
         let narrow = render(&mut native, 64, 24);
-        assert!(narrow.contains("Calibration"), "{narrow}");
+        assert!(narrow.contains("标定"), "{narrow}");
         assert!(narrow.contains("CRO"), "{narrow}");
-        assert!(narrow.contains("Status: Disconnected"), "{narrow}");
-        assert!(narrow.contains("No VALUE definitions"), "{narrow}");
+        assert!(narrow.contains("状态：已断开"), "{narrow}");
+        assert!(narrow.contains("无 VALUE 定义"), "{narrow}");
         let out = render(&mut native, 140, 40);
-        assert!(out.contains("No VALUE definitions"), "{out}");
+        assert!(out.contains("无 VALUE 定义"), "{out}");
     }
 
     #[test]
@@ -1876,10 +1872,10 @@ mod tests {
         let mut native = calibration_app();
         native.execute_calibration_action(CalibrationAction::StartAdd);
         let out = render(&mut native, 140, 40);
-        assert!(out.contains("New VALUE definition"), "{out}");
-        assert!(out.contains("Data type"), "{out}");
-        assert!(out.contains("Read-only"), "{out}");
-        assert!(out.contains("Save"), "{out}");
+        assert!(out.contains("新建 VALUE 定义"), "{out}");
+        assert!(out.contains("数据类型"), "{out}");
+        assert!(out.contains("只读"), "{out}");
+        assert!(out.contains("保存"), "{out}");
         if let Some(form) = native.ui.calibration.form.as_mut() {
             form.name = "EngSpd".to_string();
             form.address = "0x1000".to_string();
@@ -1901,10 +1897,10 @@ mod tests {
 
         let out = render(&mut native, 140, 40);
         assert!(out.contains("EngSpd"), "{out}");
-        assert!(out.contains("Raw"), "{out}");
-        assert!(out.contains("Phys"), "{out}");
-        assert!(out.contains("Write raw"), "{out}");
-        assert!(out.contains("Write phys"), "{out}");
+        assert!(out.contains("原始值"), "{out}");
+        assert!(out.contains("物理值"), "{out}");
+        assert!(out.contains("写入原始值"), "{out}");
+        assert!(out.contains("写入物理值"), "{out}");
 
         native.execute_calibration_action(CalibrationAction::StartEdit);
         if let Some(form) = native.ui.calibration.form.as_mut() {
@@ -1973,7 +1969,7 @@ mod tests {
             input.set_text("70000");
         }
         assert!(!native.commit_calibration_input());
-        assert!(native.ui.calibration.error.contains("station address"));
+        assert!(native.ui.calibration.error.contains("站地址"));
         native.ui.calibration.input = None;
 
         native.execute_calibration_action(CalibrationAction::Connect);
@@ -2007,7 +2003,7 @@ mod tests {
             form.address = "0x20".to_string();
         }
         native.execute_calibration_action(CalibrationAction::SaveDef);
-        assert!(native.ui.calibration.error.contains("duplicate"));
+        assert!(native.ui.calibration.error.contains("重复"));
         assert!(native.ui.calibration.form.is_some());
         native.execute_calibration_action(CalibrationAction::CancelDef);
 
@@ -2015,11 +2011,11 @@ mod tests {
         native.ui.calibration.synced = None;
         native.ui.calibration.raw_text = "abc".to_string();
         native.execute_calibration_action(CalibrationAction::WriteRaw(id));
-        assert!(native.ui.calibration.error.contains("raw value"));
+        assert!(native.ui.calibration.error.contains("原始值"));
         native.ui.calibration.raw_text = "10".to_string();
         native.ui.calibration.phys_text = "notanumber".to_string();
         native.execute_calibration_action(CalibrationAction::WritePhysical(id));
-        assert!(native.ui.calibration.error.contains("physical value"));
+        assert!(native.ui.calibration.error.contains("物理值"));
     }
 
     const A2L_FIXTURE: &str = r#"
@@ -2134,19 +2130,13 @@ mod tests {
                 .ui
                 .calibration
                 .notice
-                .contains("Imported 2 VALUE definitions from")
+                .contains("导入 2 个 VALUE 定义")
         );
-        assert!(
-            native
-                .ui
-                .calibration
-                .notice
-                .contains("skipped 1: Curve (CURVE characteristic not supported)")
-        );
+        assert!(native.ui.calibration.notice.contains("跳过 1 个：Curve"));
         let out = render(&mut native, 140, 40);
         assert!(out.contains("EngineSpeed"), "{out}");
-        assert!(out.contains("Load A2L"), "{out}");
-        assert!(out.contains("Imported 2 VALUE"), "{out}");
+        assert!(out.contains("加载 A2L"), "{out}");
+        assert!(out.contains("导入 2 个 VALUE"), "{out}");
 
         save_calibration_state(&mut native.session, &native.ui);
         let workspace = native
@@ -2179,9 +2169,9 @@ mod tests {
         let path = temp_a2l("import_unterminated", "/begin MODULE Ecu /* never closed");
         assert!(!native.import_a2l_path(&path));
         let _ = std::fs::remove_file(&path);
-        assert!(native.ui.calibration.error.contains("unterminated"));
+        assert!(native.ui.calibration.error.contains("未闭合"));
         assert_eq!(native.session.snap.calibration.config, before);
-        assert!(render(&mut native, 140, 40).contains("unterminated"));
+        assert!(render(&mut native, 140, 40).contains("未闭合"));
 
         let path = temp_a2l(
             "import_no_values",
@@ -2204,7 +2194,7 @@ mod tests {
                 .ui
                 .calibration
                 .error
-                .contains("no supported VALUE definitions")
+                .contains("没有受支持的 VALUE 定义")
         );
         assert!(native.ui.calibration.error.contains("CURVE"));
         assert_eq!(native.session.snap.calibration.config, before);
@@ -2227,7 +2217,7 @@ mod tests {
         );
         assert!(!native.import_a2l_path(&path));
         let _ = std::fs::remove_file(&path);
-        assert!(native.ui.calibration.error.contains("duplicate"));
+        assert!(native.ui.calibration.error.contains("重复"));
         assert_eq!(native.session.snap.calibration.config, before);
     }
 
@@ -2241,11 +2231,11 @@ mod tests {
                 .ui
                 .calibration
                 .error
-                .contains("Save or cancel the VALUE form")
+                .contains("保存或取消 VALUE 表单")
         );
         let path = temp_a2l("import_blocked", A2L_FIXTURE);
         assert!(!native.import_a2l_path(&path));
-        assert!(native.ui.calibration.error.contains("Save or cancel"));
+        assert!(native.ui.calibration.error.contains("保存或取消"));
         assert!(native.session.snap.calibration.config.values.is_empty());
         native.execute_calibration_action(CalibrationAction::CancelDef);
 
@@ -2263,7 +2253,7 @@ mod tests {
                 .ui
                 .calibration
                 .error
-                .contains("Disconnect before loading an A2L file")
+                .contains("加载 A2L 文件前请先断开连接")
         );
         assert!(native.session.snap.calibration.config.values.is_empty());
     }
@@ -2315,12 +2305,12 @@ mod tests {
             .to_string();
         for (w, h) in [(140u16, 36u16), (112, 32)] {
             let out = render(&mut native, w, h);
-            assert!(out.contains("Calibration"), "{out}");
+            assert!(out.contains("标定"), "{out}");
             assert!(out.contains("FlashInterval"), "{out}");
-            assert!(out.contains("Graphic"), "{out}");
-            assert!(out.contains("Trace"), "{out}");
-            assert!(out.contains("Messages"), "{out}");
-            assert!(out.contains("Values"), "{out}");
+            assert!(out.contains("信号曲线"), "{out}");
+            assert!(out.contains("报文列表"), "{out}");
+            assert!(out.contains("报文"), "{out}");
+            assert!(out.contains("数值"), "{out}");
         }
         native.ui.shell_mode = super::super::panel::ShellMode::Panel;
         let out = render(&mut native, 112, 32);
@@ -2347,9 +2337,9 @@ mod tests {
             native.session.snap.calibration.error
         );
         let out = render(&mut native, 140, 36);
-        assert!(out.contains("Connected · CCP 2.1 · SIM"), "{out}");
+        assert!(out.contains("已连接 · CCP 2.1 · SIM"), "{out}");
         assert!(
-            !out.contains("Connecting…"),
+            !out.contains("正在连接…"),
             "completion replaces the in-progress notice: {out}"
         );
         native.execute_calibration_action(CalibrationAction::ReadAll);
@@ -2359,7 +2349,7 @@ mod tests {
         assert_eq!(view.values[0].baseline, Some(vec![0xF4, 0x01]));
         let out = render(&mut native, 140, 36);
         assert!(
-            out.contains("Read FlashInterval = 500 ms (raw 500)"),
+            out.contains("读取 FlashInterval = 500 ms（原始值 500）"),
             "{out}"
         );
 
@@ -2375,7 +2365,7 @@ mod tests {
         );
         let out = render(&mut native, 140, 36);
         assert!(
-            out.contains("Wrote FlashInterval = 200 ms (raw 200) · readback verified"),
+            out.contains("已写入 FlashInterval = 200 ms（原始值 200） · 读回校验通过"),
             "{out}"
         );
 

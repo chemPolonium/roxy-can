@@ -4,25 +4,25 @@
 
 ## 标定 / 调参后续
 
-CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读回校验、轻量 baseline 保存/还原与 A2L 标量 VALUE 导入已完成（见 `README.md` 与 `docs/usage.md`）。后续：
+CCP 2.1 基础链路、标定单例面板、手工 VALUE 参数读写/读回校验、轻量基线保存/还原与 A2L 标量 VALUE 导入已完成（见 `README.md` 与 `docs/usage.md`）。后续：
 
 - **A2L 扩展**：CURVE/MAP、A2L MEASUREMENT、非线性/查表转换与 TP_BLOB 自动预填连接参数以后再评估。
 - **CCP 安全访问**：如需锁定 ECU，再补 GET_SEED / UNLOCK 与项目级 key 算法；当前只覆盖无保护的基础读写链路。
-- **样例 ECU 标定持久化**：内置样例的 Body ECU 用脚本 `bytes()` 模拟内存，每次 Start 恢复默认 500 ms；跨重启保留标定值（模拟 NVRAM 或从工程初始化）以后再补。
+- **样例 ECU 标定持久化**：内置样例的 Body ECU 用脚本 `bytes()` 模拟内存，每次启动恢复默认 500 ms；跨重启保留标定值（模拟 NVRAM 或从工程初始化）以后再补。
 - **后续协议**：XCP、UDS 基础诊断在 CCP 链路稳定后按实际车辆需求评估。
 
 ## 观测架构后续
 
-1. **订阅/回放细粒度运行指标**：Recorder 已显示 Written / Filtered / Errors 与最近写入错误，
-   Trace 标题显示环形缓冲 dropped，Replay Block 显示队列帧数与装载错误；订阅历史预算裁剪计数、
-   Recorder 单次写入延迟与 Replay 节点延迟统计仍未展开到 UI。
-2. **拓扑与执行源汇总（可选、低优先）**：如需展示“网络—节点角色— Generator/Script/Replay
-   驱动”的关系，只做现有 Comm / Buses / Generator / Scripts 模型的投影并放进现有窗口，不建
+1. **订阅/回放细粒度运行指标**：录制器已显示已写入 / 已过滤 / 错误与最近写入错误，
+   报文列表标题显示环形缓冲 dropped，回放块 显示队列帧数与装载错误；订阅历史预算裁剪计数、
+   录制器单次写入延迟与回放节点延迟统计仍未展开到 UI。
+2. **拓扑与执行源汇总（可选、低优先）**：如需展示“网络—节点角色— 发生器/脚本/回放
+   驱动”的关系，只做现有 Comm / 总线 / 发生器 / 脚本模型的投影并放进现有窗口，不建
    第二份拓扑配置、不新增独立顶层入口。
-3. **Measurement Profile 复用（等真实需求）**：只有当同一套观测/过滤/Recorder 配置需要跨工程
-   或 CLI 复用时，再拆出可导入导出的 Measurement Profile；当前继续保持工程/工作区/profile
+3. **测量 Profile 复用（等真实需求）**：只有当同一套观测/过滤/录制器配置需要跨工程
+   或 CLI 复用时，再拆出可导入导出的测量 Profile；当前继续保持工程/工作区/profile
    的现有边界，不提前拆文件格式。
-4. **Messages 变化字节扩展**：目前只对 CAN 行按上一帧 diff 高亮变化字节；FlexRay（payload 超过 64 字节）、
+4. **报文变化字节扩展**：目前只对 CAN 行按上一帧 diff 高亮变化字节；FlexRay（payload 超过 64 字节）、
    Ethernet 载荷显示与可选的高亮保持/淡出以后再按实际需求补。
 **canvat 框架需求**：canvat v0.14.0 已提供 `ThemePalette` 与
 `Theme::roxy()/orange()/dark()`（低饱和冷蓝 Roxy、暖纸 Orange 与深蓝 Dark 三套主题）、BigText LRU、通用代码编辑器核心（`CodeEditorState` /
@@ -42,7 +42,7 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
 
 - **动态布局后续**：当前槽位无最小高度限制，压到 0 后拖动按边界夹取/跨列插入直接拒绝；暂不做最小高度设置、跨列拖动的落点高亮条或槽位拖拽动画，等实际使用反馈再补。
 
-- **Panel 大字显示选项**：Value / Bar 多信号每个信号 2 行的纵向布局已实现；后续增加控件级“大字”显示选项，启用后每个信号使用 big text 并占 3 行。
+- **面板大字显示选项**：数值 / 进度条多信号每个信号 2 行的纵向布局已实现；后续增加控件级“大字”显示选项，启用后每个信号使用 big text 并占 3 行。
 
 - **ARXML XSD 校验**：CP 4.2.2 精确 schema 仍待补；R23-11 已可用。
 
@@ -52,19 +52,19 @@ CCP 2.1 基础链路、Calibration 单例面板、手工 VALUE 参数读写/读�
 - **Vector 拔插验收**：VN1610 的 500 kbit/s / 2 Mbit/s FD 配置与双机对连已通过；物理拔插后的 PnP 复核、其他型号与同型号多台的离线判定待补。
 - **FlexRay 真实帧回环**：VN7640 FlexRay RX 口已完成枚举、FIBEX/ARXML 配置打开、TX 调用和 App attach / start / stop 自检；单口实际收帧、槽/cycle 解码与 `ab` 通道偏移仍未验收。
 - **屏幕验收**：FlexRay 下拉回显、`发送被拒 ×N`、断开后端口是否真正关闭、Vector 设备拔出后的列表刷新。
-- **Win10 同事机复核**：Buses 硬件探测已隔离到子进程并改为后台刷新（打开不等待驱动，崩溃/超时转为内联错误）；需在触发过
-  Buses 闪退且没有 Sarasa 字体的 Windows 10 x64 同事机上确认 Buses 秒开且无卡顿、顶部菜单/按钮无文字漂移，并记录其 Windows 版本与 Kvaser/Vector/Npcap 版本。
+- **Win10 同事机复核**：总线硬件探测已隔离到子进程并改为后台刷新（打开不等待驱动，崩溃/超时转为内联错误）；需在触发过
+  总线闪退且没有 Sarasa 字体的 Windows 10 x64 同事机上确认总线秒开且无卡顿、顶部菜单/按钮无文字漂移，并记录其 Windows 版本与 Kvaser/Vector/Npcap 版本。
 
 ## 零散
 
-- 系统变量的真正字符串值；Bands 已支持数值区段，数值仍是运行时类型。Variables → Band sets 与 Values 卡片右键 Settings…（BandSet 绑定/小数位）已可用；State 行与 Computed channel 的 BandSet 绑定 UI 仍待补齐（Values 卡片与 Panel Value/Bar/Lamp 已支持）。
+- 系统变量的真正字符串值；色段集已支持数值区段，数值仍是运行时类型。变量 → 色段集与数值卡片右键设置…（色段集绑定/小数位）已可用；状态行与 派生通道 的色段集绑定 UI 仍待补齐（数值卡片与面板数值/进度条/指示灯已支持）。
 - 外部仿真元件的动态库加载与沙箱边界尚未设计；当前只有 per-node `HostExternFn`。
-- CSV 口径细化（State Tracker 等）等明确诉求。
-- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；增量窗口聚合和编辑器 Recompute 直接扫描未回放日志仍未实现（Graphic 精确窗口已按原始日志重算）。
+- CSV 口径细化（状态跟踪器等）等明确诉求。
+- **派生信号高级数学**：已支持无状态函数（clamp / round / floor / ceil / sign / pow / log / log10 / exp / mod / atan2）、窗口函数（moving_avg / moving_min / moving_max / moving_rms / integral / slope，窗口按秒）、累计积分 `integral([signal])` 和一阶低通 `lowpass([signal], τ)`；增量窗口聚合和编辑器 Recompute 直接扫描未回放日志仍未实现（信号曲线精确窗口已按原始日志重算）。
 
 ## 暂缓（低优先，等实际需求再做）
 
 - **SOME/IP 主面板增强**：Services / Availability / Database 标签与字段编辑先不着急；数据库的查看与编辑交给 roxy-arxml（类似 CANoe 借助 CANdb++、AUTOSAR Explorer），本工具不重复做数据库编辑器。以后有实际 SOME/IP 调试需求时，再考虑在现有事件表上补只读 Services 目录、发送字段表单或 SD Availability；不做数据库定义编辑。
 - **车载以太网能力缺口**：Ethernet 实时口台架验证（Npcap 收发已接；多口/时序、VLAN offload、驱动缺失与断线恢复仍需台架验证）；真实 CANoe 以太网 BLF/PCAP 与 SOME/IP ARXML 语料回归（现有 BLF Ethernet 布局按 `vector_blf` 参考实现并用合成对象验证）。
-- **Panel 的 SOME/IP 字段列表录入与 ETH 物理值编码**：当前 Panel Send message 的 SOME/IP 只填 hex、ETH 按帧/hex 发送；随车载以太网相关能力一起暂缓。
+- **面板的 SOME/IP 字段列表录入与 ETH 物理值编码**：当前面板 Send message 的 SOME/IP 只填 hex、ETH 按帧/hex 发送；随车载以太网相关能力一起暂缓。
 - **实机走查与性能压测**：1280×800 / 1024×768 人工走查与高频刷新压测当前不需要；离屏渲染测试已覆盖主要面板与弹窗，等实际出现卡顿或布局溢出时再做。

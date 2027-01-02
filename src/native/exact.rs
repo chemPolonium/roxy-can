@@ -147,7 +147,7 @@ fn worker(job_rx: Receiver<ExactJob>, result_tx: Sender<ExactJobResult>) {
                     let _ = result_tx.send(ExactJobResult {
                         id: job.id,
                         key: job.key,
-                        result: Err(format!("index failed: {error}")),
+                        result: Err(format!("索引失败：{error}")),
                         cancelled: false,
                     });
                     continue;
@@ -325,10 +325,10 @@ impl ExactGraphicState {
             return ExactLookup::Loading(self.stale_for(&key));
         }
         let Some(context) = context else {
-            return ExactLookup::Failed("exact decode context unavailable".to_string());
+            return ExactLookup::Failed("精确解码上下文不可用".to_string());
         };
         if !self.ensure_worker() {
-            return ExactLookup::Failed("exact worker unavailable".to_string());
+            return ExactLookup::Failed("精确查询工作线程不可用".to_string());
         }
         // A newer viewport for the same panel supersedes older in-flight work.
         for (pending_key, cancel) in self.pending.values() {
@@ -351,7 +351,7 @@ impl ExactGraphicState {
             .as_ref()
             .is_none_or(|sender| sender.send(job).is_err())
         {
-            return ExactLookup::Failed("exact worker stopped".to_string());
+            return ExactLookup::Failed("精确查询工作线程已停止".to_string());
         }
         self.pending.insert(id, (key.clone(), cancel));
         ExactLookup::Loading(self.stale_for(&key))

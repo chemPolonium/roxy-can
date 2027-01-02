@@ -49,9 +49,9 @@ fn panel_consumer_label(session: &Session, key: PanelKey) -> String {
         },
     );
     if key.kind.is_multi() {
-        format!("Panel {} \"{}\"", key.kind.label(), title)
+        format!("面板 {} \"{}\"", key.kind.label(), title)
     } else {
-        format!("Panel {}", key.kind.label())
+        format!("面板 {}", key.kind.label())
     }
 }
 
@@ -75,7 +75,7 @@ fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
     for recorder in &session.snap.recorders {
         consumers.push(ObservationConsumer {
             key: format!("Recorder:{}", recorder.id),
-            label: format!("Recorder \"{}\"", recorder.name),
+            label: format!("录制器 \"{}\"", recorder.name),
             filter: ui.recorder_filters.get(&recorder.id).cloned(),
             disconnected: !recorder.enabled,
         });
@@ -83,7 +83,7 @@ fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
             && !recorder.filter_text.trim().is_empty()
         {
             recorder_texts.push(ObservationRecorderText {
-                label: format!("Recorder \"{}\"", recorder.name),
+                label: format!("录制器 \"{}\"", recorder.name),
                 text: recorder.filter_text.clone(),
             });
         }
@@ -93,7 +93,7 @@ fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
     for (key, filter) in &ui.panel_filters {
         if let Some(scope) = super::filter::panel_scope(key.kind) {
             panel_filters.push(ObservationExpressionFilter {
-                label: format!("{} advanced filter", panel_consumer_label(session, *key)),
+                label: format!("{} 高级过滤器", panel_consumer_label(session, *key)),
                 scope,
                 filter: filter.clone(),
             });
@@ -105,7 +105,7 @@ fn observation_config(session: &Session, ui: &Ui) -> ObservationConfig {
         }
         if let Some(scope) = super::filter::panel_scope(key.kind) {
             panel_queries.push(ObservationQuery {
-                label: format!("{} search", panel_consumer_label(session, *key)),
+                label: format!("{} 搜索", panel_consumer_label(session, *key)),
                 scope,
                 query: query.clone(),
             });
@@ -152,25 +152,19 @@ fn log_observation_plan_issues(session: &mut Session, plan: &ObservationPlan) ->
             ObservationSeverity::Error => WriteKind::Error,
             ObservationSeverity::Warning => WriteKind::Warning,
         };
-        session.log_status(kind, format!("observation: {}", issue.text()));
+        session.log_status(kind, format!("观测: {}", issue.text()));
     }
     if issues.len() > 12 {
         session.log_status(
             WriteKind::Warning,
-            format!("observation: ... {} more issue(s)", issues.len() - 12),
+            format!("观测: ……另有 {} 个问题", issues.len() - 12),
         );
     }
     (plan.errors(), plan.warnings())
 }
 
 pub(super) fn plan_summary(plan: &ObservationPlan) -> String {
-    format!(
-        "{} error{}, {} warning{}",
-        plan.errors(),
-        if plan.errors() == 1 { "" } else { "s" },
-        plan.warnings(),
-        if plan.warnings() == 1 { "" } else { "s" }
-    )
+    format!("{} 个错误，{} 个警告", plan.errors(), plan.warnings())
 }
 
 /// One selectable row of the Measurement Setup tree: a filter branch or a
@@ -244,19 +238,19 @@ enum PageDropEffect {
 impl PageDropEffect {
     fn short(self) -> &'static str {
         match self {
-            PageDropEffect::Nest => "nest",
-            PageDropEffect::AssignFilter => "assign",
-            PageDropEffect::Direct => "direct",
-            PageDropEffect::TopLevel => "top",
+            PageDropEffect::Nest => "嵌套",
+            PageDropEffect::AssignFilter => "分配",
+            PageDropEffect::Direct => "直属",
+            PageDropEffect::TopLevel => "顶层",
         }
     }
 
     fn verb(self) -> &'static str {
         match self {
-            PageDropEffect::Nest => "nest under",
-            PageDropEffect::AssignFilter => "assign to",
-            PageDropEffect::Direct => "make direct",
-            PageDropEffect::TopLevel => "move to top level",
+            PageDropEffect::Nest => "嵌套到",
+            PageDropEffect::AssignFilter => "分配给",
+            PageDropEffect::Direct => "设为直属",
+            PageDropEffect::TopLevel => "移到顶层",
         }
     }
 }
@@ -541,7 +535,7 @@ pub(super) fn save_measurement_state(session: &mut Session, ui: &Ui) {
 }
 
 pub(super) fn panel_key_text(key: PanelKey) -> String {
-    format!("{}:{}", key.kind.label(), key.id)
+    format!("{}:{}", key.kind.key(), key.id)
 }
 
 pub(super) fn parse_panel_key(text: &str) -> Option<PanelKey> {
@@ -549,7 +543,7 @@ pub(super) fn parse_panel_key(text: &str) -> Option<PanelKey> {
     let kind = super::app::PanelKind::ALL
         .iter()
         .copied()
-        .find(|candidate| candidate.label() == kind)?;
+        .find(|candidate| candidate.key() == kind)?;
     let id = id.parse().ok()?;
     Some(PanelKey { kind, id })
 }
@@ -625,7 +619,7 @@ fn filter_assignment_name(filters: &[NativeFilter], id: &str) -> String {
     if filter_exists(filters, id) {
         filter_path_name(filters, id)
     } else {
-        format!("{id} (missing)")
+        format!("{id}（缺失）")
     }
 }
 
@@ -635,7 +629,7 @@ fn filter_choice_options(
     action: impl Fn(String) -> MeasureAction,
 ) -> Vec<(String, bool, MenuAction)> {
     let mut options = vec![(
-        "none".to_string(),
+        "无".to_string(),
         current.is_empty(),
         MenuAction::MeasureCmd(action(String::new())),
     )];
@@ -645,7 +639,7 @@ fn filter_choice_options(
         let label = if filter_branch_enabled(filters, &id) {
             name
         } else {
-            format!("{name} (off)")
+            format!("{name}（已关闭）")
         };
         options.push((label, active, MenuAction::MeasureCmd(action(id))));
     }
@@ -658,7 +652,7 @@ fn page_drop_effect(
     filters: &[NativeFilter],
 ) -> Result<PageDropEffect, &'static str> {
     if matches!(source, PageItem::Root) {
-        return Err("the source cannot be dragged");
+        return Err("源项不能拖动");
     }
     match (source, target) {
         (_, PageItem::Root) => match source {
@@ -666,21 +660,21 @@ fn page_drop_effect(
                 filters
                     .iter()
                     .find(|filter| &filter.id == id)
-                    .ok_or("filter not found")?;
+                    .ok_or("未找到过滤器")?;
                 Ok(PageDropEffect::TopLevel)
             }
             PageItem::Panel(_) => Ok(PageDropEffect::Direct),
-            PageItem::Root => Err("the source cannot be dragged"),
+            PageItem::Root => Err("源项不能拖动"),
         },
         (PageItem::Filter(from), PageItem::Filter(to)) => {
             if from == to {
-                return Err("drop on another filter");
+                return Err("请放到其他过滤器上");
             }
             if !filter_exists(filters, from) || !filter_exists(filters, to) {
-                return Err("filter not found");
+                return Err("未找到过滤器");
             }
             if filter_in_branch(filters, from, to) {
-                Err("cannot nest inside its own branch")
+                Err("不能嵌套到自身分支内")
             } else {
                 Ok(PageDropEffect::Nest)
             }
@@ -690,18 +684,18 @@ fn page_drop_effect(
             if filter_exists(filters, filter) {
                 Ok(PageDropEffect::AssignFilter)
             } else {
-                Err("filter not found")
+                Err("未找到过滤器")
             }
         }
-        (PageItem::Panel(_), PageItem::Panel(_)) => Err("drop on a filter or the source"),
-        (PageItem::Root, _) => Err("the source cannot be dragged"),
+        (PageItem::Panel(_), PageItem::Panel(_)) => Err("请放到过滤器或源项上"),
+        (PageItem::Root, _) => Err("源项不能拖动"),
     }
 }
 
 fn page_item_label(app: &Session, filters: &[NativeFilter], item: &PageItem) -> String {
     match item {
-        PageItem::Root => "Simulation / Replay".to_string(),
-        PageItem::Filter(id) => format!("Filter \"{}\"", filter_path_name(filters, id)),
+        PageItem::Root => "仿真 / 回放".to_string(),
+        PageItem::Filter(id) => format!("过滤器 \"{}\"", filter_path_name(filters, id)),
         PageItem::Panel(key) => {
             let title = super::app::panel_title(
                 app,
@@ -711,9 +705,9 @@ fn page_item_label(app: &Session, filters: &[NativeFilter], item: &PageItem) -> 
                 },
             );
             if key.kind == PanelKind::Recorder {
-                format!("Recorder \"{title}\"")
+                format!("录制器 \"{title}\"")
             } else {
-                format!("Panel {title}")
+                format!("面板 {title}")
             }
         }
     }
@@ -926,7 +920,7 @@ impl NativeApp {
             MeasureInput::RecorderName(id) => {
                 let trimmed = text.trim().to_string();
                 if trimmed.is_empty() {
-                    self.set_measure_error("recorder name must not be empty");
+                    self.set_measure_error("录制器名称不能为空");
                     return false;
                 }
                 self.session
@@ -966,15 +960,15 @@ impl NativeApp {
             MeasureInput::PanelName(key) => {
                 let trimmed = text.trim().to_string();
                 if trimmed.is_empty() {
-                    self.set_measure_error("panel name must not be empty");
+                    self.set_measure_error("面板名称不能为空");
                     return false;
                 }
                 let Some(kind) = observer_kind(key.kind) else {
-                    self.set_measure_error("this panel has a fixed name");
+                    self.set_measure_error("此面板名称固定");
                     return false;
                 };
                 if !self.session.rename_observer_window(kind, key.id, &trimmed) {
-                    self.set_measure_error("panel not found");
+                    self.set_measure_error("未找到面板");
                     return false;
                 }
             }
@@ -1056,7 +1050,7 @@ impl NativeApp {
             }
             MeasureAction::RecorderDelete(id) => {
                 if self.session.snap.recorders.len() <= 1 {
-                    self.set_measure_error("keep at least one recorder");
+                    self.set_measure_error("至少保留一个录制器");
                     return;
                 }
                 let key = PanelKey {
@@ -1121,7 +1115,7 @@ impl NativeApp {
                     let (id, number) = unique_filter_identity(&state.filters);
                     state.filters.push(NativeFilter {
                         id: id.clone(),
-                        name: format!("Filter {number}"),
+                        name: format!("过滤器 {number}"),
                         text: String::new(),
                         enabled: true,
                         parent: None,
@@ -1142,7 +1136,7 @@ impl NativeApp {
                     _ => None,
                 };
                 let Some(parent) = parent else {
-                    self.set_measure_error("select a filter before adding a child");
+                    self.set_measure_error("请先选择过滤器再添加子过滤器");
                     return;
                 };
                 let parent_key = filter_tree_key(&parent);
@@ -1150,7 +1144,7 @@ impl NativeApp {
                     let (id, number) = unique_filter_identity(&state.filters);
                     state.filters.push(NativeFilter {
                         id: id.clone(),
-                        name: format!("Filter {number}"),
+                        name: format!("过滤器 {number}"),
                         text: String::new(),
                         enabled: true,
                         parent: Some(parent),
@@ -1178,16 +1172,16 @@ impl NativeApp {
             MeasureAction::FilterSetParent(id, parent) => {
                 let filters = self.modal_filters();
                 if !filter_exists(&filters, &id) {
-                    self.set_measure_error("filter not found");
+                    self.set_measure_error("未找到过滤器");
                     return;
                 }
                 if let Some(parent) = &parent {
                     if !filter_exists(&filters, parent) {
-                        self.set_measure_error("parent filter not found");
+                        self.set_measure_error("未找到父过滤器");
                         return;
                     }
                     if filter_in_branch(&filters, &id, parent) {
-                        self.set_measure_error("cannot nest a filter inside its own branch");
+                        self.set_measure_error("不能将过滤器嵌套到自身分支内");
                         return;
                     }
                 }
@@ -1211,7 +1205,7 @@ impl NativeApp {
                     .find(|filter| filter.id == id)
                     .and_then(|filter| filter.parent.clone());
                 let mut options = vec![(
-                    "none (top level)".to_string(),
+                    "无（顶层）".to_string(),
                     current_parent.is_none(),
                     MenuAction::MeasureCmd(MeasureAction::FilterSetParent(id.clone(), None)),
                 )];
@@ -1223,7 +1217,7 @@ impl NativeApp {
                     let label = if filter_branch_enabled(&filters, &candidate) {
                         name
                     } else {
-                        format!("{name} (off)")
+                        format!("{name}（已关闭）")
                     };
                     let active = current_parent.as_deref() == Some(candidate.as_str());
                     options.push((
@@ -1352,7 +1346,7 @@ impl NativeApp {
                         self.sync_recorder_assignment(key.id, Some(&next), true);
                         Some(filter_tree_key(&next))
                     } else {
-                        self.set_measure_error("filter not found");
+                        self.set_measure_error("未找到过滤器");
                         return;
                     };
                     if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
@@ -1373,7 +1367,7 @@ impl NativeApp {
                     self.ui.window_filters.insert(key, next);
                     Some(expand_key)
                 } else {
-                    self.set_measure_error("filter not found");
+                    self.set_measure_error("未找到过滤器");
                     return;
                 };
                 if let Some(Modal::Measurement(state)) = self.ui.modal.as_mut() {
@@ -1425,7 +1419,7 @@ impl NativeApp {
                         .ui
                         .dock
                         .slot_display_label(id)
-                        .unwrap_or_else(|| format!("Slot {}", slot + 1));
+                        .unwrap_or_else(|| format!("槽位 {}", slot + 1));
                     options.push((
                         label,
                         current == Some(id),
@@ -1439,7 +1433,7 @@ impl NativeApp {
                     return;
                 };
                 if !panel_exists(&self.session, key) {
-                    self.set_measure_error("panel not found");
+                    self.set_measure_error("未找到面板");
                     return;
                 }
                 let pref = PanelRef {
@@ -1463,11 +1457,11 @@ impl NativeApp {
                 };
                 let instances = super::app::panel_instances(&self.session, key.kind);
                 if !instances.iter().any(|(id, _)| *id == key.id) {
-                    self.set_measure_error("panel not found");
+                    self.set_measure_error("未找到面板");
                     return;
                 }
                 if instances.len() <= 1 {
-                    self.set_measure_error(format!("keep at least one {} panel", key.kind.label()));
+                    self.set_measure_error(format!("至少保留一个 {} 面板", key.kind.label()));
                     return;
                 }
                 if let Err(error) = self.session.remove_observer_window(kind, key.id) {
@@ -1556,21 +1550,21 @@ impl NativeApp {
                 };
                 push(
                     MenuItem::action(if filter.enabled {
-                        "Disable filter"
+                        "禁用过滤器"
                     } else {
-                        "Enable filter"
+                        "启用过滤器"
                     }),
                     Some(MenuAction::MeasureCmd(MeasureAction::FilterToggle(
                         id.clone(),
                     ))),
                 );
                 push(
-                    MenuItem::action("New child filter"),
+                    MenuItem::action("新建子过滤器"),
                     Some(MenuAction::MeasureCmd(MeasureAction::FilterAddChild)),
                 );
                 if filter.parent.is_some() {
                     push(
-                        MenuItem::action("Move to top level"),
+                        MenuItem::action("移到顶层"),
                         Some(MenuAction::MeasureCmd(MeasureAction::FilterSetParent(
                             id.clone(),
                             None,
@@ -1578,14 +1572,14 @@ impl NativeApp {
                     );
                 }
                 push(
-                    MenuItem::action("Rename"),
+                    MenuItem::action("重命名"),
                     Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
                         MeasureInput::FilterName(id.clone()),
                     ))),
                 );
                 push(MenuItem::separator(), None);
                 push(
-                    MenuItem::action("Delete filter"),
+                    MenuItem::action("删除过滤器"),
                     Some(MenuAction::MeasureCmd(MeasureAction::FilterDelete(id))),
                 );
             }
@@ -1604,9 +1598,9 @@ impl NativeApp {
                 if enabled {
                     push(
                         MenuItem::action(if recording {
-                            "Stop recording"
+                            "停止录制"
                         } else {
-                            "Start recording"
+                            "开始录制"
                         }),
                         Some(MenuAction::MeasureCmd(MeasureAction::RecorderToggle(
                             key.id,
@@ -1614,13 +1608,17 @@ impl NativeApp {
                     );
                 }
                 push(
-                    MenuItem::action(if enabled { "Disconnect" } else { "Connect" }),
+                    MenuItem::action(if enabled {
+                        "断开连接"
+                    } else {
+                        "建立连接"
+                    }),
                     Some(MenuAction::MeasureCmd(MeasureAction::RecorderEnable(
                         key.id, !enabled,
                     ))),
                 );
                 push(
-                    MenuItem::action("Rename"),
+                    MenuItem::action("重命名"),
                     Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
                         MeasureInput::RecorderName(key.id),
                     ))),
@@ -1628,7 +1626,7 @@ impl NativeApp {
                 if self.session.snap.recorders.len() > 1 {
                     push(MenuItem::separator(), None);
                     push(
-                        MenuItem::action("Delete recorder"),
+                        MenuItem::action("删除录制器"),
                         Some(MenuAction::MeasureCmd(MeasureAction::RecorderDelete(
                             key.id,
                         ))),
@@ -1639,9 +1637,9 @@ impl NativeApp {
                 let disconnected = self.ui.window_disconnected.contains(&key);
                 push(
                     MenuItem::action(if disconnected {
-                        "Reconnect"
+                        "重新连接"
                     } else {
-                        "Disconnect"
+                        "断开连接"
                     }),
                     Some(MenuAction::MeasureCmd(
                         MeasureAction::PanelToggleDisconnect(key),
@@ -1649,13 +1647,13 @@ impl NativeApp {
                 );
                 if key.kind.is_multi() {
                     push(
-                        MenuItem::action("Rename"),
+                        MenuItem::action("重命名"),
                         Some(MenuAction::MeasureCmd(MeasureAction::StartInput(
                             MeasureInput::PanelName(key),
                         ))),
                     );
                     push(
-                        MenuItem::action("Delete instance"),
+                        MenuItem::action("删除实例"),
                         Some(MenuAction::MeasureCmd(MeasureAction::PanelDelete(key))),
                     );
                 }
@@ -2055,15 +2053,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
     let dock = ui.dock.clone();
     let window_filters = ui.window_filters.clone();
     let window_disconnected = ui.window_disconnected.clone();
-    let title = format!(
-        " Measurement Setup  ·  {} recorder{} ",
-        app.snap.recorders.len(),
-        if app.snap.recorders.len() == 1 {
-            ""
-        } else {
-            "s"
-        }
-    );
+    let title = format!(" 测量设置  ·  {} 个录制器 ", app.snap.recorders.len());
     view.print(rect.x + 1, rect.y, &title, title_style(p));
     let close_x = rect.right().saturating_sub(8);
     view.hline(
@@ -2118,7 +2108,7 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 view,
                 rect,
                 footer_y,
-                &format!("error: {}", state.error),
+                &format!("错误: {}", state.error),
                 form::footer_error_style(p),
                 p,
             );
@@ -2137,15 +2127,15 @@ pub(super) fn draw_measurement_modal(app: &Session, ui: &mut Ui, view: &mut View
                 view,
                 rect,
                 footer_y,
-                &format!("plan: {} · {first}", plan_summary(&plan)),
+                &format!("计划: {} · {first}", plan_summary(&plan)),
                 style,
                 p,
             );
         } else {
             let hint = if state.drag_active {
-                "Drop on the outlined row · drop on Simulation / Replay to detach / top level · Esc cancels drag"
+                "放到高亮行 · 放到 仿真 / 回放 可解除/移到顶层 · Esc 取消拖动"
             } else {
-                "Drag filters onto filters to nest; drag panels or recorders onto filters to assign, or onto Simulation / Replay to detach."
+                "拖动过滤器到过滤器可嵌套；拖动面板或录制器到过滤器可分配，放到 仿真 / 回放 可解除。"
             };
             form::footer_text(view, rect, footer_y, hint, form::footer_hint_style(p), p);
         }
@@ -2211,7 +2201,7 @@ fn draw_pages_tab(
         &mut x,
         body.right(),
         body.y,
-        "+ Filter",
+        "+ 过滤器",
         primary,
         MeasureAction::FilterAdd,
         true,
@@ -2222,7 +2212,7 @@ fn draw_pages_tab(
         &mut x,
         body.right(),
         body.y,
-        "+ Child",
+        "+ 子过滤器",
         btn,
         MeasureAction::FilterAddChild,
         selected_filter.is_some(),
@@ -2238,7 +2228,7 @@ fn draw_pages_tab(
                     let target_label = page_item_label(app, &state.filters, &target);
                     (
                         format!(
-                            " DRAG  {source_label}  →  {} {target_label} ",
+                            " 拖动  {source_label}  →  {} {target_label} ",
                             effect.verb()
                         ),
                         Style::new().fg(p.background).bg(p.accent).bold(),
@@ -2247,15 +2237,13 @@ fn draw_pages_tab(
                 Err(reason) => {
                     banner_error = true;
                     (
-                        format!(" DRAG  {source_label}  ✗  {reason} "),
+                        format!(" 拖动  {source_label}  ✗  {reason} "),
                         Style::new().fg(p.background).bg(p.error).bold(),
                     )
                 }
             },
             None => (
-                format!(
-                    " DRAG  {source_label}  →  drop on a filter, panel/recorder, or Simulation / Replay "
-                ),
+                format!(" 拖动  {source_label}  →  放到过滤器、面板/录制器或 仿真 / 回放 上 "),
                 Style::new().fg(p.background).bg(p.accent).bold(),
             ),
         };
@@ -2276,7 +2264,7 @@ fn draw_pages_tab(
             x + 1,
             body.y,
             &TableState::clip_text(
-                "Select a row; drag rows onto a filter to assign or nest",
+                "选择一行；拖动行到过滤器可分配或嵌套",
                 body.right().saturating_sub(x + 2),
             ),
             st(p.muted),
@@ -2285,7 +2273,7 @@ fn draw_pages_tab(
     if body.y + 1 < body.bottom() {
         let mut x = body.x;
         if x + 11 <= body.right() {
-            view.print(x, body.y + 1, "New panel:", st(p.muted));
+            view.print(x, body.y + 1, "新建面板:", st(p.muted));
             x += 11;
         }
         for kind in [
@@ -2356,7 +2344,7 @@ fn draw_pages_tab(
             .unwrap_or(TREE_ROOT_KEY);
         nodes.push(TreeNode::new(key).parent(Some(parent)));
         let label = if filter.text.trim().is_empty() {
-            format!("{}  (all)", filter.name)
+            format!("{}  （全部）", filter.name)
         } else {
             format!("{}  {}", filter.name, filter.text)
         };
@@ -2372,7 +2360,7 @@ fn draw_pages_tab(
                 right: if branch_on {
                     String::new()
                 } else {
-                    "off".to_string()
+                    "关闭".to_string()
                 },
                 right_kind: RightKind::Warning,
             },
@@ -2409,17 +2397,17 @@ fn draw_pages_tab(
                 window_disconnected.contains(&key) || branch_off
             };
             let (right, right_kind) = if disconnected {
-                ("off".to_string(), RightKind::Warning)
+                ("关闭".to_string(), RightKind::Warning)
             } else if is_recorder
                 && recorder
                     .flatten()
                     .is_some_and(|recorder| recorder.recording)
             {
-                ("REC".to_string(), RightKind::Active)
+                ("录制中".to_string(), RightKind::Active)
             } else if let Some(slot) = slot {
                 (slot.to_string(), RightKind::Muted)
             } else {
-                ("hidden".to_string(), RightKind::Dim)
+                ("隐藏".to_string(), RightKind::Dim)
             };
             visuals.insert(
                 tree_key,
@@ -2436,8 +2424,8 @@ fn draw_pages_tab(
         TREE_ROOT_KEY,
         PageVisual {
             kind: PageRowKind::Root,
-            label: "Simulation / Replay".to_string(),
-            right: format!("{}f · {}m", state.filters.len(), module_count),
+            label: "仿真 / 回放".to_string(),
+            right: format!("{} 过滤器 · {} 项", state.filters.len(), module_count),
             right_kind: RightKind::Muted,
         },
     );
@@ -2518,24 +2506,24 @@ fn draw_pages_tab(
             text_style = text_style.fg(p.accent).bold();
         }
         let (right_text, right_style) = if is_source {
-            ("drag".to_string(), text_style.fg(p.accent).bold())
+            ("拖动".to_string(), text_style.fg(p.accent).bold())
         } else if is_drop_target {
             if drop_valid {
                 (
                     drop_effect
                         .map(PageDropEffect::short)
-                        .unwrap_or("drop")
+                        .unwrap_or("放置")
                         .to_string(),
                     target_badge,
                 )
             } else {
-                ("blocked".to_string(), blocked_badge)
+                ("禁止".to_string(), blocked_badge)
             }
         } else if candidate {
             (
                 drop_effect
                     .map(PageDropEffect::short)
-                    .unwrap_or("drop")
+                    .unwrap_or("放置")
                     .to_string(),
                 text_style.fg(p.accent).bold(),
             )
@@ -2636,7 +2624,7 @@ fn draw_pages_inspector(
     match state.selected_page.clone() {
         Some(PageItem::Filter(id)) => {
             let Some(filter) = state.filters.iter().find(|filter| filter.id == id).cloned() else {
-                view.print(detail.x, y, "Filter not found.", dim);
+                view.print(detail.x, y, "未找到过滤器。", dim);
                 return;
             };
             let path = filter_path_name(&state.filters, &id);
@@ -2644,7 +2632,7 @@ fn draw_pages_inspector(
                 .parent
                 .as_deref()
                 .map(|parent| filter_assignment_name(&state.filters, parent))
-                .unwrap_or_else(|| "none (top level)".to_string());
+                .unwrap_or_else(|| "无（顶层）".to_string());
             let effective = filter_branch_text(&state.filters, &id);
             let chain_active = filter_branch_enabled(&state.filters, &id);
             let children = state
@@ -2663,7 +2651,7 @@ fn draw_pages_inspector(
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(&format!(" Filter · {path}"), detail.w),
+                &TableState::clip_text(&format!(" 过滤器 · {path}"), detail.w),
                 bold,
             );
             if y + 1 < bottom {
@@ -2675,7 +2663,7 @@ fn draw_pages_inspector(
                 );
             }
             y += 2;
-            view.print(detail.x, y, "Name", muted);
+            view.print(detail.x, y, "名称", muted);
             let name_rect = Rect::new(
                 detail.x + form::INSPECTOR_LABEL_W,
                 y,
@@ -2688,7 +2676,7 @@ fn draw_pages_inspector(
                 state,
                 MeasureInput::FilterName(id.clone()),
                 if filter.name.is_empty() {
-                    "(unnamed)"
+                    "（未命名）"
                 } else {
                     filter.name.as_str()
                 },
@@ -2698,7 +2686,7 @@ fn draw_pages_inspector(
                 hits,
             );
             y += 1;
-            view.print(detail.x, y, "Text", muted);
+            view.print(detail.x, y, "文本", muted);
             let text_rect = Rect::new(
                 detail.x + form::INSPECTOR_LABEL_W,
                 y,
@@ -2711,7 +2699,7 @@ fn draw_pages_inspector(
                 state,
                 MeasureInput::FilterText(id.clone()),
                 if filter.text.is_empty() {
-                    "(match everything)"
+                    "（匹配全部）"
                 } else {
                     filter.text.as_str()
                 },
@@ -2721,7 +2709,7 @@ fn draw_pages_inspector(
                 hits,
             );
             y += 1;
-            view.print(detail.x, y, "Parent", muted);
+            view.print(detail.x, y, "父过滤器", muted);
             let max_parent = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
             let parent_short = TableState::clip_text(&parent_label, max_parent.saturating_sub(2));
             let parent_display = format!("{parent_short} ▾");
@@ -2736,7 +2724,7 @@ fn draw_pages_inspector(
                 true,
             );
             y += 1;
-            let toggle_label = "Enabled";
+            let toggle_label = "启用";
             let toggle_w = theme::checkbox_width(toggle_label).min(detail.w);
             let toggle_rect = Rect::new(detail.x, y, toggle_w, 1);
             theme::render_checkbox(
@@ -2758,10 +2746,9 @@ fn draw_pages_inspector(
                 y,
                 &TableState::clip_text(
                     &format!(
-                        "{} child filter{} · chain {}",
+                        "{} 个子过滤器 · 链路{}",
                         children,
-                        if children == 1 { "" } else { "s" },
-                        if chain_active { "active" } else { "off" }
+                        if chain_active { "启用" } else { "关闭" }
                     ),
                     detail.w.saturating_sub(toggle_w + 1),
                 ),
@@ -2769,14 +2756,14 @@ fn draw_pages_inspector(
             );
             y += 1;
             let effective_text = if effective.is_empty() {
-                "(match everything)".to_string()
+                "（匹配全部）".to_string()
             } else {
                 effective
             };
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+                &TableState::clip_text(&format!(" 生效: {effective_text}"), detail.w),
                 muted,
             );
             y += 1;
@@ -2785,11 +2772,8 @@ fn draw_pages_inspector(
                 y,
                 &TableState::clip_text(
                     &format!(
-                        " Used by: {} panel{}, {} recorder{}",
-                        assigned_panels,
-                        if assigned_panels == 1 { "" } else { "s" },
-                        assigned_recorders,
-                        if assigned_recorders == 1 { "" } else { "s" }
+                        " 使用方: {} 个面板，{} 个录制器",
+                        assigned_panels, assigned_recorders
                     ),
                     detail.w,
                 ),
@@ -2801,7 +2785,7 @@ fn draw_pages_inspector(
                     hits,
                     view,
                     Rect::new(detail.x, y, 14, 1),
-                    "+ Child Filter",
+                    "+ 子过滤器",
                     primary,
                     MeasureAction::FilterAddChild,
                     true,
@@ -2810,7 +2794,7 @@ fn draw_pages_inspector(
                     hits,
                     view,
                     Rect::new(detail.x + 15, y, 8, 1),
-                    "Delete",
+                    "删除",
                     danger,
                     MeasureAction::FilterDelete(id),
                     true,
@@ -2822,7 +2806,7 @@ fn draw_pages_inspector(
                     detail.x,
                     y,
                     &TableState::clip_text(
-                        "Drag onto another filter to nest, a panel/recorder to assign, or the source for top level.",
+                        "拖到其他过滤器可嵌套，拖到面板/录制器可分配，拖到源可移到顶层。",
                         detail.w,
                     ),
                     dim,
@@ -2858,7 +2842,7 @@ fn draw_pages_inspector(
             let assigned = filter_id
                 .as_deref()
                 .map(|id| filter_assignment_name(&state.filters, id))
-                .unwrap_or_else(|| "none".to_string());
+                .unwrap_or_else(|| "无".to_string());
             let effective = filter_id
                 .as_deref()
                 .map(|id| filter_branch_text(&state.filters, id))
@@ -2872,7 +2856,7 @@ fn draw_pages_inspector(
                 detail.x,
                 y,
                 &TableState::clip_text(
-                    &format!(" Panel · {} — {title}", key.kind.label()),
+                    &format!(" 面板 · {} — {title}", key.kind.label()),
                     detail.w,
                 ),
                 bold,
@@ -2887,25 +2871,25 @@ fn draw_pages_inspector(
             }
             y += 2;
             let visibility = match &slot {
-                Some(slot) => format!("Shown in current layout: {slot} ({})", dock.mode.label()),
-                None => format!("Hidden in current layout ({})", dock.mode.label()),
+                Some(slot) => format!("当前布局显示: {slot}（{}）", dock.mode.label()),
+                None => format!("当前布局隐藏（{}）", dock.mode.label()),
             };
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(&format!(" Instance: {title}"), detail.w),
+                &TableState::clip_text(&format!(" 实例: {title}"), detail.w),
                 st(p.text),
             );
             y += 1;
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(&format!(" Visibility: {visibility}"), detail.w),
+                &TableState::clip_text(&format!(" 可见性: {visibility}"), detail.w),
                 if slot.is_some() { muted } else { dim },
             );
             y += 1;
             if key.kind.is_multi() {
-                view.print(detail.x, y, "Name", muted);
+                view.print(detail.x, y, "名称", muted);
                 let name_rect = Rect::new(
                     detail.x + form::INSPECTOR_LABEL_W,
                     y,
@@ -2925,10 +2909,10 @@ fn draw_pages_inspector(
                 );
                 y += 1;
             } else {
-                view.print(detail.x, y, " Fixed singleton panel", dim);
+                view.print(detail.x, y, " 固定单例面板", dim);
                 y += 1;
             }
-            view.print(detail.x, y, "Filter", muted);
+            view.print(detail.x, y, "过滤器", muted);
             let max_filter = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
             let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
             let filter_label = format!("{assigned_short} ▾");
@@ -2949,11 +2933,11 @@ fn draw_pages_inspector(
                 y,
                 &TableState::clip_text(
                     &format!(
-                        " Link: {}",
+                        " 连接: {}",
                         if disconnected {
-                            "Disconnected"
+                            "已断开"
                         } else {
-                            "Connected"
+                            "已连接"
                         }
                     ),
                     detail.w,
@@ -2963,22 +2947,22 @@ fn draw_pages_inspector(
             y += 1;
             if filter_id.is_some() {
                 let effective_text = if effective.is_empty() {
-                    "(match everything)".to_string()
+                    "（匹配全部）".to_string()
                 } else {
                     effective
                 };
                 view.print(
                     detail.x,
                     y,
-                    &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+                    &TableState::clip_text(&format!(" 生效: {effective_text}"), detail.w),
                     if branch_off { warning } else { muted },
                 );
                 y += 1;
             }
-            view.print(detail.x, y, "Slot", muted);
+            view.print(detail.x, y, "槽位", muted);
             let slot_label = match slot {
                 Some(slot) => format!("{slot} ▾"),
-                None => "hidden ▾".to_string(),
+                None => "隐藏 ▾".to_string(),
             };
             let sw = (text_width(&slot_label) as u16 + 2)
                 .min(detail.w.saturating_sub(form::INSPECTOR_LABEL_W));
@@ -2994,9 +2978,9 @@ fn draw_pages_inspector(
             y += 1;
             if y < bottom {
                 let connect_label = if disconnected {
-                    "Reconnect"
+                    "重新连接"
                 } else {
-                    "Disconnect"
+                    "断开连接"
                 };
                 draw_m_button(
                     hits,
@@ -3012,7 +2996,7 @@ fn draw_pages_inspector(
                         hits,
                         view,
                         Rect::new(detail.right().saturating_sub(8), y, 8, 1),
-                        "Delete",
+                        "删除",
                         danger,
                         MeasureAction::PanelDelete(key),
                         instances > 1,
@@ -3025,7 +3009,7 @@ fn draw_pages_inspector(
                     detail.x,
                     y,
                     &TableState::clip_text(
-                        "Drag onto a filter to assign, or onto Simulation / Replay to make direct.",
+                        "拖到过滤器可分配，拖到 仿真 / 回放 可设为直属。",
                         detail.w,
                     ),
                     dim,
@@ -3043,7 +3027,7 @@ fn draw_pages_inspector(
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(" Source · Simulation / Replay", detail.w),
+                &TableState::clip_text(" 源 · 仿真 / 回放", detail.w),
                 bold,
             );
             if y + 1 < bottom {
@@ -3060,7 +3044,7 @@ fn draw_pages_inspector(
                 y,
                 &TableState::clip_text(
                     &format!(
-                        " Filters: {filter_count} · Panels: {panel_count} · Recorders: {recorder_count}"
+                        " 过滤器: {filter_count} · 面板: {panel_count} · 录制器: {recorder_count}"
                     ),
                     detail.w,
                 ),
@@ -3072,7 +3056,7 @@ fn draw_pages_inspector(
                 y,
                 &TableState::clip_text(
                     &format!(
-                        " Plan: {} · {} filter(s) · {} consumer(s)",
+                        " 计划: {} · {} 个过滤器 · {} 个使用方",
                         plan_summary(plan),
                         plan.filters.len(),
                         plan.consumer_count
@@ -3109,7 +3093,7 @@ fn draw_pages_inspector(
                     detail.x,
                     y,
                     &TableState::clip_text(
-                        &format!(" ... {} more issue(s)", plan.issues.len() - 4),
+                        &format!(" ……另有 {} 个问题", plan.issues.len() - 4),
                         detail.w,
                     ),
                     dim,
@@ -3120,10 +3104,7 @@ fn draw_pages_inspector(
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(
-                    " Direct children have no Input filter; children under a Filter",
-                    detail.w,
-                ),
+                &TableState::clip_text(" 直属子项没有输入过滤器；过滤器下的子项", detail.w),
                 muted,
             );
             y += 1;
@@ -3131,7 +3112,7 @@ fn draw_pages_inspector(
                 detail.x,
                 y,
                 &TableState::clip_text(
-                    " use that branch (AND along nested filters, OR within one text).",
+                    " 使用该分支（嵌套过滤器间为 AND，同一文本内为 OR）。",
                     detail.w,
                 ),
                 muted,
@@ -3140,31 +3121,23 @@ fn draw_pages_inspector(
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(
-                    " Drag a panel/recorder here to detach its filter; drag a child",
-                    detail.w,
-                ),
+                &TableState::clip_text(" 拖动面板/录制器到这里可解除其过滤器；拖动", detail.w),
                 dim,
             );
             y += 1;
             view.print(
                 detail.x,
                 y,
-                &TableState::clip_text(" filter here to move it to the top level.", detail.w),
+                &TableState::clip_text(" 子过滤器到这里可移到顶层。", detail.w),
                 dim,
             );
         }
         None => {
-            view.print(detail.x, y, " Select a filter, panel or recorder.", muted);
+            view.print(detail.x, y, " 选择过滤器、面板或录制器。", muted);
             y += 2;
-            view.print(detail.x, y, " Drag filters onto filters to nest.", dim);
+            view.print(detail.x, y, " 拖动过滤器到过滤器可嵌套。", dim);
             y += 1;
-            view.print(
-                detail.x,
-                y,
-                " Drag panels or recorders onto filters to assign.",
-                dim,
-            );
+            view.print(detail.x, y, " 拖动面板或录制器到过滤器可分配。", dim);
         }
     }
 }
@@ -3194,7 +3167,7 @@ fn draw_recorder_inspector(
         .find(|recorder| recorder.id == id)
         .cloned()
     else {
-        view.print(detail.x, detail.y, "Recorder not found.", st(p.dim));
+        view.print(detail.x, detail.y, "未找到录制器。", st(p.dim));
         return;
     };
     let muted = st(p.muted);
@@ -3205,7 +3178,7 @@ fn draw_recorder_inspector(
     view.print(
         detail.x,
         y,
-        &TableState::clip_text(&format!(" Recorder · {}", recorder.name), detail.w),
+        &TableState::clip_text(&format!(" 录制器 · {}", recorder.name), detail.w),
         bold,
     );
     if y + 1 < bottom {
@@ -3219,28 +3192,28 @@ fn draw_recorder_inspector(
     y += 2;
     if y < bottom {
         let state_label = if !recorder.enabled {
-            "Disconnected"
+            "已断开"
         } else if recorder.recording {
-            "Recording"
+            "录制中"
         } else {
-            "Connected"
+            "已连接"
         };
         let last = if recorder.last_record.is_empty() {
-            "nothing written yet"
+            "尚未写入"
         } else {
             recorder.last_record.as_str()
         };
         view.print(
             detail.x,
             y,
-            &TableState::clip_text(&format!(" State: {state_label} · Last: {last}"), detail.w),
+            &TableState::clip_text(&format!(" 状态: {state_label} · 最近: {last}"), detail.w),
             if recorder.enabled { muted } else { warning },
         );
         y += 1;
     }
     if y < bottom {
         let diagnostics = format!(
-            " Written: {} · Filtered: {} · Errors: {}{}",
+            " 已写入: {} · 已过滤: {} · 错误: {}{}",
             recorder.frames_written,
             recorder.frames_filtered,
             recorder.write_errors,
@@ -3263,7 +3236,7 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        view.print(detail.x, y, "Name", muted);
+        view.print(detail.x, y, "名称", muted);
         let rect = Rect::new(
             detail.x + form::INSPECTOR_LABEL_W,
             y,
@@ -3284,7 +3257,7 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        view.print(detail.x, y, "File", muted);
+        view.print(detail.x, y, "文件", muted);
         let rect = Rect::new(
             detail.x + form::INSPECTOR_LABEL_W,
             y,
@@ -3310,7 +3283,7 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        view.print(detail.x, y, "Ids/FR/ETH", muted);
+        view.print(detail.x, y, "ID/FR/ETH", muted);
         let rect = Rect::new(
             detail.x + form::INSPECTOR_LABEL_W,
             y,
@@ -3337,11 +3310,11 @@ fn draw_recorder_inspector(
     }
     let filter_id = recorder_filter_map.get(&id).cloned();
     if y < bottom {
-        view.print(detail.x, y, "Filter", muted);
+        view.print(detail.x, y, "过滤器", muted);
         let assigned = filter_id
             .as_deref()
             .map(|filter_id| filter_assignment_name(&state.filters, filter_id))
-            .unwrap_or_else(|| "none".to_string());
+            .unwrap_or_else(|| "无".to_string());
         let max_filter = detail.w.saturating_sub(form::INSPECTOR_LABEL_W + 2);
         let assigned_short = TableState::clip_text(&assigned, max_filter.saturating_sub(2));
         let filter_label = format!("{assigned_short} ▾");
@@ -3362,7 +3335,7 @@ fn draw_recorder_inspector(
     {
         let effective = filter_branch_text(&state.filters, filter_id);
         let effective_text = if effective.is_empty() {
-            "(match everything)".to_string()
+            "（匹配全部）".to_string()
         } else {
             effective
         };
@@ -3370,17 +3343,17 @@ fn draw_recorder_inspector(
         view.print(
             detail.x,
             y,
-            &TableState::clip_text(&format!(" Effective: {effective_text}"), detail.w),
+            &TableState::clip_text(&format!(" 生效: {effective_text}"), detail.w),
             if branch_off { warning } else { muted },
         );
         y += 1;
     }
     if y < bottom {
         let slot = slot_label_for_panel(dock, key);
-        view.print(detail.x, y, "Slot", muted);
+        view.print(detail.x, y, "槽位", muted);
         let slot_label = match slot {
             Some(slot) => format!("{slot} ▾"),
-            None => "hidden ▾".to_string(),
+            None => "隐藏 ▾".to_string(),
         };
         let sw = (text_width(&slot_label) as u16 + 2)
             .min(detail.w.saturating_sub(form::INSPECTOR_LABEL_W));
@@ -3396,7 +3369,11 @@ fn draw_recorder_inspector(
         y += 1;
     }
     if y < bottom {
-        let label = if recorder.recording { "Stop" } else { "Start" };
+        let label = if recorder.recording {
+            "停止"
+        } else {
+            "开始"
+        };
         draw_m_button(
             hits,
             view,
@@ -3411,9 +3388,9 @@ fn draw_recorder_inspector(
             view,
             Rect::new(detail.x + 8, y, 10, 1),
             if recorder.enabled {
-                "Disconnect"
+                "断开连接"
             } else {
-                "Connect"
+                "建立连接"
             },
             if recorder.enabled { btn } else { primary },
             MeasureAction::RecorderEnable(id, !recorder.enabled),
@@ -3423,7 +3400,7 @@ fn draw_recorder_inspector(
             hits,
             view,
             Rect::new(detail.right().saturating_sub(6), y, 6, 1),
-            "Delete",
+            "删除",
             danger,
             MeasureAction::RecorderDelete(id),
             app.snap.recorders.len() > 1,
@@ -3432,11 +3409,11 @@ fn draw_recorder_inspector(
     }
     if y < bottom {
         let hint = if !recorder.enabled {
-            " Disconnected — connect before Start."
+            " 已断开 — 请先建立连接再开始。"
         } else if app.snap.recorders.len() <= 1 {
-            " Keep at least one recorder."
+            " 至少保留一个录制器。"
         } else {
-            " Fields: {date} {time} {index}; no code appends a timestamp."
+            " 可用字段: {date} {time} {index}；不会自动追加时间戳。"
         };
         view.print(detail.x, y, &TableState::clip_text(hint, detail.w), dim);
     }

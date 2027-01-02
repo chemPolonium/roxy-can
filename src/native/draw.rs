@@ -93,7 +93,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     ui.picker_layout = None;
 
     if w < 40 || h < 8 {
-        view.print(1, 0, "roxy-can — window too small", st(p.error));
+        view.print(1, 0, "roxy-can — 窗口过小", st(p.error));
         return;
     }
 
@@ -200,14 +200,26 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
 /// cell redraw so text underneath the 1x1 square stays readable.
 fn status_bar_content(app: &Session, w: u16, p: &Palette) -> (String, Style) {
     let text = if app.status.is_empty() {
-        "Ready".to_string()
+        "就绪".to_string()
     } else {
         app.status.clone()
     };
     let lower = text.to_lowercase();
-    let color = if lower.contains("fail") || lower.contains("error") || lower.contains("refused") {
+    let color = if lower.contains("fail")
+        || lower.contains("error")
+        || lower.contains("refused")
+        || text.contains("失败")
+        || text.contains("错误")
+        || text.contains("拒绝")
+    {
         p.error
-    } else if lower.contains("needs") || lower.contains("choose") || lower.contains("stopped") {
+    } else if lower.contains("needs")
+        || lower.contains("choose")
+        || lower.contains("stopped")
+        || text.contains("需要")
+        || text.contains("请选择")
+        || text.contains("已停止")
+    {
         p.muted
     } else {
         p.text
@@ -412,9 +424,9 @@ fn draw_toolbar(
         *x += width + 1;
     };
     let symbol_w = 3u16;
-    let record_label = "● REC";
+    let record_label = "● 录制";
     let record_w = max_label_width(&[record_label]) + 2;
-    let mode_w = max_label_width(&["Mode: Simulation ▾", "Mode: Replay ▾"]) + 2;
+    let mode_w = max_label_width(&["模式：仿真 ▾", "模式：回放 ▾"]) + 2;
     // Start / Pause / Resume share one symbol button; Stop sits next to it.
     if !measuring {
         put(ui, view, &mut x, "▶", symbol_w, start, &|_| {
@@ -457,10 +469,10 @@ fn draw_toolbar(
         x += record_w + 1;
     }
     let mode_label = format!(
-        "Mode: {} ▾",
+        "模式：{} ▾",
         match app.snap.run_mode {
-            crate::app::Mode::Virtual => "Simulation",
-            crate::app::Mode::Replay => "Replay",
+            crate::app::Mode::Virtual => "仿真",
+            crate::app::Mode::Replay => "回放",
         }
     );
     put(ui, view, &mut x, &mode_label, mode_w, normal, &|rect| {
@@ -490,13 +502,13 @@ fn draw_stats_bar(
     let trace_len = snap.trace.len() + snap.fr_trace.len() + snap.eth_trace.len();
     let attached = snap.hw.len();
     let bus_mode = if snap.mode == crate::app::Mode::Replay {
-        "Wire-free".to_string()
+        "不接总线".to_string()
     } else if attached == 0 {
-        "Local only".to_string()
+        "仅本地".to_string()
     } else if snap.real_bus {
-        format!("Real bus · {attached}")
+        format!("真实总线 · {attached}")
     } else {
-        format!("Local only · {attached}")
+        format!("仅本地 · {attached}")
     };
     let fps = if snap.measuring && !snap.trace_paused {
         ui.fps
@@ -508,17 +520,17 @@ fn draw_stats_bar(
     let trace_text = fit_stat_number(&trace_len.to_string(), 9);
     let sim_text = fit_stat_number(&format!("{:.2}", snap.sim_t_us as f64 / 1e6), 8);
     let items: [(&str, String, &str, Color); 5] = [
-        ("Frames", frames_text, "", role_color(p, Role::StatusInfo)),
+        ("帧数", frames_text, "", role_color(p, Role::StatusInfo)),
         ("", fps_text, "f/s", role_color(p, Role::StatusOk)),
         (
-            "Trace ring",
+            "报文缓存",
             trace_text,
             "",
             role_color(p, Role::ActionPrimary),
         ),
-        ("Sim time", sim_text, "s", p.text),
+        ("仿真时间", sim_text, "s", p.text),
         (
-            "Bus mode",
+            "总线模式",
             bus_mode,
             "",
             if snap.mode == crate::app::Mode::Replay {
@@ -608,7 +620,7 @@ fn draw_replay_bar(
     view.fill_bg(rect, p.panel_alt);
     ui.replay_track = None;
     let mut x = 1u16;
-    let tag = " Replay ";
+    let tag = " 回放 ";
     let tw = text_width(tag);
     view.print(x, y, tag, Style::new().fg(p.accent).bg(p.accent_bg).bold());
     x += tw + 1;
@@ -620,22 +632,22 @@ fn draw_replay_bar(
             analysis
                 .duration_us
                 .map(|dur| replay_time_text(0, dur))
-                .unwrap_or_else(|| "no position".to_string())
+                .unwrap_or_else(|| "无位置".to_string())
         }
-        _ if app.replay_scan_active() => "analyzing…".to_string(),
-        _ if !app.log_path.is_empty() => "loaded · stopped".to_string(),
-        _ => "no recording".to_string(),
+        _ if app.replay_scan_active() => "分析中…".to_string(),
+        _ if !app.log_path.is_empty() => "已加载 · 已停止".to_string(),
+        _ => "无录制".to_string(),
     };
     let queue_text = if app.replay_queue.is_empty() {
-        "queue empty".to_string()
+        "队列为空".to_string()
     } else if app.replay_queue_running {
         format!(
-            "Queue {}/{}",
+            "队列 {}/{}",
             (app.replay_queue_pos + 1).min(app.replay_queue.len()),
             app.replay_queue.len()
         )
     } else {
-        format!("Queue -/{}", app.replay_queue.len())
+        format!("队列 -/{}", app.replay_queue.len())
     };
 
     // Fixed slots keep every control and the timeline track anchored: the queue
@@ -676,11 +688,11 @@ fn draw_replay_bar(
     let accent_btn = Style::new().fg(p.accent).bg(p.button).bold();
     let fast = app.replay_fast;
     let speed_label = if fast {
-        "Fast ▾".to_string()
+        "最快 ▾".to_string()
     } else {
         format!("{}x ▾", app.replay_speed)
     };
-    let speed_w = max_label_width(&["Fast ▾", "0.5x ▾", "1x ▾", "2x ▾", "4x ▾"])
+    let speed_w = max_label_width(&["最快 ▾", "0.5x ▾", "1x ▾", "2x ▾", "4x ▾"])
         .max(text_width(&speed_label))
         + 2;
     if x + speed_w < w {
@@ -730,7 +742,7 @@ fn draw_replay_bar(
         );
         x += split_w + 1;
     }
-    let play_to_label = "▶ to…";
+    let play_to_label = "▶ 播放到…";
     let play_to_w = text_width(play_to_label) + 2;
     put(
         ui,
@@ -834,7 +846,7 @@ fn header_button_defs(
             let trace_len =
                 app.snap.trace.len() + app.snap.fr_trace.len() + app.snap.eth_trace.len();
             let has_trace = trace_len > 0;
-            let (label, action, width, _) = fixed("Clear", PanelAction::ClearTrace, &["Clear"]);
+            let (label, action, width, _) = fixed("清除", PanelAction::ClearTrace, &["清除"]);
             vec![(label, action, width, has_trace)]
         }
         PanelKind::Messages => {
@@ -843,9 +855,9 @@ fn header_button_defs(
             let has_signals = rows.iter().any(|row| row.signal_count > 0);
             let has_expanded = !app.expanded_messages.is_empty();
             let mut defs = vec![
-                fixed("Expand", PanelAction::ExpandMessages, &["Expand"]),
-                fixed("Collapse", PanelAction::CollapseMessages, &["Collapse"]),
-                fixed("Clear", PanelAction::ClearMessages, &["Clear"]),
+                fixed("展开", PanelAction::ExpandMessages, &["展开"]),
+                fixed("折叠", PanelAction::CollapseMessages, &["折叠"]),
+                fixed("清除", PanelAction::ClearMessages, &["清除"]),
             ];
             defs[0].3 = has_signals;
             defs[1].3 = has_expanded;
@@ -860,16 +872,16 @@ fn header_button_defs(
                 .get(window)
                 .map(|window| window.columns)
                 .unwrap_or(1);
-            let cols_label = format!("{} col ▾", if cols >= 2 { 2 } else { 1 });
+            let cols_label = format!("{} 列 ▾", if cols >= 2 { 2 } else { 1 });
             let mut defs = vec![
-                fixed("+ Add", PanelAction::ValuesAdd, &["+ Add"]),
+                fixed("+ 添加", PanelAction::ValuesAdd, &["+ 添加"]),
                 (
                     cols_label,
                     PanelAction::ValuesColumnsMenu,
-                    max_label_width(&["1 col ▾", "2 col ▾"]) + 2,
+                    max_label_width(&["1 列 ▾", "2 列 ▾"]) + 2,
                     true,
                 ),
-                fixed("Clear", PanelAction::ValuesClear, &["Clear"]),
+                fixed("清除", PanelAction::ValuesClear, &["清除"]),
             ];
             defs[2].3 = rows > 0;
             defs
@@ -891,11 +903,11 @@ fn header_button_defs(
                 60 => "1 min",
                 300 => "5 min",
                 1800 => "30 min",
-                _ => "Window",
+                _ => "窗口",
             };
             let _ = ui;
             let mut defs = vec![
-                fixed("+ Add", PanelAction::StateAdd, &["+ Add"]),
+                fixed("+ 添加", PanelAction::StateAdd, &["+ 添加"]),
                 (
                     format!("{label} ▾"),
                     PanelAction::StateWindowMenu,
@@ -905,11 +917,11 @@ fn header_button_defs(
                         "1 min ▾",
                         "5 min ▾",
                         "30 min ▾",
-                        "Window ▾",
+                        "窗口 ▾",
                     ]) + 2,
                     true,
                 ),
-                fixed("Clear", PanelAction::StateClear, &["Clear"]),
+                fixed("清除", PanelAction::StateClear, &["清除"]),
             ];
             defs[2].3 = rows > 0;
             defs
@@ -919,9 +931,9 @@ fn header_button_defs(
             let cfg = app.graphics.get(window);
             let has_signals = cfg.is_some_and(|cfg| !cfg.signals.is_empty());
             let stack = if cfg.is_some_and(|cfg| cfg.stacked) {
-                "Stacked"
+                "堆叠"
             } else {
-                "Overlay"
+                "叠加"
             };
             let held = ui
                 .chart_views
@@ -931,22 +943,22 @@ fn header_button_defs(
                 (
                     format!("{stack} ▾"),
                     PanelAction::GraphicStackMenu,
-                    max_label_width(&["Overlay ▾", "Stacked ▾"]) + 2,
+                    max_label_width(&["叠加 ▾", "堆叠 ▾"]) + 2,
                     has_signals,
                 ),
                 fixed("PNG", PanelAction::GraphicExportPng, &["PNG"]),
-                fixed("+ Cur", PanelAction::GraphicAddCursor, &["+ Cur"]),
-                fixed("Fit", PanelAction::GraphicFit, &["Fit"]),
+                fixed("+ 游标", PanelAction::GraphicAddCursor, &["+ 游标"]),
+                fixed("适配", PanelAction::GraphicFit, &["适配"]),
                 fixed(
-                    if held { "Live" } else { "Hold" },
+                    if held { "实时" } else { "保持" },
                     PanelAction::GraphicToggleLive,
-                    &["Live", "Hold"],
+                    &["实时", "保持"],
                 ),
-                fixed("+ Add", PanelAction::GraphicAdd, &["+ Add"]),
+                fixed("+ 添加", PanelAction::GraphicAdd, &["+ 添加"]),
                 fixed(
-                    if maximized { "Restore" } else { "Max" },
+                    if maximized { "还原" } else { "最大化" },
                     PanelAction::GraphicToggleMax,
-                    &["Restore", "Max"],
+                    &["还原", "最大化"],
                 ),
             ];
             for def in &mut defs[1..5] {
@@ -957,14 +969,14 @@ fn header_button_defs(
         PanelKind::Spec => {
             let rules = fixed(
                 if ui.spec_rules.is_some() {
-                    "Hide"
+                    "隐藏"
                 } else {
-                    "Rules"
+                    "规则"
                 },
                 PanelAction::SpecRulesToggle,
-                &["Rules", "Hide"],
+                &["规则", "隐藏"],
             );
-            let clear = fixed("Clear", PanelAction::SpecClear, &["Clear"]);
+            let clear = fixed("清除", PanelAction::SpecClear, &["清除"]);
             vec![
                 rules,
                 (clear.0, clear.1, clear.2, !model::spec_rows(app).is_empty()),
@@ -982,46 +994,46 @@ fn header_button_defs(
             let mut defs = vec![
                 fixed(
                     if active_session {
-                        "Disconnect"
+                        "断开连接"
                     } else {
-                        "Connect"
+                        "建立连接"
                     },
                     PanelAction::Calibration(if active_session {
                         CalibrationAction::Disconnect
                     } else {
                         CalibrationAction::Connect
                     }),
-                    &["Connect", "Disconnect"],
+                    &["建立连接", "断开连接"],
                 ),
                 fixed(
-                    "Read all",
+                    "读取全部",
                     PanelAction::Calibration(CalibrationAction::ReadAll),
-                    &["Read all"],
+                    &["读取全部"],
                 ),
                 fixed(
-                    "Restore all",
+                    "恢复全部",
                     PanelAction::Calibration(CalibrationAction::RestoreAll),
-                    &["Restore all"],
+                    &["恢复全部"],
                 ),
                 fixed(
-                    "+ Add",
+                    "+ 添加",
                     PanelAction::Calibration(CalibrationAction::StartAdd),
-                    &["+ Add"],
+                    &["+ 添加"],
                 ),
                 fixed(
-                    "Edit",
+                    "编辑",
                     PanelAction::Calibration(CalibrationAction::StartEdit),
-                    &["Edit"],
+                    &["编辑"],
                 ),
                 fixed(
-                    "Delete",
+                    "删除",
                     PanelAction::Calibration(CalibrationAction::Delete),
-                    &["Delete"],
+                    &["删除"],
                 ),
                 fixed(
-                    "Load A2L…",
+                    "加载 A2L…",
                     PanelAction::Calibration(CalibrationAction::LoadA2l),
-                    &["Load A2L…"],
+                    &["加载 A2L…"],
                 ),
             ];
             defs[1].3 = cal.connected && has_values;
@@ -1046,16 +1058,21 @@ fn header_button_defs(
             let mut defs = Vec::new();
             if enabled {
                 defs.push((
-                    if recording { "Stop" } else { "Start" }.to_string(),
+                    if recording { "停止" } else { "启动" }.to_string(),
                     PanelAction::RecorderToggle,
-                    max_label_width(&["Stop", "Start"]) + 2,
+                    max_label_width(&["停止", "启动"]) + 2,
                     true,
                 ));
             }
             defs.push((
-                if enabled { "Disconnect" } else { "Connect" }.to_string(),
+                if enabled {
+                    "断开连接"
+                } else {
+                    "建立连接"
+                }
+                .to_string(),
                 PanelAction::RecorderEnable(!enabled),
-                max_label_width(&["Disconnect", "Connect"]) + 2,
+                max_label_width(&["断开连接", "建立连接"]) + 2,
                 true,
             ));
             defs
@@ -1088,7 +1105,7 @@ fn draw_panel(
     }
     let hovered = ui.hovered_slot_header == Some(slot);
     let Some(pref) = pref else {
-        let title_text = " Empty ▾ ";
+        let title_text = " 空槽位 ▾ ";
         let clip_w = slot_rect.w.saturating_sub(1).max(1);
         let style = if hovered {
             panel_header_hover_style(p)
@@ -1112,7 +1129,7 @@ fn draw_panel(
             slot_rect.h.saturating_sub(1),
         );
         if !body.is_empty() {
-            let hint = " Empty panel — click header to choose a panel ";
+            let hint = " 空面板 — 点击标题选择面板 ";
             let y = body.y + body.h / 2;
             let x = body.x + body.w.saturating_sub(text_width(hint) as u16) / 2;
             view.print(x, y, &TableState::clip_text(hint, body.w), st(p.dim));
@@ -1127,8 +1144,8 @@ fn draw_panel(
         ui.panel_book
             .pages
             .get(pref.id as usize)
-            .map(|page| format!("Panel · {}", page.name))
-            .unwrap_or_else(|| "Panel (missing)".to_string())
+            .map(|page| format!("面板 · {}", page.name))
+            .unwrap_or_else(|| "面板（缺失）".to_string())
     } else {
         panel_title(app, pref)
     };
@@ -1136,7 +1153,7 @@ fn draw_panel(
         let (can_dropped, _) = app.snap.trace.head_loss();
         let dropped = can_dropped.saturating_add(app.snap.fr_trace.dropped());
         if dropped > 0 {
-            title = format!("{title} · {dropped} dropped");
+            title = format!("{title} · 丢弃 {dropped}");
         }
     }
     let title_text = format!(" {title} ▾ ");
@@ -1209,7 +1226,7 @@ fn draw_panel(
         PanelKind::Recorder | PanelKind::Calibration | PanelKind::PanelPage
     ) && super::measurement::window_is_disconnected(ui, key)
     {
-        let message = " Disconnected — reconnect in Setup → Measurement setup ";
+        let message = " 已断开连接 — 请在 设置 → 测量设置 中重新连接 ";
         let y = body.y + body.h / 2;
         view.print(
             body.x + body.w.saturating_sub(text_width(message) as u16) / 2,
@@ -1286,8 +1303,8 @@ fn draw_recorder_panel(
         draw_empty(
             view,
             content,
-            "Recorder not found",
-            "Open Setup → Measurement setup to manage recorders.",
+            "未找到录制器",
+            "在 设置 → 测量设置 中管理录制器。",
             p,
         );
         return;
@@ -1303,11 +1320,11 @@ fn draw_recorder_panel(
     let dim = st(p.dim);
     let mut y = content.y;
     let state = if !recorder.enabled {
-        "Disconnected — connect before Start"
+        "已断开连接 — 启动前请先建立连接"
     } else if recorder.recording {
-        "Recording"
+        "录制中"
     } else {
-        "Connected · idle"
+        "已连接 · 空闲"
     };
     let state_style = if !recorder.enabled {
         warning
@@ -1317,27 +1334,27 @@ fn draw_recorder_panel(
         Style::new().fg(p.accent).bold()
     };
     let last = if recorder.last_record.is_empty() {
-        "nothing written yet"
+        "尚未写入"
     } else {
         recorder.last_record.as_str()
     };
     view.print(
         x,
         y,
-        &TableState::clip_text(&format!(" State: {state} · Last: {last}"), w),
+        &TableState::clip_text(&format!(" 状态：{state} · 最近：{last}"), w),
         state_style,
     );
     y += 1;
     if y < bottom {
         let path = if recorder.record_path.is_empty() {
-            "(default file name)"
+            "（默认文件名）"
         } else {
             recorder.record_path.as_str()
         };
         view.print(
             x,
             y,
-            &TableState::clip_text(&format!(" File: {path}"), w),
+            &TableState::clip_text(&format!(" 文件：{path}"), w),
             st(p.text),
         );
         y += 1;
@@ -1347,16 +1364,16 @@ fn draw_recorder_panel(
         let assigned = filter_id
             .as_deref()
             .map(|id| super::measurement::filter_path_name(&ui.filters, id))
-            .unwrap_or_else(|| "none".to_string());
+            .unwrap_or_else(|| "无".to_string());
         let branch_off = filter_id
             .as_deref()
             .is_some_and(|id| !super::measurement::filter_branch_enabled(&ui.filters, id));
         let never = if recorder.filter_text.trim().is_empty() {
-            "(all frames)"
+            "（全部帧）"
         } else {
             recorder.filter_text.as_str()
         };
-        let line = format!(" Filter: {assigned} · Ids/FR/ETH: {never}");
+        let line = format!(" 过滤器：{assigned} · ID/FR/ETH：{never}");
         view.print(
             x,
             y,
@@ -1374,7 +1391,7 @@ fn draw_recorder_panel(
     {
         let effective = super::measurement::filter_branch_text(&ui.filters, &filter_id);
         let effective = if effective.is_empty() {
-            "(match everything)".to_string()
+            "（全部匹配）".to_string()
         } else {
             effective
         };
@@ -1382,14 +1399,14 @@ fn draw_recorder_panel(
         view.print(
             x,
             y,
-            &TableState::clip_text(&format!(" Effective: {effective}"), w),
+            &TableState::clip_text(&format!(" 生效：{effective}"), w),
             if branch_off { warning } else { muted },
         );
         y += 1;
     }
     if y < bottom {
         let diagnostics = format!(
-            " Written: {} · Filtered: {} · Errors: {}{}",
+            " 已写入：{} · 已过滤：{} · 错误：{}{}",
             recorder.frames_written,
             recorder.frames_filtered,
             recorder.write_errors,
@@ -1415,10 +1432,7 @@ fn draw_recorder_panel(
         view.print(
             x,
             y,
-            &TableState::clip_text(
-                " Connect this recorder before starting; it is disconnected.",
-                w,
-            ),
+            &TableState::clip_text(" 此录制器已断开连接，请先建立连接再启动。", w),
             dim,
         );
     }
@@ -1435,7 +1449,7 @@ fn draw_search_row(
 ) {
     let _ = app;
     view.fill_bg(rect, p.panel_alt);
-    let label = " Search ";
+    let label = " 搜索 ";
     let label_w = text_width(label) as u16;
     view.print(rect.x, rect.y, label, st(p.muted));
     let scope = panel_scope(key.kind);
@@ -1445,9 +1459,9 @@ fn draw_search_row(
         .map(|filter| filter.rule_count())
         .unwrap_or(0);
     let filter_label = if active_count > 0 {
-        format!("Filter {active_count}")
+        format!("过滤器 {active_count}")
     } else {
-        "Filter".to_string()
+        "过滤器".to_string()
     };
     let filter_w = if scope.is_some() {
         (text_width(&filter_label) + 2) as u16
@@ -1502,13 +1516,13 @@ fn draw_search_row(
             Style::new().fg(p.background).bg(p.accent),
         )
         .placeholder(match key.kind {
-            PanelKind::Graphic => "filter: name unit bus path",
-            PanelKind::Messages => "filter: name id bus data",
-            PanelKind::SomeIp => "filter: service method endpoint payload",
-            PanelKind::Write => "filter: kind:error 0x100 text",
-            PanelKind::Values | PanelKind::State => "filter: signal label bus path unit",
-            PanelKind::Statistics => "filter: label bus count avg jitter",
-            _ => "filter: id:0x100 name:Engine bus:0 -tx",
+            PanelKind::Graphic => "过滤：name unit bus path",
+            PanelKind::Messages => "过滤：name id bus data",
+            PanelKind::SomeIp => "过滤：service method endpoint payload",
+            PanelKind::Write => "过滤：kind:error 0x100 text",
+            PanelKind::Values | PanelKind::State => "过滤：signal label bus path unit",
+            PanelKind::Statistics => "过滤：label bus count avg jitter",
+            _ => "过滤：id:0x100 name:Engine bus:0 -tx",
         })
         .background(Style::new().fg(p.text).bg(p.input))
         .show_cursor(active);
@@ -1563,61 +1577,61 @@ fn table_columns(kind: PanelKind) -> Vec<TableColumn> {
     let right = |title: &str, width: u16| TableColumn::new(format!(" {title}"), width).right();
     match kind {
         PanelKind::Trace => vec![
-            right("Time s", 10),
-            left("Bus", 5).sortable(false),
+            right("时间 s", 10),
+            left("总线", 5).sortable(false),
             left("ID", 10),
-            left("Name", 15),
-            left("Dir", 4),
-            right("Len", 4),
-            left("Data", 25),
+            left("名称", 15),
+            left("向", 4),
+            right("长", 4),
+            left("数据", 25),
         ],
         PanelKind::Messages => vec![
-            left("Bus", 5).sortable(false),
-            left("Addr", 10),
-            left("Name", 16),
-            right("Count", 7),
-            right("Cycle", 8),
-            right("Len", 4),
+            left("总线", 5).sortable(false),
+            left("地址", 10),
+            left("名称", 16),
+            right("计数", 7),
+            right("周期", 8),
+            right("长", 4),
             // One leading cell plus eight uppercase hex bytes with spaces
             // ("AA BB CC DD EE FF 00 11") = 23 chars, with a spare cell:
             // 25 cells keeps classic 8-byte payloads readable and longer
             // CAN FD payloads visibly truncated.
-            left("Data", 25),
+            left("数据", 25),
         ],
         PanelKind::Statistics => vec![
-            left("Label", 20),
-            left("Bus", 5),
-            right("Count", 7),
-            right("Min ms", 7),
-            right("Avg ms", 7),
-            right("Max ms", 7),
-            right("Jitter", 7),
-            right("Share", 6),
-            right("Len", 4),
+            left("标签", 20),
+            left("总线", 5),
+            right("计数", 7),
+            right("最小ms", 7),
+            right("平均ms", 7),
+            right("最大ms", 7),
+            right("抖动", 7),
+            right("占比", 6),
+            right("长", 4),
         ],
         PanelKind::Spec => vec![
-            left("Name", 15),
-            left("Addr", 9),
-            left("Bus", 5),
-            left("Rule", 12),
-            right("Declared", 9),
-            right("Measured", 9),
-            right("Count", 6),
-            right("First", 8),
-            right("Last", 8),
+            left("名称", 15),
+            left("地址", 9),
+            left("总线", 5),
+            left("规则", 12),
+            right("声明值", 9),
+            right("实测值", 9),
+            right("计数", 6),
+            right("首次", 8),
+            right("末次", 8),
         ],
         PanelKind::SomeIp => vec![
-            right("Time s", 11),
-            left("Bus", 5),
-            left("Dir", 4),
-            left("Service", 8),
-            left("Method", 8),
-            left("Type", 12),
-            left("Endpoint", 20),
-            left("Fields", 24),
+            right("时间 s", 11),
+            left("总线", 5),
+            left("向", 4),
+            left("服务", 8),
+            left("方法", 8),
+            left("类型", 12),
+            left("端点", 20),
+            left("字段", 24),
             left("SD", 16),
         ],
-        _ => vec![left("Value", 20)],
+        _ => vec![left("数值", 20)],
     }
 }
 
@@ -1805,14 +1819,11 @@ fn draw_trace_panel(
         }
     };
     let (title, hint) = if query.trim().is_empty() {
-        (
-            "No frames yet",
-            "Open a recording or Start a measurement to fill the Trace.",
-        )
+        ("暂无报文", "打开录制或启动测量以填充报文列表。")
     } else {
         (
-            "No frames match the filter",
-            "Try a different quick query, e.g. id:0x100 name:Engine -tx.",
+            "没有匹配过滤器的报文",
+            "请尝试其他快速查询，例如 id:0x100 name:Engine -tx。",
         )
     };
     draw_data_table(
@@ -1928,7 +1939,7 @@ fn draw_messages_panel(
         let layout = span_layouts.get(row).copied().flatten()?;
         let raw = signal.raw.to_string();
         let mut line = format!(
-            "  ↳ {:name_w$} = {:>value_w$} {:unit_w$}  raw {:>raw_w$}",
+            "  ↳ {:name_w$} = {:>value_w$} {:unit_w$} 原始 {:>raw_w$}",
             signal.name,
             signal.value,
             signal.unit,
@@ -1993,14 +2004,11 @@ fn draw_messages_panel(
         }
     };
     let (title, hint) = if query.trim().is_empty() {
-        (
-            "No messages yet",
-            "Start a measurement to collect per-ID counts, cycle and payload.",
-        )
+        ("暂无报文", "启动测量以收集每个 ID 的计数、周期和载荷。")
     } else {
         (
-            "No messages match the filter",
-            "Try a different name, ID, bus or payload substring.",
+            "没有匹配过滤器的报文",
+            "请尝试其他名称、ID、总线或载荷子串。",
         )
     };
     draw_data_table(
@@ -2171,8 +2179,8 @@ fn draw_stats_panel(
         row_count,
         &cell,
         None,
-        "No message statistics yet",
-        "Start a measurement; cycle, jitter and share accumulate per message.",
+        "暂无报文统计",
+        "启动测量；周期、抖动和占比按报文累计。",
         p,
     );
 }
@@ -2237,7 +2245,7 @@ fn draw_spec_panel(
         }
     };
     let hint = format!(
-        "Tolerance {}% · grace {}x · use Rules in the Spec header.",
+        "容差 {}% · 宽限 {}x · 请在规格检查标题中使用规则。",
         app.spec_tol_pct, app.spec_grace
     );
     draw_data_table(
@@ -2249,7 +2257,7 @@ fn draw_spec_panel(
         row_count,
         &cell,
         None,
-        "No violations",
+        "无违规",
         &hint,
         p,
     );
@@ -2267,7 +2275,7 @@ fn draw_spec_rules_inline(
     let Some(mut editor) = ui.spec_rules.take() else {
         return;
     };
-    let labels = [" Tolerance % ", " Grace cycles "];
+    let labels = [" 容差 % ", " 宽限周期 "];
     for (line, label) in labels.into_iter().enumerate() {
         if line as u16 >= area.h {
             break;
@@ -2313,8 +2321,7 @@ fn draw_spec_rules_inline(
     if area.h >= 3 {
         let error = editor.error.clone();
         let text = if error.is_empty() {
-            " Tolerance %: cycle deviation; Grace cycles: silent periods before Missing."
-                .to_string()
+            " 容差 %：周期偏差；宽限周期：判定缺失前的静默周期。".to_string()
         } else {
             format!(" {error}")
         };
@@ -2333,8 +2340,8 @@ fn draw_spec_rules_inline(
         let y = area.y + 3;
         let mut x = area.right().saturating_sub(1);
         for (label, action, primary) in [
-            ("Apply", PanelAction::SpecRulesApply, true),
-            ("Cancel", PanelAction::SpecRulesCancel, false),
+            ("应用", PanelAction::SpecRulesApply, true),
+            ("取消", PanelAction::SpecRulesCancel, false),
         ] {
             let btn_w = (text_width(label) + 2) as u16;
             if x < area.x + btn_w {
@@ -2439,13 +2446,13 @@ fn draw_someip_panel(
     };
     let (title, hint) = if query.is_empty() {
         (
-            "No SOME/IP traffic yet",
-            "Load an Ethernet ARXML and capture or replay SOME/IP traffic.",
+            "暂无 SOME/IP 流量",
+            "加载以太网 ARXML 并采集或回放 SOME/IP 流量。",
         )
     } else {
         (
-            "No SOME/IP events match the filter",
-            "Try a service, method, endpoint or payload substring.",
+            "没有匹配过滤器的 SOME/IP 事件",
+            "请尝试服务、方法、端点或载荷子串。",
         )
     };
     draw_data_table(
@@ -2499,16 +2506,16 @@ fn draw_values_panel(
             draw_empty(
                 view,
                 area,
-                "No signals match the filter",
-                "Clear or adjust the quick search and Filter conditions.",
+                "没有匹配过滤器的信号",
+                "清除或调整快速搜索和过滤器条件。",
                 p,
             );
         } else {
             draw_empty(
                 view,
                 area,
-                "No signals yet",
-                "Click + Add to watch live, raw and scaled values.",
+                "暂无信号",
+                "点击 + 添加 以查看实时值、原始值和物理值。",
                 p,
             );
         }
@@ -2647,9 +2654,9 @@ fn draw_value_card(
             }
         } else {
             let meta = match card.unit.is_empty() {
-                true => format!("raw {}  min {}  max {}", card.raw, card.min, card.max),
+                true => format!("原始 {}  最小 {}  最大 {}", card.raw, card.min, card.max),
                 false => format!(
-                    "raw {}  min {}  max {}  {}",
+                    "原始 {}  最小 {}  最大 {}  {}",
                     card.raw, card.min, card.max, card.unit
                 ),
             };
@@ -2796,16 +2803,16 @@ fn draw_state_panel(
             draw_empty(
                 view,
                 area,
-                "No signals match the filter",
-                "Clear or adjust the quick search and Filter conditions.",
+                "没有匹配过滤器的信号",
+                "清除或调整快速搜索和过滤器条件。",
                 p,
             );
         } else {
             draw_empty(
                 view,
                 area,
-                "No signals yet",
-                "Click + Add to watch a signal's history as state bands.",
+                "暂无信号",
+                "点击 + 添加 以用状态色带查看信号历史。",
                 p,
             );
         }
@@ -2909,24 +2916,24 @@ fn graphic_status_text(
         .get(&key.id)
         .is_some_and(|view| view.end_s.is_some());
     let mode = if !app.snap.measuring {
-        "STOPPED"
+        "已停止"
     } else if app.snap.trace_paused {
-        "PAUSED"
+        "已暂停"
     } else if held {
-        "HOLD"
+        "保持"
     } else {
-        "LIVE"
+        "实时"
     };
     let mut text = format!("{mode} · {}", super::chart::chart_window_label(window_s));
     match ui.exact.panel_status(cfg.id) {
-        super::exact::ExactPanelStatus::Loading => text.push_str(" · loading"),
+        super::exact::ExactPanelStatus::Loading => text.push_str(" · 加载中"),
         // 完整精确结果是 Graphic 的默认状态，不再额外显示徽标；只有加载中、
         // 部分覆盖、不可用或失败才在状态行提示。
         super::exact::ExactPanelStatus::Exact => {}
-        super::exact::ExactPanelStatus::Partial => text.push_str(" · exact/partial"),
-        super::exact::ExactPanelStatus::Unavailable => text.push_str(" · exact unavailable"),
+        super::exact::ExactPanelStatus::Partial => text.push_str(" · 精确/部分"),
+        super::exact::ExactPanelStatus::Unavailable => text.push_str(" · 精确不可用"),
         super::exact::ExactPanelStatus::Failed(error) => {
-            text.push_str(" · exact failed");
+            text.push_str(" · 精确失败");
             if !error.is_empty() {
                 text.push_str(": ");
                 text.push_str(&TableState::clip_text(&error, 24));
@@ -2934,9 +2941,9 @@ fn graphic_status_text(
         }
     }
     if let Some(reference) = app.reference.as_ref() {
-        text.push_str(&format!(" · REF {:+.3}s", reference.offset_s));
+        text.push_str(&format!(" · 参考 {:+.3}s", reference.offset_s));
     }
-    let style = if mode == "LIVE" {
+    let style = if mode == "实时" {
         Style::new().fg(p.success).bold()
     } else {
         Style::new().fg(p.warning).bold()
@@ -2982,15 +2989,15 @@ fn draw_graphic_panel(
 ) {
     let window = instance_index(app, PanelKind::Graphic, key.id).unwrap_or(0);
     let Some(cfg) = app.graphics.get(window) else {
-        draw_empty(view, area, "Graphic window missing", "", p);
+        draw_empty(view, area, "信号曲线窗口缺失", "", p);
         return;
     };
     if cfg.signals.is_empty() {
         draw_empty(
             view,
             area,
-            "No signals yet",
-            "Click + Add to plot live signal curves.",
+            "暂无信号",
+            "点击 + 添加 以绘制实时信号曲线。",
             p,
         );
         return;
@@ -3059,13 +3066,13 @@ fn draw_graphic_panel(
             || window_filter(ui, key).is_some_and(|filter| !filter.is_empty());
         let (title, hint) = if filtered {
             (
-                "No lanes match the filter",
-                "Clear or adjust the quick search, Filter tree and input filter.",
+                "没有匹配过滤器的通道",
+                "清除或调整快速搜索、过滤器树和输入过滤器。",
             )
         } else {
             (
-                "No visible signals",
-                "Right-click a legend row to add/remove signals or use + Add.",
+                "没有可见信号",
+                "右键点击图例行以添加/移除信号，或使用 + 添加。",
             )
         };
         draw_empty(view, full_body, title, hint, p);
@@ -3248,7 +3255,7 @@ fn draw_graphic_panel(
     ui.exact.set_panel_status(cfg.id, exact_status);
     let display_name = |entry: &model::ChartSeries| -> String {
         if mark_missing_curves && !entry.exact {
-            format!("{} [no exact data]", entry.name)
+            format!("{} [无精确数据]", entry.name)
         } else {
             entry.name.clone()
         }
@@ -3870,7 +3877,7 @@ fn draw_graphic_panel(
         if overflow > 0 && capacity > 0 {
             let y = body.y + (capacity - 1) as u16;
             let hidden = legend_entries.len().saturating_sub(visible_count);
-            let marker = format!("… +{hidden} more");
+            let marker = format!("… 另有 {hidden} 项");
             view.fill_bg(Rect::new(body.x, y, gutter_w, 1), p.panel);
             view.print(
                 body.x + 2,
@@ -3982,7 +3989,7 @@ fn draw_cursor_analysis(
     let (title, hint) = if paired {
         let (a, b) = (cursor_a.unwrap(), cursor_b.unwrap());
         (
-            " A/B analysis ",
+            " A/B 分析 ",
             format!(
                 "{:.3} – {:.3} s · A {:.3}s B {:.3}s",
                 from_us as f64 / 1e6,
@@ -3992,10 +3999,7 @@ fn draw_cursor_analysis(
             ),
         )
     } else if let Some(cursor) = single {
-        (
-            " Cursor values ",
-            format!("{:.3} s", cursor.t_us as f64 / 1e6),
-        )
+        (" 游标值 ", format!("{:.3} s", cursor.t_us as f64 / 1e6))
     } else {
         let latest = read_series
             .iter()
@@ -4003,11 +4007,11 @@ fn draw_cursor_analysis(
             .max()
             .unwrap_or(0);
         (
-            " Live values ",
+            " 实时值 ",
             if latest > 0 {
-                format!("latest {:.3} s", latest as f64 / 1e6)
+                format!("最新 {:.3} s", latest as f64 / 1e6)
             } else {
-                "no samples".to_string()
+                "无采样".to_string()
             },
         )
     };
@@ -4015,7 +4019,7 @@ fn draw_cursor_analysis(
     let title_w = text_width(title) as u16;
     let mut export_w = 0u16;
     if paired {
-        let label = "Export CSV…";
+        let label = "导出 CSV…";
         export_w = (text_width(label) + 2) as u16;
         if rect.w > title_w + export_w + 6 {
             let btn = Rect::new(rect.right().saturating_sub(export_w), rect.y, export_w, 1);
@@ -4087,7 +4091,7 @@ fn draw_cursor_analysis(
             } else {
                 format!(" [{}]", entry.unit)
             };
-            let read = if entry.plot { "" } else { " [Read]" };
+            let read = if entry.plot { "" } else { " [只读]" };
             let left = format!(" {}{}{}", entry.name, unit, read);
             let value_a = if paired {
                 cursor_a.and_then(|cursor| cursor_value(entry, cursor))
@@ -4151,7 +4155,7 @@ fn draw_cursor_analysis(
                 && let Some((min, avg, max, std, count)) = stats
             {
                 let text = format!(
-                    "   min {} · avg {} · max {} · σ {} · {} pts",
+                    "   最小 {} · 平均 {} · 最大 {} · σ {} · {} 点",
                     fmt_analysis_value(Some(min)),
                     fmt_analysis_value(Some(avg)),
                     fmt_analysis_value(Some(max)),
@@ -4172,7 +4176,7 @@ fn draw_cursor_analysis(
         view.print(
             body.x + 1,
             body.y,
-            &TableState::clip_text(" No Read signals", body.w.saturating_sub(2)),
+            &TableState::clip_text(" 无只读信号", body.w.saturating_sub(2)),
             st(p.dim),
         );
     }
@@ -4258,8 +4262,8 @@ fn draw_rate_panel(
         draw_empty(
             view,
             area,
-            "No rate samples yet",
-            "Start a measurement to see frame rate and bus load.",
+            "暂无速率采样",
+            "启动测量以查看帧率和总线负载。",
             p,
         );
         return;
@@ -4269,7 +4273,7 @@ fn draw_rate_panel(
     } else {
         0.0
     };
-    let header = format!(" rate {fps:.0} f/s");
+    let header = format!(" 速率 {fps:.0} f/s");
     view.print(area.x, area.y, &header, Style::new().fg(p.strong).bold());
     let snap = &app.snap;
     let mut x = area.x + text_width(&header) as u16 + 2;
@@ -4357,7 +4361,7 @@ fn draw_rate_panel(
             }
         }
     }
-    let labels = ["-12 s", "-9 s", "-6 s", "-3 s", "now"];
+    let labels = ["-12 s", "-9 s", "-6 s", "-3 s", "现在"];
     if area.h >= 3 {
         let y = area.y + area.h - 1;
         for (i, label) in labels.iter().enumerate() {
@@ -4382,8 +4386,8 @@ fn draw_bus_panel(
         draw_empty(
             view,
             area,
-            "No bus statistics yet",
-            "Add a bus in Setup → Buses and Start a measurement.",
+            "暂无总线统计",
+            "在 设置 → 总线 中添加总线并启动测量。",
             p,
         );
         return;
@@ -4393,7 +4397,7 @@ fn draw_bus_panel(
         let color = bus_color(p, index);
         lines.push((
             format!(
-                "● {}  {} kbit/s  load {:.2}%",
+                "● {}  {} kbit/s  负载 {:.2}%",
                 bus.name,
                 bus.kbps,
                 bus.load_now * 100.0
@@ -4406,7 +4410,7 @@ fn draw_bus_panel(
             let range = if row.min == "-" && row.max == "-" && row.avg == "-" {
                 String::new()
             } else {
-                format!("  min {} max {} avg {}", row.min, row.max, row.avg)
+                format!("  最小 {} 最大 {} 平均 {}", row.min, row.max, row.avg)
             };
             lines.push((
                 format!("  {:<24} {:>10}{}", row.label, row.current, range),
@@ -4460,8 +4464,8 @@ fn draw_write_panel(
         draw_empty(
             view,
             area,
-            "Nothing reported yet",
-            "Command results, node output and bus events land here.",
+            "暂无输出",
+            "命令结果、节点输出和总线事件会显示在此处。",
             p,
         );
         return;
@@ -4475,8 +4479,8 @@ fn draw_write_panel(
         draw_empty(
             view,
             area,
-            "No Write lines match the filter",
-            "Try kind:error, kind:warn, -script or a 0x address.",
+            "没有匹配过滤器的输出日志行",
+            "请尝试 kind:error、kind:warn、-script 或 0x 地址。",
             p,
         );
         ui.hits.push((area, Hit::WriteArea { key }));
@@ -4650,11 +4654,11 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
     let search = Rect::new(rect.x + 2, rect.y + 1, rect.w.saturating_sub(4), 1);
     view.fill_bg(search, p.panel_alt);
-    view.print(search.x, search.y, " Search ", st(p.muted));
+    view.print(search.x, search.y, " 搜索 ", st(p.muted));
     let input_rect = Rect::new(
-        search.x + text_width(" Search ") as u16,
+        search.x + text_width(" 搜索 ") as u16,
         search.y,
-        search.w.saturating_sub(text_width(" Search ") as u16),
+        search.w.saturating_sub(text_width(" 搜索 ") as u16),
         1,
     );
     let options = TextInputOptions::default()
@@ -4664,7 +4668,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             Style::new().fg(p.dim),
             Style::new().fg(p.background).bg(p.accent),
         )
-        .placeholder("signal, message, bus, ecu or unit")
+        .placeholder("信号、报文、总线、ECU 或单位")
         .background(Style::new().fg(p.text).bg(p.input));
     picker.input.render(view, input_rect, ui.ticks, &options);
     let popup_anchor = Rect::new(input_rect.x, search.y, 1, 1);
@@ -4694,11 +4698,11 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             );
             let completion_count = picker.completion_popup.items().len();
             let values = if completion_count == 0 {
-                "no matching values".to_string()
+                "无匹配值".to_string()
             } else if completion_count == 1 {
-                "1 match".to_string()
+                "1 个匹配".to_string()
             } else {
-                format!("{completion_count} matches")
+                format!("{completion_count} 个匹配")
             };
             let value_w = hint_w.saturating_sub(key_w);
             view.print(
@@ -4716,7 +4720,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             view.print(
                 hint_rect.x,
                 hint_rect.y,
-                &TableState::clip_text(" Filter: bus: msg: ecu: sig: unit:", hint_w),
+                &TableState::clip_text(" 过滤器：bus: msg: ecu: sig: unit:", hint_w),
                 st(p.muted),
             );
         }
@@ -4784,27 +4788,27 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         let has_query = !picker.input.text().trim().is_empty();
         let hint = if matches!(picker.target, PickTarget::PanelSysvar(_)) {
             if has_query {
-                "Define a SysVar in Setup → Variables or change the filter."
+                "在 设置 → 变量 中定义系统变量，或更改过滤器。"
             } else {
-                "Define a SysVar in Setup → Variables first."
+                "请先在 设置 → 变量 中定义系统变量。"
             }
         } else if has_query {
-            "Try bus:, msg:, ecu:, sig: or unit: filters."
+            "请尝试 bus:、msg:、ecu:、sig: 或 unit: 过滤器。"
         } else {
-            "Add a bus database or define a SysVar first."
+            "请先添加总线数据库或定义系统变量。"
         };
         let empty_title = if matches!(picker.target, PickTarget::PanelSysvar(_)) {
-            "No matching SysVars"
+            "无匹配的系统变量"
         } else {
-            "No matching signals"
+            "无匹配的信号"
         };
         draw_empty(view, list, empty_title, hint, p);
     }
     if rect.h >= 2 {
         let footer = if picker.target.is_panel() {
-            " Click row to select"
+            " 点击行以选择"
         } else {
-            " Click row to add"
+            " 点击行以添加"
         };
         let y = rect.y + rect.h - 1;
         view.print(
@@ -4837,7 +4841,7 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
 
 fn picker_entry_line(entry: &super::app::PickerEntry) -> String {
     if entry.clear {
-        " — clear source".to_string()
+        " — 清除来源".to_string()
     } else if entry.bus.is_empty() {
         format!(" {}", entry.signal.name)
     } else if entry.ecu.is_empty() {
@@ -4879,7 +4883,7 @@ fn draw_transfer_picker(
     let list_h = rect.h.saturating_sub(5);
     let left_list = Rect::new(left_x, list_y, left_w, list_h);
     let right_list = Rect::new(right_x, list_y, right_w, list_h);
-    let label = " Filter ";
+    let label = " 过滤器 ";
     let label_w = text_width(label) as u16;
     let left_filter = Rect::new(
         left_x + label_w,
@@ -4919,7 +4923,7 @@ fn draw_transfer_picker(
             Style::new().fg(p.dim),
             Style::new().fg(p.background).bg(p.accent),
         )
-        .placeholder("filter")
+        .placeholder("过滤器")
         .background(Style::new().fg(p.text).bg(p.input));
     picker.input.render(view, left_filter, ticks, &options);
     picker
@@ -4938,7 +4942,7 @@ fn draw_transfer_picker(
     let left_rows = picker.filtered.clone();
     let right_rows = picker.right_filtered_sources(all_right_sources);
     let columns = graphic.then(|| {
-        let plot_w = super::theme::checkbox_width("Plot");
+        let plot_w = super::theme::checkbox_width("绘制");
         let usable = right_list.w.saturating_sub(1);
         let plot_x = right_list.x + usable.saturating_sub(plot_w);
         (plot_x, plot_w)
@@ -4954,12 +4958,12 @@ fn draw_transfer_picker(
         left_x + 1,
         header_y,
         &TableState::clip_text(
-            &format!("Available ({})", left_rows.len()),
+            &format!("可用 ({})", left_rows.len()),
             left_w.saturating_sub(1),
         ),
         header_style,
     );
-    let selected_title = format!("Selected ({})", right_rows.len());
+    let selected_title = format!("已选 ({})", right_rows.len());
     let right_title_w = columns.map_or(right_w, |(plot_x, _)| {
         plot_x.saturating_sub(right_x).saturating_sub(1)
     });
@@ -4984,7 +4988,7 @@ fn draw_transfer_picker(
         super::theme::render_checkbox(
             view,
             Rect::new(plot_x, header_y, plot_w, 1),
-            "Plot",
+            "绘制",
             all_checked,
             check_style,
             true,
@@ -5039,7 +5043,7 @@ fn draw_transfer_picker(
         view.print(
             left_list.x + 1,
             left_list.y,
-            &TableState::clip_text("No available signals", left_list.w.saturating_sub(2)),
+            &TableState::clip_text("无可用信号", left_list.w.saturating_sub(2)),
             st(p.dim),
         );
     }
@@ -5146,9 +5150,9 @@ fn draw_transfer_picker(
             right_list.y,
             &TableState::clip_text(
                 if picker.right_input.text().trim().is_empty() {
-                    "Move or double-click signals from the left"
+                    "从左侧移动或双击信号"
                 } else {
-                    "No selected rows match the filter"
+                    "没有匹配过滤器的已选行"
                 },
                 right_list.w.saturating_sub(2),
             ),
@@ -5192,9 +5196,9 @@ fn draw_transfer_picker(
 
     // Footer.
     let footer = if graphic {
-        " Double-click moves rows · drag right rows to reorder · header ticks select filtered"
+        " 双击移动行 · 拖动右侧行重新排序 · 表头勾选可全选筛选项"
     } else {
-        " Double-click or arrows move rows · drag right rows to reorder"
+        " 双击或箭头移动行 · 拖动右侧行重新排序"
     };
     view.print(
         rect.x + 1,
@@ -5301,30 +5305,30 @@ fn wrapped_info_line(line: &str, width: u16) -> Vec<String> {
 fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     let lines = [
         "",
-        "Standard workspace panels",
-        "  Trace       raw frames, quick query (id: name: data: dir: bus: kind:), row menu",
-        "  Messages    per-ID counts, cycle, payload; double-click or Expand shows signals",
-        "  Rate        frame rate and per-bus rate/load, last 12 s",
-        "  Graphic     two-pane signal picker (+ Add), A/B cursors, legend menu",
-        "  Values      live value cards with big numbers, raw/min/max and optional bar",
-        "  State       state bands over a trailing window; window dropdown picks 5 s .. 30 min",
-        "  Messages stats / Bus load / Spec / SOME/IP / Write",
-        "  Setup menu: Generator (entries, sources, replay blocks) and Buses",
+        "标准工作区面板",
+        "  报文列表    原始帧、快速查询（id: name: data: dir: bus: kind:）、行菜单",
+        "  报文        按 ID 计数、周期、载荷；双击或展开显示信号",
+        "  速率        帧率与各总线速率/负载，最近 12 s",
+        "  信号曲线    双栏信号选择器（+ 添加）、A/B 游标、图例菜单",
+        "  数值        实时数值卡片，大号数字、原始/最小/最大和可选条",
+        "  状态        滑动窗口内的状态色带；窗口下拉可选 5 s .. 30 min",
+        "  报文统计 / 总线负载 / 规格检查 / SOME/IP / 输出日志",
+        "  设置菜单：发生器（条目、来源、回放块）和总线",
         "",
-        "Shortcuts",
-        "  Ctrl+N New   Ctrl+O Open   Ctrl+S Save   Ctrl+Shift+S Save as",
-        "  Ctrl+Q Quit   Ctrl+T Theme   F1 Help   F5 Start/Stop   F9 Pause/Resume",
-        "  Ctrl+C Copy row   Tab Next panel/table   Esc Close/cancel",
-        "  Left/Right Switch menu   Up/Down Navigate   Enter Activate/apply",
-        "  Shift+Wheel Scroll table columns",
+        "快捷键",
+        "  Ctrl+N 新建   Ctrl+O 打开   Ctrl+S 保存   Ctrl+Shift+S 另存为",
+        "  Ctrl+Q 退出   Ctrl+T 主题   F1 帮助   F5 启动/停止   F9 暂停/继续",
+        "  Ctrl+C 复制行   Tab 下一个面板/表格   Esc 关闭/取消",
+        "  Left/Right 切换菜单   Up/Down 导航   Enter 激活/应用",
+        "  Shift+滚轮 滚动表格列",
         "",
-        "Scripts editor",
-        "  Tab Indent/complete   Shift+Tab Outdent   Alt+/ Completions",
-        "  Ctrl+/ Comment   Alt+Up/Down Move line   Shift+Alt+Down Copy line",
-        "  Ctrl+F Search   F9 Breakpoint   Backspace Remove indent",
+        "脚本编辑器",
+        "  Tab 缩进/补全   Shift+Tab 反缩进   Alt+/ 补全",
+        "  Ctrl+/ 注释   Alt+Up/Down 移动行   Shift+Alt+Down 复制行",
+        "  Ctrl+F 搜索   F9 断点   Backspace 取消缩进",
         "",
-        "  Click a panel name ▾ to choose/move a panel; drag split corner squares to resize",
-        "  Right-click rows, chart legend or plot for per-item actions",
+        "  点击面板名称 ▾ 选择/移动面板；拖动分割角上的方块调整大小",
+        "  右键点击行、图表图例或绘图区域执行单项操作",
     ];
     let width = view.width().saturating_sub(8).clamp(40, 84);
     let content_w = width.saturating_sub(4);
@@ -5349,7 +5353,7 @@ fn draw_help_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " Help ", title_style(p));
+    view.print(rect.x + 1, rect.y, " 帮助 ", title_style(p));
     let close_w = 5u16;
     draw_button(
         ui,
@@ -5380,11 +5384,11 @@ fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     let lines: [String; 7] = [
         String::new(),
         format!("roxy-can {}", env!("CARGO_PKG_VERSION")),
-        "Lightweight CAN / FlexRay / Ethernet analysis and simple automation.".to_string(),
+        "轻量级 CAN / FlexRay / Ethernet 分析与简单自动化工具。".to_string(),
         String::new(),
-        "Native window and widgets: canvat (Direct2D / DirectWrite).".to_string(),
-        "License: GPL-3.0.".to_string(),
-        "Project files: .rxproj / .rxcan / .rxpanel".to_string(),
+        "原生窗口与控件：canvat（Direct2D / DirectWrite）。".to_string(),
+        "许可证：GPL-3.0。".to_string(),
+        "工程文件：.rxproj / .rxcan / .rxpanel".to_string(),
     ];
     let width = view.width().saturating_sub(8).clamp(40, 68);
     let content_w = width.saturating_sub(4);
@@ -5409,7 +5413,7 @@ fn draw_about_modal(view: &mut View<'_>, ui: &mut Ui, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " About ", title_style(p));
+    view.print(rect.x + 1, rect.y, " 关于 ", title_style(p));
     let close_w = 5u16;
     draw_button(
         ui,
@@ -5513,7 +5517,7 @@ fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) 
                     .as_ref()
                     .map(|detail| format!(" · {detail}"))
                     .unwrap_or_default();
-                let label = format!("[{tag}] ch{} {} {detail}", channel.index, channel.name);
+                let label = format!("[{tag}] 通道{} {} {detail}", channel.index, channel.name);
                 key.push_str(&format!("|{label}"));
                 let selected = attached.is_some_and(|attached| {
                     attached.driver == channel.driver && attached.adapter == channel.index
@@ -5540,7 +5544,7 @@ fn sync_bus_hardware_select(state: &mut BusModal, bus: Option<&model::BusView>) 
                     .as_ref()
                     .map(|detail| format!(" · {detail}"))
                     .unwrap_or_default();
-                let label = format!("[V] ch{} {}{detail}", channel.index, channel.name);
+                let label = format!("[V] 通道{} {}{detail}", channel.index, channel.name);
                 key.push_str(&format!("|{label}"));
                 let selected =
                     attached.is_some_and(|fr| fr.attached && fr.channel == channel.index);
@@ -5597,12 +5601,8 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     let buses = model::bus_views(app);
     let probing = ui.hardware_probe.is_some();
     let attached = buses.iter().filter(|bus| bus.attached()).count();
-    view.print(rect.x + 1, rect.y, " Buses ", title_style(p));
-    let summary = format!(
-        "{} bus{} · {attached} attached",
-        buses.len(),
-        if buses.len() == 1 { "" } else { "es" }
-    );
+    view.print(rect.x + 1, rect.y, " 总线 ", title_style(p));
+    let summary = format!("{} 条总线 · {attached} 已接入", buses.len());
     view.print(rect.x + 9, rect.y, &summary, st(p.muted));
     let close_w = 5u16;
     draw_button(
@@ -5617,9 +5617,9 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     // Toolbar row.
     let toolbar_y = rect.y + 1;
     let probe_label = if probing {
-        "Probing…"
+        "探测中…"
     } else {
-        "Probe hardware"
+        "探测硬件"
     };
     let toolbar_buttons: [(&str, BusHit, Option<Role>); 4] = [
         ("+ CAN", BusHit::AddCan, Some(Role::BusCan)),
@@ -5689,8 +5689,8 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         draw_empty(
             view,
             list,
-            "No buses yet",
-            "Use + CAN / + FR / + ETH above.",
+            "暂无总线",
+            "请使用上方的 + CAN / + FR / + ETH。",
             p,
         );
     } else {
@@ -5760,14 +5760,14 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     if let Some(bus) = &selected_bus {
         let header = if bus.label == bus.name {
             format!(
-                " {}  ·  {}  ·  {} frames",
+                " {}  ·  {}  ·  {} 帧",
                 bus.label,
                 bus_kind_label(bus.kind),
                 bus.frames
             )
         } else {
             format!(
-                " {}  {}  ·  {}  ·  {} frames",
+                " {}  {}  ·  {}  ·  {} 帧",
                 bus.label,
                 bus.name,
                 bus_kind_label(bus.kind),
@@ -5786,7 +5786,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             "can" | "flexray" => {
                 if editing_name {
                     lines.push(BusDetailLine {
-                        text: "  Name           ".to_string(),
+                        text: "  名称           ".to_string(),
                         style: st(p.text),
                         hit_all: None,
                         tail: None,
@@ -5797,26 +5797,26 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     });
                 } else {
                     lines.push(
-                        BusDetailLine::plain(format!("  Name           {}", bus.name), st(p.text))
-                            .tail("Rename", BusHit::RenameStart),
+                        BusDetailLine::plain(format!("  名称           {}", bus.name), st(p.text))
+                            .tail("重命名", BusHit::RenameStart),
                     );
                 }
             }
             _ => {}
         }
         if let Some(can) = &bus.can {
-            push_header(&mut lines, " Rates".to_string());
+            push_header(&mut lines, " 速率".to_string());
             let bitrate_w = max_label_width(&["1000 kbit/s ▾"]) + 2;
             let fd_rate_w = max_label_width(&["8000 kbit/s ▾"]) + 2;
             lines.push(
-                BusDetailLine::plain("  Bitrate        ", st(p.text)).dropdown(
+                BusDetailLine::plain("  波特率         ", st(p.text)).dropdown(
                     format!("{} kbit/s", can.bitrate_kbps),
                     bitrate_w,
                     BusHit::BitrateMenu,
                 ),
             );
             lines.push(
-                BusDetailLine::plain("  FD data phase  ", st(p.text)).dropdown(
+                BusDetailLine::plain("  FD 数据阶段    ", st(p.text)).dropdown(
                     format!("{} kbit/s", can.fd_data_kbps),
                     fd_rate_w,
                     BusHit::FdRateMenu,
@@ -5826,9 +5826,9 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             push_header(&mut lines, " FlexRay".to_string());
             lines.push(BusDetailLine::plain(
                 format!(
-                    "  Cluster        {}",
+                    "  簇             {}",
                     if fr.cluster.is_empty() {
-                        "(unnamed)"
+                        "（未命名）"
                     } else {
                         fr.cluster.as_str()
                     }
@@ -5837,7 +5837,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             ));
             if fr.cycle_us > 0 {
                 lines.push(BusDetailLine::plain(
-                    format!("  Cycle          {:.1} ms", fr.cycle_us as f64 / 1000.0),
+                    format!("  周期           {:.1} ms", fr.cycle_us as f64 / 1000.0),
                     st(p.text),
                 ));
             }
@@ -5845,20 +5845,17 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             push_header(&mut lines, " Ethernet".to_string());
             lines.push(BusDetailLine::plain(
                 format!(
-                    "  {} clusters · {} frames · {} PDUs · {} endpoints",
+                    "  {} 簇 · {} 帧 · {} PDU · {} 端点",
                     eth.clusters, bus.frames, eth.pdus, eth.endpoints
                 ),
                 st(p.text),
             ));
         }
 
-        push_header(
-            &mut lines,
-            format!(" Descriptions ({})", bus.descriptions.len()),
-        );
+        push_header(&mut lines, format!(" 描述 ({})", bus.descriptions.len()));
         if bus.descriptions.is_empty() {
             lines.push(BusDetailLine::plain(
-                "  None bound; frames stay raw.",
+                "  未绑定；帧保持原始状态。",
                 st(p.dim),
             ));
         }
@@ -5875,7 +5872,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     st(p.text),
                 )
                 .tail(
-                    "Remove",
+                    "移除",
                     BusHit::RemoveDescription {
                         kind: desc.kind,
                         path: desc.path.clone(),
@@ -5900,13 +5897,13 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         };
         if let Some((file, clusters, error)) = pending_here {
             lines.push(BusDetailLine::plain(
-                format!("  Bind {file} to {}: choose cluster", bus.label),
+                format!("  将 {file} 绑定到 {}：选择簇", bus.label),
                 Style::new().fg(p.warning).bold(),
             ));
             if !error.is_empty() {
                 push_wrapped_detail(
                     &mut lines,
-                    &format!("error: {error}"),
+                    &format!("错误：{error}"),
                     st(p.error),
                     detail_width,
                 );
@@ -5917,25 +5914,23 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                         .action(BusHit::BindCluster(index)),
                 );
             }
-            lines.push(BusDetailLine::plain("  Cancel", st(p.muted)).action(BusHit::CancelPending));
+            lines.push(BusDetailLine::plain("  取消", st(p.muted)).action(BusHit::CancelPending));
         }
-        lines.push(
-            BusDetailLine::plain("+ Add description…", st(p.text)).button(BusHit::AddDescription),
-        );
+        lines.push(BusDetailLine::plain("+ 添加描述…", st(p.text)).button(BusHit::AddDescription));
 
         if let Some(can) = &bus.can {
-            push_header(&mut lines, " Nodes (click to toggle simulated)".to_string());
+            push_header(&mut lines, " 节点（点击切换仿真）".to_string());
             if can.nodes.is_empty() {
                 lines.push(BusDetailLine::plain(
-                    "  No DBC nodes (bind a DBC).",
+                    "  无 DBC 节点（请绑定 DBC）。",
                     st(p.dim),
                 ));
             }
             for node in &can.nodes {
-                let status = if node.simulated { "sim" } else { "off" };
+                let status = if node.simulated { "仿真" } else { "关" };
                 lines.push(
                     BusDetailLine::plain(
-                        format!("{}  ({} entries)", node.name, node.entries),
+                        format!("{}  （{} 个条目）", node.name, node.entries),
                         st(p.text),
                     )
                     .badge(status, node.simulated)
@@ -5944,12 +5939,9 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
         }
         if let Some(fr) = &bus.flexray {
-            push_header(&mut lines, format!(" ECUs ({})", fr.ecus.len()));
+            push_header(&mut lines, format!(" ECU ({})", fr.ecus.len()));
             if fr.ecus.is_empty() {
-                lines.push(BusDetailLine::plain(
-                    "  No ECUs declared in the cluster description.",
-                    st(p.dim),
-                ));
+                lines.push(BusDetailLine::plain("  簇描述中未声明 ECU。", st(p.dim)));
             }
             for ecu in &fr.ecus {
                 if ecu.frames.is_empty() {
@@ -5970,14 +5962,14 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
         }
 
-        push_header(&mut lines, " Hardware".to_string());
+        push_header(&mut lines, " 硬件".to_string());
         if let Some(can) = &bus.can {
             match &can.attached {
                 Some(attached) => {
                     lines.push(
                         BusDetailLine::plain(
                             format!(
-                                "  {} ch{} · {} kbit/s{} · {}{}",
+                                "  {} 通道{} · {} kbit/s{} · {}{}",
                                 attached.driver,
                                 attached.adapter,
                                 attached.kbps,
@@ -5991,38 +5983,38 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                             ),
                             st(p.text),
                         )
-                        .tail("Detach", BusHit::DetachCan),
+                        .tail("释放设备", BusHit::DetachCan),
                     );
                 }
-                None => lines.push(BusDetailLine::plain("  Adapter: none", st(p.dim))),
+                None => lines.push(BusDetailLine::plain("  适配器：无", st(p.dim))),
             }
         } else if let Some(fr) = &bus.flexray {
             if fr.attached {
                 lines.push(
-                    BusDetailLine::plain(format!("  Watch: ch{}", fr.channel), st(p.text))
-                        .tail("Detach", BusHit::DetachFr),
+                    BusDetailLine::plain(format!("  监听：通道{}", fr.channel), st(p.text))
+                        .tail("释放设备", BusHit::DetachFr),
                 );
             } else {
-                lines.push(BusDetailLine::plain("  Watch: none", st(p.dim)));
+                lines.push(BusDetailLine::plain("  监听：无", st(p.dim)));
             }
         } else if let Some(eth) = &bus.ethernet {
             if let Some(device) = &eth.attached {
                 lines.push(
-                    BusDetailLine::plain(format!("  Live port: {device}"), st(p.text))
-                        .tail("Detach", BusHit::DetachEth),
+                    BusDetailLine::plain(format!("  实时端口：{device}"), st(p.text))
+                        .tail("释放设备", BusHit::DetachEth),
                 );
             } else {
-                lines.push(BusDetailLine::plain("  Live port: none", st(p.dim)));
+                lines.push(BusDetailLine::plain("  实时端口：无", st(p.dim)));
             }
             let header = if app.eth_length_includes_header {
-                "  FRAME-LENGTH includes L2 header: yes"
+                "  FRAME-LENGTH 包含 L2 头：是"
             } else {
-                "  FRAME-LENGTH includes L2 header: no"
+                "  FRAME-LENGTH 包含 L2 头：否"
             };
             lines.push(
                 BusDetailLine::plain(header, st(p.text))
                     .action(BusHit::ToggleEthHeader)
-                    .tail("Toggle", BusHit::ToggleEthHeader),
+                    .tail("切换", BusHit::ToggleEthHeader),
             );
         }
         let hardware = match &ui.modal {
@@ -6054,21 +6046,21 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     if !hardware.can_error.is_empty() {
                         push_wrapped_detail(
                             &mut lines,
-                            &format!("hardware: {}", hardware.can_error),
+                            &format!("硬件：{}", hardware.can_error),
                             st(p.warning),
                             detail_width,
                         );
                     }
                     if hardware.can.is_empty() {
                         let message = if probing && hardware.can_error.is_empty() {
-                            "  Probing CAN hardware…"
+                            "  正在探测 CAN 硬件…"
                         } else {
-                            "  No CAN hardware channels found."
+                            "  未找到 CAN 硬件通道。"
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        let (display, width) = hardware_dropdown("Select CAN hardware…");
-                        lines.push(BusDetailLine::plain("  Adapter  ", st(p.text)).dropdown(
+                        let (display, width) = hardware_dropdown("选择 CAN 硬件…");
+                        lines.push(BusDetailLine::plain("  适配器    ", st(p.text)).dropdown(
                             display,
                             width,
                             BusHit::HardwareMenu,
@@ -6079,21 +6071,21 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     if !hardware.fr_error.is_empty() {
                         push_wrapped_detail(
                             &mut lines,
-                            &format!("hardware: {}", hardware.fr_error),
+                            &format!("硬件：{}", hardware.fr_error),
                             st(p.warning),
                             detail_width,
                         );
                     }
                     if hardware.fr.is_empty() {
                         let message = if probing && hardware.fr_error.is_empty() {
-                            "  Probing FlexRay hardware…"
+                            "  正在探测 FlexRay 硬件…"
                         } else {
-                            "  No FlexRay hardware channels found."
+                            "  未找到 FlexRay 硬件通道。"
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        let (display, width) = hardware_dropdown("Select FlexRay channel…");
-                        lines.push(BusDetailLine::plain("  Channel  ", st(p.text)).dropdown(
+                        let (display, width) = hardware_dropdown("选择 FlexRay 通道…");
+                        lines.push(BusDetailLine::plain("  通道    ", st(p.text)).dropdown(
                             display,
                             width,
                             BusHit::HardwareMenu,
@@ -6104,21 +6096,21 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                     if !hardware.eth_error.is_empty() {
                         push_wrapped_detail(
                             &mut lines,
-                            &format!("hardware: {}", hardware.eth_error),
+                            &format!("硬件：{}", hardware.eth_error),
                             st(p.warning),
                             detail_width,
                         );
                     }
                     if hardware.eth.is_empty() {
                         let message = if probing && hardware.eth_error.is_empty() {
-                            "  Probing Ethernet interfaces…"
+                            "  正在探测以太网接口…"
                         } else {
-                            "  No Npcap Ethernet interfaces found."
+                            "  未找到 Npcap 以太网接口。"
                         };
                         lines.push(BusDetailLine::plain(message, st(p.dim)));
                     } else {
-                        let (display, width) = hardware_dropdown("Select Ethernet port…");
-                        lines.push(BusDetailLine::plain("  Port     ", st(p.text)).dropdown(
+                        let (display, width) = hardware_dropdown("选择以太网端口…");
+                        lines.push(BusDetailLine::plain("  端口    ", st(p.text)).dropdown(
                             display,
                             width,
                             BusHit::HardwareMenu,
@@ -6129,14 +6121,11 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             }
         }
         lines.push(BusDetailLine::plain("", st(p.text)));
-        lines.push(BusDetailLine::plain("Remove bus", danger).button(BusHit::RemoveBus));
+        lines.push(BusDetailLine::plain("移除总线", danger).button(BusHit::RemoveBus));
     } else {
+        lines.push(BusDetailLine::plain(" 本会话中没有总线。", st(p.muted)));
         lines.push(BusDetailLine::plain(
-            " No buses in this session.",
-            st(p.muted),
-        ));
-        lines.push(BusDetailLine::plain(
-            " Add a CAN, FlexRay or Ethernet bus above.",
+            " 请在上方添加 CAN、FlexRay 或 Ethernet 总线。",
             st(p.dim),
         ));
     }
@@ -6189,7 +6178,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                             Style::new().fg(p.dim),
                             Style::new().fg(p.background).bg(p.accent),
                         )
-                        .placeholder("bus name")
+                        .placeholder("总线名称")
                         .background(Style::new().fg(p.text).bg(p.input));
                     input.render(view, input_rect, ui.ticks, &options);
                 }
@@ -6295,11 +6284,11 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
     let wire_locked = app.snap.run_mode == crate::app::Mode::Replay;
     let real_bus = app.snap.real_bus;
     let mut fx = rect.x + 1;
-    view.print(fx, footer_y, " Bus mode ", st(p.muted));
+    view.print(fx, footer_y, " 总线模式 ", st(p.muted));
     fx += 10;
     for (label, real, enabled) in [
-        ("Local only", false, !wire_locked),
-        ("Real bus", true, !wire_locked && !app.snap.hw.is_empty()),
+        ("仅本地", false, !wire_locked),
+        ("真实总线", true, !wire_locked && !app.snap.hw.is_empty()),
     ] {
         let bw = (text_width(label) + 2) as u16;
         let active = real == real_bus;
@@ -6322,13 +6311,13 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         fx += bw + 1;
     }
     let hint = if wire_locked {
-        "Replay is wire-free; switch Run mode to Simulation to change Bus mode."
+        "回放不接总线；请将运行模式切换为仿真以更改总线模式。"
     } else if app.snap.hw.is_empty() {
-        "Attach an adapter first; adapters stay parked in Local only."
+        "请先接入适配器；适配器会停留在仅本地模式。"
     } else if real_bus {
-        "Attached adapters receive and transmit on the wire."
+        "已接入的适配器会在总线上收发。"
     } else {
-        "Adapters stay parked; session traffic only."
+        "适配器保持停用；仅使用会话内流量。"
     };
     if fx + 4 < rect.right() {
         view.print(
@@ -6349,7 +6338,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             rect,
             footer_text_y,
-            &format!("error: {error}"),
+            &format!("错误：{error}"),
             form::footer_error_style(p),
             p,
         );
@@ -6358,7 +6347,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             view,
             rect,
             footer_text_y,
-            "Click selects bus · click actions",
+            "点击选择总线 · 点击操作",
             form::footer_hint_style(p),
             p,
         );
@@ -6386,13 +6375,13 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
         view.print(
             box_rect.x + 1,
             box_rect.y,
-            &format!(" Remove {label}? "),
+            &format!(" 移除 {label}？ "),
             Style::new().fg(p.strong).bold(),
         );
         let message = if kind == "can" {
-            "Its attachments, signals and trace rows are removed."
+            "其接入设备、信号和报文列表行将被移除。"
         } else {
-            "The bus is removed from the project."
+            "该总线将从工程中移除。"
         };
         view.print(
             box_rect.x + 2,
@@ -6407,7 +6396,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             ui,
             view,
             Rect::new(start_x, y, 10, 1),
-            "Remove",
+            "移除",
             Style::new().fg(p.background).bg(p.error).bold(),
             Some(Hit::Bus(BusHit::ConfirmRemove)),
         );
@@ -6415,7 +6404,7 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
             ui,
             view,
             Rect::new(start_x + 11, y, 8, 1),
-            "Cancel",
+            "取消",
             Style::new().fg(p.text).bg(p.button),
             Some(Hit::Bus(BusHit::CancelRemove)),
         );
@@ -6427,7 +6416,7 @@ fn bus_kind_label(kind: &str) -> &'static str {
         "can" => "CAN",
         "flexray" => "FlexRay",
         "ethernet" => "Ethernet",
-        _ => "bus",
+        _ => "总线",
     }
 }
 
@@ -6607,13 +6596,13 @@ fn build_gen_can_table(
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("On", on_w, h),
+            gen_cell("开", on_w, h),
             gen_cell("ID", id_w, h),
-            gen_cell("Name", name_w, h),
-            gen_cell("Cycle", cycle_w, h),
+            gen_cell("名称", name_w, h),
+            gen_cell("周期", cycle_w, h),
             gen_cell("FD", fd_w, h),
             gen_cell("BRS", brs_w, h),
-            gen_cell("Src", src_w, h),
+            gen_cell("源", src_w, h),
             gen_cell("!", flag_w, h),
         ],
         selected: false,
@@ -6726,12 +6715,12 @@ fn build_gen_fr_table(
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("On", on_w, h),
-            gen_cell("Slot", slot_w, h),
-            gen_cell("Name", name_w, h),
-            gen_cell(if bus_cycle > 0 { "Every" } else { "Cycle" }, cycle_w, h),
-            gen_cell("Node", node_w, h),
-            gen_cell("Flags", flag_w, h),
+            gen_cell("开", on_w, h),
+            gen_cell("时隙", slot_w, h),
+            gen_cell("名称", name_w, h),
+            gen_cell(if bus_cycle > 0 { "每隔" } else { "周期" }, cycle_w, h),
+            gen_cell("节点", node_w, h),
+            gen_cell("标志", flag_w, h),
         ],
         selected: false,
         header: true,
@@ -6745,21 +6734,21 @@ fn build_gen_fr_table(
         let is_selected = index == selected;
         let cycle = if bus_cycle > 0 {
             let count = (entry.cycle_us as f64 / bus_cycle as f64).round().max(1.0) as u64;
-            format!("{count} cyc")
+            format!("{count} 周期")
         } else {
             format!("{} ms", ms_text(entry.cycle_us))
         };
         let flags = if entry.muted && entry.undescribed {
-            "muted/undescr"
+            "静默未述"
         } else if entry.muted {
-            "muted"
+            "静默"
         } else if entry.undescribed {
-            "undescribed"
+            "未描述"
         } else {
             ""
         };
         let name = if entry.name.is_empty() {
-            format!("slot {}", entry.slot)
+            format!("时隙 {}", entry.slot)
         } else {
             entry.name.clone()
         };
@@ -6810,13 +6799,13 @@ fn build_gen_block_table(
     let h = Style::new().fg(p.muted).bold();
     let header = GenTableRow {
         spans: vec![
-            gen_cell("On", on_w, h),
-            gen_cell("Name", name_w, h),
-            gen_cell("Bus", bus_w, h),
-            gen_cell("Node", node_w, h),
-            gen_cell("IDs", ids_w, h),
-            gen_cell("Frames", frames_w, h),
-            gen_cell("File", file_w, h),
+            gen_cell("开", on_w, h),
+            gen_cell("名称", name_w, h),
+            gen_cell("总线", bus_w, h),
+            gen_cell("节点", node_w, h),
+            gen_cell("ID", ids_w, h),
+            gen_cell("帧数", frames_w, h),
+            gen_cell("文件", file_w, h),
         ],
         selected: false,
         header: true,
@@ -6835,9 +6824,9 @@ fn build_gen_block_table(
             block.ids.len().to_string()
         };
         let status = if block.enabled {
-            format!("{} f", block.frames)
+            format!("{} 帧", block.frames)
         } else {
-            "off".to_string()
+            "关".to_string()
         };
         rows.push(GenTableRow {
             spans: vec![
@@ -6852,7 +6841,7 @@ fn build_gen_block_table(
                 gen_cell(&block.name, name_w, bold),
                 gen_cell(&bus_label(block.channel), bus_w, st(p.muted)),
                 gen_cell(
-                    block.node_filter.as_deref().unwrap_or("all"),
+                    block.node_filter.as_deref().unwrap_or("全部"),
                     node_w,
                     st(p.muted),
                 ),
@@ -6925,13 +6914,13 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     let accent_btn = Style::new().fg(p.accent).bg(p.button);
     let bold = Style::new().fg(p.strong).bold();
 
-    let title = " Interactive Generator ";
+    let title = " 交互式发生器 ";
     view.print(rect.x + 1, rect.y, title, title_style(p));
     let close_label = " Esc ";
     let close_w = text_width(close_label) as u16;
     let close_x = rect.right().saturating_sub(close_w + 2);
     let summary = format!(
-        "{} entries · {} on",
+        "{} 个条目 · {} 开启",
         app.snap.tx.len(),
         app.snap.tx.iter().filter(|entry| entry.active).count()
     );
@@ -7002,7 +6991,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     };
     let mut pending_hits: Vec<(Rect, Hit)> = Vec::new();
     if sections.is_empty() {
-        view.print(list.x + 1, list.y, "No generator sections", st(p.dim));
+        view.print(list.x + 1, list.y, "无发生器分区", st(p.dim));
     } else {
         for (index, section) in sections
             .iter()
@@ -7067,7 +7056,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         let row_x = detail.x + 1;
         let row_w = detail.w.saturating_sub(2);
         let heading = if section.kind == "blocks" {
-            " Replay blocks".to_string()
+            " 回放块".to_string()
         } else if section.name != section.label && !section.name.is_empty() {
             format!(" {} ({})", section.name, section.label)
         } else {
@@ -7076,7 +7065,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         let heading_spans = vec![
             GenSpan::text(heading, bold),
             GenSpan::text(
-                format!("  ·  {} entries · {} on", section.entries, section.active),
+                format!("  ·  {} 个条目 · {} 开启", section.entries, section.active),
                 st(p.muted),
             ),
         ];
@@ -7095,7 +7084,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             let toolbar = if section.kind == "can" {
                 vec![
                     GenSpan::button(
-                        "All on",
+                        "全部开启",
                         btn,
                         GenAction::AllOn {
                             ch: section.index,
@@ -7104,7 +7093,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     ),
                     GenSpan::text(" ", st(p.text)),
                     GenSpan::button(
-                        "All off",
+                        "全部关闭",
                         btn,
                         GenAction::AllOn {
                             ch: section.index,
@@ -7112,14 +7101,10 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                         },
                     ),
                     GenSpan::text(" ", st(p.text)),
-                    GenSpan::button(
-                        "Simulate nodes",
-                        btn,
-                        GenAction::SimulateNodes(section.index),
-                    ),
+                    GenSpan::button("仿真节点", btn, GenAction::SimulateNodes(section.index)),
                     GenSpan::text(" ", st(p.text)),
                     GenSpan::button(
-                        "Add message…",
+                        "添加报文…",
                         accent_btn,
                         GenAction::OpenAddMessage(section.index),
                     ),
@@ -7127,7 +7112,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             } else {
                 vec![
                     GenSpan::button(
-                        "All on",
+                        "全部开启",
                         btn,
                         GenAction::FrAllOn {
                             bus: section.index,
@@ -7136,7 +7121,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     ),
                     GenSpan::text(" ", st(p.text)),
                     GenSpan::button(
-                        "All off",
+                        "全部关闭",
                         btn,
                         GenAction::FrAllOn {
                             bus: section.index,
@@ -7145,7 +7130,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     ),
                     GenSpan::text(" ", st(p.text)),
                     GenSpan::button(
-                        "Add slot…",
+                        "添加时隙…",
                         accent_btn,
                         GenAction::OpenAddFrSlot(section.index),
                     ),
@@ -7219,7 +7204,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                     table.x + 1,
                     table.y + 1,
                     &TableState::clip_text(
-                        " No entries — use the toolbar action to add one.",
+                        " 无条目 — 请使用工具栏操作添加。",
                         table_row_w.saturating_sub(1),
                     ),
                     st(p.dim),
@@ -7327,13 +7312,9 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         _ => String::new(),
     };
     let hint = match section.as_ref().map(|section| section.kind) {
-        Some("can") => {
-            "Entries transmit only when On and their DBC node is Simulated. Cycle 0 is event-triggered."
-        }
-        Some("flexray") => {
-            "FlexRay entries transmit only when On; the slot's sender is fixed by the description."
-        }
-        _ => "Replay a recorded ASC/BLF into a simulated bus; blocks start off.",
+        Some("can") => "仅当条目开启且其 DBC 节点处于仿真状态时才会发送。周期 0 为事件触发。",
+        Some("flexray") => "FlexRay 条目仅在开启时发送；时隙发送方由描述固定。",
+        _ => "将录制的 ASC/BLF 回放到仿真总线；回放块默认关闭。",
     };
     form::footer_rule(view, rect, footer_rule_y, p);
     form::footer_text(
@@ -7349,7 +7330,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             view,
             rect,
             footer_error_y,
-            &format!("error: {error}"),
+            &format!("错误：{error}"),
             form::footer_error_style(p),
             p,
         );
@@ -7399,7 +7380,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
                         Style::new().fg(p.dim),
                         Style::new().fg(p.background).bg(p.accent),
                     )
-                    .placeholder("Type to filter…")
+                    .placeholder("输入以过滤…")
                     .background(Style::new().fg(p.text).bg(p.input));
                 picker
                     .palette
@@ -7414,7 +7395,7 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             let selected = picker.palette.selected();
             let row_w = popup_list.w.saturating_sub(1);
             if total == 0 {
-                view.print(popup_list.x, popup_list.y, " No matching items", st(p.dim));
+                view.print(popup_list.x, popup_list.y, " 无匹配项", st(p.dim));
             } else {
                 for row in 0..popup_list.h {
                     let pos = offset + row as usize;
@@ -7631,7 +7612,7 @@ fn build_gen_can_lines(
     let mut lines = Vec::new();
     if entries.is_empty() {
         lines.push(gen_line(
-            " No generator entries on this bus. Add a DBC message above.",
+            " 此总线没有发生器条目。请在上方添加一条 DBC 报文。",
             st(p.dim),
         ));
         return lines;
@@ -7654,7 +7635,7 @@ fn build_gen_can_lines(
         };
         let mut spans = vec![
             gen_check(
-                "On",
+                "开",
                 entry.active,
                 p,
                 GenAction::ToggleEntry {
@@ -7671,14 +7652,14 @@ fn build_gen_can_lines(
             spans.push(GenSpan::text(format!("  {}", entry.node), st(p.muted)));
         }
         if !entry.gate_open {
-            spans.push(GenSpan::text("  node not simulated", warn));
+            spans.push(GenSpan::text("  节点未仿真", warn));
         }
         if entry.muted {
-            spans.push(GenSpan::text("  muted", warn));
+            spans.push(GenSpan::text("  静默", warn));
         }
         spans.push(GenSpan::text("  ", st(p.text)));
         spans.push(GenSpan::button(
-            "Remove",
+            "移除",
             danger,
             GenAction::RemoveEntry { ch, id: entry.id },
         ));
@@ -7693,14 +7674,14 @@ fn build_gen_can_lines(
         };
         let open = state.sources_open.contains(&(ch, entry.id));
         let sources_label = if entry.srcs.is_empty() {
-            "Sources".to_string()
+            "来源".to_string()
         } else {
-            format!("Sources {}", entry.srcs.len())
+            format!("来源 {}", entry.srcs.len())
         };
         let sources_label = format!("{sources_label:<9}");
         lines.push(GenLine {
             spans: vec![
-                GenSpan::text("Cycle ", st(p.muted)),
+                GenSpan::text("周期 ", st(p.muted)),
                 gen_field(
                     ms_text(entry.cycle_us),
                     false,
@@ -7739,7 +7720,7 @@ fn build_gen_can_lines(
         });
         lines.push(GenLine {
             spans: vec![
-                GenSpan::text("Hex ", st(p.muted)),
+                GenSpan::text("十六进制 ", st(p.muted)),
                 gen_field(
                     entry.data_text.clone(),
                     entry.data_text.is_empty(),
@@ -7749,7 +7730,10 @@ fn build_gen_can_lines(
             ],
         });
         if entry.sent_text != entry.data_text {
-            lines.push(gen_line(format!("  sent {}", entry.sent_text), st(p.muted)));
+            lines.push(gen_line(
+                format!("  已发送 {}", entry.sent_text),
+                st(p.muted),
+            ));
         }
         if open {
             let signals = channel_catalog
@@ -7801,11 +7785,11 @@ fn build_gen_can_lines(
                 });
                 lines.push(GenLine {
                     spans: vec![
-                        GenSpan::text("   lo ", st(p.muted)),
+                        GenSpan::text("  下限 ", st(p.muted)),
                         gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
-                        GenSpan::text("  hi ", st(p.muted)),
+                        GenSpan::text("  上限 ", st(p.muted)),
                         gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
-                        GenSpan::text("  period ", st(p.muted)),
+                        GenSpan::text("  周期 ", st(p.muted)),
                         gen_field(
                             ms_text(src.period_us),
                             false,
@@ -7816,7 +7800,7 @@ fn build_gen_can_lines(
                     ],
                 });
                 let mut phase = vec![
-                    GenSpan::text("   phase ", st(p.muted)),
+                    GenSpan::text("  相位 ", st(p.muted)),
                     gen_field(
                         ms_text(src.phase_us),
                         false,
@@ -7826,7 +7810,7 @@ fn build_gen_can_lines(
                     GenSpan::text(" ms", st(p.muted)),
                 ];
                 if src.kind == crate::sim::SrcKind::Random {
-                    phase.push(GenSpan::text("  redraw ", st(p.muted)));
+                    phase.push(GenSpan::text("  重绘 ", st(p.muted)));
                     phase.push(gen_field(
                         ms_text(src.redraw_us),
                         false,
@@ -7848,7 +7832,7 @@ fn build_gen_can_lines(
                     };
                     lines.push(GenLine {
                         spans: vec![
-                            GenSpan::text("   seq ", st(p.muted)),
+                            GenSpan::text("  序列 ", st(p.muted)),
                             gen_field(
                                 seq_text,
                                 src.seq.is_empty(),
@@ -7860,19 +7844,16 @@ fn build_gen_can_lines(
                 }
             }
             if signals.is_empty() {
-                lines.push(gen_line(
-                    "  Load a DBC for this message to drive its signals.",
-                    st(p.dim),
-                ));
+                lines.push(gen_line("  加载此报文的 DBC 以驱动其信号。", st(p.dim)));
             } else {
                 let available: Vec<&CatalogSignal> = signals
                     .iter()
                     .filter(|signal| !driven.contains(signal.name.as_str()))
                     .collect();
                 if available.is_empty() {
-                    lines.push(gen_line("  All signals driven.", st(p.dim)));
+                    lines.push(gen_line("  所有信号均已驱动。", st(p.dim)));
                 } else {
-                    lines.push(gen_line("  Static values", st(p.muted)));
+                    lines.push(gen_line("  静态值", st(p.muted)));
                     for signal in available {
                         let value = signal.initial.unwrap_or(signal.min);
                         let unit = if signal.unit.is_empty() {
@@ -7903,7 +7884,7 @@ fn build_gen_can_lines(
                     }
                     lines.push(GenLine {
                         spans: vec![GenSpan::button(
-                            "+ Add source…",
+                            "+ 添加来源…",
                             accent_btn,
                             GenAction::OpenAddSource { ch, id: entry.id },
                         )],
@@ -7940,7 +7921,7 @@ fn build_gen_fr_lines(
     let mut lines = Vec::new();
     if entries.is_empty() {
         lines.push(gen_line(
-            " No FlexRay entries on this bus. Add a slot the description schedules above.",
+            " 此总线没有 FlexRay 条目。请在上方添加描述中调度的时隙。",
             st(p.dim),
         ));
         return lines;
@@ -7955,13 +7936,13 @@ fn build_gen_fr_lines(
             continue;
         }
         let name = if entry.name.is_empty() {
-            format!("slot {}", entry.slot)
+            format!("时隙 {}", entry.slot)
         } else {
             entry.name.clone()
         };
         let mut spans = vec![
             gen_check(
-                "On",
+                "开",
                 entry.active,
                 p,
                 GenAction::FrToggle {
@@ -7972,20 +7953,20 @@ fn build_gen_fr_lines(
             ),
             GenSpan::text(" ", st(p.text)),
             GenSpan::text(name, bold),
-            GenSpan::text(format!("  slot {}", entry.slot), st(p.muted)),
+            GenSpan::text(format!("  时隙 {}", entry.slot), st(p.muted)),
         ];
         if !entry.node.is_empty() {
             spans.push(GenSpan::text(format!("  {}", entry.node), st(p.muted)));
         }
         if entry.muted {
-            spans.push(GenSpan::text("  muted", warn));
+            spans.push(GenSpan::text("  静默", warn));
         }
         if entry.undescribed {
-            spans.push(GenSpan::text("  undescribed", warn));
+            spans.push(GenSpan::text("  未描述", warn));
         }
         spans.push(GenSpan::text("  ", st(p.text)));
         spans.push(GenSpan::button(
-            "Remove",
+            "移除",
             danger,
             GenAction::FrRemove {
                 bus,
@@ -7996,7 +7977,7 @@ fn build_gen_fr_lines(
         let cycle_spans = if bus_cycle > 0 {
             let count = (entry.cycle_us as f64 / bus_cycle as f64).round().max(1.0) as u64;
             vec![
-                GenSpan::text("Every ", st(p.muted)),
+                GenSpan::text("每隔 ", st(p.muted)),
                 gen_field(
                     count.to_string(),
                     false,
@@ -8007,13 +7988,13 @@ fn build_gen_fr_lines(
                     },
                 ),
                 GenSpan::text(
-                    format!(" cycles ({:.3} ms each)", bus_cycle as f64 / 1000.0),
+                    format!(" 个周期（每个 {:.3} ms）", bus_cycle as f64 / 1000.0),
                     st(p.muted),
                 ),
             ]
         } else {
             vec![
-                GenSpan::text("Cycle ", st(p.muted)),
+                GenSpan::text("周期 ", st(p.muted)),
                 gen_field(
                     ms_text(entry.cycle_us),
                     false,
@@ -8029,7 +8010,7 @@ fn build_gen_fr_lines(
         lines.push(GenLine { spans: cycle_spans });
         lines.push(GenLine {
             spans: vec![
-                GenSpan::text("Hex ", st(p.muted)),
+                GenSpan::text("十六进制 ", st(p.muted)),
                 gen_field(
                     entry.data_text.clone(),
                     entry.data_text.is_empty(),
@@ -8042,13 +8023,16 @@ fn build_gen_fr_lines(
             ],
         });
         if entry.sent_text != entry.data_text {
-            lines.push(gen_line(format!("  sent {}", entry.sent_text), st(p.muted)));
+            lines.push(gen_line(
+                format!("  已发送 {}", entry.sent_text),
+                st(p.muted),
+            ));
         }
         let open = state.fr_sources_open.contains(&(bus, entry.slot));
         let sources_label = if entry.srcs.is_empty() {
-            "Sources".to_string()
+            "来源".to_string()
         } else {
-            format!("Sources {}", entry.srcs.len())
+            format!("来源 {}", entry.srcs.len())
         };
         lines.push(GenLine {
             spans: vec![GenSpan::button(
@@ -8114,11 +8098,11 @@ fn build_gen_fr_lines(
                 });
                 lines.push(GenLine {
                     spans: vec![
-                        GenSpan::text("   lo ", st(p.muted)),
+                        GenSpan::text("  下限 ", st(p.muted)),
                         gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
-                        GenSpan::text("  hi ", st(p.muted)),
+                        GenSpan::text("  上限 ", st(p.muted)),
                         gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
-                        GenSpan::text("  period ", st(p.muted)),
+                        GenSpan::text("  周期 ", st(p.muted)),
                         gen_field(
                             ms_text(src.period_us),
                             false,
@@ -8129,7 +8113,7 @@ fn build_gen_fr_lines(
                     ],
                 });
                 let mut phase = vec![
-                    GenSpan::text("   phase ", st(p.muted)),
+                    GenSpan::text("  相位 ", st(p.muted)),
                     gen_field(
                         ms_text(src.phase_us),
                         false,
@@ -8139,7 +8123,7 @@ fn build_gen_fr_lines(
                     GenSpan::text(" ms", st(p.muted)),
                 ];
                 if src.kind == crate::sim::SrcKind::Random {
-                    phase.push(GenSpan::text("  redraw ", st(p.muted)));
+                    phase.push(GenSpan::text("  重绘 ", st(p.muted)));
                     phase.push(gen_field(
                         ms_text(src.redraw_us),
                         false,
@@ -8161,7 +8145,7 @@ fn build_gen_fr_lines(
                     };
                     lines.push(GenLine {
                         spans: vec![
-                            GenSpan::text("   seq ", st(p.muted)),
+                            GenSpan::text("  序列 ", st(p.muted)),
                             gen_field(
                                 seq_text,
                                 src.seq.is_empty(),
@@ -8174,7 +8158,7 @@ fn build_gen_fr_lines(
             }
             if signals.is_empty() {
                 lines.push(gen_line(
-                    "  Load a FIBEX/ARXML description for this slot to drive its signals.",
+                    "  加载此时隙的 FIBEX/ARXML 描述以驱动其信号。",
                     st(p.dim),
                 ));
             } else {
@@ -8183,9 +8167,9 @@ fn build_gen_fr_lines(
                     .filter(|signal| !driven.contains(signal.name.as_str()))
                     .collect();
                 if available.is_empty() {
-                    lines.push(gen_line("  All signals driven.", st(p.dim)));
+                    lines.push(gen_line("  所有信号均已驱动。", st(p.dim)));
                 } else {
-                    lines.push(gen_line("  Static values", st(p.muted)));
+                    lines.push(gen_line("  静态值", st(p.muted)));
                     for signal in available {
                         let value = signal.initial.unwrap_or(signal.min);
                         let unit = if signal.unit.is_empty() {
@@ -8216,7 +8200,7 @@ fn build_gen_fr_lines(
                     }
                     lines.push(GenLine {
                         spans: vec![GenSpan::button(
-                            "+ Add source…",
+                            "+ 添加来源…",
                             accent_btn,
                             GenAction::FrOpenAddSource {
                                 bus,
@@ -8252,7 +8236,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
     if app.snap.blocks.is_empty() {
         gen_wrapped(
             &mut lines,
-            " Replay a recorded ASC/BLF into a simulated bus, optionally filtering to the frames one DBC node sends.",
+            " 将录制的 ASC/BLF 回放到仿真总线，可选择仅过滤某个 DBC 节点发送的帧。",
             st(p.dim),
             width,
         );
@@ -8271,7 +8255,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
         lines.push(GenLine {
             spans: vec![
                 gen_check(
-                    "On",
+                    "开",
                     block.enabled,
                     p,
                     GenAction::BlockToggle {
@@ -8282,10 +8266,10 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 GenSpan::text(" ", st(p.text)),
                 GenSpan::text(block.name.clone(), bold),
                 GenSpan::text("  ", st(p.text)),
-                GenSpan::button("Copy", btn, GenAction::BlockDuplicate(block.id)),
+                GenSpan::button("复制", btn, GenAction::BlockDuplicate(block.id)),
                 GenSpan::text(" ", st(p.text)),
                 GenSpan::button(
-                    format!("{:<5}", if editing { "Close" } else { "Edit" }),
+                    format!("{:<5}", if editing { "关闭" } else { "编辑" }),
                     if editing { on_btn } else { btn },
                     if editing {
                         GenAction::BlockEditClose
@@ -8294,27 +8278,23 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                     },
                 ),
                 GenSpan::text(" ", st(p.text)),
-                GenSpan::button("Remove", danger, GenAction::BlockRemove(block.id)),
+                GenSpan::button("移除", danger, GenAction::BlockRemove(block.id)),
             ],
         });
         let ids = if block.ids.is_empty() {
             String::new()
         } else {
-            format!(
-                " · {} id{}",
-                block.ids.len(),
-                if block.ids.len() == 1 { "" } else { "s" }
-            )
+            format!(" · {} 个 ID", block.ids.len())
         };
         let status = if block.enabled {
-            format!("{} frames", block.frames)
+            format!("{} 帧", block.frames)
         } else {
-            "off".to_string()
+            "关".to_string()
         };
         let info = format!(
             "  {} · {}{} · {} · {}",
             bus_label(block.channel),
-            block.node_filter.as_deref().unwrap_or("all nodes"),
+            block.node_filter.as_deref().unwrap_or("全部节点"),
             ids,
             status,
             gen_file_name(&block.path)
@@ -8323,7 +8303,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
         if let Some(error) = &block.last_error {
             gen_wrapped(
                 &mut lines,
-                &format!("  load failed: {error}"),
+                &format!("  加载失败：{error}"),
                 error_style,
                 width,
             );
@@ -8331,10 +8311,10 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
         if editing && let Some(edit) = state.edit_block.as_ref() {
             lines.push(GenLine {
                 spans: vec![
-                    GenSpan::text("  Name ", st(p.muted)),
+                    GenSpan::text("  名称 ", st(p.muted)),
                     gen_field(
                         if edit.name.is_empty() {
-                            "block name"
+                            "块名称"
                         } else {
                             &edit.name
                         },
@@ -8342,7 +8322,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                         p,
                         GenInput::EditBlockName(edit.id),
                     ),
-                    GenSpan::text("  Bus ", st(p.muted)),
+                    GenSpan::text("  总线 ", st(p.muted)),
                     GenSpan::button(
                         format!("{} ▾", bus_label(edit.bus)),
                         btn,
@@ -8352,10 +8332,10 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
             });
             lines.push(GenLine {
                 spans: vec![
-                    GenSpan::text("  Node ", st(p.muted)),
+                    GenSpan::text("  节点 ", st(p.muted)),
                     gen_field(
                         if edit.node.is_empty() {
-                            "optional"
+                            "可选"
                         } else {
                             &edit.node
                         },
@@ -8367,10 +8347,10 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
             });
             lines.push(GenLine {
                 spans: vec![
-                    GenSpan::text("  IDs  ", st(p.muted)),
+                    GenSpan::text("  ID   ", st(p.muted)),
                     gen_field(
                         if edit.ids.is_empty() {
-                            "100, 3F4x; empty = all"
+                            "100, 3F4x；留空 = 全部"
                         } else {
                             &edit.ids
                         },
@@ -8381,17 +8361,17 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 ],
             });
             let log_name = if edit.path.is_empty() {
-                "(no log chosen)".to_string()
+                "（未选择日志）".to_string()
             } else {
                 gen_file_name(&edit.path)
             };
             lines.push(GenLine {
                 spans: vec![
-                    GenSpan::text("  Log  ", st(p.muted)),
+                    GenSpan::text("  日志  ", st(p.muted)),
                     GenSpan::text(log_name, st(p.text)),
                     GenSpan::text("  ", st(p.text)),
                     GenSpan::button(
-                        "Replace log…",
+                        "替换日志…",
                         accent_btn,
                         GenAction::BlockEditPickLog(edit.id),
                     ),
@@ -8399,9 +8379,9 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
             });
             let mut spans = vec![
                 GenSpan::text("  ", st(p.text)),
-                GenSpan::button("Cancel", btn, GenAction::BlockEditClose),
+                GenSpan::button("取消", btn, GenAction::BlockEditClose),
                 GenSpan::text(" ", st(p.text)),
-                GenSpan::button("Save", on_btn, GenAction::BlockEditSave(edit.id)),
+                GenSpan::button("保存", on_btn, GenAction::BlockEditSave(edit.id)),
             ];
             if !edit.error.is_empty() {
                 spans.push(GenSpan::text(format!("  {}", edit.error), error_style));
@@ -8410,13 +8390,13 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
         }
     }
     lines.push(gen_line("", st(p.text)));
-    lines.push(gen_line(" Add replay block", accent));
+    lines.push(gen_line(" 添加回放块", accent));
     lines.push(GenLine {
         spans: vec![
-            GenSpan::text("  Name ", st(p.muted)),
+            GenSpan::text("  名称 ", st(p.muted)),
             gen_field(
                 if state.block_name.is_empty() {
-                    "block name"
+                    "块名称"
                 } else {
                     &state.block_name
                 },
@@ -8424,7 +8404,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 p,
                 GenInput::NewBlockName,
             ),
-            GenSpan::text("  Bus ", st(p.muted)),
+            GenSpan::text("  总线 ", st(p.muted)),
             GenSpan::button(
                 format!("{} ▾", bus_label(state.block_bus)),
                 btn,
@@ -8434,10 +8414,10 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
     });
     lines.push(GenLine {
         spans: vec![
-            GenSpan::text("  Node ", st(p.muted)),
+            GenSpan::text("  节点 ", st(p.muted)),
             gen_field(
                 if state.block_node.is_empty() {
-                    "optional"
+                    "可选"
                 } else {
                     &state.block_node
                 },
@@ -8446,7 +8426,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 GenInput::NewBlockNode,
             ),
             GenSpan::text("  ", st(p.text)),
-            GenSpan::button("Add from log…", accent_btn, GenAction::BlockDraftPickLog),
+            GenSpan::button("从日志添加…", accent_btn, GenAction::BlockDraftPickLog),
         ],
     });
     lines
@@ -8512,13 +8492,13 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    let title = format!(" Filter — {} ", modal.scope.label());
+    let title = format!(" 过滤器 — {} ", super::filter::scope_label(modal.scope));
     view.print(rect.x + 1, rect.y, &title, title_style(p));
     view.print(
         rect.x + 2,
         rect.y + 1,
         &TableState::clip_text(
-            "Quick search is ANDed with this tree. Blank rules and empty groups are ignored.",
+            "快速搜索与此规则树按“且”组合。空白规则和空分组会被忽略。",
             rect.w.saturating_sub(4),
         ),
         st(p.muted),
@@ -8538,7 +8518,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.print(
         left_x,
         body_y,
-        &TableState::clip_text(" SAVED FILTERS", left_w),
+        &TableState::clip_text(" 已保存过滤器", left_w),
         st(p.muted),
     );
     let saved: Vec<(String, String)> = ui
@@ -8554,7 +8534,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         view.print(
             left_x,
             list_y,
-            &TableState::clip_text("  (none saved)", left_w),
+            &TableState::clip_text("  （无已保存）", left_w),
             st(p.dim),
         );
     }
@@ -8579,7 +8559,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             .push((row_rect, Hit::Filter(FilterAction::SelectSaved(id.clone()))));
     }
     if saved.len() > list_rows && list_rows > 0 && list_end > 0 {
-        let more = format!(" +{} more", saved.len() - list_rows);
+        let more = format!(" +{} 项", saved.len() - list_rows);
         view.print(
             left_x,
             list_end.saturating_sub(1),
@@ -8589,7 +8569,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     }
 
     // Save-name input in the left pane.
-    view.print(left_x, name_y, "Name", st(p.muted));
+    view.print(left_x, name_y, "名称", st(p.muted));
     let name_rect = Rect::new(left_x + 5, name_y, left_w.saturating_sub(5), 1);
     if name_rect.w > 0 {
         let options = TextInputOptions::default()
@@ -8599,7 +8579,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Style::new().fg(p.dim),
                 Style::new().fg(p.background).bg(p.accent),
             )
-            .placeholder("filter name")
+            .placeholder("过滤器名称")
             .background(Style::new().fg(p.text).bg(p.input))
             .show_cursor(modal.save_name_active);
         modal.save_name.render(view, name_rect, ui.ticks, &options);
@@ -8610,12 +8590,12 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     // Left footer: Save / Delete.
     let left_btn_y = button_y;
     let mut lx = left_x;
-    let save_w = (text_width("Save") + 2) as u16;
+    let save_w = (text_width("保存") + 2) as u16;
     draw_button(
         ui,
         view,
         Rect::new(lx, left_btn_y, save_w, 1),
-        "Save",
+        "保存",
         Style::new().fg(p.text).bg(p.button),
         Some(Hit::Filter(FilterAction::Save)),
     );
@@ -8624,8 +8604,8 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         draw_button(
             ui,
             view,
-            Rect::new(lx, left_btn_y, (text_width("Delete") + 2) as u16, 1),
-            "Delete",
+            Rect::new(lx, left_btn_y, (text_width("删除") + 2) as u16, 1),
+            "删除",
             Style::new().fg(p.error).bg(p.button),
             if modal.library_selected.is_some() {
                 Some(Hit::Filter(FilterAction::DeleteSaved))
@@ -8640,7 +8620,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         view.print(
             rect.x + 2,
             error_y,
-            &TableState::clip_text("Click a value to edit", rect.w.saturating_sub(4)),
+            &TableState::clip_text("点击数值以编辑", rect.w.saturating_sub(4)),
             st(p.dim),
         );
     } else {
@@ -8656,15 +8636,15 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let mut rx = rect.right().saturating_sub(1);
     for (label, action) in [
         ("Esc", FilterAction::Close),
-        ("Apply", FilterAction::Apply),
-        ("Clear", FilterAction::Clear),
+        ("应用", FilterAction::Apply),
+        ("清除", FilterAction::Clear),
     ] {
         let btn_w = (text_width(label) + 2) as u16;
         if rx < right_x + btn_w {
             break;
         }
         rx = rx.saturating_sub(btn_w);
-        let style = if label == "Apply" {
+        let style = if label == "应用" {
             Style::new().fg(p.background).bg(p.accent).bold()
         } else {
             Style::new().fg(p.text).bg(p.button)
@@ -8715,8 +8695,8 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                     _ => false,
                 },
             };
-            let logic_label = format!("{} ▾", logic.label());
-            let logic_w = max_label_width(&["AND ▾", "OR ▾"]) + 2;
+            let logic_label = format!("{} ▾", super::filter::logic_label(logic));
+            let logic_w = max_label_width(&["且 ▾", "或 ▾"]) + 2;
             draw_button(
                 ui,
                 view,
@@ -8726,7 +8706,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Some(Hit::Filter(FilterAction::LogicMenu(row.path.clone()))),
             );
             x += logic_w + 1;
-            let not_label = "NOT";
+            let not_label = "非";
             let not_w = theme::checkbox_width(not_label);
             let not_rect = Rect::new(x, y, not_w, 1);
             theme::render_checkbox(
@@ -8745,9 +8725,9 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             ));
             x += not_w + 1;
             for (label, action) in [
-                ("+Rule", Some(FilterAction::AddRule(row.path.clone()))),
+                ("+规则", Some(FilterAction::AddRule(row.path.clone()))),
                 (
-                    "+Group",
+                    "+分组",
                     (row.path.len() < super::filter::MAX_GROUP_DEPTH)
                         .then(|| FilterAction::AddGroup(row.path.clone())),
                 ),
@@ -8791,7 +8771,10 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             let field_w = field_w.max(4);
             let field_label = format!(
                 "{} ▾",
-                TableState::clip_text(spec.label, field_w.saturating_sub(2))
+                TableState::clip_text(
+                    super::filter::field_label(modal.scope, spec.key),
+                    field_w.saturating_sub(2)
+                )
             );
             draw_button(
                 ui,
@@ -8806,7 +8789,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
             if x + op_w + 4 <= right_x + right_w {
                 let op_label = format!(
                     "{} ▾",
-                    TableState::clip_text(op.label(), op_w.saturating_sub(2))
+                    TableState::clip_text(super::filter::op_label(*op), op_w.saturating_sub(2))
                 );
                 draw_button(
                     ui,
@@ -8831,7 +8814,7 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                         Style::new().fg(p.dim),
                         Style::new().fg(p.background).bg(p.accent),
                     )
-                    .placeholder(if spec.numeric { "number" } else { "value" })
+                    .placeholder(if spec.numeric { "数值" } else { "值" })
                     .background(Style::new().fg(p.text).bg(p.input))
                     .show_cursor(
                         modal
@@ -8890,12 +8873,12 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " Reference offset ", title_style(p));
+    view.print(rect.x + 1, rect.y, " 参考偏移 ", title_style(p));
     let source = app
         .reference
         .as_ref()
-        .map(|reference| format!(" Reference: {}", reference.name))
-        .unwrap_or_else(|| " No reference loaded".to_string());
+        .map(|reference| format!(" 参考：{}", reference.name))
+        .unwrap_or_else(|| " 未加载参考".to_string());
     view.print(
         rect.x + 2,
         rect.y + 2,
@@ -8906,12 +8889,12 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         rect.x + 2,
         rect.y + 3,
         &TableState::clip_text(
-            " Reference time + offset is matched to live time (seconds).",
+            " 参考时间 + 偏移与实时时间匹配（秒）。",
             rect.w.saturating_sub(4),
         ),
         st(p.muted),
     );
-    let label = " Offset ";
+    let label = " 偏移 ";
     view.print(rect.x + 2, rect.y + 4, label, st(p.muted));
     let input_rect = Rect::new(
         rect.x + 2 + text_width(label) as u16,
@@ -8927,7 +8910,7 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
                 Style::new().fg(p.dim),
                 Style::new().fg(p.background).bg(p.accent),
             )
-            .placeholder("seconds")
+            .placeholder("秒")
             .background(Style::new().fg(p.text).bg(p.input))
             .show_cursor(true);
         input.render(view, input_rect, ui.ticks, &options);
@@ -8945,7 +8928,7 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
     let mut x = rect.right().saturating_sub(1);
     for (label, action) in [
         ("Esc", ModalAction::ReferenceOffsetCancel),
-        ("Apply", ModalAction::ReferenceOffsetApply),
+        ("应用", ModalAction::ReferenceOffsetApply),
     ] {
         let btn_w = (text_width(label) + 2) as u16;
         if x < rect.x + btn_w {
@@ -8990,7 +8973,7 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
     let title = format!(
-        " Values row — {} ",
+        " 数值行 — {} ",
         TableState::clip_text(&label, rect.w.saturating_sub(16))
     );
     view.print(rect.x + 1, rect.y, &title, title_style(p));
@@ -9009,20 +8992,20 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         field_x,
         rect.y + 2,
         &TableState::clip_text(
-            "Pick a project BandSet for this row's colour, or keep the numeric value.",
+            "为此行选择工程色段集作为颜色，或保留数值显示。",
             rect.w.saturating_sub(4),
         ),
         st(p.muted),
     );
     let bands_y = rect.y + 4;
-    view.print(field_x, bands_y, "Bands", st(p.muted));
+    view.print(field_x, bands_y, "色段", st(p.muted));
     let selected = band_set_id
         .as_deref()
         .and_then(|id| app.band_sets.iter().find(|set| set.id == id));
     let band_label = match (&band_set_id, selected) {
         (Some(_id), Some(set)) => set.name.clone(),
-        (Some(id), None) => format!("missing: {id}"),
-        (None, _) => "No bands".to_string(),
+        (Some(id), None) => format!("缺失：{id}"),
+        (None, _) => "无色段".to_string(),
     };
     let btn_w = 28.min(rect.right().saturating_sub(field_x + field_label_w + 2));
     let btn_text = format!(
@@ -9038,10 +9021,10 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         Some(Hit::ValueRow(ValueRowAction::BandSetMenu)),
     );
     let summary = selected
-        .map(|set| format!("{} bands · {}", set.bands.len(), set.id))
+        .map(|set| format!("{} 个色段 · {}", set.bands.len(), set.id))
         .unwrap_or_else(|| match &band_set_id {
             Some(id) => format!("[{id}]"),
-            None => "plain value".into(),
+            None => "普通数值".into(),
         });
     let summary_x = field_x + field_label_w + btn_w + 2;
     if summary_x < rect.right().saturating_sub(2) {
@@ -9054,7 +9037,7 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     }
 
     let digits_y = rect.y + 5;
-    view.print(field_x, digits_y, "Decimals", st(p.muted));
+    view.print(field_x, digits_y, "小数位", st(p.muted));
     let mut dx = field_x + field_label_w;
     for digit in 0u8..=3 {
         let active = digits == digit;
@@ -9077,9 +9060,9 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
     form::footer_rule(view, rect, footer_y.saturating_sub(1), p);
     if rect.h >= 10 {
         let info = if error.is_empty() {
-            "Bands use < or ≤ upper bounds; edit sets in Variables → Band sets.".to_string()
+            "色段使用 < 或 ≤ 上界；请在 变量 → 色段集 中编辑。".to_string()
         } else {
-            format!("error: {error}")
+            format!("错误：{error}")
         };
         view.print(
             field_x,
@@ -9092,15 +9075,15 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             },
         );
     }
-    let cancel_w = (text_width("Cancel") + 2) as u16;
-    let apply_w = (text_width("Apply") + 2) as u16;
+    let cancel_w = (text_width("取消") + 2) as u16;
+    let apply_w = (text_width("应用") + 2) as u16;
     let cancel_x = rect.right().saturating_sub(cancel_w + 1);
     let apply_x = cancel_x.saturating_sub(apply_w + 1);
     draw_button(
         ui,
         view,
         Rect::new(apply_x, footer_y, apply_w, 1),
-        "Apply",
+        "应用",
         Style::new().fg(p.background).bg(p.accent).bold(),
         Some(Hit::ValueRow(ValueRowAction::Apply)),
     );
@@ -9108,7 +9091,7 @@ fn draw_value_row_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
         ui,
         view,
         Rect::new(cancel_x, footer_y, cancel_w, 1),
-        "Cancel",
+        "取消",
         Style::new().fg(p.text).bg(p.button),
         Some(Hit::ValueRow(ValueRowAction::Cancel)),
     );
@@ -9128,17 +9111,14 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     );
     view.cover(rect, Style::new().fg(p.text).bg(p.panel));
     view.outline(rect, Line::thin(p.border));
-    view.print(rect.x + 1, rect.y, " ▶ to time ", title_style(p));
+    view.print(rect.x + 1, rect.y, " ▶ 播放到时间 ", title_style(p));
     view.print(
         rect.x + 2,
         rect.y + 2,
-        &TableState::clip_text(
-            "Jump the replay to a target time (seconds).",
-            rect.w.saturating_sub(4),
-        ),
+        &TableState::clip_text("将回放跳转到目标时间（秒）。", rect.w.saturating_sub(4)),
         st(p.muted),
     );
-    let label = " Time ";
+    let label = " 时间 ";
     view.print(rect.x + 2, rect.y + 4, label, st(p.muted));
     let label_w = text_width(label) as u16;
     let input_rect = Rect::new(
@@ -9155,7 +9135,7 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 Style::new().fg(p.dim),
                 Style::new().fg(p.background).bg(p.accent),
             )
-            .placeholder("seconds")
+            .placeholder("秒")
             .background(Style::new().fg(p.text).bg(p.input))
             .show_cursor(true);
         input.render(view, input_rect, ui.ticks, &options);
@@ -9171,8 +9151,8 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     let y = rect.y + rect.h.saturating_sub(2);
     let mut x = rect.right().saturating_sub(1);
     for (label, action) in [
-        ("Play", ModalAction::ReplayPlayToApply),
-        ("Cancel", ModalAction::ReplayPlayToCancel),
+        ("播放", ModalAction::ReplayPlayToApply),
+        ("取消", ModalAction::ReplayPlayToCancel),
     ] {
         let btn_w = (text_width(label) + 2) as u16;
         if x < rect.x + btn_w {
@@ -9234,7 +9214,10 @@ mod tests {
                 let p = palette();
                 draw_stats_bar(&native.session, &mut native.ui, &mut view, 1, 1, 160, p);
             }
-            (0..160u16).map(|x| buffer.cell(x, 1).ch).collect()
+            (0..160u16)
+                .map(|x| buffer.cell(x, 1).ch)
+                .filter(|ch| *ch != '\0')
+                .collect()
         };
 
         let small = render(&mut native, 1, 2.0, 0);
@@ -9244,14 +9227,14 @@ mod tests {
                 !line.contains("Frame rate") && !line.contains("Frame Rate"),
                 "{line}"
             );
-            assert!(line.contains("Frames") && line.contains("f/s"), "{line}");
+            assert!(line.contains("帧数") && line.contains("f/s"), "{line}");
             assert!(
-                line.contains("Trace ring") && line.contains("Sim time"),
+                line.contains("报文缓存") && line.contains("仿真时间"),
                 "{line}"
             );
-            assert!(line.contains("Bus mode"), "{line}");
+            assert!(line.contains("总线模式"), "{line}");
         }
-        for label in ["Frames", "f/s", "Trace ring", "Sim time", "Bus mode"] {
+        for label in ["帧数", "f/s", "报文缓存", "仿真时间", "总线模式"] {
             assert_eq!(
                 small.find(label),
                 large.find(label),
@@ -9286,7 +9269,7 @@ mod tests {
                     Rect::new(x, 1, w, 1),
                     p,
                     Some((
-                        "PAUSED · 100 ms · exact failed: a very long cannot fit error message",
+                        "已暂停 · 100 ms · 精确失败：这是一条很长且无法容纳的错误消息",
                         Style::new().fg(p.error),
                     )),
                 );
@@ -9300,8 +9283,11 @@ mod tests {
                     );
                 }
             }
-            let text: String = (x..x + w).map(|cx| buffer.cell(cx, 1).ch).collect();
-            assert!(text.contains("PAUSED"), "{text:?}");
+            let text: String = (x..x + w)
+                .map(|cx| buffer.cell(cx, 1).ch)
+                .filter(|ch| *ch != '\0')
+                .collect();
+            assert!(text.contains("已暂停"), "{text:?}");
         }
     }
 
@@ -9318,8 +9304,8 @@ mod tests {
         let p = palette();
         let (loading, _) = graphic_status_text(&native.session, &native.ui, key, p)
             .expect("graphic header status");
-        assert!(loading.contains("loading"), "{loading}");
-        assert!(!loading.contains("EXACT"), "{loading}");
+        assert!(loading.contains("加载中"), "{loading}");
+        assert!(!loading.contains("精确"), "{loading}");
 
         native
             .ui
@@ -9327,8 +9313,8 @@ mod tests {
             .set_panel_status(id, crate::native::exact::ExactPanelStatus::Exact);
         let (done, _) = graphic_status_text(&native.session, &native.ui, key, p)
             .expect("graphic header status");
-        assert!(!done.contains("loading"), "{done}");
-        assert!(!done.contains("EXACT"), "{done}");
-        assert!(done.contains("STOPPED"), "{done}");
+        assert!(!done.contains("加载中"), "{done}");
+        assert!(!done.contains("精确"), "{done}");
+        assert!(done.contains("已停止"), "{done}");
     }
 }
