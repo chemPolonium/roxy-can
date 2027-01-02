@@ -170,7 +170,7 @@ pub(super) struct DockSlot {
 
 pub(super) const DEFAULT_COLUMN_WEIGHT: u32 = 1000;
 pub(super) const MIN_COLUMN_WIDTH: u16 = 29;
-pub(super) const DOCK_GRIP_WIDTH: u16 = 2;
+pub(super) const DOCK_GRIP_WIDTH: u16 = 3;
 fn default_column_weight() -> u32 {
     DEFAULT_COLUMN_WEIGHT
 }
@@ -17643,8 +17643,8 @@ mod tests {
         assert_eq!(geometry.column_slots(1)[1].rect.h, 22);
         for slot in &geometry.slots {
             let grip = geometry.grip_rect(slot.id).expect("slot grip");
-            assert_eq!((grip.w, grip.h), (2, 1));
-            assert_eq!((grip.x, grip.y), (slot.rect.right() - 2, slot.rect.y));
+            assert_eq!((grip.w, grip.h), (3, 1));
+            assert_eq!((grip.x, grip.y), (slot.rect.right() - 3, slot.rect.y));
         }
 
         // Zero weights are legal: no minimum slot height is enforced.
@@ -17708,8 +17708,9 @@ mod tests {
         }
         let max_geometry = native.ui.dock_geometry.clone().expect("maximized geometry");
         let max_grip = max_geometry.grip_rect(ids[0]).expect("maximized grip");
-        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '◼');
-        assert_eq!(buffer.cell(max_grip.x + 1, max_grip.y).ch, '\0');
+        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, ' ');
+        assert_eq!(buffer.cell(max_grip.x + 1, max_grip.y).ch, '■');
+        assert_eq!(buffer.cell(max_grip.x + 2, max_grip.y).ch, ' ');
         let mut restore_click =
             dock_mouse_event(max_grip.x, max_grip.y, MouseKind::Down(MouseButton::Left));
         restore_click.clicks = 2;
@@ -18326,29 +18327,30 @@ mod tests {
             .column_grip_rect(0)
             .expect("active column grip");
         let palette = super::super::theme::palette();
-        assert_eq!(buffer.cell(active_grip.x, active_grip.y).ch, '◼');
+        assert_eq!(buffer.cell(active_grip.x, active_grip.y).ch, ' ');
+        assert_eq!(buffer.cell(active_grip.x + 1, active_grip.y).ch, '■');
+        assert_eq!(buffer.cell(active_grip.x + 2, active_grip.y).ch, ' ');
+        let active_bg = buffer.cell(active_grip.x, active_grip.y).style.bg;
+        assert_ne!(
+            active_bg, palette.panel_alt,
+            "grip strip uses a slightly different backing background"
+        );
+        for offset in 1..super::DOCK_GRIP_WIDTH {
+            assert_eq!(
+                buffer.cell(active_grip.x + offset, active_grip.y).style.bg,
+                active_bg,
+                "all three grip cells share the backing background"
+            );
+        }
+        let center = buffer.cell(active_grip.x + 1, active_grip.y);
         assert_eq!(
-            buffer.cell(active_grip.x, active_grip.y).style.fg,
-            canvat::ResizeGripState::Dragging.fg(),
+            center.style.fg,
+            canvat::ResizeGripState::Dragging.fg_on(active_bg),
             "dragging uses canvat's default grip color"
         );
         assert!(
-            buffer
-                .cell(active_grip.x, active_grip.y)
-                .style
-                .mods
-                .contains(canvat::Mods::BOLD),
+            center.style.mods.contains(canvat::Mods::BOLD),
             "dragging uses canvat's default bold grip"
-        );
-        assert_eq!(
-            buffer.cell(active_grip.x, active_grip.y).style.bg,
-            palette.panel_alt,
-            "dragging keeps the column header background unchanged"
-        );
-        assert_eq!(
-            buffer.cell(active_grip.x + 1, active_grip.y).style.bg,
-            palette.panel_alt,
-            "dragging keeps both grip cells' background unchanged"
         );
         let resized = compute_dock(&native.ui.dock, Rect::new(0, 0, 120, 30)).columns[0].w;
         assert_eq!(resized, before - 10);

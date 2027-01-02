@@ -487,24 +487,39 @@ mod tests {
         assert!(!geometry.slots.is_empty());
         for slot in &geometry.slots {
             let grip = geometry.grip_rect(slot.id).expect("slot grip");
-            assert_eq!((grip.w, grip.h), (2, 1));
+            assert_eq!((grip.w, grip.h), (3, 1));
             assert_eq!(
                 buffer.cell(grip.x, grip.y).ch,
-                '◼',
-                "slot {:?} draws the 2-cell block grip",
+                ' ',
+                "slot {:?} grip left cell is blank",
                 slot.id
             );
-            assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '\0');
+            assert_eq!(
+                buffer.cell(grip.x + 1, grip.y).ch,
+                '■',
+                "slot {:?} grip center is the single-cell square",
+                slot.id
+            );
+            assert_eq!(buffer.cell(grip.x + 2, grip.y).ch, ' ');
+            let bg = buffer.cell(grip.x, grip.y).style.bg;
+            assert_eq!(buffer.cell(grip.x + 1, grip.y).style.bg, bg);
+            assert_eq!(buffer.cell(grip.x + 2, grip.y).style.bg, bg);
+            assert_ne!(bg, buffer.cell(grip.x - 1, grip.y).style.bg);
             assert!(
                 buffer.vectors().iter().all(|layer| layer.rect() != grip),
-                "grip is a plain character, not a vector layer"
+                "grip is plain characters, not a vector layer"
             );
         }
         for column in 0..geometry.columns.len() {
             let grip = geometry.column_grip_rect(column).expect("column grip");
-            assert_eq!((grip.w, grip.h), (2, 1));
-            assert_eq!(buffer.cell(grip.x, grip.y).ch, '◼');
-            assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '\0');
+            assert_eq!((grip.w, grip.h), (3, 1));
+            assert_eq!(buffer.cell(grip.x, grip.y).ch, ' ');
+            assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '■');
+            assert_eq!(buffer.cell(grip.x + 2, grip.y).ch, ' ');
+            let bg = buffer.cell(grip.x, grip.y).style.bg;
+            assert_eq!(buffer.cell(grip.x + 1, grip.y).style.bg, bg);
+            assert_eq!(buffer.cell(grip.x + 2, grip.y).style.bg, bg);
+            assert_ne!(bg, buffer.cell(grip.x - 1, grip.y).style.bg);
         }
         let out = text(&buffer, 140, 40);
         assert!(

@@ -375,7 +375,11 @@ fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>) {
     let y = pointer
         .1
         .clamp(workspace.y, workspace.bottom().saturating_sub(1));
-    let _ = render_resize_grip(view, Rect::new(x, y, 2, 1), ResizeGripState::Dragging);
+    let _ = render_resize_grip(
+        view,
+        Rect::new(x, y, DOCK_GRIP_WIDTH, 1),
+        ResizeGripState::Dragging,
+    );
 }
 
 fn show_replay_bar(app: &Session) -> bool {
