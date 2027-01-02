@@ -4908,6 +4908,7 @@ mod tests {
                 id: id as u32,
             }),
             weight: 18,
+            collapsed: false,
         };
         native.ui.dock = DockLayout {
             columns: vec![DockColumn {

@@ -162,6 +162,10 @@ pub(super) struct DockSlot {
     pub panel: Option<PanelRef>,
     /// Preferred height weight; per-slot grips adjust this directly.
     pub weight: u16,
+    /// Collapsed slots keep only their one-row header; middle-clicking the
+    /// slot grip toggles this state without changing `weight`.
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 pub(super) const DEFAULT_COLUMN_WEIGHT: u32 = 1000;
@@ -267,7 +271,12 @@ impl DockLayout {
     fn make_slot(&mut self, panel: Option<PanelRef>, weight: u16) -> DockSlot {
         let id = SlotId(self.next_slot);
         self.next_slot = self.next_slot.saturating_add(1);
-        DockSlot { id, panel, weight }
+        DockSlot {
+            id,
+            panel,
+            weight,
+            collapsed: false,
+        }
     }
 
     fn make_column(&mut self) -> DockColumn {
@@ -464,7 +473,12 @@ impl DockLayout {
             self.columns[column].slots.remove(index);
             true
         } else {
-            self.columns[column].slots[0].panel.take().is_some()
+            let slot = &mut self.columns[column].slots[0];
+            let had_panel = slot.panel.take().is_some();
+            if had_panel {
+                slot.collapsed = false;
+            }
+            had_panel
         }
     }
 
@@ -621,7 +635,9 @@ fn set_column_heights(dock: &mut DockLayout, column: usize, heights: &[u16]) -> 
         return false;
     }
     for (slot, height) in col.slots.iter_mut().zip(heights.iter().copied()) {
-        slot.weight = height;
+        if !slot.collapsed {
+            slot.weight = height;
+        }
     }
     true
 }
@@ -699,11 +715,32 @@ pub(super) fn compute_dock(dock: &DockLayout, area: Rect) -> DockGeometry {
         let Some(body) = geometry.column_body_rect(column_index) else {
             continue;
         };
-        let weights: Vec<u16> = column.slots.iter().map(|slot| slot.weight).collect();
-        let heights = split_slot_heights(&weights, body.h);
+        let collapsed_total = column.slots.iter().filter(|slot| slot.collapsed).count() as u16;
+        let collapsed_total = collapsed_total.min(body.h);
+        let expanded_weights: Vec<u16> = column
+            .slots
+            .iter()
+            .filter(|slot| !slot.collapsed)
+            .map(|slot| slot.weight)
+            .collect();
+        let remaining = body.h.saturating_sub(collapsed_total);
+        let expanded_heights = split_slot_heights(&expanded_weights, remaining);
+        let mut collapsed_left = collapsed_total;
+        let mut expanded_index = 0usize;
         let mut y = body.y;
         for (index, slot) in column.slots.iter().enumerate() {
-            let h = heights.get(index).copied().unwrap_or(0);
+            let h = if slot.collapsed {
+                if collapsed_left > 0 {
+                    collapsed_left -= 1;
+                    1
+                } else {
+                    0
+                }
+            } else {
+                let h = expanded_heights.get(expanded_index).copied().unwrap_or(0);
+                expanded_index += 1;
+                h
+            };
             geometry.slots.push(DockSlotGeometry {
                 id: slot.id,
                 column: column_index,
@@ -960,6 +997,12 @@ fn apply_grip_drag_preview(drag: &mut DockDrag, dock: &mut DockLayout, pointer: 
         if col.len() > idx && col[idx - 1].id == slots[idx - 1].id && col[idx].id == *slot {
             col.swap(idx - 1, idx);
         }
+        return;
+    }
+    let column_slots = &start_layout.columns[*column].slots;
+    if column_slots.get(idx - 1).is_some_and(|slot| slot.collapsed)
+        || column_slots.get(idx).is_some_and(|slot| slot.collapsed)
+    {
         return;
     }
     let delta = i32::from(pointer.1) - i32::from(*start_y);
@@ -10024,6 +10067,7 @@ impl NativeApp {
                         id: SlotId(self.ui.dock.next_slot),
                         panel: None,
                         weight: DEFAULT_SLOT_WEIGHT,
+                        collapsed: false,
                     });
                     self.ui.dock.next_slot = self.ui.dock.next_slot.saturating_add(1);
                     self.ui.dock.columns[0].slots[0].id
@@ -10493,6 +10537,13 @@ impl NativeApp {
         true
     }
 
+    fn toggle_slot_collapsed(&mut self, slot: SlotId) {
+        if let Some(entry) = self.ui.dock.slot_mut(slot) {
+            entry.collapsed = !entry.collapsed;
+        }
+        self.ui.dock_drag = None;
+    }
+
     fn handle_dock_mouse(&mut self, ctx: &mut Context, m: MouseEvent) -> bool {
         self.handle_dock_mouse_impl(m, Some(ctx))
     }
@@ -10507,13 +10558,11 @@ impl NativeApp {
         if self.ui.dock_drag.is_some() {
             return self.handle_active_dock_drag(m, &mut ctx);
         }
-        if self.ui.maximized_slot.is_some() {
-            return false;
-        }
         let Some(geometry) = self.ui.dock_geometry.clone() else {
             return false;
         };
-        if let Some(column) = geometry.column_grip_at(m.x, m.y) {
+        let maximized = self.ui.maximized_slot.is_some();
+        if !maximized && let Some(column) = geometry.column_grip_at(m.x, m.y) {
             match m.kind {
                 MouseKind::Down(MouseButton::Left) => {
                     if self.ui.dock.columns.len() > 1 {
@@ -10569,7 +10618,34 @@ impl NativeApp {
             if !grip.contains(m.x, m.y) {
                 continue;
             }
+            if maximized {
+                if self.ui.maximized_slot != Some(slot.id) {
+                    continue;
+                }
+                match m.kind {
+                    MouseKind::Down(MouseButton::Left) if m.clicks >= 2 => {
+                        self.ui.maximized_slot = None;
+                        return true;
+                    }
+                    MouseKind::Down(MouseButton::Middle) => {
+                        self.ui.maximized_slot = None;
+                        self.toggle_slot_collapsed(slot.id);
+                        return true;
+                    }
+                    MouseKind::Down(_) | MouseKind::Up(_) | MouseKind::Drag(_) => return true,
+                    _ => return false,
+                }
+            }
             match m.kind {
+                MouseKind::Down(MouseButton::Left) if m.clicks >= 2 => {
+                    self.ui.maximized_slot = Some(slot.id);
+                    self.ui.dock_drag = None;
+                    return true;
+                }
+                MouseKind::Down(MouseButton::Middle) => {
+                    self.toggle_slot_collapsed(slot.id);
+                    return true;
+                }
                 MouseKind::Down(MouseButton::Left) => {
                     let start_layout = self.ui.dock.clone();
                     self.ui.dock_drag = Some(DockDrag::Grip {
@@ -11733,6 +11809,7 @@ fn load_workspace_state(session: &crate::app::App, ui: &mut Ui, pages: &[super::
                     id,
                     panel: None,
                     weight: DEFAULT_SLOT_WEIGHT,
+                    collapsed: false,
                 });
             }
         }
@@ -17270,6 +17347,7 @@ mod tests {
         let extra = dock.make_slot(Some(state), 13);
         dock.columns[0].slots.extend(left);
         dock.columns[1].slots.extend(right);
+        dock.columns[0].slots[1].collapsed = true;
         dock.columns.push(DockColumn {
             slots: vec![extra],
             weight: 77,
@@ -17308,6 +17386,7 @@ mod tests {
             Some(panel_page_ref),
             "slot Panel view keeps its selected page index across project load"
         );
+        assert!(reopened.ui.dock.columns[0].slots[1].collapsed);
         assert_eq!(reopened.ui.dock.columns[1].slots[0].panel, Some(values));
         assert_eq!(reopened.ui.dock.columns[1].slots[1].panel, Some(bus));
         assert_eq!(
@@ -17556,6 +17635,93 @@ mod tests {
         assert_eq!(geometry.columns.len(), 1);
         assert_eq!(geometry.slots.len(), 2);
         assert!(geometry.slots.iter().all(|slot| slot.rect.w == 100));
+    }
+
+    #[test]
+    fn collapsed_slots_reserve_one_row_and_preserve_weight() {
+        let area = Rect::new(0, 0, 100, 30);
+        let (mut dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
+        dock.columns[0].slots[0].weight = 10;
+        dock.columns[0].slots[1].weight = 20;
+        dock.columns[0].slots[0].collapsed = true;
+        let geometry = compute_dock(&dock, area);
+        assert_eq!(geometry.column_slots(0)[0].rect.y, 1);
+        assert_eq!(geometry.column_slots(0)[0].rect.h, 1);
+        assert_eq!(geometry.column_slots(0)[1].rect.y, 2);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 28);
+        assert!(set_column_heights(&mut dock, 0, &[1, 29]));
+        assert_eq!(dock.columns[0].slots[0].weight, 10);
+        assert_eq!(dock.columns[0].slots[1].weight, 29);
+
+        dock.columns[0].slots[1].collapsed = true;
+        let geometry = compute_dock(&dock, area);
+        assert_eq!(geometry.column_slots(0)[0].rect.h, 1);
+        assert_eq!(geometry.column_slots(0)[1].rect.y, 2);
+        assert_eq!(geometry.column_slots(0)[1].rect.h, 1);
+        assert_eq!(ids.len(), 2);
+    }
+
+    #[test]
+    fn slot_grip_double_click_maximizes_and_middle_click_collapses() {
+        let area = Rect::new(0, 3, 120, 31);
+        let (dock, ids) = dock_with_single_column(&[PanelKind::Trace, PanelKind::Graphic], 10);
+        let mut native = dock_test_native(dock, area);
+        let geometry = compute_dock(&native.ui.dock, area);
+        let grip = geometry.grip_rect(ids[0]).expect("first slot grip");
+        let mut double_click = dock_mouse_event(grip.x, grip.y, MouseKind::Down(MouseButton::Left));
+        double_click.clicks = 2;
+        assert!(native.handle_dock_mouse_test(double_click));
+        assert_eq!(native.ui.maximized_slot, Some(ids[0]));
+        assert!(native.ui.dock_drag.is_none());
+
+        let mut buffer = canvat::Buffer::new(120, 32);
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let max_geometry = native.ui.dock_geometry.clone().expect("maximized geometry");
+        let max_grip = max_geometry.grip_rect(ids[0]).expect("maximized grip");
+        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '█');
+        let mut restore_click =
+            dock_mouse_event(max_grip.x, max_grip.y, MouseKind::Down(MouseButton::Left));
+        restore_click.clicks = 2;
+        assert!(native.handle_dock_mouse_test(restore_click));
+        assert_eq!(native.ui.maximized_slot, None);
+
+        let geometry = compute_dock(&native.ui.dock, native.ui.workspace);
+        native.ui.dock_geometry = Some(geometry.clone());
+        let grip = geometry.grip_rect(ids[1]).expect("second slot grip");
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Middle),
+        )));
+        assert!(
+            native
+                .ui
+                .dock
+                .slot(ids[1])
+                .is_some_and(|slot| slot.collapsed)
+        );
+        let collapsed = compute_dock(&native.ui.dock, native.ui.workspace);
+        assert_eq!(collapsed.slot_rect(ids[1]).expect("collapsed rect").h, 1);
+
+        native.ui.dock_geometry = Some(collapsed.clone());
+        let grip = collapsed.grip_rect(ids[1]).expect("collapsed grip");
+        assert!(native.handle_dock_mouse_test(dock_mouse_event(
+            grip.x,
+            grip.y,
+            MouseKind::Down(MouseButton::Middle),
+        )));
+        assert!(
+            native
+                .ui
+                .dock
+                .slot(ids[1])
+                .is_some_and(|slot| !slot.collapsed)
+        );
+        let expanded = compute_dock(&native.ui.dock, native.ui.workspace);
+        assert!(expanded.slot_rect(ids[1]).expect("expanded rect").h > 1);
     }
 
     #[test]

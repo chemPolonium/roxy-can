@@ -149,6 +149,13 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
         ui.dock_geometry = Some(geo);
         let panel = ui.dock.slot(max_id).and_then(|slot| slot.panel);
         draw_panel(app, ui, view, max_id, panel, workspace, &p);
+        if let Some(grip) = ui
+            .dock_geometry
+            .as_ref()
+            .and_then(|geometry| geometry.grip_rect(max_id))
+        {
+            draw_dock_grip(view, grip, false, &p);
+        }
         draw_dock_ghost(ui, view, &p);
     } else {
         ui.dock_geometry = Some(geometry.clone());
