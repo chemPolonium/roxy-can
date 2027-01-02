@@ -1099,6 +1099,7 @@ fn draw_field(
         .input
         .as_ref()
         .is_some_and(|(active_kind, _)| *active_kind == kind);
+    view.fill_bg(rect, p.input);
     if active && let Some((_, input)) = ui.calibration.input.as_mut() {
         let options = TextInputOptions::default()
             .styles(
@@ -1108,9 +1109,16 @@ fn draw_field(
                 Style::new().fg(p.background).bg(p.accent),
             )
             .background(Style::new().fg(p.text).bg(p.input));
-        input.render(view, rect, ticks, &options);
+        // Match the one-cell left padding of the inactive text so the
+        // displayed and editing values start in the same column.
+        let inner = Rect::new(
+            rect.x.saturating_add(1),
+            rect.y,
+            rect.w.saturating_sub(1),
+            1,
+        );
+        input.render(view, inner, ticks, &options);
     } else {
-        view.fill_bg(rect, p.input);
         view.print(
             rect.x,
             rect.y,
@@ -1865,6 +1873,66 @@ mod tests {
         assert!(narrow.contains("无 VALUE 定义"), "{narrow}");
         let out = render(&mut native, 140, 40);
         assert!(out.contains("无 VALUE 定义"), "{out}");
+    }
+
+    #[test]
+    fn calibration_display_and_active_input_align_numbers() {
+        let mut native = calibration_app();
+        native.execute_calibration_action(CalibrationAction::StartAdd);
+        if let Some(form) = native.ui.calibration.form.as_mut() {
+            form.name = "EngSpd".to_string();
+            form.address = "0x1000".to_string();
+            form.factor = "1".to_string();
+            form.offset = "0".to_string();
+        }
+        native.execute_calibration_action(CalibrationAction::SaveDef);
+        let id = native.session.snap.calibration.config.values[0].id;
+        let config = native.session.snap.calibration.config.clone();
+        let baselines = BTreeMap::from([(id, 500u16.to_be_bytes().to_vec())]);
+        let current = BTreeMap::from([(id, 500u16.to_be_bytes().to_vec())]);
+        native.session.send(BusCommand::CalibrationSetConfig {
+            config,
+            baselines,
+            current,
+        });
+        native.session.settle();
+        native.ui.calibration.selected = Some(id);
+
+        let find_col = |native: &mut NativeApp, row_needle: &str| -> u16 {
+            let (w, h) = (120u16, 34u16);
+            let mut buffer = canvat::Buffer::new(w, h);
+            {
+                let mut view = buffer.view();
+                super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+            }
+            for y in 0..h {
+                let row: String = (0..w)
+                    .map(|x| buffer.cell(x, y).ch)
+                    .filter(|ch| *ch != '\0')
+                    .collect();
+                if row.contains(row_needle) {
+                    for x in 0..w.saturating_sub(2) {
+                        if buffer.cell(x, y).ch == '5'
+                            && buffer.cell(x + 1, y).ch == '0'
+                            && buffer.cell(x + 2, y).ch == '0'
+                        {
+                            return x;
+                        }
+                    }
+                }
+            }
+            panic!("missing {row_needle} row/value");
+        };
+
+        let baseline_col = find_col(&mut native, "基线");
+        let inactive_col = find_col(&mut native, "原始值");
+        assert_eq!(
+            inactive_col, baseline_col,
+            "inactive input aligns with display"
+        );
+        native.execute_calibration_action(CalibrationAction::StartInput(CalibrationInput::Raw));
+        let active_col = find_col(&mut native, "原始值");
+        assert_eq!(active_col, baseline_col, "active input aligns with display");
     }
 
     #[test]
