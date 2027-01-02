@@ -140,7 +140,7 @@ mod tests {
                 .find(|line| line.contains("模式：仿真"))
                 .expect("toolbar row");
             assert!(
-                toolbar.contains('▶') && toolbar.contains('◼'),
+                toolbar.contains('▶') && toolbar.contains('■'),
                 "Start/Pause/Resume and Stop use pure symbol buttons: {toolbar}"
             );
             assert!(
@@ -490,7 +490,7 @@ mod tests {
             assert_eq!((grip.w, grip.h), (2, 1));
             assert_eq!(
                 buffer.cell(grip.x, grip.y).ch,
-                '■',
+                '◼',
                 "slot {:?} draws the 2-cell block grip",
                 slot.id
             );
@@ -503,7 +503,7 @@ mod tests {
         for column in 0..geometry.columns.len() {
             let grip = geometry.column_grip_rect(column).expect("column grip");
             assert_eq!((grip.w, grip.h), (2, 1));
-            assert_eq!(buffer.cell(grip.x, grip.y).ch, '■');
+            assert_eq!(buffer.cell(grip.x, grip.y).ch, '◼');
             assert_eq!(buffer.cell(grip.x + 1, grip.y).ch, '\0');
         }
         let out = text(&buffer, 140, 40);
@@ -3131,7 +3131,7 @@ mod tests {
         assert!(
             out.lines()
                 .find(|line| line.contains("模式：仿真"))
-                .is_some_and(|line| line.contains('◼')),
+                .is_some_and(|line| line.contains('■')),
             "disabled Stop keeps its symbol: {out}"
         );
         assert!(!has(&native, &|action| matches!(
@@ -3191,7 +3191,7 @@ mod tests {
             .find(|line| line.contains("模式：仿真"))
             .expect("Panel page keeps the playback toolbar row");
         assert!(
-            toolbar.contains('▶') && toolbar.contains('◼'),
+            toolbar.contains('▶') && toolbar.contains('■'),
             "Panel page toolbar keeps symbol playback controls: {toolbar}"
         );
         assert!(out.contains("总览"), "{out}");

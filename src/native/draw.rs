@@ -6,8 +6,8 @@
 
 use canvat::{
     Align, BarOrientation, BarStyle, BigTextOptions, Color, CompletionPopupStyle, Fill, Line,
-    PopupPlacement, Rect, SortState, Stroke, Style, TableColumn, TableState, VAlign, View,
-    text_width, wrap_text,
+    PopupPlacement, Rect, ResizeGripState, SortState, Stroke, Style, TableColumn, TableState,
+    VAlign, View, render_resize_grip, text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -154,9 +154,9 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
             .as_ref()
             .and_then(|geometry| geometry.grip_rect(max_id))
         {
-            draw_dock_grip(view, grip, false, &p);
+            draw_dock_grip(view, grip, false);
         }
-        draw_dock_ghost(ui, view, &p);
+        draw_dock_ghost(ui, view);
     } else {
         ui.dock_geometry = Some(geometry.clone());
         for slot in &geometry.slots {
@@ -189,7 +189,7 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
                 draw_column_header(ui, view, index, header, column_count, &p);
             }
             if let Some(grip) = geometry.column_grip_rect(index) {
-                draw_dock_grip(view, grip, active_grip, &p);
+                draw_dock_grip(view, grip, active_grip);
             }
         }
         for slot in &geometry.slots {
@@ -198,10 +198,10 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
                     &ui.dock_drag,
                     Some(DockDrag::Grip { slot: dragging, .. }) if *dragging == slot.id
                 );
-                draw_dock_grip(view, grip, active, &p);
+                draw_dock_grip(view, grip, active);
             }
         }
-        draw_dock_ghost(ui, view, &p);
+        draw_dock_ghost(ui, view);
     }
 
     // Overlays last, topmost interaction first.
@@ -338,16 +338,16 @@ fn draw_slot_close(
     }
 }
 
-fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) {
-    let style = if dragging {
-        Style::new().fg(p.strong).bold()
+fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool) {
+    let state = if dragging {
+        ResizeGripState::Dragging
     } else {
-        theme::resize_grip_style(p)
+        ResizeGripState::Normal
     };
-    view.print(grip.x, grip.y, "■", style);
+    let _ = render_resize_grip(view, grip, state);
 }
 
-fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
+fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>) {
     let Some(DockDrag::Grip {
         slot,
         pointer,
@@ -375,7 +375,7 @@ fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
     let y = pointer
         .1
         .clamp(workspace.y, workspace.bottom().saturating_sub(1));
-    view.print(x, y, "■", Style::new().fg(p.strong).bold());
+    let _ = render_resize_grip(view, Rect::new(x, y, 2, 1), ResizeGripState::Dragging);
 }
 
 fn show_replay_bar(app: &Session) -> bool {
@@ -513,7 +513,7 @@ fn draw_toolbar(
             ui,
             view,
             rect,
-            "◼",
+            "■",
             stop,
             Some(Hit::Toolbar(MenuAction::Stop)),
             measuring,

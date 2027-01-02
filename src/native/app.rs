@@ -17708,7 +17708,7 @@ mod tests {
         }
         let max_geometry = native.ui.dock_geometry.clone().expect("maximized geometry");
         let max_grip = max_geometry.grip_rect(ids[0]).expect("maximized grip");
-        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '■');
+        assert_eq!(buffer.cell(max_grip.x, max_grip.y).ch, '◼');
         assert_eq!(buffer.cell(max_grip.x + 1, max_grip.y).ch, '\0');
         let mut restore_click =
             dock_mouse_event(max_grip.x, max_grip.y, MouseKind::Down(MouseButton::Left));
@@ -18326,11 +18326,19 @@ mod tests {
             .column_grip_rect(0)
             .expect("active column grip");
         let palette = super::super::theme::palette();
-        assert_eq!(buffer.cell(active_grip.x, active_grip.y).ch, '■');
+        assert_eq!(buffer.cell(active_grip.x, active_grip.y).ch, '◼');
         assert_eq!(
             buffer.cell(active_grip.x, active_grip.y).style.fg,
-            palette.strong,
-            "dragging changes only the grip square color"
+            canvat::ResizeGripState::Dragging.fg(),
+            "dragging uses canvat's default grip color"
+        );
+        assert!(
+            buffer
+                .cell(active_grip.x, active_grip.y)
+                .style
+                .mods
+                .contains(canvat::Mods::BOLD),
+            "dragging uses canvat's default bold grip"
         );
         assert_eq!(
             buffer.cell(active_grip.x, active_grip.y).style.bg,
