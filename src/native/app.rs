@@ -18317,6 +18317,31 @@ mod tests {
             grip.y,
             MouseKind::Drag(MouseButton::Left),
         ));
+        {
+            let mut view = buffer.view();
+            super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
+        }
+        let active_geometry = native.ui.dock_geometry.clone().expect("active geometry");
+        let active_grip = active_geometry
+            .column_grip_rect(0)
+            .expect("active column grip");
+        let palette = super::super::theme::palette();
+        assert_eq!(buffer.cell(active_grip.x, active_grip.y).ch, '■');
+        assert_eq!(
+            buffer.cell(active_grip.x, active_grip.y).style.fg,
+            palette.strong,
+            "dragging changes only the grip square color"
+        );
+        assert_eq!(
+            buffer.cell(active_grip.x, active_grip.y).style.bg,
+            palette.panel_alt,
+            "dragging keeps the column header background unchanged"
+        );
+        assert_eq!(
+            buffer.cell(active_grip.x + 1, active_grip.y).style.bg,
+            palette.panel_alt,
+            "dragging keeps both grip cells' background unchanged"
+        );
         let resized = compute_dock(&native.ui.dock, Rect::new(0, 0, 120, 30)).columns[0].w;
         assert_eq!(resized, before - 10);
         native.handle_dock_mouse_test(dock_mouse_event(

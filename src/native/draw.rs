@@ -340,7 +340,7 @@ fn draw_slot_close(
 
 fn draw_dock_grip(view: &mut View<'_>, grip: Rect, dragging: bool, p: &Palette) {
     let style = if dragging {
-        Style::new().fg(p.background).bg(p.accent).bold()
+        Style::new().fg(p.strong).bold()
     } else {
         theme::resize_grip_style(p)
     };
