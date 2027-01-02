@@ -78,6 +78,29 @@ impl PanelKind {
         PanelKind::Calibration,
     ];
 
+    /// Slot chooser menu sections. Every `PanelKind::ALL` variant appears in
+    /// exactly one section so the chooser stays easy to scan as panels grow.
+    pub(super) const SLOT_GROUPS: [(&'static str, &'static [PanelKind]); 4] = [
+        (
+            "报文与总线",
+            &[
+                PanelKind::Trace,
+                PanelKind::Messages,
+                PanelKind::Rate,
+                PanelKind::Statistics,
+                PanelKind::Bus,
+                PanelKind::Spec,
+                PanelKind::SomeIp,
+            ],
+        ),
+        (
+            "信号与数值",
+            &[PanelKind::Graphic, PanelKind::Values, PanelKind::State],
+        ),
+        ("日志与录制", &[PanelKind::Write, PanelKind::Recorder]),
+        ("工具", &[PanelKind::Calibration]),
+    ];
+
     pub(super) fn label(self) -> &'static str {
         match self {
             PanelKind::Trace => "报文列表",
@@ -3408,34 +3431,45 @@ impl NativeApp {
             items.push(item);
             actions.push(action);
         };
-        for kind in PanelKind::ALL {
-            let instances = panel_instances(&self.session, kind);
-            for (idx, (id, title)) in instances.into_iter().enumerate() {
-                let panel = PanelRef { kind, id };
-                let active = current == Some(panel);
-                let label = if kind.is_multi() {
-                    format!("{}{}", if active { "● " } else { "  " }, title)
-                } else {
-                    format!("{}{}", if active { "● " } else { "  " }, kind.label())
-                };
-                let _ = idx;
+        for (heading, kinds) in PanelKind::SLOT_GROUPS {
+            let mut entries = Vec::new();
+            for kind in kinds {
+                for (id, title) in panel_instances(&self.session, *kind) {
+                    let panel = PanelRef { kind: *kind, id };
+                    let active = current == Some(panel);
+                    let label = if kind.is_multi() {
+                        format!("{}{}", if active { "● " } else { "  " }, title)
+                    } else {
+                        format!("{}{}", if active { "● " } else { "  " }, kind.label())
+                    };
+                    entries.push((label, panel));
+                }
+            }
+            if entries.is_empty() {
+                continue;
+            }
+            push(MenuItem::section(heading), None);
+            for (label, panel) in entries {
                 push(
                     MenuItem::action(label),
                     Some(MenuAction::SlotSet { slot, panel }),
                 );
             }
         }
-        for (index, page) in self.ui.panel_book.pages.iter().enumerate() {
-            let panel = PanelRef {
-                kind: PanelKind::PanelPage,
-                id: index as u32,
-            };
-            let active = current == Some(panel);
-            let label = format!("{}面板 · {}", if active { "● " } else { "  " }, page.name);
-            push(
-                MenuItem::action(label),
-                Some(MenuAction::SlotSet { slot, panel }),
-            );
+        if !self.ui.panel_book.pages.is_empty() {
+            push(MenuItem::section("面板页"), None);
+            for (index, page) in self.ui.panel_book.pages.iter().enumerate() {
+                let panel = PanelRef {
+                    kind: PanelKind::PanelPage,
+                    id: index as u32,
+                };
+                let active = current == Some(panel);
+                let label = format!("{}面板 · {}", if active { "● " } else { "  " }, page.name);
+                push(
+                    MenuItem::action(label),
+                    Some(MenuAction::SlotSet { slot, panel }),
+                );
+            }
         }
         let mut dropdown = DropdownButton::new(items);
         let bounds = Rect::new(0, 0, width, height);
@@ -18204,10 +18238,22 @@ mod tests {
         let menu = native.ui.menu.as_ref().expect("empty chooser opens");
         assert!(!menu.dropdown.items().is_empty());
         assert!(
-            menu.actions
-                .iter()
-                .all(|action| matches!(action, Some(MenuAction::SlotSet { .. }))),
-            "chooser lists only real panels"
+            menu.actions.iter().all(
+                |action| action.is_none() || matches!(action, Some(MenuAction::SlotSet { .. }))
+            ),
+            "chooser lists only group headings and real panels"
+        );
+        let headings: Vec<&str> = menu
+            .dropdown
+            .items()
+            .iter()
+            .filter(|item| item.is_section())
+            .filter_map(|item| item.label())
+            .collect();
+        assert_eq!(
+            headings,
+            ["报文与总线", "信号与数值", "日志与录制", "工具", "面板页"],
+            "slot chooser groups panels under section headings"
         );
         assert!(
             menu.dropdown
@@ -18222,13 +18268,41 @@ mod tests {
                 .any(|item| item.label().is_some_and(|label| label.contains("标定"))),
             "Calibration is a user-selected singleton panel"
         );
-        let action = menu.actions[0].clone().expect("panel choice");
+        let action = menu
+            .actions
+            .iter()
+            .find_map(|action| action.clone())
+            .expect("panel choice");
         native.ui.close_menu();
         match action {
             MenuAction::SlotSet { slot, panel } => native.ui.dock.set_panel(slot, panel),
             other => panic!("unexpected action: {other:?}"),
         }
         assert!(native.ui.dock.visible_panel(0).is_some());
+    }
+
+    #[test]
+    fn slot_menu_groups_cover_every_panel_kind_with_nonempty_sections() {
+        let mut seen = Vec::new();
+        for (heading, kinds) in PanelKind::SLOT_GROUPS {
+            assert!(!heading.is_empty());
+            for kind in kinds {
+                assert!(
+                    !seen.contains(kind),
+                    "{} appears in more than one slot menu group",
+                    kind.key()
+                );
+                seen.push(*kind);
+            }
+        }
+        for kind in PanelKind::ALL {
+            assert!(
+                seen.contains(&kind),
+                "{} is missing from slot menu groups",
+                kind.key()
+            );
+        }
+        assert_eq!(seen.len(), PanelKind::ALL.len());
     }
 
     #[test]
