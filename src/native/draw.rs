@@ -513,7 +513,7 @@ fn draw_toolbar(
             ui,
             view,
             rect,
-            "■",
+            "◼",
             stop,
             Some(Hit::Toolbar(MenuAction::Stop)),
             measuring,
