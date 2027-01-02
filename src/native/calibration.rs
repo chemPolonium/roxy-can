@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use canvat::{
-    Key, KeyEvent, Line, Rect, Style, TableState, TextInputOptions, TextInputState, View,
-    text_width, wrap_text,
+    Key, KeyEvent, Line, Rect, Style, TableState, TextInputState, View, text_width, wrap_text,
 };
 
 use super::app::{CalibrationAction, CalibrationInput, Hit, MenuAction, NativeApp, PanelKey, Ui};
@@ -1099,36 +1098,12 @@ fn draw_field(
         .input
         .as_ref()
         .is_some_and(|(active_kind, _)| *active_kind == kind);
-    view.fill_bg(rect, p.input);
-    if active && let Some((_, input)) = ui.calibration.input.as_mut() {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .background(Style::new().fg(p.text).bg(p.input));
-        // Match the one-cell left padding of the inactive text so the
-        // displayed and editing values start in the same column.
-        let inner = Rect::new(
-            rect.x.saturating_add(1),
-            rect.y,
-            rect.w.saturating_sub(1),
-            1,
-        );
-        input.render(view, inner, ticks, &options);
+    let input = if active {
+        ui.calibration.input.as_mut().map(|(_, input)| input)
     } else {
-        view.print(
-            rect.x,
-            rect.y,
-            &TableState::clip_text(&format!(" {text}"), rect.w),
-            Style::new().fg(p.text).bg(p.input),
-        );
-    }
-    // Draw the field boundary as rules so the input area reads as editable
-    // without stealing cell columns from the text.
-    view.outline(rect, Line::thin(if active { p.accent } else { p.border }));
+        None
+    };
+    form::draw_input_field(view, rect, input, active, text, false, None, p, ticks);
     ui.hits
         .push((rect, Hit::Calibration(CalibrationAction::StartInput(kind))));
 }

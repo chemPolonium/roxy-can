@@ -6936,7 +6936,7 @@ impl NativeApp {
         }
     }
 
-    fn execute_gen_action(&mut self, action: GenAction) {
+    pub(super) fn execute_gen_action(&mut self, action: GenAction) {
         match action {
             GenAction::Close => {
                 if let Some(Modal::Generator(state)) = self.ui.modal.as_mut() {
@@ -8173,10 +8173,13 @@ impl NativeApp {
             return;
         }
         let ticks = self.ui.ticks;
+        let text_rect = super::form::input_text_rect(rect);
         if let Some(input) = self.active_text_input_mut()
-            && (input.last_rect().is_none() || input.last_rect() == Some(rect))
+            && (input.last_rect().is_none()
+                || input.last_rect() == Some(rect)
+                || input.last_rect() == Some(text_rect))
         {
-            let _ = input.handle_mouse(rect, m, ticks);
+            let _ = input.handle_mouse(text_rect, m, ticks);
         }
     }
 
@@ -19140,7 +19143,7 @@ mod tests {
             wheel_y: 0,
         };
         native.ui.pending_text_click = Some(mouse(
-            field_rect.x + 1,
+            field_rect.x + 2,
             field_rect.y,
             MouseKind::Down(MouseButton::Left),
             1,
@@ -19165,7 +19168,7 @@ mod tests {
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
         assert_eq!(
-            buffer.cell(field_rect.x + 1, field_rect.y).ch,
+            buffer.cell(field_rect.x + 2, field_rect.y).ch,
             'n',
             "block cursor keeps the character under it visible while blinking on"
         );
@@ -19176,7 +19179,7 @@ mod tests {
             super::super::draw::draw_ui(&native.session, &mut native.ui, &mut view);
         }
         assert_eq!(
-            buffer.cell(field_rect.x + 1, field_rect.y).ch,
+            buffer.cell(field_rect.x + 2, field_rect.y).ch,
             'n',
             "character stays visible when the cursor blinks off"
         );
@@ -19223,7 +19226,7 @@ mod tests {
             })
             .expect("filter name field is rendered");
         native.ui.pending_text_click = Some(mouse(
-            name_rect.x + 2,
+            name_rect.x + 3,
             name_rect.y,
             MouseKind::Down(MouseButton::Left),
             1,

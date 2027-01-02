@@ -991,6 +991,51 @@ mod tests {
             );
         }
 
+        // Active generator fields stay bounded and leave following spans visible.
+        let signal_name = signal.name.clone();
+        let field_x = |buffer: &Buffer, needle: &str| -> Option<(u16, u16)> {
+            for y in 0..buffer.height() {
+                let mut row = String::new();
+                let mut cols = Vec::new();
+                for x in 0..buffer.width() {
+                    let ch = buffer.cell(x, y).ch;
+                    if ch != '\0' {
+                        row.push(ch);
+                        cols.push(x);
+                    }
+                }
+                if let Some(offset) = row.find(needle) {
+                    let char_index = row[..offset].chars().count();
+                    return Some((cols[char_index], y));
+                }
+            }
+            None
+        };
+        let inactive = render(&mut native, 112, 40);
+        let (upper_x, upper_y) = field_x(&inactive, "上限").expect("upper label");
+        native.execute_gen_action(super::app::GenAction::StartInput(
+            super::app::GenInput::Source {
+                ch,
+                id,
+                name: signal_name,
+                field: super::app::SourceField::Lo,
+            },
+        ));
+        let active = render(&mut native, 112, 40);
+        assert_eq!(
+            field_x(&active, "上限"),
+            Some((upper_x, upper_y)),
+            "active lower-bound input must not cover the upper-bound span"
+        );
+        let active_row = text(&active, 112, 40)
+            .lines()
+            .nth(upper_y as usize)
+            .expect("row with source limits")
+            .to_string();
+        assert!(active_row.contains("周期"), "{active_row}");
+        assert!(active_row.contains("ms"), "{active_row}");
+        native.execute_gen_action(super::app::GenAction::CancelInput);
+
         let block_id = native.session.snap.blocks[0].id;
         let blocks_index = super::model::gen_sections(&native.session)
             .iter()

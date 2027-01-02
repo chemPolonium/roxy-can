@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use canvat::{
     CodeEditorOptions, CodeEditorState, CodeEditorStyle, Diagnostic, EditorEvent, Key, KeyEvent,
-    Line, MouseButton, MouseEvent, MouseKind, Rect, Style, TableState, TextInputOptions,
-    TextInputState, View, text_width,
+    Line, MouseButton, MouseEvent, MouseKind, Rect, Style, TableState, TextInputState, View,
+    text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
@@ -1260,26 +1260,22 @@ fn draw_script_field(
         .input
         .as_ref()
         .is_some_and(|(active_key, _)| *active_key == key);
-    if active && let Some((_, input)) = state.input.as_mut() {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                theme::primary_style(p),
-            )
-            .placeholder("名称")
-            .background(Style::new().fg(p.text).bg(p.input));
-        input.render(view, rect, ticks, &options);
-        hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
-        return;
-    }
-    view.fill_bg(rect, p.input);
-    let text = format!(" {display}");
-    let style = Style::new()
-        .fg(if placeholder { p.dim } else { p.text })
-        .bg(p.input);
-    view.print(rect.x, rect.y, &TableState::clip_text(&text, rect.w), style);
+    let input = if active {
+        state.input.as_mut().map(|(_, input)| input)
+    } else {
+        None
+    };
+    form::draw_input_field(
+        view,
+        rect,
+        input,
+        active,
+        display,
+        placeholder,
+        None,
+        p,
+        ticks,
+    );
     hits.push((rect, Hit::Scripts(ScriptsAction::StartInput(key))));
 }
 

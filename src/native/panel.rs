@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 
 use canvat::{
     BarOrientation, BarStyle, Fill, Key, KeyEvent, Line, MenuItem, MouseButton, MouseEvent,
-    MouseKind, Rect, ScrollState, Style, TableState, TextInputOptions, TextInputState, View,
-    text_width,
+    MouseKind, Rect, ScrollState, Style, TableState, TextInputState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, NativeApp, PanelRef, SlotId, Ui};
+use super::form;
 use super::model;
 use super::theme::{Palette, primary_style, secondary_style, st};
 use crate::app::App as Session;
@@ -3037,27 +3037,21 @@ fn draw_p_field(
         .panel_input
         .as_ref()
         .is_some_and(|(key, _)| *key == input);
-    if active && let Some((_, state)) = ui.panel_input.as_mut() {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                primary_style(p),
-            )
-            .background(Style::new().fg(p.text).bg(p.input));
-        state.render(view, rect, ticks, &options);
-        hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
-        return;
-    }
-    view.fill_bg(rect, p.input);
-    view.print(
-        rect.x,
-        rect.y,
-        &TableState::clip_text(display, rect.w),
-        Style::new()
-            .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input),
+    let input_state = if active {
+        ui.panel_input.as_mut().map(|(_, state)| state)
+    } else {
+        None
+    };
+    form::draw_input_field(
+        view,
+        rect,
+        input_state,
+        active,
+        display,
+        placeholder,
+        None,
+        p,
+        ticks,
     );
     hits.push((rect, Hit::Panel(PanelShellAction::StartInput(input))));
 }
@@ -3360,21 +3354,18 @@ fn draw_panel_widgets(
                 if editing_slot {
                     let ticks = ui.ticks;
                     if let Some((_, input)) = ui.panel_input.as_mut() {
-                        let field = Rect::new(
-                            rect.x + 1,
-                            rect.y + rect.h / 2,
-                            rect.w.saturating_sub(2).max(1),
-                            1,
+                        let field = Rect::new(rect.x, rect.y + rect.h / 2, rect.w.max(1), 1);
+                        form::draw_input_field(
+                            view,
+                            field,
+                            Some(input),
+                            true,
+                            "",
+                            false,
+                            None,
+                            p,
+                            ticks,
                         );
-                        let options = TextInputOptions::default()
-                            .styles(
-                                Style::new().fg(p.text),
-                                Style::new().fg(p.strong).bg(p.accent_bg),
-                                Style::new().fg(p.dim),
-                                primary_style(p),
-                            )
-                            .background(Style::new().fg(p.text).bg(p.panel_alt));
-                        input.render(view, field, ticks, &options);
                     }
                 } else {
                     let digits = widget_u16(widget, "digits", 1);
@@ -4116,19 +4107,19 @@ mod tests {
         let key = PanelInput::SizeW;
         let rect = field_rect(&native, &key);
         let buffer = render(&mut native);
-        let before: String = (rect.x..rect.x + 2)
+        let before: String = (rect.x + 1..rect.x + 3)
             .map(|x| buffer.cell(x, rect.y).ch)
             .collect();
         assert_eq!(
             before, "12",
-            "inactive width starts at the field's left cell"
+            "inactive width starts after the field's left padding"
         );
 
         native.execute_panel_action(PanelShellAction::StartInput(key.clone()));
         let buffer = render(&mut native);
         let active_rect = field_rect(&native, &key);
         assert_eq!(active_rect.x, rect.x, "editing keeps the field anchored");
-        let after: String = (rect.x..rect.x + 2)
+        let after: String = (rect.x + 1..rect.x + 3)
             .map(|x| buffer.cell(x, rect.y).ch)
             .collect();
         assert_eq!(

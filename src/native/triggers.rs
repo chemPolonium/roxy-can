@@ -3,7 +3,7 @@
 
 use canvat::{
     CHOICE_GLYPH_WIDTH, Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, ScrollState,
-    Style, TableState, TextInputOptions, TextInputState, View, text_width,
+    Style, TableState, TextInputState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
@@ -2036,27 +2036,21 @@ fn draw_trig_field(
         .input
         .as_ref()
         .is_some_and(|(active_key, _)| *active_key == key);
-    if active && let Some((_, input)) = state.input.as_mut() {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .background(Style::new().fg(p.text).bg(p.input));
-        input.render(view, rect, ticks, &options);
-        hits.push((rect, Hit::Triggers(TriggersAction::StartInput(key))));
-        return;
-    }
-    view.fill_bg(rect, p.input);
-    view.print(
-        rect.x,
-        rect.y,
-        &TableState::clip_text(&format!(" {display}"), rect.w),
-        Style::new()
-            .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input),
+    let input = if active {
+        state.input.as_mut().map(|(_, input)| input)
+    } else {
+        None
+    };
+    form::draw_input_field(
+        view,
+        rect,
+        input,
+        active,
+        display,
+        placeholder,
+        None,
+        p,
+        ticks,
     );
     hits.push((rect, Hit::Triggers(TriggersAction::StartInput(key))));
 }
@@ -2421,7 +2415,9 @@ pub(super) fn draw_triggers_modal(app: &Session, ui: &mut Ui, view: &mut View<'_
                     Control::Select(value, action) => {
                         let label = format!("{value} ▾");
                         let w = (text_width(&label) + 2).min(control_rect.w);
-                        view.fill_bg(Rect::new(control_rect.x, ry, w, 1), p.input);
+                        let field = Rect::new(control_rect.x, ry, w, 1);
+                        view.fill_bg(field, p.input);
+                        view.outline(field, Line::thin(p.border));
                         view.print(
                             control_rect.x + 1,
                             ry,

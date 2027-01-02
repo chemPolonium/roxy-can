@@ -6,8 +6,8 @@
 
 use canvat::{
     Align, BarOrientation, BarStyle, BigTextOptions, Color, CompletionPopupStyle, Fill, Line,
-    PopupPlacement, Rect, SortState, Stroke, Style, TableColumn, TableState, TextInputOptions,
-    TextInputState, VAlign, View, text_width, wrap_text,
+    PopupPlacement, Rect, SortState, Stroke, Style, TableColumn, TableState, VAlign, View,
+    text_width, wrap_text,
 };
 
 use crate::app::App as Session;
@@ -1591,33 +1591,45 @@ fn draw_search_row(
         .active_input
         .as_ref()
         .is_some_and(|(active_key, _)| *active_key == key);
-    let options = TextInputOptions::default()
-        .styles(
-            Style::new().fg(p.text),
-            Style::new().fg(p.strong).bg(p.accent_bg),
-            Style::new().fg(p.dim),
-            Style::new().fg(p.background).bg(p.accent),
-        )
-        .placeholder(match key.kind {
-            PanelKind::Graphic => "过滤：name unit bus path",
-            PanelKind::Messages => "过滤：name id bus data",
-            PanelKind::SomeIp => "过滤：service method endpoint payload",
-            PanelKind::Write => "过滤：kind:error 0x100 text",
-            PanelKind::Values | PanelKind::State => "过滤：signal label bus path unit",
-            PanelKind::Statistics => "过滤：label bus count avg jitter",
-            _ => "过滤：id:0x100 name:Engine bus:0 -tx",
-        })
-        .background(Style::new().fg(p.text).bg(p.input))
-        .show_cursor(active);
+    let hint = match key.kind {
+        PanelKind::Graphic => "过滤：name unit bus path",
+        PanelKind::Messages => "过滤：name id bus data",
+        PanelKind::SomeIp => "过滤：service method endpoint payload",
+        PanelKind::Write => "过滤：kind:error 0x100 text",
+        PanelKind::Values | PanelKind::State => "过滤：signal label bus path unit",
+        PanelKind::Statistics => "过滤：label bus count avg jitter",
+        _ => "过滤：id:0x100 name:Engine bus:0 -tx",
+    };
+    let ticks = ui.ticks;
     if active {
         let (_, input) = ui
             .active_input
             .as_mut()
             .expect("active input checked above");
-        input.render(view, input_rect, ui.ticks, &options);
+        form::draw_input_field(
+            view,
+            input_rect,
+            Some(input),
+            true,
+            &query,
+            false,
+            Some(hint),
+            p,
+            ticks,
+        );
     } else {
-        let mut input = TextInputState::with_text(query);
-        input.render(view, input_rect, ui.ticks, &options);
+        let empty = query.is_empty();
+        form::draw_input_field(
+            view,
+            input_rect,
+            None,
+            false,
+            if empty { hint } else { &query },
+            empty,
+            None,
+            p,
+            ticks,
+        );
     }
     if let Some(filter_rect) = filter_rect {
         let style = if active_count > 0 {
@@ -2382,16 +2394,18 @@ fn draw_spec_rules_inline(
                 &mut editor.grace
             };
             input.set_focused(active);
-            let options = TextInputOptions::default()
-                .styles(
-                    Style::new().fg(p.text),
-                    Style::new().fg(p.strong).bg(p.accent_bg),
-                    Style::new().fg(p.dim),
-                    Style::new().fg(p.background).bg(p.accent),
-                )
-                .placeholder(if line == 0 { "0..100" } else { "1..1000" })
-                .background(Style::new().fg(p.text).bg(p.input));
-            input.render(view, input_rect, ticks, &options);
+            let hint = if line == 0 { "0..100" } else { "1..1000" };
+            form::draw_input_field(
+                view,
+                input_rect,
+                Some(input),
+                active,
+                "",
+                false,
+                Some(hint),
+                p,
+                ticks,
+            );
             ui.hits.push((
                 input_rect,
                 Hit::PanelAction {
@@ -4744,16 +4758,17 @@ fn draw_picker(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         search.w.saturating_sub(text_width(" 搜索 ") as u16),
         1,
     );
-    let options = TextInputOptions::default()
-        .styles(
-            Style::new().fg(p.text),
-            Style::new().fg(p.strong).bg(p.accent_bg),
-            Style::new().fg(p.dim),
-            Style::new().fg(p.background).bg(p.accent),
-        )
-        .placeholder("信号、报文、总线、ECU 或单位")
-        .background(Style::new().fg(p.text).bg(p.input));
-    picker.input.render(view, input_rect, ui.ticks, &options);
+    form::draw_input_field(
+        view,
+        input_rect,
+        Some(&mut picker.input),
+        true,
+        "",
+        false,
+        Some("信号、报文、总线、ECU 或单位"),
+        p,
+        ui.ticks,
+    );
     let popup_anchor = Rect::new(input_rect.x, search.y, 1, 1);
     let popup_bounds = Rect::new(
         rect.x + 1,
@@ -4980,38 +4995,33 @@ fn draw_transfer_picker(
         right_w.saturating_sub(label_w),
         1,
     );
-    for (x, width, focused) in [
-        (
-            left_x,
-            left_w,
-            picker.focus == super::app::PickerFocus::Left,
-        ),
-        (
-            right_x,
-            right_w,
-            picker.focus == super::app::PickerFocus::Right,
-        ),
-    ] {
+    for (x, width) in [(left_x, left_w), (right_x, right_w)] {
         let row = Rect::new(x, filter_y, width, 1);
         view.fill_bg(row, p.panel_alt);
         view.print(x, filter_y, label, st(p.muted));
-        if focused {
-            view.hline(x, filter_y, width, Line::thin(p.accent));
-        }
     }
-    let options = TextInputOptions::default()
-        .styles(
-            Style::new().fg(p.text),
-            Style::new().fg(p.strong).bg(p.accent_bg),
-            Style::new().fg(p.dim),
-            Style::new().fg(p.background).bg(p.accent),
-        )
-        .placeholder("过滤器")
-        .background(Style::new().fg(p.text).bg(p.input));
-    picker.input.render(view, left_filter, ticks, &options);
-    picker
-        .right_input
-        .render(view, right_filter, ticks, &options);
+    form::draw_input_field(
+        view,
+        left_filter,
+        Some(&mut picker.input),
+        picker.focus == super::app::PickerFocus::Left,
+        "",
+        false,
+        Some("过滤器"),
+        p,
+        ticks,
+    );
+    form::draw_input_field(
+        view,
+        right_filter,
+        Some(&mut picker.right_input),
+        picker.focus == super::app::PickerFocus::Right,
+        "",
+        false,
+        Some("过滤器"),
+        p,
+        ticks,
+    );
     let popup_anchor = Rect::new(left_filter.x, filter_y, 1, 1);
     let popup_bounds = Rect::new(left_x, list_y, left_w, list_h);
     picker.completion_anchor = popup_anchor;
@@ -6250,24 +6260,25 @@ fn draw_buses_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Palette
                 row_w.saturating_sub(text_width(prefix) as u16),
                 1,
             );
+            let ticks = ui.ticks;
             if input_rect.w > 2
                 && let Some(Modal::Buses(state)) = ui.modal.as_mut()
             {
                 if let Some(input) = state.edit_name.as_mut() {
-                    let options = TextInputOptions::default()
-                        .styles(
-                            Style::new().fg(p.text),
-                            Style::new().fg(p.strong).bg(p.accent_bg),
-                            Style::new().fg(p.dim),
-                            Style::new().fg(p.background).bg(p.accent),
-                        )
-                        .placeholder("总线名称")
-                        .background(Style::new().fg(p.text).bg(p.input));
-                    input.render(view, input_rect, ui.ticks, &options);
+                    form::draw_input_field(
+                        view,
+                        input_rect,
+                        Some(input),
+                        true,
+                        "",
+                        false,
+                        Some("总线名称"),
+                        p,
+                        ticks,
+                    );
                 }
             } else if input_rect.w > 0 {
-                // No input state: show placeholder-free empty field.
-                view.fill_bg(input_rect, p.input);
+                form::draw_input_field(view, input_rect, None, false, "", true, None, p, ticks);
             }
             continue;
         }
@@ -6510,6 +6521,7 @@ struct GenSpan {
     input: Option<GenInput>,
     checkbox: Option<bool>,
     fixed_width: Option<u16>,
+    placeholder: bool,
 }
 
 impl GenSpan {
@@ -6521,6 +6533,7 @@ impl GenSpan {
             input: None,
             checkbox: None,
             fixed_width: None,
+            placeholder: false,
         }
     }
 
@@ -6532,6 +6545,7 @@ impl GenSpan {
             input: None,
             checkbox: None,
             fixed_width: None,
+            placeholder: false,
         }
     }
 }
@@ -6552,16 +6566,28 @@ fn gen_wrapped(lines: &mut Vec<GenLine>, text: &str, style: Style, width: u16) {
     }
 }
 
-fn gen_field(text: impl Into<String>, placeholder: bool, p: &Palette, key: GenInput) -> GenSpan {
+const GEN_NUM_FIELD_W: u16 = 8;
+const GEN_BLOCK_FIELD_W: u16 = 14;
+const GEN_HEX_FIELD_W: u16 = 40;
+const GEN_SEQ_FIELD_W: u16 = 28;
+
+fn gen_field(
+    text: impl Into<String>,
+    placeholder: bool,
+    p: &Palette,
+    key: GenInput,
+    width: u16,
+) -> GenSpan {
     GenSpan {
-        text: format!(" {}", text.into()),
+        text: text.into(),
         style: Style::new()
             .fg(if placeholder { p.dim } else { p.text })
             .bg(p.input),
         hit: Some(GenAction::StartInput(key.clone())),
         input: Some(key),
         checkbox: None,
-        fixed_width: None,
+        fixed_width: Some(width),
+        placeholder,
     }
 }
 
@@ -6586,6 +6612,7 @@ fn gen_check_styled(label: &str, checked: bool, style: Style, action: GenAction)
         input: None,
         checkbox: Some(checked),
         fixed_width: None,
+        placeholder: false,
     }
 }
 
@@ -6641,6 +6668,7 @@ fn gen_checkbox_cell(checked: bool, width: u16, style: Style, action: GenAction)
         input: None,
         checkbox: Some(checked),
         fixed_width: Some(width),
+        placeholder: false,
     }
 }
 
@@ -7456,19 +7484,17 @@ fn draw_generator_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, p: &Pal
             }
             let query_rect = Rect::new(popup.x + 2, popup.y + 1, popup.w.saturating_sub(4), 1);
             if !query_rect.is_empty() {
-                let options = TextInputOptions::default()
-                    .styles(
-                        Style::new().fg(p.text),
-                        Style::new().fg(p.strong).bg(p.accent_bg),
-                        Style::new().fg(p.dim),
-                        Style::new().fg(p.background).bg(p.accent),
-                    )
-                    .placeholder("输入以过滤…")
-                    .background(Style::new().fg(p.text).bg(p.input));
-                picker
-                    .palette
-                    .input_mut()
-                    .render(view, query_rect, ticks, &options);
+                form::draw_input_field(
+                    view,
+                    query_rect,
+                    Some(picker.palette.input_mut()),
+                    true,
+                    "",
+                    false,
+                    Some("输入以过滤…"),
+                    p,
+                    ticks,
+                );
             }
             let list_h = popup.h.saturating_sub(4);
             let popup_list = Rect::new(popup.x + 2, popup.y + 2, popup.w.saturating_sub(4), list_h);
@@ -7595,31 +7621,60 @@ fn draw_gen_line_spans(
             }
             continue;
         }
-        if let Some(input_key) = &span.input
-            && active.is_some_and(|key| key == input_key)
-        {
-            if let Some(state_box) = state.as_mut() {
+        if let Some(input_key) = &span.input {
+            let width = span
+                .fixed_width
+                .unwrap_or_else(|| (text_width(&span.text) as u16).saturating_add(2))
+                .max(3);
+            let clipped = width > avail;
+            let draw_w = width.min(avail);
+            if draw_w == 0 {
+                break;
+            }
+            let input_rect = Rect::new(x, row.y, draw_w, 1);
+            let mut drew_active = false;
+            if active.is_some_and(|key| key == input_key)
+                && let Some(state_box) = state.as_deref_mut()
+            {
                 let state: &mut GenModal = state_box;
                 if let Some((key, input)) = state.input.as_mut()
                     && key == input_key
                 {
-                    let input_rect = Rect::new(x, row.y, avail, 1);
-                    let options = TextInputOptions::default()
-                        .styles(
-                            Style::new().fg(p.text),
-                            Style::new().fg(p.strong).bg(p.accent_bg),
-                            Style::new().fg(p.dim),
-                            Style::new().fg(p.background).bg(p.accent),
-                        )
-                        .background(Style::new().fg(p.text).bg(p.input));
-                    input.render(view, input_rect, ticks, &options);
-                    hits.push((
+                    form::draw_input_field(
+                        view,
                         input_rect,
-                        Hit::Gen(GenAction::StartInput(input_key.clone())),
-                    ));
+                        Some(input),
+                        true,
+                        "",
+                        false,
+                        None,
+                        p,
+                        ticks,
+                    );
+                    drew_active = true;
                 }
             }
-            break;
+            if !drew_active {
+                form::draw_input_field(
+                    view,
+                    input_rect,
+                    None,
+                    false,
+                    &span.text,
+                    span.placeholder,
+                    None,
+                    p,
+                    ticks,
+                );
+            }
+            if let Some(hit) = &span.hit {
+                hits.push((input_rect, Hit::Gen(hit.clone())));
+            }
+            x += draw_w;
+            if clipped {
+                break;
+            }
+            continue;
         }
         let width = text_width(&span.text) as u16;
         if width == 0 {
@@ -7770,6 +7825,7 @@ fn build_gen_can_lines(
                     false,
                     p,
                     GenInput::CanCycle { ch, id: entry.id },
+                    GEN_NUM_FIELD_W,
                 ),
                 GenSpan::text(" ms  ", st(p.muted)),
                 gen_check(
@@ -7809,6 +7865,7 @@ fn build_gen_can_lines(
                     entry.data_text.is_empty(),
                     p,
                     GenInput::CanHex { ch, id: entry.id },
+                    GEN_HEX_FIELD_W,
                 ),
             ],
         });
@@ -7869,15 +7926,28 @@ fn build_gen_can_lines(
                 lines.push(GenLine {
                     spans: vec![
                         GenSpan::text("  下限 ", st(p.muted)),
-                        gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
+                        gen_field(
+                            fmt_num(src.lo),
+                            false,
+                            p,
+                            source_key(SourceField::Lo),
+                            GEN_NUM_FIELD_W,
+                        ),
                         GenSpan::text("  上限 ", st(p.muted)),
-                        gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
+                        gen_field(
+                            fmt_num(src.hi),
+                            false,
+                            p,
+                            source_key(SourceField::Hi),
+                            GEN_NUM_FIELD_W,
+                        ),
                         GenSpan::text("  周期 ", st(p.muted)),
                         gen_field(
                             ms_text(src.period_us),
                             false,
                             p,
                             source_key(SourceField::Period),
+                            GEN_NUM_FIELD_W,
                         ),
                         GenSpan::text(" ms", st(p.muted)),
                     ],
@@ -7889,6 +7959,7 @@ fn build_gen_can_lines(
                         false,
                         p,
                         source_key(SourceField::Phase),
+                        GEN_NUM_FIELD_W,
                     ),
                     GenSpan::text(" ms", st(p.muted)),
                 ];
@@ -7899,6 +7970,7 @@ fn build_gen_can_lines(
                         false,
                         p,
                         source_key(SourceField::Redraw),
+                        GEN_NUM_FIELD_W,
                     ));
                     phase.push(GenSpan::text(" ms", st(p.muted)));
                 }
@@ -7921,6 +7993,7 @@ fn build_gen_can_lines(
                                 src.seq.is_empty(),
                                 p,
                                 source_key(SourceField::Seq),
+                                GEN_SEQ_FIELD_W,
                             ),
                         ],
                     });
@@ -7956,6 +8029,7 @@ fn build_gen_can_lines(
                                         id: entry.id,
                                         name: signal.name.clone(),
                                     },
+                                    GEN_NUM_FIELD_W,
                                 ),
                                 GenSpan::text(unit, st(p.muted)),
                                 GenSpan::text(
@@ -8069,6 +8143,7 @@ fn build_gen_fr_lines(
                         bus,
                         slot: entry.slot,
                     },
+                    GEN_NUM_FIELD_W,
                 ),
                 GenSpan::text(
                     format!(" 个周期（每个 {:.3} ms）", bus_cycle as f64 / 1000.0),
@@ -8086,6 +8161,7 @@ fn build_gen_fr_lines(
                         bus,
                         slot: entry.slot,
                     },
+                    GEN_NUM_FIELD_W,
                 ),
                 GenSpan::text(" ms", st(p.muted)),
             ]
@@ -8102,6 +8178,7 @@ fn build_gen_fr_lines(
                         bus,
                         slot: entry.slot,
                     },
+                    GEN_HEX_FIELD_W,
                 ),
             ],
         });
@@ -8182,15 +8259,28 @@ fn build_gen_fr_lines(
                 lines.push(GenLine {
                     spans: vec![
                         GenSpan::text("  下限 ", st(p.muted)),
-                        gen_field(fmt_num(src.lo), false, p, source_key(SourceField::Lo)),
+                        gen_field(
+                            fmt_num(src.lo),
+                            false,
+                            p,
+                            source_key(SourceField::Lo),
+                            GEN_NUM_FIELD_W,
+                        ),
                         GenSpan::text("  上限 ", st(p.muted)),
-                        gen_field(fmt_num(src.hi), false, p, source_key(SourceField::Hi)),
+                        gen_field(
+                            fmt_num(src.hi),
+                            false,
+                            p,
+                            source_key(SourceField::Hi),
+                            GEN_NUM_FIELD_W,
+                        ),
                         GenSpan::text("  周期 ", st(p.muted)),
                         gen_field(
                             ms_text(src.period_us),
                             false,
                             p,
                             source_key(SourceField::Period),
+                            GEN_NUM_FIELD_W,
                         ),
                         GenSpan::text(" ms", st(p.muted)),
                     ],
@@ -8202,6 +8292,7 @@ fn build_gen_fr_lines(
                         false,
                         p,
                         source_key(SourceField::Phase),
+                        GEN_NUM_FIELD_W,
                     ),
                     GenSpan::text(" ms", st(p.muted)),
                 ];
@@ -8212,6 +8303,7 @@ fn build_gen_fr_lines(
                         false,
                         p,
                         source_key(SourceField::Redraw),
+                        GEN_NUM_FIELD_W,
                     ));
                     phase.push(GenSpan::text(" ms", st(p.muted)));
                 }
@@ -8234,6 +8326,7 @@ fn build_gen_fr_lines(
                                 src.seq.is_empty(),
                                 p,
                                 source_key(SourceField::Seq),
+                                GEN_SEQ_FIELD_W,
                             ),
                         ],
                     });
@@ -8272,6 +8365,7 @@ fn build_gen_fr_lines(
                                         slot: entry.slot,
                                         name: signal.name.clone(),
                                     },
+                                    GEN_NUM_FIELD_W,
                                 ),
                                 GenSpan::text(unit, st(p.muted)),
                                 GenSpan::text(
@@ -8404,6 +8498,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                         edit.name.is_empty(),
                         p,
                         GenInput::EditBlockName(edit.id),
+                        GEN_BLOCK_FIELD_W,
                     ),
                     GenSpan::text("  总线 ", st(p.muted)),
                     GenSpan::button(
@@ -8425,6 +8520,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                         edit.node.is_empty(),
                         p,
                         GenInput::EditBlockNode(edit.id),
+                        GEN_BLOCK_FIELD_W,
                     ),
                 ],
             });
@@ -8440,6 +8536,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                         edit.ids.is_empty(),
                         p,
                         GenInput::EditBlockIds(edit.id),
+                        GEN_BLOCK_FIELD_W,
                     ),
                 ],
             });
@@ -8486,6 +8583,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 state.block_name.is_empty(),
                 p,
                 GenInput::NewBlockName,
+                GEN_BLOCK_FIELD_W,
             ),
             GenSpan::text("  总线 ", st(p.muted)),
             GenSpan::button(
@@ -8507,6 +8605,7 @@ fn build_gen_block_lines(app: &Session, state: &GenModal, p: &Palette, width: u1
                 state.block_node.is_empty(),
                 p,
                 GenInput::NewBlockNode,
+                GEN_BLOCK_FIELD_W,
             ),
             GenSpan::text("  ", st(p.text)),
             GenSpan::button("从日志添加…", accent_btn, GenAction::BlockDraftPickLog),
@@ -8655,17 +8754,19 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
     view.print(left_x, name_y, "名称", st(p.muted));
     let name_rect = Rect::new(left_x + 5, name_y, left_w.saturating_sub(5), 1);
     if name_rect.w > 0 {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .placeholder("过滤器名称")
-            .background(Style::new().fg(p.text).bg(p.input))
-            .show_cursor(modal.save_name_active);
-        modal.save_name.render(view, name_rect, ui.ticks, &options);
+        let ticks = ui.ticks;
+        let active = modal.save_name_active;
+        form::draw_input_field(
+            view,
+            name_rect,
+            Some(&mut modal.save_name),
+            active,
+            "",
+            false,
+            Some("过滤器名称"),
+            p,
+            ticks,
+        );
         ui.hits
             .push((name_rect, Hit::Filter(FilterAction::FocusSaveName)));
     }
@@ -8890,28 +8991,37 @@ fn draw_filter_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
                 .saturating_sub(remove_w + 1);
             if value_w >= 4 {
                 let value_rect = Rect::new(x, y, value_w, 1);
-                let options = TextInputOptions::default()
-                    .styles(
-                        Style::new().fg(p.text),
-                        Style::new().fg(p.strong).bg(p.accent_bg),
-                        Style::new().fg(p.dim),
-                        Style::new().fg(p.background).bg(p.accent),
-                    )
-                    .placeholder(if spec.numeric { "数值" } else { "值" })
-                    .background(Style::new().fg(p.text).bg(p.input))
-                    .show_cursor(
-                        modal
-                            .value_input
-                            .as_ref()
-                            .is_some_and(|(path, _)| *path == row.path),
+                let ticks = ui.ticks;
+                let placeholder = if spec.numeric { "数值" } else { "值" };
+                let editing = modal
+                    .value_input
+                    .as_mut()
+                    .filter(|(path, _)| *path == row.path);
+                if let Some((_, input)) = editing {
+                    form::draw_input_field(
+                        view,
+                        value_rect,
+                        Some(input),
+                        true,
+                        "",
+                        false,
+                        Some(placeholder),
+                        p,
+                        ticks,
                     );
-                if let Some((path, input)) = modal.value_input.as_mut()
-                    && *path == row.path
-                {
-                    input.render(view, value_rect, ui.ticks, &options);
                 } else {
-                    let mut input = TextInputState::with_text(value.clone());
-                    input.render(view, value_rect, ui.ticks, &options);
+                    let empty = value.is_empty();
+                    form::draw_input_field(
+                        view,
+                        value_rect,
+                        None,
+                        false,
+                        if empty { placeholder } else { value },
+                        empty,
+                        None,
+                        p,
+                        ticks,
+                    );
                 }
                 ui.hits.push((
                     value_rect,
@@ -8986,17 +9096,18 @@ fn draw_reference_offset_modal(app: &Session, ui: &mut Ui, view: &mut View<'_>, 
         1,
     );
     if input_rect.w > 0 {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .placeholder("秒")
-            .background(Style::new().fg(p.text).bg(p.input))
-            .show_cursor(true);
-        input.render(view, input_rect, ui.ticks, &options);
+        let ticks = ui.ticks;
+        form::draw_input_field(
+            view,
+            input_rect,
+            Some(&mut input),
+            true,
+            "",
+            false,
+            Some("秒"),
+            p,
+            ticks,
+        );
     }
     let error_y = rect.y + 5;
     if !error.is_empty() {
@@ -9211,17 +9322,18 @@ fn draw_replay_play_to_modal(ui: &mut Ui, view: &mut View<'_>, p: &Palette) {
         1,
     );
     if input_rect.w > 0 {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .placeholder("秒")
-            .background(Style::new().fg(p.text).bg(p.input))
-            .show_cursor(true);
-        input.render(view, input_rect, ui.ticks, &options);
+        let ticks = ui.ticks;
+        form::draw_input_field(
+            view,
+            input_rect,
+            Some(&mut input),
+            true,
+            "",
+            false,
+            Some("秒"),
+            p,
+            ticks,
+        );
     }
     if !error.is_empty() {
         view.print(

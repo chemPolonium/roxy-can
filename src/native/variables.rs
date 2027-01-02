@@ -2,7 +2,7 @@
 
 use canvat::{
     Key, KeyEvent, Line, MouseButton, MouseEvent, MouseKind, Rect, Style, TableState,
-    TextInputOptions, TextInputState, View, text_width,
+    TextInputState, View, text_width,
 };
 
 use super::app::{Hit, MenuAction, Modal, NativeApp, Ui};
@@ -1232,27 +1232,21 @@ fn draw_var_field(
         .input
         .as_ref()
         .is_some_and(|(active_key, _)| *active_key == key);
-    if active && let Some((_, input)) = state.input.as_mut() {
-        let options = TextInputOptions::default()
-            .styles(
-                Style::new().fg(p.text),
-                Style::new().fg(p.strong).bg(p.accent_bg),
-                Style::new().fg(p.dim),
-                Style::new().fg(p.background).bg(p.accent),
-            )
-            .background(Style::new().fg(p.text).bg(p.input));
-        input.render(view, rect, ticks, &options);
-        hits.push((rect, Hit::Variables(VariablesAction::StartInput(key))));
-        return;
-    }
-    view.fill_bg(rect, p.input);
-    view.print(
-        rect.x,
-        rect.y,
-        &TableState::clip_text(&format!(" {display}"), rect.w),
-        Style::new()
-            .fg(if placeholder { p.dim } else { p.text })
-            .bg(p.input),
+    let input = if active {
+        state.input.as_mut().map(|(_, input)| input)
+    } else {
+        None
+    };
+    form::draw_input_field(
+        view,
+        rect,
+        input,
+        active,
+        display,
+        placeholder,
+        None,
+        p,
+        ticks,
     );
     hits.push((rect, Hit::Variables(VariablesAction::StartInput(key))));
 }
