@@ -375,7 +375,7 @@ fn draw_dock_ghost(ui: &Ui, view: &mut View<'_>, p: &Palette) {
     let y = pointer
         .1
         .clamp(workspace.y, workspace.bottom().saturating_sub(1));
-    view.print(x, y, "■", Style::new().fg(p.background).bg(p.accent).bold());
+    view.print(x, y, "■", Style::new().fg(p.strong).bold());
 }
 
 fn show_replay_bar(app: &Session) -> bool {
