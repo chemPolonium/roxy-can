@@ -101,12 +101,12 @@ pub(super) fn draw_ui(app: &Session, ui: &mut Ui, view: &mut View<'_>) {
     let replay_track = replay_bar && replay_timeline(app).is_some();
     // Row 0 is the top menu; row 1 combines toolbar buttons and live stats;
     // the replay controls (and their inline progress track) use row 2.
-    // The status/info strip sits below those header rows and above the
-    // workspace; column headers and their grips manage the multi-column layout.
+    // The status/info strip sits at the bottom of the window below the workspace;
+    // column headers and their grips manage the multi-column layout.
     let rows_top = 2 + u16::from(replay_bar);
-    let status_y = rows_top;
-    let workspace_y = rows_top + 1;
-    let workspace_h = h.saturating_sub(workspace_y);
+    let status_y = h.saturating_sub(1);
+    let workspace_y = rows_top;
+    let workspace_h = h.saturating_sub(rows_top).saturating_sub(1);
     let workspace = Rect::new(0, workspace_y, w, workspace_h);
 
     draw_top_menu(ui, view, w, &p);
@@ -306,6 +306,28 @@ fn draw_column_header(
                 .push((Rect::new(x, rect.y, width, 1), Hit::ColumnCommand(action)));
         }
         x = x.saturating_add(width).saturating_add(1);
+    }
+}
+
+fn draw_slot_close(
+    ui: &mut Ui,
+    view: &mut View<'_>,
+    slot: SlotId,
+    rect: Option<Rect>,
+    enabled: bool,
+    p: &Palette,
+) {
+    let Some(rect) = rect else {
+        return;
+    };
+    let style = if enabled {
+        panel_header_style(p)
+    } else {
+        Style::new().fg(p.muted).bg(p.header)
+    };
+    view.print_aligned(rect.x, rect.y, rect.w, "关闭", Align::Center, style);
+    if enabled {
+        ui.hits.push((rect, Hit::SlotClose(slot)));
     }
 }
 
@@ -1140,9 +1162,23 @@ fn draw_panel(
         );
     }
     let hovered = ui.hovered_slot_header == Some(slot);
+    let close_w = (text_width("关闭") + 2) as u16;
+    let close_rect = (slot_rect.w >= close_w + 2).then(|| {
+        Rect::new(
+            slot_rect.right().saturating_sub(1 + close_w),
+            slot_rect.y,
+            close_w,
+            1,
+        )
+    });
+    let content_right = close_rect.map_or(slot_rect.right().saturating_sub(1), |rect| rect.x);
+    let close_enabled = ui.dock.can_close_slot(slot);
     let Some(pref) = pref else {
         let title_text = " 空槽位 ▾ ";
-        let clip_w = slot_rect.w.saturating_sub(1).max(1);
+        let clip_w = content_right
+            .saturating_sub(slot_rect.x)
+            .min(slot_rect.w.saturating_sub(1))
+            .max(1);
         let style = if hovered {
             panel_header_hover_style(p)
         } else {
@@ -1158,6 +1194,7 @@ fn draw_panel(
             Rect::new(slot_rect.x, slot_rect.y, clip_w, 1),
             Hit::SlotHeader(slot),
         ));
+        draw_slot_close(ui, view, slot, close_rect, close_enabled, p);
         let body = Rect::new(
             slot_rect.x,
             slot_rect.y.saturating_add(1),
@@ -1193,12 +1230,14 @@ fn draw_panel(
         }
     }
     let title_text = format!(" {title} ▾ ");
-    let title_w = text_width(&title_text).min(slot_rect.w.saturating_sub(1));
+    let title_w = text_width(&title_text)
+        .min(content_right.saturating_sub(slot_rect.x))
+        .min(slot_rect.w.saturating_sub(1));
     let maximized = ui.maximized_slot == Some(slot);
     let defs = header_button_defs(pref.kind, app, ui, key, maximized);
     // Header actions sit immediately after the panel name + menu arrow on the
-    // left, leaving the right side open except for the slot's 1x1 grip.
-    let max_end = slot_rect.right().saturating_sub(2);
+    // left; the close button and the slot's 1x1 grip own the right edge.
+    let max_end = content_right;
     let mut cursor = slot_rect.x.saturating_add(title_w);
     let mut buttons: Vec<(Rect, String, PanelAction, bool)> = Vec::new();
     for (label, action, width, enabled) in defs {
@@ -1247,6 +1286,7 @@ fn draw_panel(
             ui.hits.push((rect, Hit::PanelAction { key, action }));
         }
     }
+    draw_slot_close(ui, view, slot, close_rect, close_enabled, p);
 
     let body = Rect::new(
         slot_rect.x,

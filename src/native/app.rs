@@ -445,7 +445,7 @@ impl DockLayout {
         Some(id)
     }
 
-    fn can_close_slot(&self, slot_id: SlotId) -> bool {
+    pub(super) fn can_close_slot(&self, slot_id: SlotId) -> bool {
         let Some((column, _)) = self.find_slot(slot_id) else {
             return false;
         };
@@ -1227,6 +1227,7 @@ pub(super) enum Hit {
     ToolbarMenu(ToolbarMenu, Rect),
     Toolbar(MenuAction),
     SlotHeader(SlotId),
+    SlotClose(SlotId),
     ColumnCommand(ColumnAction),
     PanelAction {
         key: PanelKey,
@@ -9257,6 +9258,11 @@ impl NativeApp {
             Hit::Calibration(action) => {
                 if button == MouseButton::Left {
                     self.execute_calibration_action(action);
+                }
+            }
+            Hit::SlotClose(slot) => {
+                if button == MouseButton::Left {
+                    self.execute_dock_action(DockAction::CloseSlot(slot));
                 }
             }
             Hit::ColumnCommand(action) => {

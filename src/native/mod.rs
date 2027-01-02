@@ -522,6 +522,23 @@ mod tests {
         assert!(column_actions.contains(&super::app::ColumnAction::AddSlot(0)));
         assert!(column_actions.contains(&super::app::ColumnAction::Equalize));
         assert!(column_actions.contains(&super::app::ColumnAction::Close(0)));
+        let mut slot_closes: Vec<super::app::SlotId> = native
+            .ui
+            .hits
+            .iter()
+            .filter_map(|(_, hit)| match hit {
+                super::app::Hit::SlotClose(slot) => Some(*slot),
+                _ => None,
+            })
+            .collect();
+        slot_closes.sort_by_key(|slot| slot.0);
+        let mut slot_ids: Vec<super::app::SlotId> =
+            geometry.slots.iter().map(|slot| slot.id).collect();
+        slot_ids.sort_by_key(|slot| slot.0);
+        assert_eq!(
+            slot_closes, slot_ids,
+            "every slot header has a close button"
+        );
 
         native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
             &native.session,
@@ -531,11 +548,50 @@ mod tests {
         let out = text(&buffer, 140, 40);
         assert!(out.contains("关闭"), "disabled close label stays visible");
         assert!(
+            native
+                .ui
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, super::app::Hit::SlotClose(_))),
+            "single panel slot is closable from its header"
+        );
+        assert!(
             !native.ui.hits.iter().any(|(_, hit)| matches!(
                 hit,
                 super::app::Hit::ColumnCommand(super::app::ColumnAction::Close(_))
             )),
             "last column cannot be closed"
+        );
+    }
+
+    #[test]
+    fn lone_empty_slot_close_is_disabled_and_status_sits_at_bottom() {
+        let mut native = NativeApp::new();
+        native.session = crate::app::App::headless();
+        native.ensure_windows();
+        native.ui.dock = super::app::DockLayout::single(None);
+        native.session.status = "底部状态行".to_string();
+        let buffer = render(&mut native, 120, 32);
+        assert!(
+            !native
+                .ui
+                .hits
+                .iter()
+                .any(|(_, hit)| matches!(hit, super::app::Hit::SlotClose(_))),
+            "the last remaining empty slot cannot be closed"
+        );
+        let row = text(&buffer, 120, 32)
+            .lines()
+            .nth(31)
+            .expect("bottom row")
+            .to_string();
+        assert!(row.contains("底部状态行"), "status sits at bottom: {row:?}");
+        assert!(
+            text(&buffer, 120, 32)
+                .lines()
+                .take(3)
+                .all(|line| !line.contains("底部状态行")),
+            "status row no longer sits above the workspace"
         );
     }
 
@@ -2673,17 +2729,17 @@ mod tests {
         )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(0, 4).style.bg,
+            buffer.cell(0, 3).style.bg,
             p.header,
             "dark Graphic title bar uses the neutral theme header surface"
         );
         assert_eq!(
-            buffer.cell(0, 4).style.fg,
+            buffer.cell(0, 3).style.fg,
             p.text,
             "dark panel header menu uses regular body text at rest"
         );
         assert!(
-            !buffer.cell(0, 4).style.mods.contains(canvat::Mods::BOLD),
+            !buffer.cell(0, 3).style.mods.contains(canvat::Mods::BOLD),
             "dark panel header menu is not bold until hovered"
         );
         native.ui.dock = super::app::DockLayout::single(Some(super::app::first_ref(
@@ -2692,12 +2748,12 @@ mod tests {
         )));
         let buffer = render(&mut native, 140, 40);
         assert_eq!(
-            buffer.cell(1, 6).style.bg,
+            buffer.cell(1, 5).style.bg,
             p.header,
             "dark Values card header keeps its distinct strip"
         );
         assert_eq!(
-            buffer.cell(1, 7).style.bg,
+            buffer.cell(1, 6).style.bg,
             p.panel_alt,
             "dark Values card body stays on panel_alt"
         );
